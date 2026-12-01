@@ -69,18 +69,18 @@ fn gfx1150_with_xdna2_recommends_rocm_chat_and_vulkan_media_like_native() {
 }
 
 #[test]
-fn gfx1150_resolves_the_native_v0_9_2_pins() {
+fn gfx1150_resolves_upstream_rocm_with_the_therock_runtime() {
     let host = strix();
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
         (rocm.repository, rocm.tag, rocm.gpu_target),
-        ("lemonade-sdk/llama.cpp", "b11580", Some("gfx1150"))
+        ("ggml-org/llama.cpp", "b12870", Some("gfx1150"))
     );
-    assert_eq!(rocm.asset, "llama-b11580-bin-ubuntu-rocm-10.1-x64.tar.gz");
-    assert_eq!(rocm.archive_bytes, 287482076);
+    assert_eq!(rocm.asset, "llama-b12870-bin-ubuntu-rocm-10.0-x64.tar.gz");
+    assert_eq!(rocm.archive_bytes, 290294461);
     assert_eq!(
         rocm.sha256,
-        Some("7655f6799c85f62801051b375e3ac4da98e34712f98279f8d300b1586a0325bd")
+        Some("3eb8c6a5b6793e4a56ad7051f45b56e94c029318dda10a220f303dccf35f0d1e")
     );
     let runtime = rocm.runtime.unwrap();
     assert_eq!(runtime.asset, THEROCK_GFX1150.asset);
@@ -98,13 +98,13 @@ fn gfx1150_resolves_the_native_v0_9_2_pins() {
         let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
         assert_eq!(
             (build.repository, build.tag),
-            ("ggml-org/llama.cpp", "b12032")
+            ("ggml-org/llama.cpp", "b12870")
         );
         assert!(build.runtime.is_none());
     }
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
-        Some("f75e7107f9450034c5467492c41e9ed91816e2d815fc4b802c6bd58de7d5b126")
+        Some("a572bb330e1a3cd617648a5d76f9691af2a222a93f9deee7415a8a5d5cbb4cb9")
     );
 
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();

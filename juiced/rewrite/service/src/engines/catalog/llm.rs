@@ -5,10 +5,9 @@ use super::{
 use crate::config::Provider;
 
 const LLAMA_GGML: &str = "ggml-org/llama.cpp";
-const LLAMA_GGML_TAG: &str = "b12032";
+const LLAMA_GGML_TAG: &str = "b12870";
 const LLAMA_LEMONADE: &str = "lemonade-sdk/llama.cpp";
 const LLAMA_CUDA_TAG: &str = "b11395";
-const LLAMA_ROCM_STABLE_TAG: &str = "b11580";
 const LLAMA_ROCM: &str = "lemonade-sdk/llamacpp-rocm";
 const LLAMA_ROCM_TAG: &str = "b1338";
 const FLM: &str = "ROCm/FastFlowLM";
@@ -183,9 +182,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA_GGML, LLAMA_GGML_TAG),
         (
-            "llama-b12032-bin-ubuntu-x64.tar.gz",
-            22886629,
-            "9f10432ca3f66ef003a7a540aaffb9da0acadaefd05404521b9ab7a2436af304",
+            "llama-b12870-bin-ubuntu-x64.tar.gz",
+            23601285,
+            "e62c3cf9c50a2f6824e6f0eebf878a43fd78272af0c312517e672b0876a34775",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -195,9 +194,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA_GGML, LLAMA_GGML_TAG),
         (
-            "llama-b12032-bin-ubuntu-vulkan-x64.tar.gz",
-            35669614,
-            "f75e7107f9450034c5467492c41e9ed91816e2d815fc4b802c6bd58de7d5b126",
+            "llama-b12870-bin-ubuntu-vulkan-x64.tar.gz",
+            37478787,
+            "a572bb330e1a3cd617648a5d76f9691af2a222a93f9deee7415a8a5d5cbb4cb9",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -251,16 +250,17 @@ pub(super) const BUILDS: &[Build] = &[
         546622892,
         "a43dcd359cfb069c3bb7c7e2012bf35f87ee14a5448635bbbe581128bff038da"
     ),
+    // Upstream's ROCm 10.0 build carries gfx1150 code and runs on the TheRock 10.1 runtime.
     with_runtime(
         linux(
             Engine::LlamaCpp,
             "rocm",
             Some("gfx1150"),
-            (LLAMA_LEMONADE, LLAMA_ROCM_STABLE_TAG),
+            (LLAMA_GGML, LLAMA_GGML_TAG),
             (
-                "llama-b11580-bin-ubuntu-rocm-10.1-x64.tar.gz",
-                287482076,
-                "7655f6799c85f62801051b375e3ac4da98e34712f98279f8d300b1586a0325bd",
+                "llama-b12870-bin-ubuntu-rocm-10.0-x64.tar.gz",
+                290294461,
+                "3eb8c6a5b6793e4a56ad7051f45b56e94c029318dda10a220f303dccf35f0d1e",
             ),
             ArchiveFormat::TarGz,
         ),
