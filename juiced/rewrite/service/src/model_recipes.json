@@ -6,6 +6,11 @@
       "basename": "Qwen3-Coder-Next",
       "arguments": ["--spec-type", "ngram-simple"],
       "reason": "N-gram drafting doubles decode speed when the model repeats code it has seen (file rewrites: 22.8 to 48.9 tok/s on a Radeon 890M) and leaves chat speed unchanged."
+    },
+    {
+      "basename": "Inkling-2-Mini",
+      "arguments": ["--spec-type", "ngram-mod", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--ubatch-size", "1024"],
+      "reason": "Measured on a Radeon 890M (ROCm, b12870): n-gram drafting lifts file rewrites from 14.5 to 19.1 tok/s and leaves fresh code unchanged (its DSpark drafter gained nothing there); a q8_0 KV cache lifts decode at 32K context from 9.6 to 11.8 tok/s; a 1024-token ubatch lifts prefill from 210 to 222 tok/s."
     }
   ]
 }
