@@ -985,7 +985,7 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
             let options = if inputs.gpu {
                 json!({
                     "context_tokens": inputs.estimate.context_tokens,
-                    "gpu_layers": shape.block_count.map_or(999, |layers| layers.saturating_add(1).min(999)),
+                    "gpu_layers": shape.engine_layers().map_or(999, |layers| layers.saturating_add(1).min(999)),
                     "parallel_slots": 1,
                 })
             } else {

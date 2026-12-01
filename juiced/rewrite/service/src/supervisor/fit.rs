@@ -892,7 +892,7 @@ impl Manager {
                         .map(|breakdown| breakdown.total())
                     });
                 Automatic {
-                    blocks: shape.block_count,
+                    blocks: shape.engine_layers(),
                     mtp_head: memory::has_mtp_head(shape),
                     context: Some(context),
                 }

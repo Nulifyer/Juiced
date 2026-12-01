@@ -1117,6 +1117,10 @@ pub struct ModelShape {
     pub shared_kv_layers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nextn_predict_layers: Option<u64>,
+    /// Extra layers a looped model builds: llama.cpp gives every repeat of the looped span
+    /// (`loop.start..loop.end`, run `loop.count` times) layers of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub looped_layers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssm_conv_kernel: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1187,6 +1191,15 @@ const SHAPE_KEYS: [&str; 18] = [
     "vocab_size",
 ];
 const SHORTCONV_KEY: &str = "shortconv.l_cache";
+const LOOP_KEYS: [&str; 3] = ["loop.start", "loop.end", "loop.count"];
+
+impl ModelShape {
+    /// The layers llama.cpp builds and `--gpu-layers` counts, before the output layer.
+    pub fn engine_layers(&self) -> Option<u64> {
+        self.block_count
+            .map(|blocks| blocks.saturating_add(self.looped_layers.unwrap_or(0)))
+    }
+}
 const MAX_LAYER_ARRAY: u64 = 65_536;
 
 fn architecture_suffix<'a>(key: &'a str, suffixes: &[&str]) -> Option<&'a str> {
@@ -1452,6 +1465,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
         } else if matches!(kind, 0..=5 | 7 | 10 | 11)
             && architecture_suffix(&key, &SHAPE_KEYS)
                 .or_else(|| architecture_suffix(&key, &[SHORTCONV_KEY]))
+                .or_else(|| architecture_suffix(&key, &LOOP_KEYS))
                 .is_some()
         {
             let kind = if kind == 7 { 0 } else { kind };
@@ -1532,6 +1546,12 @@ pub fn read_gguf_shape<R: Read + Seek>(
         value_length_swa: shape_value(SHAPE_KEYS[10]),
         shared_kv_layers: shape_value(SHAPE_KEYS[11]),
         nextn_predict_layers: shape_value(SHAPE_KEYS[12]),
+        looped_layers: match LOOP_KEYS.map(shape_value) {
+            [Some(start), Some(end), Some(count)] if end > start && count > 1 => {
+                (end - start).checked_mul(count - 1)
+            }
+            _ => None,
+        },
         ssm_conv_kernel: shape_value(SHAPE_KEYS[13]),
         ssm_inner_size: shape_value(SHAPE_KEYS[14]),
         ssm_state_size: shape_value(SHAPE_KEYS[15]),
@@ -1640,6 +1660,39 @@ mod tests {
         };
         assert!(shape(true).unwrap().publisher_sampling);
         assert!(!shape(false).unwrap().publisher_sampling);
+    }
+
+    #[test]
+    fn a_looped_model_counts_every_repeat_of_its_looped_span() {
+        let number = |value: u32| value.to_le_bytes().to_vec();
+        let shape = |entries: &[(&str, u32, Vec<u8>)]| {
+            read_gguf_shape(&mut Cursor::new(gguf(3, entries)))
+                .unwrap()
+                .1
+        };
+        let looped = shape(&[
+            ("general.architecture", 8, text("inkling2_loop")),
+            ("inkling2_loop.block_count", 4, number(24)),
+            ("inkling2_loop.loop.count", 4, number(3)),
+            ("inkling2_loop.loop.start", 4, number(6)),
+            ("inkling2_loop.loop.end", 4, number(18)),
+        ]);
+        assert_eq!(looped.looped_layers, Some(24));
+        assert_eq!(looped.engine_layers(), Some(48));
+        let single = shape(&[
+            ("general.architecture", 8, text("inkling2_loop")),
+            ("inkling2_loop.block_count", 4, number(24)),
+            ("inkling2_loop.loop.count", 4, number(1)),
+            ("inkling2_loop.loop.start", 4, number(6)),
+            ("inkling2_loop.loop.end", 4, number(18)),
+        ]);
+        assert_eq!(single.engine_layers(), Some(24));
+        let plain = shape(&[
+            ("general.architecture", 8, text("qwen3")),
+            ("qwen3.block_count", 4, number(28)),
+        ]);
+        assert_eq!(plain.looped_layers, None);
+        assert_eq!(plain.engine_layers(), Some(28));
     }
 
     #[test]
