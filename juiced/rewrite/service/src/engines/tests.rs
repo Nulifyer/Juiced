@@ -33,10 +33,10 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_ggml_cpu_vulkan_builds() {
     );
     let cpu = resolve(Engine::LlamaCpp, "cpu", &host).unwrap();
     assert_eq!(cpu.repository, "ggml-org/llama.cpp");
-    assert_eq!(cpu.asset, "llama-b12870-bin-ubuntu-x64.tar.gz");
+    assert_eq!(cpu.asset, "llama-b13032-bin-ubuntu-x64.tar.gz");
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().asset,
-        "llama-b12870-bin-ubuntu-vulkan-x64.tar.gz"
+        "llama-b13032-bin-ubuntu-vulkan-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
@@ -61,7 +61,7 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.repository, "ggml-org/llama.cpp");
-    assert_eq!(rocm.asset, "llama-b12870-bin-ubuntu-rocm-10.0-x64.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13032-bin-ubuntu-rocm-10.0-x64.tar.gz");
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,

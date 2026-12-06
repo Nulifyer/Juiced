@@ -5,7 +5,7 @@ use super::{
 use crate::config::Provider;
 
 const LLAMA_GGML: &str = "ggml-org/llama.cpp";
-const LLAMA_GGML_TAG: &str = "b12870";
+const LLAMA_GGML_TAG: &str = "b13032";
 const LLAMA_LEMONADE: &str = "lemonade-sdk/llama.cpp";
 const LLAMA_CUDA_TAG: &str = "b11395";
 const LLAMA_ROCM: &str = "lemonade-sdk/llamacpp-rocm";
@@ -182,9 +182,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA_GGML, LLAMA_GGML_TAG),
         (
-            "llama-b12870-bin-ubuntu-x64.tar.gz",
-            23601285,
-            "e62c3cf9c50a2f6824e6f0eebf878a43fd78272af0c312517e672b0876a34775",
+            "llama-b13032-bin-ubuntu-x64.tar.gz",
+            23818450,
+            "97539080fca98323d9deb1400531edcfaa600955f908894715dbfb0d07ac900d",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -194,9 +194,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA_GGML, LLAMA_GGML_TAG),
         (
-            "llama-b12870-bin-ubuntu-vulkan-x64.tar.gz",
-            37478787,
-            "a572bb330e1a3cd617648a5d76f9691af2a222a93f9deee7415a8a5d5cbb4cb9",
+            "llama-b13032-bin-ubuntu-vulkan-x64.tar.gz",
+            36598104,
+            "52ef5bd41fe05b0659eb2b3ae9d1bd4a37dc5a039e380672b7f7112697386317",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -258,9 +258,9 @@ pub(super) const BUILDS: &[Build] = &[
             Some("gfx1150"),
             (LLAMA_GGML, LLAMA_GGML_TAG),
             (
-                "llama-b12870-bin-ubuntu-rocm-10.0-x64.tar.gz",
-                290294461,
-                "3eb8c6a5b6793e4a56ad7051f45b56e94c029318dda10a220f303dccf35f0d1e",
+                "llama-b13032-bin-ubuntu-rocm-10.0-x64.tar.gz",
+                306087413,
+                "1e2d9a4f86228d51bbf1b11d6f9357159598a2b3c2f64c4373ba5296608cbe42",
             ),
             ArchiveFormat::TarGz,
         ),
