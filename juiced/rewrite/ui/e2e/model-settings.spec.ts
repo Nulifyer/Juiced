@@ -79,6 +79,27 @@ test("image models edit their engine defaults", async ({ page, request }) => {
   }
 });
 
+test("Settings opens for engines the console has no special form for", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const models = [["acestep", "audio/generations"], ["trellis", "3d/generations"]].map(([provider, operation]) => ({ id: `browser.${provider}-${project()}`, provider, operation }));
+  for (const model of models) {
+    await service.remove(model.id);
+    await service.register({ id: model.id, model_file: fixture.model_file, provider: model.provider, command: fixture.command, args: ["--models", "{model}", "--port", "{port}"], operations: [model.operation] });
+  }
+  try {
+    await open(page);
+    for (const model of models) {
+      const inspector = await openModel(page, model.id);
+      await tab(page, "Model sections", "Settings").click();
+      await expect(inspector.getByText("This engine has no adjustable launch settings.")).toBeVisible();
+      await expect(inspector.getByText(/launch settings are invalid/)).toHaveCount(0);
+    }
+  } finally {
+    for (const model of models) await service.remove(model.id);
+  }
+});
+
 test("selected models change policy together and the list sorts", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

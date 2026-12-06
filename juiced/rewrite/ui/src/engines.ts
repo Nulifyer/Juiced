@@ -144,3 +144,11 @@ export function engineGroups(engines: Engines, backends: BackendRow[], jobs: Rec
   const result = [...groups.values()].map((group) => ({ ...group, chips: group.chips.map((chip, index) => [chip, index] as const).sort(([left, a], [right, b]) => rank(left) - rank(right) || a - b).map(([chip]) => chip) }));
   return [...result.filter((group) => group.installable), ...result.filter((group) => !group.installable).sort((left, right) => left.name.localeCompare(right.name))];
 }
+
+/** The engine build a model runs on, by its runtime package or the installed builds that list it. */
+export function modelEngine(engines: Engines, model: { id: string; runtime_package?: string }): { engine: string; display: string; backend: string; tag: string | null } | null {
+  const build = engines.installed.find((entry) => entry.engine && (entry.package === model.runtime_package || entry.models.includes(model.id)));
+  if (!build?.engine) return null;
+  const display = engines.descriptors.find((entry) => entry.engine === build.engine)?.display ?? build.engine;
+  return { engine: build.engine, display, backend: build.backend ? backendNames[build.backend] ?? build.backend : "", tag: build.tag };
+}

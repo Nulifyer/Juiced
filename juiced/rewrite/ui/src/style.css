@@ -595,9 +595,28 @@ legend { font-size: .8rem; font-weight: 500; margin-bottom: 8px; }
 .engine-chip.no-installer { color: var(--muted); border-style: dashed; }
 .engine-star { color: var(--warning); }
 .engines-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.engines-page.with-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 20px; align-items: start; }
+.engines-main { min-width: 0; }
+.engine-open { all: unset; cursor: pointer; text-align: left; border-radius: 4px; }
+.engine-open:hover strong, .engine-open.active strong { text-decoration: underline; text-underline-offset: 3px; }
+.engine-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.engine-detail { height: auto; max-height: calc(100vh - 120px); position: sticky; top: 12px; }
+.engine-detail h3 { margin: 0 0 4px; }
+.engine-detail h4 { margin: 16px 0 6px; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.engine-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .8rem; margin: 10px 0; }
+.engine-facts dt { color: var(--muted); }
+.engine-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.engine-builds { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.engine-builds li { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.engine-builds p { margin: 4px 0 0; font-size: .78rem; }
+.engine-build-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: .82rem; }
+.engine-builds .action-row { margin-top: 8px; }
+.engine-builds .inline-warning { margin-top: 0; }
 .engines-foot .runtime-packages { display: grid; justify-items: end; gap: 6px; }
 @media (max-width: 700px) {
   .engine-list .data-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .engines-page.with-detail { grid-template-columns: minmax(0, 1fr); }
+  .engine-detail { position: static; max-height: none; }
   .engine-name { display: flex; align-items: baseline; gap: 8px; padding-top: 0; }
   .engines-foot { justify-content: flex-start; }
   .engines-foot .runtime-packages { justify-items: start; }

@@ -442,6 +442,14 @@ impl Manager {
             json!(crate::model_discovery::SCHEMA_VERSION),
         );
         fields.insert("recipe".into(), json!(recipe(profile.adapter)));
+        fields.insert(
+            "engine".into(),
+            json!(
+                crate::engines::catalog::Engine::all()
+                    .find(|engine| engine.provider() == profile.adapter)
+                    .map(crate::engines::catalog::Engine::name)
+            ),
+        );
         let context = context_view(
             llama && text,
             trained,

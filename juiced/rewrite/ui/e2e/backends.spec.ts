@@ -26,7 +26,7 @@ test("one screen shows this machine and the engines it can run, with Show all fo
   await expect(chip(llama, /CPU/).getByLabel("Recommended", { exact: true })).toHaveCount(1);
   await expect(llama.getByLabel("Recommended", { exact: true })).toHaveCount(1);
   await expect(row(page, "whisper.cpp").getByRole("button", { name: /^Install whisper\.cpp CPU, 4\.2 MiB, recommended$/ })).toBeVisible();
-  await expect(row(page, "Moonshine").getByRole("button", { name: /Moonshine CPU, 126(\.\d)? MiB/ })).toBeVisible();
+  await expect(row(page, "Moonshine").getByRole("button", { name: /Moonshine CPU, 60(\.\d)? MiB/ })).toBeVisible();
   await expect(engines(page)).not.toContainText("0.0 GiB");
   await expect(chip(engines(page), /^CUDA/)).toHaveCount(0);
   await expect(row(page, "FastFlowLM")).toHaveCount(0);
@@ -39,7 +39,7 @@ test("one screen shows this machine and the engines it can run, with Show all fo
   await expect.poll(() => engines(page).getByRole("row").count()).toBeGreaterThan(visible);
   const npu = chip(row(page, "FastFlowLM"), /^NPU/);
   await expect(npu).toHaveAttribute("title", /No AMD NPU detected/);
-  await expect(row(page, "FastFlowLM").getByRole("button")).toHaveCount(0);
+  await expect(row(page, "FastFlowLM").getByRole("button", { name: /^Install/ })).toHaveCount(0);
   await expect(engines(page).getByRole("row").filter({ hasText: /No installer yet|Not for this machine/ }).first()).toBeVisible();
   await expect(chip(row(page, "llama.cpp"), /^CUDA/)).toHaveAttribute("title", "No NVIDIA GPU detected.");
   await noHorizontalOverflow(page, "Engines & hardware with every engine");
@@ -75,7 +75,7 @@ test("installing a build shows progress, then the installed chip", async ({ page
   const installed = parakeet.getByRole("listitem").filter({ hasText: "Installed: CPU" });
   await expect(installed).toContainText("1 model", { timeout: 10000 });
   await expect(installed.locator(".engine-chip")).toHaveAttribute("title", "Installed · used by 1 model");
-  await expect(parakeet.getByRole("button")).toHaveCount(0);
+  await expect(parakeet.getByRole("button", { name: /^Install/ })).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -130,4 +130,24 @@ test("a local engine bundle imports through its dialog and shows on its engine",
   } finally {
     await rm(path, { force: true });
   }
+});
+
+test("an engine's detail panel lists its builds and the models on them, and links both ways", async ({ page }) => {
+  await open(page);
+  await navigate(page, "Engines & hardware");
+  await row(page, "llama.cpp").getByRole("button", { name: "llama.cpp", exact: true }).click();
+  const detail = page.getByRole("complementary", { name: "llama.cpp engine" });
+  await expect(detail).toContainText("Chat and embeddings");
+  const installed = detail.getByRole("region", { name: "Installed builds" });
+  const used = installed.getByRole("listitem").filter({ hasText: "Used by" }).first();
+  await expect(used.getByRole("button", { name: "Remove" })).toBeDisabled();
+  const model = used.locator(".link-button").first();
+  const id = await model.innerText();
+  await model.click();
+  const inspector = page.getByRole("complementary").filter({ hasText: id }).first();
+  const engine = inspector.locator(".facts").getByRole("button", { name: /^llama\.cpp/ });
+  await expect(engine).toBeVisible();
+  await engine.click();
+  await expect(page.getByRole("complementary", { name: "llama.cpp engine" })).toBeVisible();
+  await noHorizontalOverflow(page, "Engine detail");
 });

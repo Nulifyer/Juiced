@@ -370,6 +370,14 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
                 json!({"engine":"llama.cpp","backend":"cpu","expected_generation":0}),
             ),
             ("/juiced/models/add", json!({"artifact":"x"})),
+            (
+                "/juiced/engines/remove",
+                json!({"engine":"llama.cpp","backend":"cpu"}),
+            ),
+            (
+                "/juiced/engines/switch",
+                json!({"from_package":"a","to_package":"b"}),
+            ),
         ] {
             let response = server
                 .request(
@@ -388,6 +396,15 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
         }
         let document = engines(&server, prefix).await;
         assert_eq!(document["generation"], 0);
+        let llama = document["engines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|engine| engine["engine"] == "llama.cpp")
+            .unwrap();
+        assert_eq!(llama["display"], "llama.cpp");
+        assert_eq!(llama["kind"], "binary");
+        assert_eq!(llama["tasks"], json!(["chat", "embeddings"]));
         assert_eq!(document["recommendations"]["llamacpp"], "cpu");
         let cpu = row(&document, "llama.cpp", "cpu");
         assert_eq!(cpu["availability"], "available");
@@ -555,6 +572,40 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
     let (status, missing) = server.post("juiced/models/add", json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(missing["error"]["code"], "artifact_required");
+
+    let (status, busy) = server
+        .post(
+            "juiced/engines/remove",
+            json!({"engine":"llama.cpp","backend":"cpu","package":package}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert_eq!(busy["error"]["code"], "engine_in_use");
+    let (status, same) = server
+        .post(
+            "juiced/engines/switch",
+            json!({"from_package":package,"to_package":package}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{same}");
+    assert_eq!(same["error"]["code"], "engine_switch_same");
+    let (status, switched) = server
+        .post(
+            "juiced/engines/switch",
+            json!({"from_package":package,"to_package":"package-missing"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert_eq!(switched["moved"], json!([]));
+    assert_eq!(switched["skipped"].as_array().unwrap().len(), ids.len());
+    let (status, absent) = server
+        .post(
+            "juiced/engines/remove",
+            json!({"engine":"llama.cpp","backend":"cpu","package":"package-missing"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    assert_eq!(absent["error"]["code"], "engine_not_installed");
     let (status, hybrid) = server
         .post(
             "juiced/models/add",

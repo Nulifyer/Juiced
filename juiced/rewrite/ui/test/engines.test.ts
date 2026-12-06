@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { downloadSize, engineGroups, parseEngines, shownByDefault } from "../src/engines";
+import { downloadSize, engineGroups, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
 const describe_ = (engine: string, display: string, purpose: string, recipe: string) => ({ engine, display, purpose, recipe, tasks: [], formats: [], kind: engine === "vllm" ? "environment" : "binary", backends: [] });
@@ -57,5 +58,21 @@ describe("engine groups", () => {
     expect(ryzenai.chips[0]!.state).toBe("no-installer");
     expect(groups.at(-1)!.key).toBe("recipe:ryzenai-llm");
     expect(groups.flatMap((group) => group.chips).some((chip) => chip.backend === "system")).toBe(false);
+  });
+});
+
+describe("engine builds", () => {
+  const builds = engineBuilds({ ...engines, installed: [...engines.installed, { package: "package-old", engine: "llama.cpp", backend: "rocm", tag: "b1338", models: ["d"] }] }, "llama.cpp");
+  test("an older build moves its models to the current build of the same backend", () => {
+    const old = builds.find((build) => build.package === "package-old")!;
+    expect(builds.map((build) => [build.package, build.current])).toEqual([["package-rocm", true], ["package-local", false], ["package-old", false]]);
+    expect(moveTarget(builds, old)?.package).toBe("package-rocm");
+    expect(moveTarget(builds, builds[0])).toBeNull();
+    expect(moveTarget(builds, builds[1])).toBeNull();
+  });
+  test("a model names the engine build it runs on", () => {
+    expect(modelEngine(engines, { id: "a" })).toEqual({ engine: "llama.cpp", display: "llama.cpp", backend: "ROCm", tag: null });
+    expect(modelEngine(engines, { id: "z", runtime_package: "package-local" })?.engine).toBe("llama.cpp");
+    expect(modelEngine(engines, { id: "z" })).toBeNull();
   });
 });

@@ -4,14 +4,16 @@ import { gpuMemory, parseSystemInfo, type SystemInfo } from "./hardware";
 import { memorySize } from "./live";
 import { downloadSize, engineGroups, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
 import { Button, Empty, HelpTip, Icon, Switch } from "./ui";
+import { EngineDetail } from "./EngineDetail";
 import { useResource } from "./useResource";
 
-export function Engines({ client, online, importer }: { client: Client; online: boolean; importer: ReactNode }) {
+export function Engines({ client, online, importer, initial = null, onOpenModel }: { client: Client; online: boolean; importer: ReactNode; initial?: string | null; onOpenModel?: (id: string) => void }) {
   const info = useResource(client, "system-info", parseSystemInfo, 30000);
   const engines = useResource(client, "juiced/engines", parseEngines, 3000);
   const [installing, setInstalling] = useState<Record<string, EngineJob>>({});
   const [error, setError] = useState("");
   const [all, setAll] = useState(false);
+  const [selected, setSelected] = useState<string | null>(initial);
   const groups = useMemo(() => engines.data ? engineGroups(engines.data, info.data?.backends ?? [], installing) : [], [engines.data, info.data, installing]);
   const visible = groups.map((group) => ({ ...group, chips: all ? group.chips : group.chips.filter(shownByDefault) })).filter((group) => group.chips.length > 0);
   async function install(chip: BackendChip) {
@@ -26,7 +28,8 @@ export function Engines({ client, online, importer }: { client: Client; online: 
   if (!engines.data) return failure ? <div className="action-row"><p className="inline-error" role="alert">{failure}</p><Button onClick={() => { void info.reload(); void engines.reload(); }}>Retry</Button></div> : <p className="muted">Loading engines…</p>;
   const chips = groups.flatMap((group) => group.chips);
   const installed = chips.filter((chip) => chip.state === "installed").length, ready = chips.filter((chip) => chip.state === "installable").length;
-  return <div className="page-body engines-page">
+  const chosen = selected ? groups.find((group) => group.key === selected) : undefined;
+  return <div className={`page-body engines-page ${chosen?.installable ? "with-detail" : ""}`}><div className="engines-main">
     {info.data ? <MachineStrip data={info.data} /> : <p className={info.error ? "inline-warning" : "muted"}>{info.error ? `Hardware detection failed. ${info.error}` : "Detecting hardware…"}</p>}
     {info.data && info.error && <p className="inline-warning">Showing the last detection. {info.error}</p>}
     {engines.error && <p className="inline-warning">Showing the last engine list. {engines.error}</p>}
@@ -34,20 +37,22 @@ export function Engines({ client, online, importer }: { client: Client; online: 
     <section aria-label="Engines">
       <div className="toolbar">
         <h2 className="toolbar-title">Engines</h2>
-        <HelpTip label="Engines">★ is the build Juiced picks for new models on this machine. Engines download from pinned releases and are checked against a published checksum. Choose an engine for a model in its Settings while it's unloaded.</HelpTip>
+        <HelpTip label="Engines">★ is the build Juiced picks for new models on this machine. Engines download from pinned releases and are checked against a published checksum. Select an engine to see its builds, the models that use them, and to update or remove them.</HelpTip>
         <span className="muted">{installed} installed · {ready} ready to install</span>
         <span className="spacer" />
         <Switch checked={all} label="Show all engines" onChange={setAll}>Show all</Switch>
-        <HelpTip label="Show all engines">Also lists builds that can't be installed here: they need other hardware or another OS, or Juiced has no installer for them yet. Hover a build to see why.</HelpTip>
+        <HelpTip label="Show all engines">Also lists builds that can't be installed here: they need other hardware or another OS, or Juiced has no installer for them yet. Select an engine to see why.</HelpTip>
       </div>
       {visible.length === 0 ? <Empty title="No engines for this machine">Turn on Show all to see what Juiced knows about.</Empty> : <div className="data-table engine-list" role="table" aria-label="Engines">
         {visible.map((group) => <div role="row" className={`data-row ${group.installable ? "" : "uninstallable"}`} key={group.key} aria-label={group.name}>
-          <span role="rowheader" className="engine-name"><strong>{group.name}</strong><span className="muted">{group.purpose}</span></span>
+          <span role="rowheader" className="engine-name">{group.installable ? <button type="button" className={`engine-open ${selected === group.key ? "active" : ""}`} aria-expanded={selected === group.key} onClick={() => setSelected(selected === group.key ? null : group.key)}><strong>{group.name}</strong></button> : <strong>{group.name}</strong>}<span className="muted">{group.purpose}</span></span>
           <span role="cell"><ul className="engine-chips" aria-label={`${group.name} builds`}>{group.chips.map((chip) => <li key={chip.key}><Chip chip={chip} name={group.name} online={online} onInstall={() => void install(chip)} /></li>)}</ul></span>
         </div>)}
       </div>}
       <div className="engines-foot">{importer}</div>
     </section>
+  </div>
+  {chosen?.installable && <EngineDetail client={client} online={online} engines={engines.data} engine={chosen.key} chips={chosen.chips} onChanged={engines.reload} onInstall={(chip) => void install(chip)} onClose={() => setSelected(null)} onOpenModel={onOpenModel} />}
   </div>;
 }
 

@@ -168,6 +168,23 @@ pub struct EngineInstall {
     pub expected_generation: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineRemove {
+    pub engine: String,
+    pub backend: String,
+    /// One installed build; every build of the backend when omitted.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineSwitch {
+    pub from_package: String,
+    pub to_package: String,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelAdd {
@@ -1381,6 +1398,17 @@ impl Manager {
 
     /// Removes every installed package of one engine backend that no registration uses.
     pub async fn uninstall_engine(&self, engine: Engine, backend: &str) -> Result<Value, ApiError> {
+        self.remove_engine_builds(engine, backend, None).await
+    }
+
+    /// Removes the installed builds of one engine backend, or only `package` when given. Builds
+    /// a model still uses are refused with `engine_in_use`.
+    pub async fn remove_engine_builds(
+        &self,
+        engine: Engine,
+        backend: &str,
+        only: Option<&str>,
+    ) -> Result<Value, ApiError> {
         if self
             .engine_jobs
             .views()
@@ -1393,14 +1421,16 @@ impl Manager {
                 "An engine installation is running. Wait for it to finish before removing one.",
             ));
         }
-        if let Some(result) = self.uninstall_environments(engine, backend).await {
+        if let Some(result) = self.uninstall_environments(engine, backend, only).await {
             return result;
         }
         let packages = self.package_inventory().await?;
         let targets: Vec<String> = crate::engines::installed_packages(&packages)
             .into_iter()
             .filter(|package| {
-                package.engine == Some(engine) && package.backend.as_deref() == Some(backend)
+                package.engine == Some(engine)
+                    && package.backend.as_deref() == Some(backend)
+                    && only.is_none_or(|only| package.package == only)
             })
             .map(|package| package.package)
             .collect();
@@ -1489,6 +1519,65 @@ impl Manager {
                 ),
             )),
         }
+    }
+
+    /// Moves every model that runs on `from_package` to `to_package`, unloading idle models
+    /// first. Models serving requests or kept loaded by the Hot policy stay where they are and
+    /// are reported with the reason.
+    pub async fn switch_engine_models(
+        self: &Arc<Self>,
+        request: EngineSwitch,
+    ) -> Result<Value, ApiError> {
+        if request.from_package == request.to_package {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "engine_switch_same",
+                "Choose a different build to move the models to.",
+            ));
+        }
+        let models: Vec<String> = self
+            .config
+            .lock()
+            .await
+            .models
+            .iter()
+            .filter(|model| {
+                model.execution_profile.runtime_package() == Some(request.from_package.as_str())
+            })
+            .map(|model| model.id.clone())
+            .collect();
+        let mut moved = Vec::new();
+        let mut skipped = Vec::new();
+        for id in models {
+            let result = async {
+                let selection = self.runtime_selection(&id).await?;
+                if selection["worker_in_use"] == true {
+                    self.unload(&id).await?;
+                }
+                let revision = self.runtime_selection(&id).await?["revision"]
+                    .as_u64()
+                    .unwrap_or_default();
+                self.set_runtime_selection(
+                    id.clone(),
+                    revision,
+                    super::RuntimeChange::Promote {
+                        package: request.to_package.clone(),
+                    },
+                )
+                .await
+            }
+            .await;
+            match result {
+                Ok(_) => moved.push(id),
+                Err(error) => {
+                    skipped.push(json!({"model": id, "code": error.code, "message": error.message}))
+                }
+            }
+        }
+        Ok(json!({
+            "from_package": request.from_package, "to_package": request.to_package,
+            "moved": moved, "skipped": skipped,
+        }))
     }
 
     /// One engine installation job, for callers that wait on `install_engine`.

@@ -265,12 +265,17 @@ impl Manager {
         &self,
         engine: Engine,
         backend: &str,
+        only: Option<&str>,
     ) -> Option<Result<Value, ApiError>> {
         let records: Vec<Record> = self
             .environment_records()
             .await
             .into_iter()
-            .filter(|record| record.engine == engine && record.backend == backend)
+            .filter(|record| {
+                record.engine == engine
+                    && record.backend == backend
+                    && only.is_none_or(|only| record.id == only)
+            })
             .collect();
         if records.is_empty() {
             return None;

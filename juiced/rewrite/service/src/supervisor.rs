@@ -41,7 +41,7 @@ pub use artifact_revision::ArtifactRevisionChange;
 pub(crate) use discovery::{Discovered, loaded_entry, model_type, revision as catalog_revision};
 mod engines;
 mod environments;
-pub use engines::{AddModelError, EngineInstall, ModelAdd};
+pub use engines::{AddModelError, EngineInstall, EngineRemove, EngineSwitch, ModelAdd};
 pub use model_updates::ModelUpdate;
 mod intake;
 pub use intake::{ImportListQuery, ImportPathRequest, UploadQuery};

@@ -1,5 +1,5 @@
-export type Provider = "external-http" | "llama-cpp" | "whisper-cpp" | "stable-diffusion-cpp" | "kokoros" | "parakeet" | "moonshine" | "asr4all" | "fastflowlm";
-const providers: Provider[] = ["external-http", "llama-cpp", "whisper-cpp", "stable-diffusion-cpp", "kokoros", "parakeet", "moonshine", "asr4all", "fastflowlm"];
+/** The service's engine adapter name. New engines arrive without console changes, so it stays opaque here. */
+export type Provider = string;
 export type LaunchOptions = { context_tokens: number | null; threads: number | null; gpu_layers: number | null; parallel_slots: number | null };
 export type LaunchDraft = { context: string; threads: string; gpu: string; slots?: string };
 export type ModelOptions = { model: string; revision: number; provider: Provider; saved: LaunchOptions; effective_launch: LaunchOptions | null; physical_slots: number; context_semantics: string; options_authority?: "local-profile" | "native-settings"; editable_fields?: string[]; defaults?: Record<string, unknown>; extra_args?: string[]; image_defaults?: Record<string, unknown>; asr_options?: Record<string, unknown> };
@@ -14,7 +14,7 @@ export type ModelContext = {
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const optionalInteger = (value: unknown): boolean => value === null || integer(value);
-const provider = (value: unknown): value is Provider => providers.includes(value as Provider);
+const provider = (value: unknown): value is Provider => typeof value === "string" && value.length > 0;
 const options = (value: unknown): value is LaunchOptions => object(value) && ["context_tokens", "threads", "gpu_layers", "parallel_slots"].every((key) => optionalInteger(value[key]));
 export function parseModelOptions(value: unknown): ModelOptions {
   if (!object(value) || typeof value.model !== "string" || !integer(value.revision) || !provider(value.provider) || !options(value.saved) || !(value.effective_launch === null || options(value.effective_launch)) || !integer(value.physical_slots) || value.physical_slots === 0 || typeof value.context_semantics !== "string") throw new Error("The model launch settings are invalid. Refresh before saving a profile.");

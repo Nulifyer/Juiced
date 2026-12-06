@@ -276,6 +276,8 @@ define_routes! {
     (post, "/juiced/runtime-packages/import", runtime_import, "operator"),
     (get, "/juiced/engines", engines, "operator"),
     (post, "/juiced/engines/install", engine_install, "operator"),
+    (post, "/juiced/engines/remove", engine_remove, "operator"),
+    (post, "/juiced/engines/switch", engine_switch, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
     (get, "/juiced/models/removal", model_removal_plan, "operator"),
     (post, "/juiced/models/remove", model_remove, "operator"),
@@ -1294,6 +1296,29 @@ async fn engine_install(
 ) -> Result<Response, ApiError> {
     let (status, body) = state.manager.install_engine(request).await?;
     Ok((status, Json(body)).into_response())
+}
+async fn engine_remove(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineRemove>,
+) -> Result<Json<Value>, ApiError> {
+    let engine = crate::engines::catalog::Engine::parse(&request.engine).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "unknown_engine",
+            format!("{} is not a Juiced engine.", request.engine),
+        )
+    })?;
+    state
+        .manager
+        .remove_engine_builds(engine, &request.backend, request.package.as_deref())
+        .await
+        .map(Json)
+}
+async fn engine_switch(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineSwitch>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.switch_engine_models(request).await.map(Json)
 }
 async fn model_add(
     State(state): State<AppState>,
