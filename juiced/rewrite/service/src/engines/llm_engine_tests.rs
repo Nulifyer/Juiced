@@ -66,7 +66,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                     &format!("{:x}", Sha256::digest(lock.as_bytes())),
                     lock_sha256
                 );
-                assert!(lock.contains("vllm==0.33.0 \\"));
+                assert!(lock.contains("vllm==0.34.0 \\"));
                 assert!(lock.contains("ziglang==0.17.1 \\"));
                 for requirement in lock
                     .lines()
@@ -89,6 +89,11 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                 assert_eq!(parts[0].sha256, build.sha256.unwrap());
                 assert_eq!(parts[0].bytes, build.archive_bytes);
                 assert!(parts.iter().all(|part| part.asset.starts_with(build.tag)));
+            }
+            EnvironmentSource::Vendor { path, sha256 } => {
+                assert!(!path.is_empty() && !path.starts_with('/'));
+                assert_eq!(Some(*sha256), build.sha256);
+                assert_eq!(build.asset, format!("{}.tar.gz", build.tag));
             }
         }
         assert!(environment.pin().len() > 10);
@@ -149,7 +154,7 @@ fn rtx_host_offers_vllm_cuda_and_onnxruntime_and_refuses_amd_only_engines() {
     assert!(choice.gpu);
     assert_eq!(choice.package, installed[0].package);
     let onnx = resolve(Engine::OnnxRuntime, "cpu", &host).unwrap();
-    assert_eq!(onnx.asset, "ort-server-0.3.7-linux-x64.tar.gz");
+    assert_eq!(onnx.asset, "ort-server-0.4.0-linux-x64.tar.gz");
     assert_eq!(
         variant(&inventory, "onnxruntime", "cpu").state,
         Availability::Available
@@ -161,10 +166,17 @@ fn strix_point_offers_vllm_rocm_and_hybrid_but_not_gfx1151_only_engines() {
     let host = report(&strix_host(true));
     let inventory = inventory(&host);
     let vllm = resolve(Engine::Vllm, "rocm", &host).unwrap();
-    assert_eq!(vllm.tag, "vllm0.20.1-rocm7.12.0-gfx1150");
+    assert_eq!(vllm.gpu_target, Some("gfx1150"));
     assert_eq!(
         vllm.asset,
-        "vllm0.20.1-rocm7.12.0-gfx1150-x64.part01-of-02.tar.gz"
+        "vllm-portable-rocm-device-all-0.34.1.dev0_g62d4bc3c7.d20261202.rocm103-py314-x64.tar.gz"
+    );
+    assert_eq!(
+        crate::engines::ReleaseEndpoints::from_environment().archive_url(&vllm),
+        format!(
+            "https://rocm.frameworks-nightlies.amd.com/whl-multi-arch-staging/vllm/tarball/{}",
+            vllm.asset
+        )
     );
     assert_eq!(
         variant(&inventory, "vllm", "rocm").state,
@@ -200,14 +212,14 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
     let host = strix_halo();
     let inventory = inventory(&host);
     let ds4 = resolve(Engine::Ds4, "rocm", &host).unwrap();
-    assert_eq!(ds4.asset, "ds4-b0001-linux-rocm-gfx1151-x64.tar.gz");
+    assert_eq!(ds4.asset, "ds4-b0012-linux-rocm-gfx1151-x64.tar.gz");
     assert_eq!(
         variant(&inventory, "ds4", "rocm").state,
         Availability::Available
     );
     assert_eq!(
-        resolve(Engine::Vllm, "rocm", &host).unwrap().tag,
-        "vllm0.20.1-rocm7.12.0-gfx1151"
+        resolve(Engine::Vllm, "rocm", &host).unwrap().gpu_target,
+        Some("gfx1151")
     );
     assert_eq!(
         variant(&inventory, "llamacpp-hrx", "hrx").state,
@@ -215,14 +227,14 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "hrx", &host).unwrap().asset,
-        "llama-hrx-b99-bin-manylinux-hrx-x64.tar.gz"
+        "llama-hrx-b148-bin-manylinux-hrx-x64.tar.gz"
     );
     let hrx = Installed {
         package: format!("package-{}", "c".repeat(64)),
         engine: Some(Engine::LlamaCpp),
         backend: Some("hrx".into()),
         gpu_target: None,
-        tag: Some("hrx-b99".into()),
+        tag: Some("hrx-b148".into()),
         installed: true,
         declared_host_match: true,
     };
@@ -233,7 +245,7 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
         engine: Some(Engine::Ds4),
         backend: Some("rocm".into()),
         gpu_target: Some("gfx1151".into()),
-        tag: Some("b0001".into()),
+        tag: Some("b0012".into()),
         installed: true,
         declared_host_match: true,
     };

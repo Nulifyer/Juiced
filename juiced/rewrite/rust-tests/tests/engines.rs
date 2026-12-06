@@ -22,8 +22,8 @@ use tokio::{
 };
 
 const LLAMA_CPU_REPOSITORY: &str = "ggml-org/llama.cpp";
-const LLAMA_CPU_TAG: &str = "b13032";
-const LLAMA_CPU_ASSET: &str = "llama-b13032-bin-ubuntu-x64.tar.gz";
+const LLAMA_CPU_TAG: &str = "b13035";
+const LLAMA_CPU_ASSET: &str = "llama-b13035-bin-ubuntu-x64.tar.gz";
 const WHISPER_REPOSITORY: &str = "lemonade-sdk/whisper.cpp-rocm";
 const WHISPER_TAG: &str = "v1.8.4";
 const WHISPER_ASSET: &str = "whisper-v1.8.4-linux-cpu-x86_64.tar.gz";
@@ -243,7 +243,7 @@ async fn engine_server_from(
     edit: impl FnOnce(&mut Value),
 ) -> EngineServer {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
-    let llama = release_archive_with("llama-b13032", &worker, extra);
+    let llama = release_archive_with("llama-b13035", &worker, extra);
     let whisper = release_archive("whisper-v1.8.4-linux-cpu-x86_64", b"not published");
     let mut releases = BTreeMap::new();
     releases.insert(

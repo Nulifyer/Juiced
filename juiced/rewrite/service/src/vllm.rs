@@ -350,7 +350,7 @@ pub fn default_context(checkpoint: &Checkpoint) -> u64 {
 
 /// Reasoning and tool-call parsers for a checkpoint family. Without them vLLM returns
 /// reasoning inside `content` and tool calls as text. Every name exists in both vLLM
-/// releases Juiced ships (0.20.1 for ROCm, 0.33.0 for CUDA). `hint` is the model id and
+/// releases Juiced ships (0.34.1.dev0 for ROCm, 0.34.0 for CUDA). `hint` is the model id and
 /// checkpoint path, which carry the repository name where one architecture covers several
 /// families. Unknown families get no parser rather than a guess.
 pub fn family_arguments(architecture: &str, hint: Option<&str>) -> Vec<String> {

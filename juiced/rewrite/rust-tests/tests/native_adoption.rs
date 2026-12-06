@@ -19,13 +19,13 @@ use tokio::{
 
 const LLAMA: (&str, &str, &str) = (
     "ggml-org/llama.cpp",
-    "b13032",
-    "llama-b13032-bin-ubuntu-x64.tar.gz",
+    "b13035",
+    "llama-b13035-bin-ubuntu-x64.tar.gz",
 );
 const SD: (&str, &str, &str) = (
     "lemonade-sdk/stable-diffusion.cpp",
-    "master-957-90e86d1",
-    "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64.zip",
+    "master-1202-711e3f3",
+    "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip",
 );
 const KOKOROS: (&str, &str, &str) = ("lemonade-sdk/Kokoros", "b21", "kokoros-linux-x86_64.tar.gz");
 const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -176,8 +176,8 @@ async fn releases(worker: &[u8]) -> Releases {
     assets.insert(
         LLAMA,
         tar_gz(&[
-            ("llama-b13032/llama-server", 0o755, worker),
-            ("llama-b13032/LICENSE", 0o644, b"MIT"),
+            ("llama-b13035/llama-server", 0o755, worker),
+            ("llama-b13035/LICENSE", 0o644, b"MIT"),
         ]),
     );
     assets.insert(

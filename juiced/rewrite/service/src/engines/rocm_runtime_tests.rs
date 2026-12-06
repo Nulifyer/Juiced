@@ -74,13 +74,13 @@ fn gfx1150_resolves_upstream_rocm_with_the_therock_runtime() {
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
         (rocm.repository, rocm.tag, rocm.gpu_target),
-        ("ggml-org/llama.cpp", "b13032", Some("gfx1150"))
+        ("ggml-org/llama.cpp", "b13035", Some("gfx1150"))
     );
-    assert_eq!(rocm.asset, "llama-b13032-bin-ubuntu-rocm-10.0-x64.tar.gz");
-    assert_eq!(rocm.archive_bytes, 306087413);
+    assert_eq!(rocm.asset, "llama-b13035-bin-ubuntu-rocm-10.0-x64.tar.gz");
+    assert_eq!(rocm.archive_bytes, 306399148);
     assert_eq!(
         rocm.sha256,
-        Some("1e2d9a4f86228d51bbf1b11d6f9357159598a2b3c2f64c4373ba5296608cbe42")
+        Some("4d8e1c9151c5012c8cfb90d8e8ee4934168d2a0914d0ee4e6540bd2666c8ac25")
     );
     let runtime = rocm.runtime.unwrap();
     assert_eq!(runtime.asset, THEROCK_GFX1150.asset);
@@ -98,28 +98,28 @@ fn gfx1150_resolves_upstream_rocm_with_the_therock_runtime() {
         let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
         assert_eq!(
             (build.repository, build.tag),
-            ("ggml-org/llama.cpp", "b13032")
+            ("ggml-org/llama.cpp", "b13035")
         );
         assert!(build.runtime.is_none());
     }
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
-        Some("52ef5bd41fe05b0659eb2b3ae9d1bd4a37dc5a039e380672b7f7112697386317")
+        Some("b6934909c4701f9057d17192e0be0bd656879f5cbfddf1d53386515ba4a26762")
     );
 
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
     assert_eq!(
         sd.asset,
-        "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
+        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
     );
-    assert_eq!(sd.tag, "master-957-90e86d1");
+    assert_eq!(sd.tag, "master-1202-711e3f3");
     assert_eq!(sd.format, ArchiveFormat::Zip);
     assert_eq!(sd.runtime.unwrap().asset, THEROCK_GFX1150.asset);
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "vulkan", &host)
             .unwrap()
             .asset,
-        "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
+        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "vulkan", &host).unwrap().asset,
@@ -148,7 +148,7 @@ fn other_rocm_targets_keep_the_bundled_nightly_and_sd_rocm_stays_gfx1150_only() 
     );
     let host = report(&tree);
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
-    assert_eq!(rocm.asset, "llama-b1338-ubuntu-rocm-gfx1151-x64.zip");
+    assert_eq!(rocm.asset, "llama-b1400-ubuntu-rocm-gfx1151-x64.zip");
     assert!(rocm.runtime.is_none());
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap_err(),

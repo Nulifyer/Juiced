@@ -58,11 +58,11 @@ fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() 
     );
     let moonshine = resolve(Engine::Moonshine, "cpu", &host).unwrap();
     assert_eq!(moonshine.repository, "lemonade-sdk/moonshine-server-rocm");
-    assert_eq!(moonshine.tag, "moonshine0.0.62");
+    assert_eq!(moonshine.tag, "moonshine0.1.5");
     assert_eq!(moonshine.format, ArchiveFormat::TarGz);
     assert_eq!(
         moonshine.sha256,
-        Some("c19d6f333002af3209ee029be0e4f5967926edf29395de7401c83b5f9fc21191")
+        Some("21d1657317cc81e4503cc6aaf44d75b627bdbf75cb847484fa8049c8d915d9d5")
     );
     let futo = resolve(Engine::Asr4all, "cpu", &host).unwrap();
     assert_eq!(futo.repository, "Nulifyer/Juiced");
@@ -152,7 +152,7 @@ fn experimental_only_speech_engines_are_chosen_without_changing_whisper_recommen
     let installed = [
         package("package-parakeet", Engine::Parakeet, "v0.6.1"),
         package("package-futo", Engine::Asr4all, "26d75933"),
-        package("package-moonshine", Engine::Moonshine, "moonshine0.0.62"),
+        package("package-moonshine", Engine::Moonshine, "moonshine0.1.5"),
     ];
     let parakeet = choose(Engine::Parakeet, &inventory, &host, &installed, None).unwrap();
     assert_eq!(parakeet.backend, "cpu");

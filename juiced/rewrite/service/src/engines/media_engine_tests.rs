@@ -42,9 +42,9 @@ fn generation_engines_resolve_pinned_releases_per_backend() {
     let mut rtx = report(&rtx_host());
     rtx.devices.cpu.as_mut().unwrap().isa.push("avx512f");
     for (engine, prefix, tag) in [
-        (Engine::AceStep, "acestep", "v0.1.1"),
+        (Engine::AceStep, "acestep", "v0.1.2"),
         (Engine::ThinkSound, "thinksound", "v0.1.2"),
-        (Engine::Trellis, "trellis", "v0.4.3"),
+        (Engine::Trellis, "trellis", "v0.8.1"),
         (Engine::OpenMoss, "moss-tts", "v0.3.0"),
     ] {
         for backend in ["cuda", "vulkan"] {
@@ -78,11 +78,11 @@ fn generation_engines_resolve_pinned_releases_per_backend() {
         Unresolved::NoMatchingGpu
     );
     let noise = resolve(Engine::TheNoise, "rocm", &strix).unwrap();
-    assert_eq!(noise.asset, "thenoise-0.10.1-rocm10.1.0-gfx1150-x64.tar.gz");
+    assert_eq!(noise.asset, "thenoise-0.18.0-rocm10.1.0-gfx1150-x64.tar.gz");
     assert!(noise.runtime.is_none(), "TheNoise bundles its ROCm runtime");
     assert_eq!(
         resolve(Engine::TheNoise, "rocm", &gfx1151()).unwrap().asset,
-        "thenoise-0.10.1-rocm10.1.0-gfx1151-x64.tar.gz"
+        "thenoise-0.18.0-rocm10.1.0-gfx1151-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::TheNoise, "rocm", &rtx).unwrap_err(),

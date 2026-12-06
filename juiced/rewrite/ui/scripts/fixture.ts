@@ -102,8 +102,8 @@ async function cacheRepo(hub: string, repo: string, revision: string, files: Cac
 let source: ReturnType<typeof Bun.serve> | undefined;
 let engineArchive = new Uint8Array();
 let ortArchive = new Uint8Array();
-const llamaRelease = { repository: "ggml-org/llama.cpp", tag: "b13032", asset: "llama-b13032-bin-ubuntu-x64.tar.gz" };
-const ortRelease = { repository: "lemonade-sdk/ort-server", tag: "0.3.7", asset: "ort-server-0.3.7-linux-x64.tar.gz" };
+const llamaRelease = { repository: "ggml-org/llama.cpp", tag: "b13035", asset: "llama-b13035-bin-ubuntu-x64.tar.gz" };
+const ortRelease = { repository: "lemonade-sdk/ort-server", tag: "0.4.0", asset: "ort-server-0.4.0-linux-x64.tar.gz" };
 function engineRelease(url: URL): Response | undefined {
   if (url.pathname === `/api/repos/${ortRelease.repository}/releases/tags/${ortRelease.tag}`) {
     return Response.json({ tag_name: ortRelease.tag, assets: [{ name: ortRelease.asset, size: ortArchive.length, digest: `sha256:${new Bun.CryptoHasher("sha256").update(ortArchive).digest("hex")}` }] });
@@ -126,16 +126,16 @@ try {
   await writeFile(resolve(hardware, "proc/meminfo"), "MemTotal:       32763640 kB\nMemAvailable:   26446104 kB\n");
   if (process.platform === "linux" && process.arch === "x64") {
     const release = resolve(directory, "engine-release");
-    await mkdir(resolve(release, "llama-b13032"), { recursive: true });
-    await copyFile(executable("juiced-test-worker"), resolve(release, "llama-b13032/llama-server"));
-    await writeFile(resolve(release, "llama-b13032/LICENSE"), "MIT fixture\n");
-    const packer = Bun.spawn(["tar", "--format=gnu", "-C", release, "-czf", resolve(release, llamaRelease.asset), "llama-b13032"], { stdout: "inherit", stderr: "inherit" });
+    await mkdir(resolve(release, "llama-b13035"), { recursive: true });
+    await copyFile(executable("juiced-test-worker"), resolve(release, "llama-b13035/llama-server"));
+    await writeFile(resolve(release, "llama-b13035/LICENSE"), "MIT fixture\n");
+    const packer = Bun.spawn(["tar", "--format=gnu", "-C", release, "-czf", resolve(release, llamaRelease.asset), "llama-b13035"], { stdout: "inherit", stderr: "inherit" });
     if (await packer.exited !== 0) throw new Error("The engine release fixture could not be packed.");
     engineArchive = new Uint8Array(await Bun.file(resolve(release, llamaRelease.asset)).arrayBuffer());
-    await mkdir(resolve(release, "ort-server-0.3.7"), { recursive: true });
-    await copyFile(executable("juiced-test-worker"), resolve(release, "ort-server-0.3.7/ort-server"));
-    await writeFile(resolve(release, "ort-server-0.3.7/LICENSE"), "MIT fixture\n");
-    const ortPacker = Bun.spawn(["tar", "--format=gnu", "-C", release, "-czf", resolve(release, ortRelease.asset), "ort-server-0.3.7"], { stdout: "inherit", stderr: "inherit" });
+    await mkdir(resolve(release, "ort-server-0.4.0"), { recursive: true });
+    await copyFile(executable("juiced-test-worker"), resolve(release, "ort-server-0.4.0/ort-server"));
+    await writeFile(resolve(release, "ort-server-0.4.0/LICENSE"), "MIT fixture\n");
+    const ortPacker = Bun.spawn(["tar", "--format=gnu", "-C", release, "-czf", resolve(release, ortRelease.asset), "ort-server-0.4.0"], { stdout: "inherit", stderr: "inherit" });
     if (await ortPacker.exited !== 0) throw new Error("The ONNX Runtime release fixture could not be packed.");
     ortArchive = new Uint8Array(await Bun.file(resolve(release, ortRelease.asset)).arrayBuffer());
     await rm(release, { recursive: true });

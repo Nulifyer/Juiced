@@ -189,6 +189,6 @@ async fn speech_engine_rows_are_listed_with_their_install_sources() {
     assert_eq!(parakeet["build"]["repository"], "mudler/parakeet.cpp");
     assert_eq!(parakeet["build"]["tag"], "v0.6.1");
     let moonshine = row("moonshine");
-    assert_eq!(moonshine["build"]["tag"], "moonshine0.0.62");
+    assert_eq!(moonshine["build"]["tag"], "moonshine0.1.5");
     assert!(engines["recommendations"].get("parakeet").is_some());
 }

@@ -576,7 +576,7 @@ impl Manager {
         let archive_path = staging.join("archive");
         let manager = Arc::downgrade(self);
         download::fetch(
-            &build.download_url(&self.engine_releases.downloads),
+            &self.engine_releases.archive_url(&build),
             policy,
             sha256,
             bytes,
@@ -1373,7 +1373,7 @@ impl Manager {
             "engine": engine.name(), "backend": backend, "arch": arch.unwrap_or(""),
             "repo": build.repository, "version": build.tag, "filename": build.asset,
             "gpu_target": build.gpu_target,
-            "url": build.download_url(&self.engine_releases.downloads),
+            "url": self.engine_releases.archive_url(&build),
             "supports_split_archive": false, "supported": supported,
         }))
     }

@@ -277,8 +277,8 @@ mod engines {
     };
 
     const SD_REPOSITORY: &str = "lemonade-sdk/stable-diffusion.cpp";
-    const SD_TAG: &str = "master-957-90e86d1";
-    const SD_ASSET: &str = "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64.zip";
+    const SD_TAG: &str = "master-1202-711e3f3";
+    const SD_ASSET: &str = "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip";
     const KOKOROS_REPOSITORY: &str = "lemonade-sdk/Kokoros";
     const KOKOROS_TAG: &str = "b21";
     const KOKOROS_ASSET: &str = "kokoros-linux-x86_64.tar.gz";

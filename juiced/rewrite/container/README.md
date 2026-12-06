@@ -170,8 +170,8 @@ podman run -d --name juiced -p 8080:8080 -v juiced-data:/data \
 
 `system-info` reads the GPU's gfx target from KFD topology and picks the matching build. The host needs only the in-kernel `amdgpu` driver; the image adds no ROCm packages.
 
-- gfx1150 (Radeon 890M) gets the same ROCm builds as native Juiced v0.9.2: llama.cpp `b11580` and sd.cpp `master-957-90e86d1` from the `lemonade-sdk` TheRock 10.1 releases. Those archives link against ROCm without shipping it. The installer also downloads AMD's TheRock 10.1.0 gfx1150 runtime tarball (`therock-dist-linux-gfx1150-10.1.0.tar.gz`, 1.97 GB, from `stable.repo.amd.com`) and checks its pinned SHA-256. It keeps about 670 MB of it inside the package under `rocm/`: HIP, hipBLAS, hipBLASLt, rocBLAS, rocSOLVER, comgr with LLVM, TheRock's own `libdrm`/`libnuma`/`libelf` copies, and the gfx1150 kernel archives. Each package carries its own copy, so llama.cpp and sd.cpp ROCm use about 2.1 and 1.8 GB on disk.
-- Other targets use the `lemonade-sdk/llamacpp-rocm` `b1338` builds, which bundle their ROCm runtime (gfx103X, gfx110X, gfx1151, gfx120X, gfx908, gfx90a). sd.cpp ROCm is catalogued for gfx1150 only.
+- gfx1150 (Radeon 890M) gets the same ROCm builds as native Juiced v0.9.2: llama.cpp `b11580` and sd.cpp `master-1202-711e3f3` from the `lemonade-sdk` TheRock 10.1 releases. Those archives link against ROCm without shipping it. The installer also downloads AMD's TheRock 10.1.0 gfx1150 runtime tarball (`therock-dist-linux-gfx1150-10.1.0.tar.gz`, 1.97 GB, from `stable.repo.amd.com`) and checks its pinned SHA-256. It keeps about 670 MB of it inside the package under `rocm/`: HIP, hipBLAS, hipBLASLt, rocBLAS, rocSOLVER, comgr with LLVM, TheRock's own `libdrm`/`libnuma`/`libelf` copies, and the gfx1150 kernel archives. Each package carries its own copy, so llama.cpp and sd.cpp ROCm use about 2.1 and 1.8 GB on disk.
+- Other targets use the `lemonade-sdk/llamacpp-rocm` `b1400` builds, which bundle their ROCm runtime (gfx103X, gfx110X, gfx1151, gfx120X, gfx908, gfx90a). sd.cpp ROCm is catalogued for gfx1150 only.
 - whisper.cpp ROCm builds from `lemonade-sdk/whisper.cpp-rocm` bundle their own ROCm 7.12 runtime (gfx110X, gfx1150, gfx1151, gfx120X).
 
 On AMD GPUs, llama.cpp recommends ROCm. sd.cpp and whisper.cpp recommend Vulkan, matching native's backend order. A backend an adopted model names, such as `llamacpp_backend: rocm` or `sd-cpp_backend: vulkan`, still wins. When the recommended backend has no build for the detected target, for example gfx1152 or gfx942, automatic registration uses the best remaining backend that has one, usually Vulkan, and its `reason` names the skipped backend.
@@ -191,7 +191,7 @@ The image ships Mesa's RADV (AMD) and ANV (Intel) drivers. It removes lavapipe, 
 
 Two engines use the XDNA 2 NPU in Ryzen AI 300-series and Strix Halo processors:
 
-- **FastFlowLM** (`fastflowlm`, backend `npu`) runs chat models on the NPU alone. Release `ROCm/FastFlowLM` v1.0.12 is pinned by digest.
+- **FastFlowLM** (`fastflowlm`, backend `npu`) runs chat models on the NPU alone. Release `ROCm/FastFlowLM` v1.0.14 is pinned by digest.
 - **llama.cpp hybrid** (`llama.cpp`, backend `hybrid-rocm`) runs llama.cpp on a gfx1150 GPU (Radeon 880M/890M) and moves eligible prefill matrices to the NPU. Release `Nulifyer/llama-xdna-hybrid` rocm-v0.3.2 is pinned by digest. It is experimental, so Juiced never selects it automatically. Name it with `"backend":"hybrid-rocm"` in `POST /juiced/models/add`.
 
 The host needs the in-kernel `amdxdna` driver and its NPU firmware. Both engines bring their own XRT userspace. The hybrid engine also brings its own ROCm runtime, so the archive is about 1.1 GB and unpacks to 3.9 GB. Pass the NPU node, raise the locked-memory limit, and add the GPU nodes for the hybrid engine:

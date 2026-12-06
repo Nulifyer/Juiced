@@ -29,6 +29,7 @@ pub struct ReleaseEndpoints {
     pub downloads: String,
     pub api: String,
     pub runtimes: String,
+    pub vendor: String,
     pub pinned_digests: bool,
 }
 
@@ -42,6 +43,7 @@ impl ReleaseEndpoints {
             return Self {
                 api: format!("{base}/api"),
                 runtimes: format!("{base}/runtimes"),
+                vendor: format!("{base}/vendor"),
                 downloads: base,
                 pinned_digests: false,
             };
@@ -50,7 +52,22 @@ impl ReleaseEndpoints {
             downloads: GITHUB.into(),
             api: GITHUB_API.into(),
             runtimes: catalog::THEROCK_HOST.into(),
+            vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
             pinned_digests: true,
+        }
+    }
+
+    /// Where a build's archive downloads from: its GitHub release, or the vendor host for an
+    /// environment published outside GitHub.
+    pub fn archive_url(&self, build: &Build) -> String {
+        match build.environment.map(|environment| &environment.source) {
+            Some(catalog::EnvironmentSource::Vendor { path, .. }) => format!(
+                "{}/{}/{}",
+                self.vendor.trim_end_matches('/'),
+                path,
+                build.asset
+            ),
+            _ => build.download_url(&self.downloads),
         }
     }
 }

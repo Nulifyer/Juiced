@@ -98,6 +98,7 @@ impl Manager {
             catalog::EnvironmentSource::Parts { parts } => {
                 parts.iter().map(|part| part.bytes).sum()
             }
+            catalog::EnvironmentSource::Vendor { .. } => build.archive_bytes,
             catalog::EnvironmentSource::Uv { .. } => environment.installed_bytes / 2,
         };
         let needed = environment.installed_bytes.saturating_add(downloads);
@@ -145,8 +146,14 @@ impl Manager {
                     )
                 })
                 .collect(),
+            catalog::EnvironmentSource::Vendor { .. } => vec![(
+                self.engine_releases.archive_url(&build),
+                build.sha256.ok_or("engine_digest_unavailable")?,
+                build.archive_bytes,
+                staging.join("part-0"),
+            )],
             catalog::EnvironmentSource::Uv { .. } => vec![(
-                build.download_url(&self.engine_releases.downloads),
+                self.engine_releases.archive_url(&build),
                 build.sha256.ok_or("engine_digest_unavailable")?,
                 build.archive_bytes,
                 staging.join("archive"),

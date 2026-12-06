@@ -19,24 +19,24 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_ggml_cpu_vulkan_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::LlamaCpp, "cuda", &host).unwrap();
     assert_eq!(cuda.repository, "lemonade-sdk/llama.cpp");
-    assert_eq!(cuda.tag, "b11395");
+    assert_eq!(cuda.tag, "b13026");
     assert_eq!(cuda.gpu_target, Some("sm_120"));
-    assert_eq!(cuda.asset, "llama-b11395-ubuntu-cuda-sm_120-x64.tar.xz");
+    assert_eq!(cuda.asset, "llama-b13026-ubuntu-cuda-sm_120-x64.tar.xz");
     assert_eq!(cuda.format, ArchiveFormat::TarXz);
     assert_eq!(
         cuda.sha256,
-        Some("cffd05da1d68793e2131224af2ed437e2400d5ee0cc20c7cd10804e977092457")
+        Some("ed74a2a7d5afd2e95b09425e3e1457e3194974a18ce3108bd7c46aa67188b1b9")
     );
     assert_eq!(
         cuda.download_url(GITHUB),
-        "https://github.com/lemonade-sdk/llama.cpp/releases/download/b11395/llama-b11395-ubuntu-cuda-sm_120-x64.tar.xz"
+        "https://github.com/lemonade-sdk/llama.cpp/releases/download/b13026/llama-b13026-ubuntu-cuda-sm_120-x64.tar.xz"
     );
     let cpu = resolve(Engine::LlamaCpp, "cpu", &host).unwrap();
     assert_eq!(cpu.repository, "ggml-org/llama.cpp");
-    assert_eq!(cpu.asset, "llama-b13032-bin-ubuntu-x64.tar.gz");
+    assert_eq!(cpu.asset, "llama-b13035-bin-ubuntu-x64.tar.gz");
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().asset,
-        "llama-b13032-bin-ubuntu-vulkan-x64.tar.gz"
+        "llama-b13035-bin-ubuntu-vulkan-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
@@ -61,7 +61,7 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.repository, "ggml-org/llama.cpp");
-    assert_eq!(rocm.asset, "llama-b13032-bin-ubuntu-rocm-10.0-x64.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13035-bin-ubuntu-rocm-10.0-x64.tar.gz");
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,
@@ -85,12 +85,12 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
     );
     let flm = resolve(Engine::FastFlowLm, "npu", &host).unwrap();
     assert_eq!(flm.repository, "ROCm/FastFlowLM");
-    assert_eq!(flm.tag, "v1.0.12");
-    assert_eq!(flm.asset, "fastflowlm_1.0.12_linux.tar.gz");
+    assert_eq!(flm.tag, "v1.0.14");
+    assert_eq!(flm.asset, "fastflowlm_1.0.14_linux.tar.gz");
     assert_eq!(flm.engine.entrypoint(), "flm-real");
     assert_eq!(
         flm.sha256,
-        Some("626fbee5e5206a215a8c2c4d3d961055cbf7289d257d36599e9fef38f2f555a8")
+        Some("5b72ad4292e7348d6aa7170c26527aa5a5ea87a49557dd19290fadd4fbf3291c")
     );
     let inventory = inventory(&host);
     assert_eq!(
@@ -206,7 +206,7 @@ fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_
             installable: true,
         })
     );
-    let wrong_target = package("package-sm86", "cuda", Some("sm_86"), "b11395");
+    let wrong_target = package("package-sm86", "cuda", Some("sm_86"), "b13026");
     assert!(matches!(
         choose(
             Engine::LlamaCpp,
@@ -218,7 +218,7 @@ fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_
         Err(ChoiceError::NotInstalled { .. })
     ));
     let older = package("package-old", "cuda", Some("sm_120"), "b10000");
-    let current = package("package-new", "cuda", Some("sm_120"), "b11395");
+    let current = package("package-new", "cuda", Some("sm_120"), "b13026");
     let choice = choose(
         Engine::LlamaCpp,
         &inventory,
@@ -241,7 +241,7 @@ fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_
     .unwrap();
     assert_eq!(explicit.package, "package-cpu");
     assert!(!explicit.gpu);
-    let mut unmatched = package("package-foreign", "cuda", Some("sm_120"), "b11395");
+    let mut unmatched = package("package-foreign", "cuda", Some("sm_120"), "b13026");
     unmatched.declared_host_match = false;
     assert!(choose(Engine::LlamaCpp, &inventory, &host, &[unmatched], None).is_err());
 }
@@ -250,7 +250,7 @@ fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_
 fn installed_packages_read_release_provenance_from_the_runtime_inventory() {
     let inventory = serde_json::json!({"generation":3,"packages":[
         {"id":"package-a","phase":"installed","implementation_id":"llama-cpp","declared_host_match":true,
-         "provenance":{"release":{"engine":"llama.cpp","backend":"cuda","gpu_target":"sm_120","tag":"b11395"}}},
+         "provenance":{"release":{"engine":"llama.cpp","backend":"cuda","gpu_target":"sm_120","tag":"b13026"}}},
         {"id":"package-b","phase":"staging","implementation_id":"whisper-cpp","declared_host_match":true,
          "provenance":{}}
     ]});
@@ -268,11 +268,22 @@ fn installed_packages_read_release_provenance_from_the_runtime_inventory() {
 fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
     let mut assets = std::collections::BTreeSet::new();
     for build in catalog::builds() {
-        assert!(assets.insert(build.asset), "{}", build.asset);
+        // AMD's portable vLLM environment carries every GPU target in one archive.
+        let every_target = build.environment.is_some_and(|environment| {
+            matches!(
+                environment.source,
+                catalog::EnvironmentSource::Vendor { .. }
+            )
+        }) && build.asset.contains("-device-all-");
+        assert!(
+            assets.insert((build.asset, every_target.then_some(build.gpu_target))),
+            "{}",
+            build.asset
+        );
         let sha = build.sha256.unwrap();
         assert!(sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(build.archive_bytes > 0);
-        if let Some(target) = build.gpu_target {
+        if let Some(target) = build.gpu_target.filter(|_| !every_target) {
             assert!(
                 build.asset.contains(target)
                     || build
@@ -299,8 +310,8 @@ fn release_provenance_is_bounded_label_text_with_a_hex_digest() {
         backend: "cuda".into(),
         gpu_target: Some("sm_120".into()),
         repository: "lemonade-sdk/llama.cpp".into(),
-        tag: "b11395".into(),
-        asset: "llama-b11395-ubuntu-cuda-sm_120-x64.tar.xz".into(),
+        tag: "b13026".into(),
+        asset: "llama-b13026-ubuntu-cuda-sm_120-x64.tar.xz".into(),
         archive_sha256: "c".repeat(64),
         archive_bytes: 607784448,
         digest_source: "pinned".into(),
@@ -1403,14 +1414,14 @@ fn image_and_speech_engines_resolve_pinned_linux_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::StableDiffusionCpp, "cuda", &host).unwrap();
     assert_eq!(cuda.repository, "lemonade-sdk/stable-diffusion.cpp");
-    assert_eq!(cuda.tag, "master-957-90e86d1");
+    assert_eq!(cuda.tag, "master-1202-711e3f3");
     assert_eq!(
         cuda.asset,
-        "sd-master-90e86d1-ubuntu-cuda-sm_120-x64.tar.xz"
+        "sd-master-711e3f3-ubuntu-cuda-sm_120-x64.tar.xz"
     );
     assert_eq!(
         cuda.sha256,
-        Some("20b6e9136bf93b484c63340f3fca8f2256d5509f206d67ff67818df217b8612b")
+        Some("8a752e1b016e593d25923839e44b2f8698224cb9cbdb0235f303be4fdfc5630e")
     );
     let cpu = report(&cpu_only_host());
     assert_eq!(

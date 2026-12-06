@@ -485,7 +485,9 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
             lock,
             ..
         } => uv(&request, &root, python, torch_backend, lock)?,
-        EnvironmentSource::Parts { .. } => parts(&request, &root)?,
+        EnvironmentSource::Parts { .. } | EnvironmentSource::Vendor { .. } => {
+            parts(&request, &root)?
+        }
     };
     variables.retain(|key, _| !key.is_empty());
     seal(&root)?;
@@ -763,10 +765,26 @@ fn parts(request: &InstallRequest<'_>, root: &Path) -> Result<Layout, Error> {
     for archive in &request.archives {
         let _ = fs::remove_file(archive);
     }
-    let site = Path::new("lib/python3.12/site-packages");
-    if !root.join("bin/python3").is_file() || !root.join(site).join("vllm").is_dir() {
+    // Lemonade's builds carry CPython 3.12 and AMD's portable environments 3.14.
+    let Some(minor) = fs::read_dir(root.join("lib"))?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("python3."))
+        .find(|name| {
+            root.join("lib")
+                .join(name)
+                .join("site-packages/vllm")
+                .is_dir()
+        })
+    else {
         return Err(Error::Layout);
-    }
+    };
+    let site = PathBuf::from("lib").join(&minor).join("site-packages");
+    let site = site.as_path();
+    let interpreter = ["bin/python3".to_owned(), format!("bin/{minor}")]
+        .into_iter()
+        .find(|candidate| root.join(candidate).is_file())
+        .ok_or(Error::Layout)?;
     let mut library_directories = Vec::new();
     for entry in fs::read_dir(root.join(site))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -802,7 +820,7 @@ fn parts(request: &InstallRequest<'_>, root: &Path) -> Result<Layout, Error> {
             format!("{ROOT_PLACEHOLDER}/{}", clang.display()),
         );
     }
-    Ok(("bin/python3".into(), library_directories, variables))
+    Ok((interpreter.into(), library_directories, variables))
 }
 
 /// The native ROCm startup shim: vLLM probes NVML before ROCm and the probe fails on hosts
@@ -955,7 +973,7 @@ mod tests {
             backend: "cuda".into(),
             gpu_target: None,
             repository: "astral-sh/uv".into(),
-            tag: "0.13.7".into(),
+            tag: "0.13.13".into(),
             version: "vllm test".into(),
             pin: "uv:test".into(),
             interpreter: "python/bin/python3.12".into(),

@@ -149,6 +149,12 @@ pub enum EnvironmentSource {
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
     Parts { parts: &'static [Part] },
+    /// The vendor publishes one relocatable environment `.tar.gz` outside GitHub, at
+    /// `{vendor host}/{path}/{build asset}`. `sha256` repeats the build digest for the pin.
+    Vendor {
+        path: &'static str,
+        sha256: &'static str,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -177,6 +183,7 @@ impl Environment {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
+            EnvironmentSource::Vendor { path, sha256 } => format!("vendor:{path}:{sha256}"),
         }
     }
 }
@@ -303,6 +310,8 @@ pub(super) const fn with_runtime(build: Build, runtime: &'static Runtime) -> Bui
 }
 
 pub const THEROCK_HOST: &str = "https://stable.repo.amd.com";
+/// AMD's framework nightlies, which publish the portable vLLM ROCm environments.
+pub const ROCM_FRAMEWORKS_HOST: &str = "https://rocm.frameworks-nightlies.amd.com";
 
 /// The shared libraries `libggml-hip.so` of the TheRock-linked llama.cpp, sd.cpp and TRELLIS
 /// builds needs (transitive `DT_NEEDED`), the rocBLAS/hipBLASLt kernel data, and the device-code
