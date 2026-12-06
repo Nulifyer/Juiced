@@ -18,6 +18,7 @@ test("typed generation, runtime and extra arguments save to the model profile", 
     await expect(temperature).toHaveAttribute("placeholder", "0.9 (profile)");
     await expect(panel.getByLabel("Top K", { exact: true })).toHaveAttribute("placeholder", "40 (engine default)");
     await expect(panel.getByLabel("Extra arguments", { exact: true })).toHaveCount(0);
+    await expect(panel.getByRole("form", { name: "Engine launch settings" }).getByRole("group", { name: "Prompt caching" })).toContainText("Prompt cache memory");
     await temperature.fill("0.6");
     await panel.getByLabel("Top K", { exact: true }).fill("20");
     await panel.getByLabel("Reasoning budget", { exact: true }).fill("0");

@@ -91,7 +91,7 @@ impl ArgumentTemplate {
     pub fn extra_arguments(&self) -> Vec<String> {
         self.extra_spans
             .iter()
-            .filter(|(start, _)| !service_kept(self.adapter, &self.arguments[*start]))
+            .filter(|(start, _)| !kept(self.adapter, &self.arguments[*start]))
             .flat_map(|(start, length)| self.arguments[*start..*start + *length].iter().cloned())
             .collect()
     }
@@ -113,7 +113,9 @@ impl ArgumentTemplate {
                     "The service reads engine slots; --no-slots cannot be set.",
                 ));
             }
-            if self.adapter == Provider::LlamaCpp && crate::profiles::option_field(&flag).is_some()
+            if (self.adapter == Provider::LlamaCpp
+                && crate::profiles::option_field(&flag).is_some())
+                || crate::engine_settings::manages(self.adapter, &flag)
             {
                 return Err(Error::new(
                     "extra_argument_typed",
@@ -145,7 +147,7 @@ impl ArgumentTemplate {
         while position < self.arguments.len() {
             match spans.peek() {
                 Some((start, length)) if *start == position => {
-                    if service_kept(self.adapter, &self.arguments[position]) {
+                    if kept(self.adapter, &self.arguments[position]) {
                         arguments.extend_from_slice(&self.arguments[position..position + length]);
                     }
                     position += length;
@@ -986,6 +988,12 @@ fn validate_selected(
 
 fn service_kept(adapter: Provider, flag: &str) -> bool {
     adapter == Provider::LlamaCpp && matches!(flag, "--slots" | "--metrics")
+}
+
+/// Arguments the extra-arguments editor neither shows nor replaces: switches the service reads
+/// from the engine, and flags that have their own engine setting.
+fn kept(adapter: Provider, flag: &str) -> bool {
+    service_kept(adapter, flag) || crate::engine_settings::manages(adapter, flag)
 }
 
 fn acestep_arity(flag: &str) -> Option<u8> {

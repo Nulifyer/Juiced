@@ -210,7 +210,9 @@ pub(super) fn settings_view(
         }
         _ => {}
     }
-    if !crate::engine_settings::settings(profile.adapter).is_empty() {
+    if profile.native_model_id().is_none()
+        && !crate::engine_settings::settings(profile.adapter).is_empty()
+    {
         view["engine_settings"] = serde_json::json!({
             "schema": crate::engine_settings::schema(profile.adapter),
             "values": crate::engine_settings::values(profile.adapter, &profile.args),

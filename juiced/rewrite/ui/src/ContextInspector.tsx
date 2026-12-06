@@ -66,6 +66,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const [draft, setDraft] = useState(emptyDraft); const [saved, setSaved] = useState(emptyDraft);
   const [tuned, setTuned] = useState(emptyTuned); const [tunedSaved, setTunedSaved] = useState(emptyTuned);
   const [fit, setFit] = useState<Fit | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [validationError, setValidationError] = useState("");
   const [pendingSave, setPendingSave] = useState<number | null>(null);
   const revision = useRef<number | null>(null);
@@ -77,9 +78,9 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const reload = model.loaded && !imported;
   const llama = view?.provider === "llama-cpp";
   const editable = llama && (!model.loaded || reload) && model.state !== "loading" && model.active_requests === 0;
-  const blocked = !editable || !online || busy || policyDirty || !!options.error || !view || pendingSave !== null;
+  const blocked = !editable || !online || busy || policyDirty || settingsDirty || !!options.error || !view || pendingSave !== null;
   const accept = (fresh: ModelOptions) => { const value = launchDraft(fresh.saved); setDraft(value); setSaved(value); const values = tunedDraft(fresh.saved, fresh.extra_args ?? []); setTuned(values); setTunedSaved(values); revision.current = fresh.revision; };
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => { onDirty(dirty || settingsDirty); }, [dirty, settingsDirty, onDirty]);
   useEffect(() => {
     if (view && (!dirty || (pendingSave !== null && view.revision > pendingSave))) { accept(view); if (pendingSave !== null) setPendingSave(null); }
   }, [view, dirty, pendingSave]);
@@ -133,7 +134,6 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     {fit && <MemoryBar fit={fit} />}
     {llama && fit?.warnings.map((warning) => <p className="field-help" key={warning}>{warning}</p>)}
     {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
-    {view && !llama && view.engine_settings !== undefined && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} advanced={advanced} onDirty={onDirty} mutate={mutate} />}
     {view && !llama && view.engine_settings === undefined && view.provider !== "stable-diffusion-cpp" && view.provider !== "asr4all" && <p className="field-help">{model.operations.includes("audio/transcriptions") ? "Speech models use one slot. Text context settings don't apply." : "This engine has no adjustable launch settings."}</p>}
     {view && llama && <form aria-label="Launch profile" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label htmlFor="profile-context">Context</label>
@@ -162,6 +162,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {pendingSave !== null && <p className="field-help">Saved. Reading the new settings…</p>}
       {llama && dirty && <div className="action-row wrap"><Button disabled={busy || !online || options.loading} onClick={() => void cancel()}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked || (fit !== null && !fit.fits)}>{reload ? "Save and reload" : "Save"}</Button></div>}
     </form>}
+    {view && view.engine_settings !== undefined && !imported && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty || dirty} advanced={advanced} onDirty={setSettingsDirty} mutate={mutate} />}
     {advanced && fields && <div className="data-table provenance" role="table" aria-label="Setting sources">
       <div className="data-head" role="row"><span role="columnheader">Setting</span><span role="columnheader">Saved</span><span role="columnheader">Running</span><span role="columnheader">From</span></div>
       {fieldNames.filter(([key]) => fields[key]).map(([key, label]) => { const field = fields[key]!; return <div className="data-row" role="row" key={key}><span role="cell">{label}</span><span role="cell">{show(field.saved)}</span><span role="cell">{show(field.launched ?? field.effective)}{field.restart_needed && <span className="muted"> · restart</span>}</span><span role="cell" className="muted">{sourceNames[field.source] ?? field.source}</span></div>; })}

@@ -102,18 +102,54 @@ async fn vllm_kv_cache_prefix_caching_and_sampling_save_as_engine_arguments() {
     );
     assert_eq!(view["physical_slots"], 3);
 
-    let mut chat = Server::prepare(true, |_| {});
+    let mut chat = Server::prepare(true, |config| {
+        config["models"][0]["provider"] = json!("llama-cpp");
+    });
     chat.start().await;
     let llama = chat.get("models/fixture.one/options").await;
-    assert!(llama.get("engine_settings").is_none());
+    let groups = &llama["engine_settings"]["schema"]["groups"];
+    assert_eq!(
+        groups,
+        &json!([{"id":"prompt_cache","label":"Prompt caching"}]),
+        "{llama}"
+    );
+    let (status, saved) = chat
+        .post(
+            "models/fixture.one/options",
+            json!({"expected_revision":llama["revision"],"engine_settings":{"cache_reuse":256,"cache_ram_mib":0}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let llama = chat.get("models/fixture.one/options").await;
+    assert_eq!(llama["engine_settings"]["values"]["cache_reuse"], 256);
+    assert_eq!(llama["engine_settings"]["values"]["cache_ram_mib"], 0);
+    let extras = llama["extra_args"].as_array().unwrap();
+    assert!(
+        !extras
+            .iter()
+            .any(|arg| arg == "--cache-reuse" || arg == "--cache-ram"),
+        "{extras:?}"
+    );
     let (status, error) = chat
         .post(
             "models/fixture.one/options",
-            json!({"expected_revision":llama["revision"],"engine_settings":{"prefix_caching":true}}),
+            json!({"expected_revision":llama["revision"],"extra_args":["--cache-reuse","64"]}),
         )
         .await;
     assert_eq!(
         (status, error["error"]["code"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("engine_settings_unsupported"))
+        (StatusCode::BAD_REQUEST, Some("extra_argument_typed"))
+    );
+    let (status, saved) = chat
+        .post(
+            "models/fixture.one/options",
+            json!({"expected_revision":llama["revision"],"extra_args":["--jinja"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let llama = chat.get("models/fixture.one/options").await;
+    assert_eq!(
+        llama["engine_settings"]["values"]["cache_reuse"], 256,
+        "extra arguments keep engine settings"
     );
 }

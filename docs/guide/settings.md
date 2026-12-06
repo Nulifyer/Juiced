@@ -108,6 +108,23 @@ loaded model. With access keys on, `POST` needs the admin key.
 
 Settings of models adopted into a native settings store edit only the context.
 
+### Prompt caching
+
+llama.cpp models also show **Prompt caching** below the launch settings, saved
+with their own **Save** button:
+
+- **Prompt cache memory** (MiB) keeps recent prompts' KV cache in memory, so a
+  returning conversation doesn't re-read its start. `0` turns it off. Empty uses
+  Juiced's default of 1024 MiB.
+- With **Advanced** on, **Cache reuse chunk** reuses cached pieces of at least
+  that many tokens after earlier text changed, and **Context checkpoints** sets
+  how many snapshots sliding-window and hybrid models keep per request.
+
+These flags have their own settings, so **Extra arguments** refuses them. Scripts
+send them as `engine_settings`, for example
+`{"expected_revision":7,"engine_settings":{"cache_ram_mib":2048,"cache_reuse":256}}`.
+**Other quants** doesn't copy them.
+
 ### Copy settings to other quants
 
 **Other quants** in **Settings** copies context, threads, GPU layers, slots,

@@ -211,12 +211,68 @@ const VLLM: &[Setting] = &[
     },
 ];
 
+const LLAMA: &[Setting] = &[
+    Setting {
+        key: "cache_ram_mib",
+        group: "prompt_cache",
+        label: "Prompt cache memory",
+        help: "MiB of memory that keeps recent prompts' KV cache, so a returning conversation skips re-reading its start. 0 turns it off. Empty uses Juiced's default.",
+        flag: "--cache-ram",
+        kind: Kind::Count {
+            min: 0,
+            max: 1_048_576,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "cache_reuse",
+        group: "prompt_cache",
+        label: "Cache reuse chunk",
+        help: "Reuses cached prompt pieces at least this many tokens long even when earlier text changed, by shifting the cache. 0 turns it off.",
+        flag: "--cache-reuse",
+        kind: Kind::Count { min: 0, max: 65536 },
+        advanced: true,
+    },
+    Setting {
+        key: "ctx_checkpoints",
+        group: "prompt_cache",
+        label: "Context checkpoints",
+        help: "Snapshots kept per request for sliding-window and hybrid models, so an edited conversation resumes without a full re-read. Each uses memory.",
+        flag: "--ctx-checkpoints",
+        kind: Kind::Count { min: 0, max: 256 },
+        advanced: true,
+    },
+];
+
 /// The settings an engine adapter manages through its launch arguments.
 pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
         Provider::Vllm => VLLM,
+        Provider::LlamaCpp => LLAMA,
         _ => &[],
     }
+}
+
+/// Other spellings the engine accepts for a setting's flag.
+fn aliases(flag: &str) -> &'static [&'static str] {
+    match flag {
+        "--cache-ram" => &["-cram"],
+        "--ctx-checkpoints" => &["-ctxcp", "--swa-checkpoints"],
+        _ => &[],
+    }
+}
+
+fn names(name: &str, flag: &str) -> bool {
+    name == flag || aliases(flag).contains(&name)
+}
+
+/// Whether `flag` belongs to one of the engine's settings rather than its extra arguments.
+pub fn manages(provider: Provider, flag: &str) -> bool {
+    let flag = split(flag).0;
+    settings(provider).iter().any(|setting| {
+        names(flag, setting.flag)
+            || matches!(setting.kind, Kind::Switch { off: Some(off) } if off == flag)
+    })
 }
 
 /// The field schema the console renders, in group order.
@@ -273,7 +329,7 @@ fn find<'a>(args: &'a [String], flag: &str, arity: usize) -> Option<Option<&'a s
     let mut position = 0;
     while position < args.len() {
         let (name, inline) = split(&args[position]);
-        if name == flag {
+        if names(name, flag) {
             return Some(inline.or_else(|| {
                 (arity > 0)
                     .then(|| args.get(position + 1).map(String::as_str))
@@ -298,7 +354,7 @@ fn remove(args: Vec<String>, flag: &str, arity: usize) -> Vec<String> {
     let mut position = 0;
     while position < args.len() {
         let (name, inline) = split(&args[position]);
-        if name == flag {
+        if names(name, flag) {
             position += if inline.is_some() { 1 } else { 1 + arity };
             continue;
         }
@@ -535,7 +591,7 @@ mod tests {
                 .iter()
                 .any(|field| field["key"] == "kv_cache_type" && field["kind"] == "choice")
         );
-        assert_eq!(schema(Provider::LlamaCpp)["fields"], json!([]));
+        assert_eq!(schema(Provider::Kokoros)["fields"], json!([]));
     }
 
     #[test]
@@ -568,6 +624,46 @@ mod tests {
         assert!(!again.iter().any(|arg| arg == VLLM_GENERATION));
         assert!(again.iter().any(|arg| arg == "--enable-prefix-caching"));
         assert!(!again.iter().any(|arg| arg == "--no-enable-prefix-caching"));
+    }
+
+    #[test]
+    fn llama_prompt_cache_settings_replace_any_spelling_of_their_flag() {
+        let base = args(&[
+            "--port",
+            "{port}",
+            "-m",
+            "{model}",
+            "-cram",
+            "2048",
+            "--swa-full",
+        ]);
+        let view = values(Provider::LlamaCpp, &base);
+        assert_eq!(view["cache_ram_mib"], 2048);
+        assert_eq!(view["cache_reuse"], Value::Null);
+        let next = apply(
+            Provider::LlamaCpp,
+            &base,
+            &patch(json!({"cache_ram_mib": 0, "cache_reuse": 256})),
+        )
+        .unwrap();
+        assert_eq!(
+            next,
+            args(&[
+                "--port",
+                "{port}",
+                "-m",
+                "{model}",
+                "--swa-full",
+                "--cache-ram",
+                "0",
+                "--cache-reuse",
+                "256"
+            ])
+        );
+        assert!(manages(Provider::LlamaCpp, "-ctxcp"));
+        assert!(manages(Provider::LlamaCpp, "--cache-reuse=64"));
+        assert!(!manages(Provider::LlamaCpp, "--swa-full"));
+        assert!(manages(Provider::Vllm, "--no-enable-prefix-caching"));
     }
 
     #[test]
