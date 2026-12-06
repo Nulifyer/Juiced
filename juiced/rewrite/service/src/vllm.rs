@@ -122,6 +122,14 @@ fn arity(flag: &str) -> Option<Arity> {
     })
 }
 
+/// How many values a reviewed `vllm serve` flag takes, for templates the test worker serves.
+pub(crate) fn flag_arity(flag: &str) -> Option<u8> {
+    arity(flag).map(|arity| match arity {
+        Arity::Flag => 0,
+        Arity::Value(_) => 1,
+    })
+}
+
 /// Validates a vLLM template and returns it with the model, port and host binding
 /// positions (`[model, port, host, cache]`).
 pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]), Error> {

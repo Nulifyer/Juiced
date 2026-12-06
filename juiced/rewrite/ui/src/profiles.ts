@@ -2,7 +2,7 @@
 export type Provider = string;
 export type LaunchOptions = { context_tokens: number | null; threads: number | null; gpu_layers: number | null; parallel_slots: number | null };
 export type LaunchDraft = { context: string; threads: string; gpu: string; slots?: string };
-export type ModelOptions = { model: string; revision: number; provider: Provider; saved: LaunchOptions; effective_launch: LaunchOptions | null; physical_slots: number; context_semantics: string; options_authority?: "local-profile" | "native-settings"; editable_fields?: string[]; defaults?: Record<string, unknown>; extra_args?: string[]; image_defaults?: Record<string, unknown>; asr_options?: Record<string, unknown> };
+export type ModelOptions = { model: string; revision: number; provider: Provider; saved: LaunchOptions; effective_launch: LaunchOptions | null; physical_slots: number; context_semantics: string; options_authority?: "local-profile" | "native-settings"; editable_fields?: string[]; defaults?: Record<string, unknown>; extra_args?: string[]; image_defaults?: Record<string, unknown>; asr_options?: Record<string, unknown>; engine_settings?: unknown };
 export type ModelContext = {
   schema_version: number; model: string; revision: number; provider: Provider;
   declared: { source: string; format_version: number; architecture: string | null; training_context_tokens: number | null } | null;

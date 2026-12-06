@@ -1,0 +1,599 @@
+//! Engine-neutral launch settings for engines whose launch arguments hold their configuration.
+//! Each engine lists the settings it supports and the flag each one writes; the console renders
+//! the same groups (context, KV cache, prompt caching, batching, sampling) for every engine.
+
+use crate::config::Provider;
+use crate::runtime_arguments::Error;
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    Count {
+        min: u64,
+        max: u64,
+    },
+    Bytes {
+        min: u64,
+        max: u64,
+    },
+    Choice(&'static [&'static str]),
+    /// `true` writes the flag, `false` writes `off` (or nothing), `null` leaves the engine default.
+    Switch {
+        off: Option<&'static str>,
+    },
+    /// A field inside the engine's JSON generation-config override.
+    Generation {
+        field: &'static str,
+        min: f64,
+        max: f64,
+        whole: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Setting {
+    pub key: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub flag: &'static str,
+    pub kind: Kind,
+    pub advanced: bool,
+}
+
+pub const GROUPS: [(&str, &str); 6] = [
+    ("context", "Context and requests"),
+    ("kv_cache", "KV cache"),
+    ("prompt_cache", "Prompt caching"),
+    ("batching", "Batching"),
+    ("execution", "Execution"),
+    ("sampling", "Sampling defaults"),
+];
+
+const GIB: u64 = 1 << 30;
+const VLLM_GENERATION: &str = "--override-generation-config";
+
+const VLLM: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use.",
+        flag: "--max-model-len",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Requests the engine batches together. More requests share the same KV cache.",
+        flag: "--max-num-seqs",
+        kind: Kind::Count { min: 1, max: 4096 },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_bytes",
+        group: "kv_cache",
+        label: "KV cache size",
+        help: "Memory reserved for the KV cache. It bounds how many tokens all running requests hold at once.",
+        flag: "--kv-cache-memory-bytes",
+        kind: Kind::Bytes {
+            min: 64 << 20,
+            max: 1024 * GIB,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_type",
+        group: "kv_cache",
+        label: "KV cache precision",
+        help: "FP8 halves KV cache memory and may lower quality. Auto follows the model.",
+        flag: "--kv-cache-dtype",
+        kind: Kind::Choice(&["auto", "fp8", "fp8_e4m3", "fp8_e5m2", "bfloat16", "float16"]),
+        advanced: false,
+    },
+    Setting {
+        key: "prefix_caching",
+        group: "prompt_cache",
+        label: "Prefix caching",
+        help: "Reuses the KV cache of a shared prompt start, such as a system prompt or earlier turns.",
+        flag: "--enable-prefix-caching",
+        kind: Kind::Switch {
+            off: Some("--no-enable-prefix-caching"),
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "batch_size",
+        group: "batching",
+        label: "Batch tokens",
+        help: "Tokens the engine schedules per step across requests. Lower it to reduce peak memory.",
+        flag: "--max-num-batched-tokens",
+        kind: Kind::Count {
+            min: 1,
+            max: 16_777_216,
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "chunked_prefill",
+        group: "batching",
+        label: "Chunked prefill",
+        help: "Splits long prompts into steps so replies keep streaming while a prompt is read.",
+        flag: "--enable-chunked-prefill",
+        kind: Kind::Switch {
+            off: Some("--no-enable-chunked-prefill"),
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "eager",
+        group: "execution",
+        label: "Eager mode",
+        help: "Skips graph capture. Starts faster and uses less memory, but generates slower.",
+        flag: "--enforce-eager",
+        kind: Kind::Switch { off: None },
+        advanced: true,
+    },
+    Setting {
+        key: "temperature",
+        group: "sampling",
+        label: "Temperature",
+        help: "Higher values give more varied replies.",
+        flag: VLLM_GENERATION,
+        kind: Kind::Generation {
+            field: "temperature",
+            min: 0.0,
+            max: 100.0,
+            whole: false,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "top_p",
+        group: "sampling",
+        label: "Top P",
+        help: "Keeps the most likely tokens that add up to this probability.",
+        flag: VLLM_GENERATION,
+        kind: Kind::Generation {
+            field: "top_p",
+            min: 0.0,
+            max: 1.0,
+            whole: false,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "top_k",
+        group: "sampling",
+        label: "Top K",
+        help: "Picks from this many candidate tokens. 0 turns the limit off.",
+        flag: VLLM_GENERATION,
+        kind: Kind::Generation {
+            field: "top_k",
+            min: 0.0,
+            max: 2_147_483_647.0,
+            whole: true,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "min_p",
+        group: "sampling",
+        label: "Min P",
+        help: "Drops tokens less likely than this share of the best token.",
+        flag: VLLM_GENERATION,
+        kind: Kind::Generation {
+            field: "min_p",
+            min: 0.0,
+            max: 1.0,
+            whole: false,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "repeat_penalty",
+        group: "sampling",
+        label: "Repetition penalty",
+        help: "1 leaves repetition unchanged. Higher values discourage repeats.",
+        flag: VLLM_GENERATION,
+        kind: Kind::Generation {
+            field: "repetition_penalty",
+            min: 0.0,
+            max: 100.0,
+            whole: false,
+        },
+        advanced: false,
+    },
+];
+
+/// The settings an engine adapter manages through its launch arguments.
+pub fn settings(provider: Provider) -> &'static [Setting] {
+    match provider {
+        Provider::Vllm => VLLM,
+        _ => &[],
+    }
+}
+
+/// The field schema the console renders, in group order.
+pub fn schema(provider: Provider) -> Value {
+    let settings = settings(provider);
+    let groups: Vec<Value> = GROUPS
+        .iter()
+        .filter(|(id, _)| settings.iter().any(|setting| setting.group == *id))
+        .map(|(id, label)| json!({"id": id, "label": label}))
+        .collect();
+    let fields: Vec<Value> = settings
+        .iter()
+        .map(|setting| {
+            let mut field = json!({"key": setting.key, "group": setting.group,
+                "label": setting.label, "help": setting.help, "advanced": setting.advanced});
+            match setting.kind {
+                Kind::Count { min, max } => {
+                    field["kind"] = json!("count");
+                    field["min"] = json!(min);
+                    field["max"] = json!(max);
+                }
+                Kind::Bytes { min, max } => {
+                    field["kind"] = json!("bytes");
+                    field["min"] = json!(min);
+                    field["max"] = json!(max);
+                }
+                Kind::Choice(choices) => {
+                    field["kind"] = json!("choice");
+                    field["choices"] = json!(choices);
+                }
+                Kind::Switch { .. } => field["kind"] = json!("switch"),
+                Kind::Generation {
+                    min, max, whole, ..
+                } => {
+                    field["kind"] = json!(if whole { "count" } else { "decimal" });
+                    field["min"] = json!(min);
+                    field["max"] = json!(max);
+                }
+            }
+            field
+        })
+        .collect();
+    json!({"groups": groups, "fields": fields})
+}
+
+fn split(argument: &str) -> (&str, Option<&str>) {
+    argument
+        .split_once('=')
+        .map_or((argument, None), |(flag, value)| (flag, Some(value)))
+}
+
+/// The value of `flag` in `args`, and whether it appears at all.
+fn find<'a>(args: &'a [String], flag: &str, arity: usize) -> Option<Option<&'a str>> {
+    let mut position = 0;
+    while position < args.len() {
+        let (name, inline) = split(&args[position]);
+        if name == flag {
+            return Some(inline.or_else(|| {
+                (arity > 0)
+                    .then(|| args.get(position + 1).map(String::as_str))
+                    .flatten()
+            }));
+        }
+        position += 1;
+    }
+    None
+}
+
+fn arity(setting: &Setting) -> usize {
+    match setting.kind {
+        Kind::Switch { .. } => 0,
+        _ => 1,
+    }
+}
+
+/// Removes every occurrence of `flag` and its value.
+fn remove(args: Vec<String>, flag: &str, arity: usize) -> Vec<String> {
+    let mut output = Vec::with_capacity(args.len());
+    let mut position = 0;
+    while position < args.len() {
+        let (name, inline) = split(&args[position]);
+        if name == flag {
+            position += if inline.is_some() { 1 } else { 1 + arity };
+            continue;
+        }
+        output.push(args[position].clone());
+        position += 1;
+    }
+    output
+}
+
+fn byte_count(text: &str) -> Option<u64> {
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let number: u64 = digits.parse().ok()?;
+    let unit = match text[digits.len()..].to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kb" => 1000,
+        "ki" | "kib" => 1 << 10,
+        "m" | "mb" => 1_000_000,
+        "mi" | "mib" => 1 << 20,
+        "g" | "gb" => 1_000_000_000,
+        "gi" | "gib" => 1 << 30,
+        "t" | "tb" => 1_000_000_000_000,
+        "ti" | "tib" => 1 << 40,
+        _ => return None,
+    };
+    number.checked_mul(unit)
+}
+
+fn generation(args: &[String], flag: &str) -> Map<String, Value> {
+    find(args, flag, 1)
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// The current value of each setting, `null` where the engine default applies.
+pub fn values(provider: Provider, args: &[String]) -> Value {
+    let mut view = Map::new();
+    for setting in settings(provider) {
+        let value = match setting.kind {
+            Kind::Count { .. } => find(args, setting.flag, 1)
+                .flatten()
+                .and_then(|text| text.parse::<u64>().ok())
+                .map(Value::from),
+            Kind::Bytes { .. } => find(args, setting.flag, 1)
+                .flatten()
+                .and_then(byte_count)
+                .map(Value::from),
+            Kind::Choice(_) => find(args, setting.flag, 1)
+                .flatten()
+                .map(|text| Value::from(text.to_owned())),
+            Kind::Switch { off } => {
+                if find(args, setting.flag, 0).is_some() {
+                    Some(Value::Bool(true))
+                } else if off.is_some_and(|off| find(args, off, 0).is_some()) {
+                    Some(Value::Bool(false))
+                } else {
+                    None
+                }
+            }
+            Kind::Generation { field, .. } => generation(args, setting.flag).get(field).cloned(),
+        };
+        view.insert(setting.key.to_owned(), value.unwrap_or(Value::Null));
+    }
+    Value::Object(view)
+}
+
+fn invalid(message: String) -> Error {
+    Error {
+        code: "invalid_engine_settings",
+        message,
+    }
+}
+
+/// Applies a merge patch: a value sets the setting, `null` restores the engine default and
+/// absent keys keep their arguments.
+pub fn apply(
+    provider: Provider,
+    args: &[String],
+    patch: &Map<String, Value>,
+) -> Result<Vec<String>, Error> {
+    let known = settings(provider);
+    if known.is_empty() {
+        return Err(Error {
+            code: "engine_settings_unsupported",
+            message: "This engine has no adjustable launch settings.".into(),
+        });
+    }
+    let mut output = args.to_vec();
+    let mut overrides: Option<(&'static str, Map<String, Value>)> = None;
+    for (key, value) in patch {
+        let setting = known
+            .iter()
+            .find(|setting| setting.key == key)
+            .ok_or_else(|| invalid(format!("This engine has no setting named {key}.")))?;
+        let range = |min: u64, max: u64| {
+            invalid(format!(
+                "{} must be a whole number from {min} to {max}, or empty for the default.",
+                setting.label
+            ))
+        };
+        let written: Option<Vec<String>> = match (setting.kind, value) {
+            (Kind::Generation { field, .. }, Value::Null) => {
+                let (_, fields) =
+                    overrides.get_or_insert_with(|| (setting.flag, generation(args, setting.flag)));
+                fields.remove(field);
+                continue;
+            }
+            (
+                Kind::Generation {
+                    field,
+                    min,
+                    max,
+                    whole,
+                },
+                value,
+            ) => {
+                let number = value
+                    .as_f64()
+                    .filter(|number| {
+                        number.is_finite()
+                            && (min..=max).contains(number)
+                            && (!whole || number.fract() == 0.0)
+                    })
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{} must be a number from {min} to {max}, or empty for the default.",
+                            setting.label
+                        ))
+                    })?;
+                let (_, fields) =
+                    overrides.get_or_insert_with(|| (setting.flag, generation(args, setting.flag)));
+                fields.insert(
+                    field.to_owned(),
+                    if whole {
+                        json!(number as i64)
+                    } else {
+                        json!(number)
+                    },
+                );
+                continue;
+            }
+            (_, Value::Null) => None,
+            (Kind::Count { min, max } | Kind::Bytes { min, max }, value) => {
+                let number = value
+                    .as_u64()
+                    .filter(|number| (min..=max).contains(number))
+                    .ok_or_else(|| range(min, max))?;
+                Some(vec![setting.flag.to_owned(), number.to_string()])
+            }
+            (Kind::Choice(choices), Value::String(text)) if choices.contains(&text.as_str()) => {
+                Some(vec![setting.flag.to_owned(), text.clone()])
+            }
+            (Kind::Choice(choices), _) => {
+                return Err(invalid(format!(
+                    "{} must be one of {}.",
+                    setting.label,
+                    choices.join(", ")
+                )));
+            }
+            (Kind::Switch { off }, Value::Bool(on)) => Some(match (on, off) {
+                (true, _) => vec![setting.flag.to_owned()],
+                (false, Some(off)) => vec![off.to_owned()],
+                (false, None) => Vec::new(),
+            }),
+            (Kind::Switch { .. }, _) => {
+                return Err(invalid(format!(
+                    "{} must be on, off or empty for the default.",
+                    setting.label
+                )));
+            }
+        };
+        output = remove(output, setting.flag, arity(setting));
+        if let Kind::Switch { off: Some(off) } = setting.kind {
+            output = remove(output, off, 0);
+        }
+        output.extend(written.unwrap_or_default());
+    }
+    if let Some((flag, fields)) = overrides {
+        output = remove(output, flag, 1);
+        if !fields.is_empty() {
+            output.push(flag.to_owned());
+            output.push(Value::Object(fields).to_string());
+        }
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    fn patch(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    const BASE: &[&str] = &[
+        "-I",
+        "-B",
+        "-m",
+        "vllm.entrypoints.cli.main",
+        "serve",
+        "{model}",
+        "--port",
+        "{port}",
+        "--max-model-len",
+        "32768",
+        "--kv-cache-memory-bytes",
+        "4294967296",
+        "--max-num-seqs",
+        "4",
+        "--enforce-eager",
+    ];
+
+    #[test]
+    fn vllm_settings_read_from_the_launch_arguments() {
+        let view = values(Provider::Vllm, &args(BASE));
+        assert_eq!(view["context_tokens"], 32768);
+        assert_eq!(view["kv_cache_bytes"], 4294967296u64);
+        assert_eq!(view["parallel_slots"], 4);
+        assert_eq!(view["eager"], true);
+        assert_eq!(view["prefix_caching"], Value::Null);
+        assert_eq!(view["temperature"], Value::Null);
+        let vllm = schema(Provider::Vllm);
+        assert_eq!(vllm["groups"][0]["id"], "context");
+        assert!(
+            vllm["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field["key"] == "kv_cache_type" && field["kind"] == "choice")
+        );
+        assert_eq!(schema(Provider::LlamaCpp)["fields"], json!([]));
+    }
+
+    #[test]
+    fn a_patch_rewrites_flags_and_keeps_a_valid_vllm_template() {
+        let next = apply(
+            Provider::Vllm,
+            &args(BASE),
+            &patch(
+                json!({"context_tokens": 65536, "kv_cache_type": "fp8", "prefix_caching": false,
+                "eager": false, "temperature": 0.6, "top_k": 20, "parallel_slots": null}),
+            ),
+        )
+        .unwrap();
+        crate::vllm::validate(&next).unwrap();
+        let view = values(Provider::Vllm, &next);
+        assert_eq!(view["context_tokens"], 65536);
+        assert_eq!(view["kv_cache_type"], "fp8");
+        assert_eq!(view["prefix_caching"], false);
+        assert_eq!(view["eager"], Value::Null);
+        assert_eq!(view["parallel_slots"], Value::Null);
+        assert_eq!(view["temperature"], 0.6);
+        assert_eq!(view["top_k"], 20);
+        let again = apply(
+            Provider::Vllm,
+            &next,
+            &patch(json!({"temperature": null, "top_k": null, "prefix_caching": true})),
+        )
+        .unwrap();
+        crate::vllm::validate(&again).unwrap();
+        assert!(!again.iter().any(|arg| arg == VLLM_GENERATION));
+        assert!(again.iter().any(|arg| arg == "--enable-prefix-caching"));
+        assert!(!again.iter().any(|arg| arg == "--no-enable-prefix-caching"));
+    }
+
+    #[test]
+    fn out_of_range_unknown_and_unsupported_settings_are_refused() {
+        let base = args(BASE);
+        for bad in [
+            json!({"context_tokens": 0}),
+            json!({"kv_cache_type": "q4_0"}),
+            json!({"prefix_caching": "yes"}),
+            json!({"top_p": 1.5}),
+            json!({"top_k": 2.5}),
+            json!({"threads": 4}),
+        ] {
+            assert_eq!(
+                apply(Provider::Vllm, &base, &patch(bad)).unwrap_err().code,
+                "invalid_engine_settings"
+            );
+        }
+        assert_eq!(
+            apply(Provider::Kokoros, &base, &patch(json!({"threads": 4})))
+                .unwrap_err()
+                .code,
+            "engine_settings_unsupported"
+        );
+        assert_eq!(byte_count("4GiB"), Some(4 << 30));
+        assert_eq!(byte_count("4G"), Some(4_000_000_000));
+        assert_eq!(byte_count("4x"), None);
+    }
+}

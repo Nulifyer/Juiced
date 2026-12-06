@@ -125,6 +125,9 @@ pub struct SettingsChange {
     pub image_defaults: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
     pub asr_options: Option<serde_json::Map<String, serde_json::Value>>,
+    /// A merge patch of the engine's declared settings (`engine_settings::settings`).
+    #[serde(default)]
+    pub engine_settings: Option<serde_json::Map<String, serde_json::Value>>,
     /// Turns Juiced's model defaults on or off for this model; applies at its next launch.
     #[serde(default)]
     pub juiced_defaults: Option<bool>,
@@ -206,6 +209,12 @@ pub(super) fn settings_view(
             view["asr_options"] = crate::profiles::asr_options_view(&profile.args);
         }
         _ => {}
+    }
+    if !crate::engine_settings::settings(profile.adapter).is_empty() {
+        view["engine_settings"] = serde_json::json!({
+            "schema": crate::engine_settings::schema(profile.adapter),
+            "values": crate::engine_settings::values(profile.adapter, &profile.args),
+        });
     }
 }
 
@@ -309,6 +318,7 @@ impl Manager {
             extra_args,
             image_defaults,
             asr_options,
+            engine_settings,
             juiced_defaults,
             tuned,
             clear_tuned,
@@ -337,8 +347,9 @@ impl Manager {
                 || tuned.is_some(),
             image_defaults,
             asr_options,
+            engine_settings,
         ) {
-            (true, None, None) => {
+            (true, None, None, None) => {
                 self.apply_llama(
                     id,
                     expected_revision,
@@ -352,18 +363,22 @@ impl Manager {
                 )
                 .await
             }
-            (false, Some(patch), None) => {
+            (false, Some(patch), None, None) => {
                 self.apply_image_defaults(id, expected_revision, patch, apply)
                     .await
             }
-            (false, None, Some(patch)) => {
+            (false, None, Some(patch), None) => {
                 self.apply_asr_options(id, expected_revision, patch, apply)
+                    .await
+            }
+            (false, None, None, Some(patch)) => {
+                self.apply_engine_settings(id, expected_revision, patch, apply)
                     .await
             }
             _ => Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "options_body",
-                "Send options, extra_args and juiced_defaults, image_defaults, or asr_options.",
+                "Send options, extra_args and juiced_defaults, image_defaults, asr_options, or engine_settings.",
             )
             .into()),
         }
@@ -601,6 +616,87 @@ impl Manager {
                 spec.execution_profile.args =
                     crate::profiles::apply_asr_options(&spec.execution_profile.args, &patch)
                         .map_err(invalid)?;
+                Ok(())
+            })
+            .await?;
+        self.finish_options(id, replacement, previous, restart, apply)
+            .await
+    }
+
+    pub async fn apply_engine_settings(
+        self: &Arc<Self>,
+        id: &str,
+        expected_revision: u64,
+        patch: serde_json::Map<String, serde_json::Value>,
+        apply: OptionsApply,
+    ) -> Result<serde_json::Value, OptionsError> {
+        let invalid = |error: crate::runtime_arguments::Error| {
+            ApiError::new(StatusCode::BAD_REQUEST, error.code, error.message)
+        };
+        let worker = self.worker(id)?;
+        let adapter = worker.spec.execution_profile.adapter;
+        if worker.spec.execution_profile.native_model_id().is_some() {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "native_options_authority",
+                "Imported native settings keep their engine arguments with the native settings.",
+            )
+            .into());
+        }
+        let next =
+            crate::engine_settings::apply(adapter, &worker.spec.execution_profile.args, &patch)
+                .map_err(invalid)?;
+        crate::runtime_arguments::ArgumentTemplate::for_profile(
+            adapter,
+            &worker.spec.execution_profile.command,
+            &next,
+        )
+        .map_err(invalid)?;
+        let mut state = worker.state.clone().lock_owned().await;
+        self.ensure_registered(&worker)?;
+        if state.revision != expected_revision {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "revision_conflict",
+                "The profile changed. Refresh before saving options.",
+            )
+            .into());
+        }
+        let restart = self.restart_needed(&worker, &mut state, apply)?;
+        let budget = (!self.memory_protected()).then_some(self.budget.limit());
+        let (replacement, previous) = self
+            .replace_local_profile(worker, state, move |spec| {
+                let before = crate::engine_settings::values(adapter, &spec.execution_profile.args);
+                spec.execution_profile.args =
+                    crate::engine_settings::apply(adapter, &spec.execution_profile.args, &patch)
+                        .map_err(invalid)?;
+                let after = crate::engine_settings::values(adapter, &spec.execution_profile.args);
+                // A KV cache sized by bytes is part of the reservation, so it moves with it.
+                if let (Some(old), Some(new)) = (
+                    before["kv_cache_bytes"].as_u64(),
+                    after["kv_cache_bytes"].as_u64(),
+                ) {
+                    let resident = spec.resident_bytes.saturating_sub(old).saturating_add(new);
+                    if new > old && budget.is_some_and(|budget| resident > budget) {
+                        return Err(ApiError::new(
+                            StatusCode::CONFLICT,
+                            "reservation_exceeds_budget",
+                            format!(
+                                "These settings need {:.1} GiB, more than the {:.1} GiB resident budget. Lower the KV cache; nothing was saved.",
+                                resident as f64 / 1073741824.0,
+                                budget.unwrap_or_default() as f64 / 1073741824.0
+                            ),
+                        ));
+                    }
+                    spec.resident_bytes = resident;
+                }
+                // Protected request profiles fix their slot count, so only the plain budget
+                // lets the admission slots follow the engine's parallel requests.
+                if budget.is_some()
+                    && let Some(slots) = after["parallel_slots"].as_u64()
+                {
+                    spec.max_inflight = u32::try_from(slots).unwrap_or(u32::MAX);
+                }
                 Ok(())
             })
             .await?;

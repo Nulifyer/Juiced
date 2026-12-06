@@ -145,6 +145,33 @@ asr4all (FUTO) models have **Threads**, **Commit** and **Right context** in
 **Settings**. From a script, send `asr_options` the same way as `image_defaults`:
 `{"expected_revision":7,"asr_options":{"threads":4,"commit":null}}`.
 
+## Set vLLM launch settings
+
+vLLM models show their launch settings in groups:
+
+- **Context and requests:** **Context** (longest prompt plus reply) and
+  **Parallel requests**.
+- **KV cache:** **KV cache size** in GiB and **KV cache precision** (`fp8`
+  halves its memory).
+- **Prompt caching:** **Prefix caching** reuses the cache of a shared prompt
+  start such as a system prompt.
+- **Batching** and **Execution** (with **Advanced** on): batch tokens, chunked
+  prefill and eager mode.
+- **Sampling defaults:** temperature, top P, top K, min P and repetition
+  penalty, for requests that don't set their own.
+
+A switch's **Default** leaves the choice to vLLM. Changing the KV cache size
+changes the model's memory reservation, and Juiced refuses a size that would
+exceed the resident budget. From a script, send `engine_settings` the same way as
+`image_defaults`:
+
+```json
+{"expected_revision":7,"engine_settings":{"kv_cache_type":"fp8","prefix_caching":true,"kv_cache_bytes":4294967296}}
+```
+
+`GET` returns `engine_settings` with a `schema` (groups and fields, with limits
+and choices) and the current `values`.
+
 ## Return to defaults
 
 Empty a field and save. An empty field is different from entering zero.

@@ -18,6 +18,7 @@ pub mod discovery;
 mod discovery_http;
 pub mod disk;
 pub mod docs_api;
+pub mod engine_settings;
 pub mod engine_usage;
 pub mod engines;
 pub mod execution_profile;

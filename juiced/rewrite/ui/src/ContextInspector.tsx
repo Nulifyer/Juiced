@@ -8,6 +8,7 @@ import { appliedKey, argument, changedSince, parseModelDefaults, parseTune, sour
 import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
 import { useResource } from "./useResource";
+import { EngineSettings } from "./EngineSettings";
 
 const emptyDraft: LaunchDraft = { context: "", threads: "", gpu: "", slots: "" };
 const emptyTuned = tunedDraft({}, []);
@@ -132,7 +133,8 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     {fit && <MemoryBar fit={fit} />}
     {llama && fit?.warnings.map((warning) => <p className="field-help" key={warning}>{warning}</p>)}
     {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
-    {view && !llama && view.provider !== "stable-diffusion-cpp" && view.provider !== "asr4all" && <p className="field-help">{model.operations.includes("audio/transcriptions") ? "Speech models use one slot. Text context settings don't apply." : "This engine has no adjustable launch settings."}</p>}
+    {view && !llama && view.engine_settings !== undefined && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} advanced={advanced} onDirty={onDirty} mutate={mutate} />}
+    {view && !llama && view.engine_settings === undefined && view.provider !== "stable-diffusion-cpp" && view.provider !== "asr4all" && <p className="field-help">{model.operations.includes("audio/transcriptions") ? "Speech models use one slot. Text context settings don't apply." : "This engine has no adjustable launch settings."}</p>}
     {view && llama && <form aria-label="Launch profile" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label htmlFor="profile-context">Context</label>
       <div className="context-row">

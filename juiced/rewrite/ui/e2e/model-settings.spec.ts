@@ -100,6 +100,38 @@ test("Settings opens for engines the console has no special form for", async ({ 
   }
 });
 
+test("vLLM models edit context, KV cache, prefix caching and sampling from the engine's settings", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.vllm-${project()}`;
+  const path = `/v1/models/${encodeURIComponent(id)}/options`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "vllm", command: fixture.command, args: [...fixture.args.slice(0, 6), "--max-model-len", "4096", "--kv-cache-memory-bytes", "1073741824", "--max-num-seqs", "2"], resident_bytes: 1610612736, max_inflight: 2 });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const form = inspector.getByRole("form", { name: "Engine launch settings" });
+    await expect(form.getByRole("group", { name: "KV cache" })).toBeVisible();
+    await expect(form.getByLabel("Context", { exact: true })).toHaveValue("4096");
+    await expect(form.getByLabel("KV cache size", { exact: true })).toHaveValue("1");
+    await form.getByLabel("KV cache precision", { exact: true }).selectOption("fp8");
+    await form.getByRole("radiogroup", { name: "Prefix caching" }).getByRole("radio", { name: "On" }).click();
+    await form.getByLabel("Temperature", { exact: true }).fill("0.6");
+    await form.getByLabel("Context", { exact: true }).fill("8192");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
+    const values = (await service.json<{ engine_settings: { values: Record<string, unknown> } }>(path)).engine_settings.values;
+    expect(values).toMatchObject({ context_tokens: 8192, kv_cache_type: "fp8", prefix_caching: true, temperature: 0.6, kv_cache_bytes: 1073741824 });
+    await expect(form.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await form.getByLabel("KV cache size", { exact: true }).fill("0.01");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(form.getByRole("alert")).toContainText("GiB");
+  } finally {
+    await service.remove(id);
+  }
+});
+
 test("selected models change policy together and the list sorts", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

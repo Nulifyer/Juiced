@@ -911,10 +911,8 @@ fn validate_selected(
                 .then_some(1),
                 Provider::Ds4 => crate::vllm::ds4_arity(&flag),
                 Provider::OnnxRuntime => (flag == "--verbose").then_some(0),
-                Provider::Kokoros
-                | Provider::ExternalHttp
-                | Provider::FastFlowLm
-                | Provider::Vllm => None,
+                Provider::Vllm => crate::vllm::flag_arity(&flag),
+                Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
             .ok_or_else(|| {
                 Error::new(
