@@ -1141,7 +1141,8 @@ pub struct ModelShape {
     pub publisher_sampling: bool,
     #[serde(skip_serializing_if = "PublisherSampling::is_empty")]
     pub sampling: PublisherSampling,
-    /// `general.basename`, the model name without quant or publisher, for curated recipes.
+    /// `general.basename`, the model name without quant or publisher, for curated recipes;
+    /// `general.name` when the file has no basename, as Unsloth's Qwen4 GGUFs do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basename: Option<String>,
 }
@@ -1432,6 +1433,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
     let mut publisher_sampling = false;
     let mut sampling = PublisherSampling::default();
     let mut basename = None;
+    let mut general_name = None;
     for _ in 0..entries {
         let key = input.string(1024)?;
         if key.is_empty() || key.chars().any(char::is_control) || seen.contains(&key) {
@@ -1480,6 +1482,10 @@ pub fn read_gguf_shape<R: Read + Seek>(
             alignment = input.integer(kind)?;
         } else if key == "general.basename" && kind == 8 {
             basename = input
+                .lenient_string(256)?
+                .filter(|name| !name.trim().is_empty());
+        } else if key == "general.name" && kind == 8 {
+            general_name = input
                 .lenient_string(256)?
                 .filter(|name| !name.trim().is_empty());
         } else if let Some(name) = key.strip_prefix("general.sampling.") {
@@ -1561,7 +1567,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
         tied_embedding_bytes: tied_embedding_bytes(&mut input, tensors, alignment.unwrap_or(32)),
         publisher_sampling,
         sampling,
-        basename,
+        basename: basename.or(general_name),
     };
     Ok((
         DeclaredContext {
@@ -1660,6 +1666,35 @@ mod tests {
         };
         assert!(shape(true).unwrap().publisher_sampling);
         assert!(!shape(false).unwrap().publisher_sampling);
+    }
+
+    #[test]
+    fn the_recipe_name_falls_back_to_general_name_without_a_basename() {
+        let shape = |entries: &[(&str, u32, Vec<u8>)]| {
+            read_gguf_shape(&mut Cursor::new(gguf(3, entries)))
+                .unwrap()
+                .1
+                .basename
+        };
+        let architecture = ("general.architecture", 8, text("qwen4exp"));
+        assert_eq!(
+            shape(&[
+                architecture.clone(),
+                ("general.name", 8, text("Qwen4-35B-A3B"))
+            ])
+            .as_deref(),
+            Some("Qwen4-35B-A3B")
+        );
+        assert_eq!(
+            shape(&[
+                architecture.clone(),
+                ("general.name", 8, text("Qwen3 Coder Next")),
+                ("general.basename", 8, text("Qwen3-Coder-Next")),
+            ])
+            .as_deref(),
+            Some("Qwen3-Coder-Next")
+        );
+        assert_eq!(shape(&[architecture]), None);
     }
 
     #[test]

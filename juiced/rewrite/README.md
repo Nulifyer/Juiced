@@ -354,7 +354,7 @@ New registrations and library adds start at 32768 tokens, or the trained context
 Every llama.cpp launch adds Juiced's model defaults to the saved arguments. They are resolved when the worker starts, so existing models pick up a newer release's defaults on their next load. An argument the model's saved settings or extra arguments already set always wins, and an earlier source wins over a later one for the same flag:
 
 1. What Tune measured as faster for this model on this host (see below).
-2. A tested recipe for this model from `service/src/model_recipes.json`, matched by the GGUF's `general.basename` (for example `--spec-type ngram-simple` for Qwen3-Coder-Next).
+2. A tested recipe for this model from `service/src/model_recipes.json`, matched by the GGUF's `general.basename`, or `general.name` when the file has none (for example `--spec-type ngram-simple` for Qwen3-Coder-Next).
 3. What the model file declares: `--spec-type draft-mtp` when the GGUF has an MTP head and the model has one slot, unless a recipe chose another speculative type.
 4. `--metrics`.
 5. Native per-architecture defaults from `architecture_defaults.json`. Their sampler flags are left out when the GGUF names its publisher's sampler (`general.sampling.*`), which llama.cpp then applies itself; one architecture covers differently tuned checkpoints (`qwen3next` defaults are the Thinking model's, while Qwen3-Coder-Next ships temperature 1.0, top-p 0.95, top-k 40).
