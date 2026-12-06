@@ -5,10 +5,12 @@ import { backendNames, type BackendRow } from "./hardware";
 export type EngineJob = { id: string; engine: string; backend: string; state: string; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null };
 export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null };
 export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[] };
-export type Engines = { generation: number; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[] };
+export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[] };
+export type Engines = { generation: number; descriptors: EngineDescriptor[]; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[] };
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const records = (value: unknown, limit = 128) => Array.isArray(value) ? value.slice(0, limit).filter((item): item is Record<string, any> => !!item && typeof item === "object") : [];
 
 export function parseJob(item: Record<string, any>): EngineJob {
@@ -29,6 +31,7 @@ export function parseEngines(value: unknown): Engines {
   const item = value as Record<string, any>;
   return {
     generation: number(item.generation) ?? 0,
+    descriptors: records(item.engines, 64).filter((row) => text(row.engine)).map((row) => ({ engine: text(row.engine)!, display: text(row.display) ?? text(row.engine)!, purpose: text(row.purpose) ?? "", tasks: strings(row.tasks), formats: strings(row.formats), upstream: text(row.upstream), note: text(row.note), kind: row.kind === "environment" ? "environment" : "binary", recipe: text(row.recipe) ?? "", backends: strings(row.backends) })),
     installable: records(item.installable).map((row) => ({ engine: text(row.engine) ?? "", backend: text(row.backend) ?? "", archive_bytes: downloadBytes(row.build), availability: text(row.availability) ?? "unknown", reasons: records(row.reasons).map((reason) => text(reason.message) ?? ""), recommended: row.recommended === true, installed_package: text(row.installed_package), tag: text(row.build?.tag) })),
     installed: records(item.installed).map((row) => ({ package: text(row.package) ?? "", engine: text(row.engine), backend: text(row.backend) ?? text(row.release?.backend), tag: text(row.release?.tag) ?? text(row.tag), models: records(row.models).map((model) => text(model.model) ?? "") })),
     jobs: records(item.jobs, 32).map(parseJob),
@@ -52,23 +55,39 @@ export async function installEngine(client: Client, engine: string, backend: str
     const job = engines.jobs.find((entry) => entry.id === id) ?? engines.jobs.find((entry) => entry.engine === engine && entry.backend === backend);
     if (job) onProgress(job);
     if (!job || job.state === "complete") return job?.package ?? "";
-    if (job.state === "failed") throw new ApiError(`The ${engine} ${backend} engine failed to install${job.error ? ` (${job.error})` : ""}.`, 500, job.error ?? "engine_install_failed");
+    if (job.state === "failed") throw new ApiError(`The ${engineName(engines, engine)} ${backendNames[backend] ?? backend} engine failed to install${job.error ? `: ${installError(job.error)}` : "."}`, 500, job.error ?? "engine_install_failed");
   }
 }
 
-const managed: Record<string, { recipe: string; name: string; purpose: string }> = {
-  "llama.cpp": { recipe: "llamacpp", name: "llama.cpp", purpose: "Chat and embeddings" },
-  "whisper.cpp": { recipe: "whispercpp", name: "whisper.cpp", purpose: "Speech to text" },
-  "sd.cpp": { recipe: "sd-cpp", name: "sd.cpp", purpose: "Images" },
-  kokoros: { recipe: "kokoro", name: "Kokoro", purpose: "Text to speech" },
-  "parakeet.cpp": { recipe: "parakeet", name: "Parakeet", purpose: "Speech to text" },
-  "futo-transcribe.cpp": { recipe: "asr4all", name: "FUTO transcribe", purpose: "Speech to text" },
-  moonshine: { recipe: "moonshine", name: "Moonshine", purpose: "Speech to text" },
-  fastflowlm: { recipe: "flm", name: "FastFlowLM", purpose: "Chat on the NPU" },
-  vllm: { recipe: "vllm", name: "vLLM", purpose: "Chat with original checkpoints" },
-  ds4: { recipe: "ds4", name: "DwarfStar4", purpose: "DeepSeek V4 chat" },
-  onnxruntime: { recipe: "onnxruntime", name: "ONNX Runtime", purpose: "Text classification" },
+const installErrors: Record<string, string> = {
+  engine_hash_mismatch: "the download did not match its pinned checksum.",
+  engine_size_limit: "the download was larger than its pinned size.",
+  engine_storage_space: "there is not enough free disk space.",
+  engine_digest_unavailable: "no checksum is pinned for this build.",
+  engine_environment_layout: "the downloaded environment did not have the expected layout.",
+  engine_install_busy: "another engine is installing. Try again when it finishes.",
+  engine_install_interrupted: "the service restarted during the install.",
+  engine_source_offline: "the download source is turned off in this service's settings.",
+  engine_source_policy: "the download source is not allowed by this service's settings.",
+  engine_source_status: "the download server returned an error.",
+  engine_network: "the download failed on the network.",
+  engine_download_deadline: "the download took too long.",
+  engine_size_mismatch: "the download's size did not match its pinned size.",
+  engine_storage: "writing the engine to disk failed.",
+  engine_environment_install: "installing the Python environment failed. Its log has the details.",
+  engine_environment_limit: "the installed environment grew past its size limit.",
+  engine_format_mismatch: "the download was not the expected archive format.",
+  engine_build_unavailable: "no build of this engine fits this machine.",
+  engine_not_published: "this build has not been published.",
 };
+/** A readable reason for an engine install error code, keeping the code for support. */
+export function installError(code: string): string {
+  return installErrors[code] ? `${installErrors[code]} (${code})` : `${code}.`;
+}
+/** The engine's display name, or its id when the service did not describe it. */
+export function engineName(engines: Pick<Engines, "descriptors"> | null | undefined, engine: string): string {
+  return engines?.descriptors.find((entry) => entry.engine === engine)?.display ?? engine;
+}
 // Native recipes whose backends install under another engine.
 const recipeEngines: Record<string, string> = { "llamacpp-hrx": "llama.cpp" };
 
@@ -84,8 +103,8 @@ export function engineGroups(engines: Engines, backends: BackendRow[], jobs: Rec
   const label = (backend: string) => backendNames[backend] ?? backend;
   const claimed = new Set<string>();
   for (const row of engines.installable) {
-    const meta = managed[row.engine];
-    const group = groups.get(row.engine) ?? { key: row.engine, name: meta?.name ?? row.engine, purpose: meta?.purpose ?? "", installable: true, chips: [] };
+    const meta = engines.descriptors.find((entry) => entry.engine === row.engine);
+    const group = groups.get(row.engine) ?? { key: row.engine, name: meta?.display ?? row.engine, purpose: meta?.purpose ?? "", installable: true, chips: [] };
     groups.set(row.engine, group);
     const key = `${row.engine}:${row.backend}`;
     const job = jobs[key] ?? engines.jobs.find((entry) => entry.engine === row.engine && entry.backend === row.backend && activeJob(entry)) ?? null;
@@ -105,7 +124,7 @@ export function engineGroups(engines: Engines, backends: BackendRow[], jobs: Rec
     const { engine, backend } = { engine: same[0]!.engine!, backend: same[0]!.backend ?? "" };
     groups.get(engine)!.chips.push({ key, engine, backend, label: backend ? label(backend) : same.length > 1 ? `Imported ×${same.length}` : "Imported", state: "installed", recommended: false, download_bytes: null, models: same.reduce((total, entry) => total + entry.models.length, 0), reason: "", job: null, version: same.length === 1 ? same[0]!.tag : null });
   }
-  const byRecipe = new Map([...Object.entries(managed).map(([engine, meta]) => [meta.recipe, engine] as const), ...Object.entries(recipeEngines)]);
+  const byRecipe = new Map([...engines.descriptors.map((meta) => [meta.recipe, meta.engine] as const), ...Object.entries(recipeEngines)]);
   for (const row of backends) {
     if (row.backend === "system") continue;
     const engine = byRecipe.get(row.recipe);

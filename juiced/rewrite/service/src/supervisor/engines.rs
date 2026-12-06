@@ -309,6 +309,7 @@ impl Manager {
             "generation": packages["generation"],
             "installation_active": packages["installation_active"],
             "recommendations": recommendations,
+            "engines": Engine::all().map(Engine::descriptor).collect::<Vec<_>>(),
             "installable": crate::engines::installable(&inventory, report, &installed),
             "installed": installed_view,
             "jobs": self.engine_jobs.views(),

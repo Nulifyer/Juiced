@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { downloadSize, engineGroups, parseEngines, shownByDefault } from "../src/engines";
 import { parseSystemInfo } from "../src/hardware";
 
+const describe_ = (engine: string, display: string, purpose: string, recipe: string) => ({ engine, display, purpose, recipe, tasks: [], formats: [], kind: engine === "vllm" ? "environment" : "binary", backends: [] });
 const engines = parseEngines({
   generation: 3,
+  engines: [describe_("llama.cpp", "llama.cpp", "Chat and embeddings", "llamacpp"), describe_("whisper.cpp", "whisper.cpp", "Speech to text", "whispercpp"), describe_("fastflowlm", "FastFlowLM", "Chat on the NPU", "flm"), describe_("vllm", "vLLM", "Chat with original checkpoints", "vllm")],
   installable: [
     { engine: "llama.cpp", backend: "cpu", availability: "available", recommended: false, installed_package: null, reasons: [], build: { archive_bytes: 22886629 } },
     { engine: "llama.cpp", backend: "rocm", availability: "available", recommended: true, installed_package: "package-rocm", reasons: [], build: { archive_bytes: 287482076, runtime: { archive_bytes: 1972096149 } } },

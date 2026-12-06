@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Client } from "./api";
 import { bytes, bytesPair } from "./domain";
-import { parseEngines, type EngineJob } from "./engines";
+import { engineName, parseEngines, type EngineDescriptor, type EngineJob } from "./engines";
 import { backendNames } from "./hardware";
 import { parsePulls, type PullView } from "./localLibraryData";
 import { jobActions, parseArtifactInventory, type ArtifactJob } from "./management";
@@ -79,8 +79,8 @@ export function rowActions(row: Pick<Row, "pull" | "jobs" | "engine">): Action[]
   return [...forward, running ? "cancel" : "remove"];
 }
 
-function engineRow(job: EngineJob): Row {
-  return { key: `engine:${job.id}`, title: `${job.engine} ${backendNames[job.backend] ?? job.backend} engine`, detail: "Engine install", state: job.state, done: job.downloaded_bytes, total: job.total_bytes, error: job.error, jobs: [], engine: true };
+function engineRow(job: EngineJob, descriptors: EngineDescriptor[]): Row {
+  return { key: `engine:${job.id}`, title: `${engineName({ descriptors }, job.engine)} ${backendNames[job.backend] ?? job.backend} engine`, detail: "Engine install", state: job.state, done: job.downloaded_bytes, total: job.total_bytes, error: job.error, jobs: [], engine: true };
 }
 
 function jobRow(job: ArtifactJob): Row {
@@ -88,13 +88,13 @@ function jobRow(job: ArtifactJob): Row {
 }
 
 /** Downloads in progress or failed. Finished and cancelled ones are not listed. */
-export function downloadRows(pulls: PullView[], jobs: ArtifactJob[], engines: EngineJob[] = []): Row[] {
+export function downloadRows(pulls: PullView[], jobs: ArtifactJob[], engines: EngineJob[] = [], descriptors: EngineDescriptor[] = []): Row[] {
   const shown = pulls.filter(listed);
   const pulled = new Set(pulls.flatMap((pull) => pullJobs(pull, jobs).map((job) => job.id)));
   return [
     ...shown.map((pull) => pullRow(pull, jobs)),
     ...jobs.filter((job) => !pulled.has(job.id) && !["complete", "cancelled"].includes(job.state)).map(jobRow),
-    ...engines.filter((job) => job.state !== "complete").map(engineRow),
+    ...engines.filter((job) => job.state !== "complete").map((job) => engineRow(job, descriptors)),
   ];
 }
 
@@ -109,7 +109,7 @@ export function Downloading({ client, online, onSearch, onChanged }: { client: C
   const inventory = useResource(client, "juiced/artifacts?limit=64", parseArtifactInventory, 1500, true);
   const engines = useResource(client, "juiced/engines", parseEngines, 2000, true);
   const [busy, setBusy] = useState("");
-  const rows = downloadRows(pulls.data ?? [], inventory.data?.jobs ?? [], engines.data?.jobs ?? []);
+  const rows = downloadRows(pulls.data ?? [], inventory.data?.jobs ?? [], engines.data?.jobs ?? [], engines.data?.descriptors ?? []);
   const loaded = pulls.data && inventory.data && engines.data;
   const error = pulls.error || inventory.error || engines.error;
   async function act(row: Row, action: Action) {

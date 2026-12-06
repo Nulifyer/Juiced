@@ -737,37 +737,11 @@ struct EngineFilter {
 
 /// What each engine runs, so the model can match a task to an engine without guessing.
 pub(super) fn engine_use(engine: &str) -> &'static str {
-    match engine {
-        "llama.cpp" => {
-            "chat and embeddings from GGUF; image input when the model has an mmproj file"
-        }
-        "fastflowlm" => "chat on the XDNA2 NPU from FLM checkpoints",
-        "vllm" => {
-            "chat from Transformers checkpoint folders (safetensors), including vision-language models"
-        }
-        "ds4" => "DeepSeek V4 text chat from its own GGUFs, no image input",
-        "onnxruntime" => "text classification from exported ONNX encoders",
-        "whisper.cpp" | "parakeet.cpp" | "moonshine" => "speech to text",
-        "futo-transcribe.cpp" => "speech to text, English only",
-        "kokoros" => "text to speech",
-        "openmoss" => "text to speech and sound effects",
-        "acestep.cpp" => "music",
-        "thinksound.cpp" => "sound effects",
-        "sd.cpp" => "images",
-        "thenoise" => "images from split diffusion safetensors",
-        "trellis.cpp" => "image to 3D mesh",
-        _ => "",
-    }
+    crate::engines::catalog::Engine::parse(engine).map_or("", |engine| engine.info().purpose)
 }
 
 fn engine_note(engine: &str) -> Option<&'static str> {
-    match engine {
-        "vllm" => Some(
-            "Installs as a Python environment; the first load compiles kernels and can take several minutes.",
-        ),
-        "thenoise" => Some("The first image after loading is slow while PyTorch compiles kernels."),
-        _ => None,
-    }
+    crate::engines::catalog::Engine::parse(engine).and_then(|engine| engine.info().note)
 }
 
 /// The engine's public name for any spelling `Engine::parse` accepts.

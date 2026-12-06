@@ -1,14 +1,14 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ApiError, type Client } from "./api";
 import { bytes, policyNames, type Policy } from "./domain";
-import { installEngine, parseEngines, type EngineJob } from "./engines";
+import { engineName, installEngine, parseEngines, type EngineJob } from "./engines";
 import { backendNames } from "./hardware";
 import { plainError } from "./modelErrors";
 import { Button, HelpTip } from "./ui";
 
 /** `projector` is an artifact for stored models and a path for models used in place. */
 export type AddTarget = ({ path: string } | { artifact: string } | { artifact_set: string } | { parts: string[] }) & { projector?: string };
-type Install = { engine: string; backend: string; size: number | null };
+type Install = { engine: string; backend: string; size: number | null; name?: string };
 
 export const supportedFormats = "GGUF (llama.cpp, sd.cpp, parakeet.cpp, FUTO asr4all), whisper.cpp ggml, diffusion safetensors, Kokoro ONNX and Moonshine ORT.";
 
@@ -55,7 +55,7 @@ export function AddModel({ client, online, target, size, id, engine, ready, bloc
       if (failure instanceof ApiError && failure.code === "engine_not_installed" && body?.install?.engine && body.install.backend) {
         const { engine, backend } = body.install;
         const listed = await client.request("juiced/engines").then(parseEngines).catch(() => null);
-        setNeeds({ engine, backend, size: listed?.installable.find((row) => row.engine === engine && row.backend === backend)?.archive_bytes ?? null });
+        setNeeds({ engine, backend, name: engineName(listed, engine), size: listed?.installable.find((row) => row.engine === engine && row.backend === backend)?.archive_bytes ?? null });
       }
       else {
         setCode(failure instanceof ApiError ? failure.code : undefined);
@@ -66,7 +66,7 @@ export function AddModel({ client, online, target, size, id, engine, ready, bloc
   if (added) return <div className="added"><p className="inline-success" role="status">Installed {added.model}. {policyNames[added.policy]} on {backendNames[added.backend] ?? added.backend}.</p><div className="action-row"><Button variant="primary" onClick={() => onOpenModel(added.model)}>Open model</Button></div></div>;
   return <>
     {(ready || download) && <div className="add-policy"><span className="field-label" id={label}>{policyLabel}</span><div className="segmented" role="radiogroup" aria-labelledby={label}>{(["disabled", "on-demand", "hot"] as Policy[]).map((value) => <button key={value} role="radio" aria-checked={policy === value} disabled={adding} onClick={() => setPolicy(value)}>{policyNames[value]}</button>)}</div></div>}
-    {needs ? <div className="needs-engine"><p className="field-help">Needs the {needs.engine} {backendNames[needs.backend] ?? needs.backend} engine{needs.size ? ` (${bytes(needs.size)})` : ""}.</p>
+    {needs ? <div className="needs-engine"><p className="field-help">Needs the {needs.name ?? needs.engine} {backendNames[needs.backend] ?? needs.backend} engine{needs.size ? ` (${bytes(needs.size)})` : ""}.</p>
       {installing ? <><progress aria-label="Engine install progress" max={installing.total_bytes ?? 1} value={installing.total_bytes ? installing.downloaded_bytes : undefined} /><p className="field-help">Installing engine… {installing.state}</p></> : <Button variant="primary" disabled={!online || adding || !target} onClick={() => void add(needs)}>Install engine and model</Button>}</div>
       : <div className="action-row wrap">{ready ? <Button variant="primary" disabled={!online || adding || (!register && (!target || !id)) || !!blocked} title={blocked} onClick={() => void add()}>{adding ? "Installing…" : "Install"}</Button> : download ? <Button variant="primary" disabled={!online || adding || download.disabled} onClick={() => { setAdding(true); void download.start(policy).finally(() => setAdding(false)); }}>{downloadLabel}</Button> : fallback}</div>}
     {adding && !installing && size !== undefined && size >= LARGE && <p className="field-help" role="status">Checking {bytes(size)} first. This takes a few minutes.</p>}

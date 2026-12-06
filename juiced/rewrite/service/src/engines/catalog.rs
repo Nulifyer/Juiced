@@ -50,6 +50,16 @@ pub struct EngineInfo {
     /// experimental, so no core backend exists that automatic selection could prefer.
     pub accepts_experimental: bool,
     pub licenses: &'static [&'static str],
+    /// How the console and the operator assistant name the engine.
+    pub display: &'static str,
+    pub purpose: &'static str,
+    /// The tasks it serves, in the console's task vocabulary.
+    pub tasks: &'static [&'static str],
+    /// The model formats it loads, as people know them.
+    pub formats: &'static [&'static str],
+    pub upstream: &'static str,
+    /// Something an operator should know before installing or loading it.
+    pub note: Option<&'static str>,
 }
 
 impl Engine {
@@ -87,6 +97,24 @@ impl Engine {
     }
     pub fn accepts_experimental(self) -> bool {
         self.info().accepts_experimental
+    }
+    /// What the console shows for the engine, so it needs no table of its own.
+    pub fn descriptor(self) -> serde_json::Value {
+        let info = self.info();
+        let environment = builds().any(|build| build.engine == self && build.environment.is_some());
+        let mut backends: Vec<&str> = Vec::new();
+        for build in builds().filter(|build| build.engine == self) {
+            if !backends.contains(&build.backend) {
+                backends.push(build.backend);
+            }
+        }
+        serde_json::json!({
+            "engine": info.name, "display": info.display, "purpose": info.purpose,
+            "tasks": info.tasks, "formats": info.formats, "upstream": info.upstream,
+            "note": info.note, "licenses": info.licenses, "recipe": info.recipe,
+            "kind": if environment { "environment" } else { "binary" },
+            "backends": backends,
+        })
     }
 }
 
