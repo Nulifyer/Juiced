@@ -74,7 +74,7 @@
     },
     {
       "path": "docs/guide/maintenance.md",
-      "sha256": "4abac5a4f31b1bfb7ac74ffdd253f9e7f6e7b5da2a1c8937cbba976df39a76c1",
+      "sha256": "83acfa7dcf47ff79c6950dc1f1e645d88f624f11ef0ca3f7569121c4fb0b371d",
       "source_state": "committed",
       "updated_in_rewrite": true
     }
