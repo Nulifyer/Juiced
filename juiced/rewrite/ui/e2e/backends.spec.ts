@@ -1,12 +1,9 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { api, expect, navigate, noHorizontalOverflow, open, test } from "./support";
 
 const engines = (page: Page) => page.getByRole("table", { name: "Engines" });
 const row = (page: Page, name: string) => engines(page).getByRole("row", { name, exact: true });
 const chip = (scope: Locator, text: RegExp) => scope.getByRole("listitem").filter({ hasText: text }).locator(".engine-chip");
-const imported = async (page: Page) => Number(/Imported(?: ×(\d+))?/.exec(await row(page, "llama.cpp").innerText())?.[1] ?? 1);
 
 test("one screen shows this machine and the engines it can run, with Show all for the rest", async ({ page }) => {
   await open(page);
@@ -89,49 +86,6 @@ test("a failed install says which build failed and leaves it installable", async
   await expect(futo.getByRole("button", { name: /^Install FUTO transcribe CPU/ })).toBeEnabled();
 });
 
-test("a local engine bundle imports through its dialog and shows on its engine", async ({ page, request }) => {
-  test.skip(process.platform === "win32", "Managed runtime installation needs the qualified POSIX file owner.");
-  const service = api(request);
-  const fixture = await service.source();
-  const root = dirname(fixture.model_file);
-  const inventory = await service.json<any>("/v1/juiced/runtime-packages");
-  const source = inventory.packages.find((item: any) => item.provenance.build_revision === "fixture-runtime-first");
-  expect(source).toBeTruthy();
-  const specification = JSON.parse(await readFile(join(root, "runtime-import.json"), "utf8"));
-  const build = `browser-install-${crypto.randomUUID()}`;
-  specification.provenance.build_revision = build;
-  specification.bundle.root = join(root, "runtime-packages", source.id, "payload");
-  const path = join(root, `${build}.json`);
-  await writeFile(path, JSON.stringify(specification));
-  try {
-    await open(page);
-    await navigate(page, "Engines & hardware");
-    await expect(row(page, "llama.cpp").getByRole("listitem").filter({ hasText: /Installed: Imported/ })).toBeVisible();
-    const before = await imported(page);
-    const panel = page.getByRole("region", { name: "Local engine bundles" });
-    await panel.getByRole("button", { name: "Import a local engine bundle" }).click();
-    const dialog = page.getByRole("dialog", { name: "Import engine bundle" });
-    const input = dialog.getByLabel("Bundle specification on service host");
-    await input.fill("relative-import.json");
-    await dialog.getByRole("button", { name: "Import local runtime" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("absolute specification-file path");
-    await expect(input).toHaveValue("relative-import.json");
-    await dialog.getByRole("button", { name: "Clear import draft" }).click();
-    await expect(input).toHaveValue("");
-    await input.fill(path);
-    await dialog.getByRole("button", { name: "Import local runtime" }).click();
-    const receipt = dialog.getByRole("status").filter({ hasText: /^Installed: package-/ });
-    await expect(receipt).toBeVisible({ timeout: 15000 });
-    await expect(input).toHaveValue("");
-    await dialog.getByRole("button", { name: "Close dialog" }).click();
-    await expect(dialog).toHaveCount(0);
-    expect((await service.json<any>("/v1/juiced/runtime-packages")).packages.some((item: any) => item.provenance.build_revision === build)).toBe(true);
-    await expect.poll(() => imported(page), { timeout: 10000 }).toBe(before + 1);
-  } finally {
-    await rm(path, { force: true });
-  }
-});
-
 test("an engine's detail panel lists its builds and the models on them, and links both ways", async ({ page }) => {
   await open(page);
   await navigate(page, "Engines & hardware");
@@ -164,11 +118,11 @@ test("a failed install stays on its build with the reason and a Retry, in Engine
   await expect(futo.getByRole("button", { name: /^Install FUTO transcribe CPU.*last install failed$/ })).toContainText("Failed");
   await futo.getByRole("button", { name: "FUTO transcribe", exact: true }).click();
   const detail = page.getByRole("complementary", { name: "FUTO transcribe engine" });
-  await expect(detail.getByText(/The last install failed: the download did not match its pinned checksum/)).toBeVisible();
+  await expect(detail.getByText(/The last install failed: the download did not match its published checksum/)).toBeVisible();
   await expect(detail.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
   await navigate(page, "Models");
   await page.getByRole("main").getByRole("tab", { name: /^Downloads/ }).click();
   const failed = page.getByRole("list", { name: "Download list" }).getByRole("listitem", { name: /FUTO transcribe CPU engine/ });
-  await expect(failed).toContainText("The install failed: the download did not match its pinned checksum.");
+  await expect(failed).toContainText("The install failed: the download did not match its published checksum.");
   await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
 });

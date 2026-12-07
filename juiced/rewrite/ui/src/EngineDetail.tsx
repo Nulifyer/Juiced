@@ -18,7 +18,7 @@ export function moveTarget(builds: Build[], build: Build): Build | null {
   return builds.find((other) => other.current && other.backend === build.backend && other.package !== build.package) ?? null;
 }
 
-export function EngineDetail({ client, online, engines, engine, chips, onChanged, onInstall, onClose, onOpenModel }: { client: Client; online: boolean; engines: Engines; engine: string; chips: BackendChip[]; onChanged: () => Promise<unknown>; onInstall: (chip: BackendChip) => void; onClose: () => void; onOpenModel?: (id: string) => void }) {
+export function EngineDetail({ client, online, engines, engine, chips, onChanged, onInstall, onClose, onOpenModel }: { client: Client; online: boolean; engines: Engines; engine: string; chips: BackendChip[]; onChanged: () => Promise<unknown>; onInstall: (chip: BackendChip, tag?: string | null) => void; onClose: () => void; onOpenModel?: (id: string) => void }) {
   const meta = engines.descriptors.find((entry) => entry.engine === engine);
   const builds = engineBuilds(engines, engine);
   const [busy, setBusy] = useState("");
@@ -72,9 +72,10 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
         <h4>Available</h4>
         <ul className="engine-builds">{available.map((chip) => <li key={chip.key}>
           <div className="engine-build-head"><strong>{chip.label}</strong>{chip.version && <span className="engine-version">{chip.version}</span>}{chip.recommended && <span className="engine-star" aria-label="Recommended">★</span>}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}</div>
+          {chip.tested && <p className="muted">Newest upstream release{chip.upstream?.published_at ? `, published ${chip.upstream.published_at.slice(0, 10)}` : ""}. Juiced was tested with {chip.tested}.{chip.upstream?.release_url && <> <a href={chip.upstream.release_url} target="_blank" rel="noreferrer">Release notes</a></>}</p>}
           {chip.failure && chip.state === "installable" && <p className="inline-error">The last install failed: {chip.failure}</p>}
           {chip.state === "installing" ? <progress aria-label={`Installing ${chip.label}`} max={chip.job?.total_bytes ?? 1} value={chip.job?.total_bytes ? chip.job.downloaded_bytes : undefined} />
-            : <div className="action-row"><Button variant={chip.recommended ? "primary" : undefined} disabled={!online || !!busy || installing} title={installing ? "Another engine is installing. Juiced installs one at a time." : undefined} onClick={() => onInstall(chip)}>{chip.failure ? "Retry" : chip.replaces ? `Update from ${chip.replaces}` : "Install"}</Button></div>}
+            : <div className="action-row"><Button variant={chip.recommended ? "primary" : undefined} disabled={!online || !!busy || installing} title={installing ? "Another engine is installing. Juiced installs one at a time." : undefined} onClick={() => onInstall(chip)}>{chip.failure ? "Retry" : chip.replaces ? `Update from ${chip.replaces}` : "Install"}</Button>{chip.tested && !builds.some((build) => build.backend === chip.backend && build.tag === chip.tested) && <Button disabled={!online || !!busy || installing} onClick={() => onInstall(chip, chip.tested)}>Install tested {chip.tested}</Button>}</div>}
         </li>)}</ul>
       </section>}
       {unavailable.length > 0 && <section aria-label="Builds that don't fit this machine">

@@ -22,8 +22,35 @@ other builds and switch a model to one of them.
 A detected device, an installed engine, and a compatible model are separate
 requirements. Complete an inference test after all three are available.
 
-To install an engine bundle that is already on the server, use
-**Import a local engine bundle** at the bottom of the **Engines** tab.
+## Update an engine
+
+Engines download from their own projects, not from Juiced. Binary engines come
+from GitHub releases, and each download is checked against the SHA-256 digest
+the release publishes. Python engines come from PyPI (vLLM) or from the
+project's GitHub release wheel (ExLlamaV3). Juiced locks every package of a new
+release with its hash when it installs it. Juiced looks for newer releases every
+6 hours while the Engines list is open, so engines update without a new Juiced
+version.
+
+1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
+   Select **Check for updates** to check now.
+2. A build with a newer release shows **Update** and the new version. Select the
+   engine to see the release date, a link to its release notes, and the version
+   this Juiced release was tested with.
+3. Select **Update**. Juiced installs the new release beside the old one and moves
+   the models on the old build to it. Models that are serving a request stay
+   where they are; move them later from the engine's details.
+4. If the new release misbehaves, select **Move models** on the old build in the
+   engine's details, or **Install tested** to install the tested version.
+   Remove the build you no longer want once no model uses it.
+
+The check reads `https://api.github.com` and `https://pypi.org`. GitHub allows
+60 anonymous requests an hour. Set `JUICED_GITHUB_TOKEN` to a read-only GitHub token to raise that limit.
+Set `JUICED_ENGINE_UPDATE_CHECKS=manual` to check only when you select **Check for
+updates**. The offline artifact source policy turns checks off.
+
+The vLLM ROCm environment does not check for updates yet: its build pins AMD's
+own packages, so it updates with Juiced releases.
 
 ## Text engines
 

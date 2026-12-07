@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { checkedText, downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
 import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
@@ -80,7 +80,7 @@ describe("engine builds", () => {
 describe("failed installs", () => {
   const failed = { ...engines, jobs: [...engines.jobs, { id: "job-0", engine: "llama.cpp", backend: "cpu", state: "failed", downloaded_bytes: 5, total_bytes: 9, error: "engine_hash_mismatch", package: null }] };
   test("the last failed install stays on its build until a later install replaces it", () => {
-    expect(lastFailure(failed, "llama.cpp", "cpu")).toBe("the download did not match its pinned checksum. (engine_hash_mismatch)");
+    expect(lastFailure(failed, "llama.cpp", "cpu")).toBe("the download did not match its published checksum. (engine_hash_mismatch)");
     const chip = engineGroups(failed, []).find((group) => group.key === "llama.cpp")!.chips.find((entry) => entry.backend === "cpu")!;
     expect([chip.state, chip.failure]).toEqual(["installable", lastFailure(failed, "llama.cpp", "cpu")]);
     const retried = { ...failed, jobs: [...failed.jobs, { ...failed.jobs.at(-1)!, id: "job-1", state: "downloading", error: null }] };
@@ -100,5 +100,33 @@ describe("engine choices", () => {
     expect(engineChoices(engines, "llama.cpp")).toEqual(["llama.cpp", "mistralrs"]);
     expect(engineChoices(engines, "whisper.cpp")).toEqual(["whisper.cpp"]);
     expect(engines.descriptors[1]!.alternativeTo).toBe("llama.cpp");
+  });
+});
+
+describe("upstream updates", () => {
+  const document = (row: Record<string, unknown>, updates: unknown = { checked_at_unix_ms: 1_000_000, checking: false, failed_repositories: ["pwilkin/openmoss"] }) => parseEngines({
+    generation: 4,
+    engines: [describe_("llama.cpp", "llama.cpp", "Chat and embeddings", "llamacpp")],
+    installable: [{ engine: "llama.cpp", backend: "vulkan", availability: "available", recommended: true, reasons: [], build: { tag: "b13100", archive_bytes: 50 }, ...row }],
+    installed: [{ package: "package-old", engine: "llama.cpp", release: { backend: "vulkan", tag: "b13035" }, models: [{ model: "a" }] }],
+    jobs: [],
+    updates,
+  });
+  test("a newer upstream release is an update from the installed build, naming the tested one", () => {
+    const engines = document({ installed_package: null, tested_tag: "b13035", upstream: { published_at: "2026-12-08T01:02:03Z", release_url: "https://github.com/ggml-org/llama.cpp/releases/tag/b13100" } });
+    const chip = engineGroups(engines, [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
+    expect(chip).toMatchObject({ state: "installable", version: "b13100", replaces: "b13035", tested: "b13035", upstream: { published_at: "2026-12-08T01:02:03Z" } });
+    expect(engines.updates).toEqual({ checked_at_unix_ms: 1_000_000, checking: false, failed: ["pwilkin/openmoss"] });
+  });
+  test("the tested release is offered as before when no upstream release is newer", () => {
+    const chip = engineGroups(document({ installed_package: null, build: { tag: "b13035" } }, undefined), [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
+    expect(chip).toMatchObject({ tested: null, upstream: null, version: "b13035" });
+  });
+  test("the toolbar says when Juiced last looked upstream", () => {
+    expect(checkedText({ checked_at_unix_ms: null, checking: false, failed: [] })).toBe("Not checked for updates yet");
+    expect(checkedText({ checked_at_unix_ms: 0, checking: true, failed: [] })).toBe("Checking for updates…");
+    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 20_000)).toBe("Checked for updates just now");
+    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 5 * 60_000)).toBe("Checked for updates 5 min ago");
+    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 3 * 3_600_000)).toBe("Checked for updates 3 h ago");
   });
 });

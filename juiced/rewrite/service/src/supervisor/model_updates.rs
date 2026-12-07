@@ -474,6 +474,7 @@ impl Manager {
     async fn install_for(self: &Arc<Self>, body: &Value) -> Result<(), FollowUpOutcome> {
         let install = &body["install"];
         let request = EngineInstall {
+            tag: None,
             engine: install["engine"].as_str().unwrap_or_default().to_owned(),
             backend: install["backend"].as_str().unwrap_or_default().to_owned(),
             expected_generation: install["expected_generation"].as_u64().unwrap_or_default(),

@@ -22,6 +22,8 @@ pub(super) struct JobStatus {
     pub(super) digest_source: Option<&'static str>,
     pub(super) total_bytes: Option<u64>,
     finished_at_unix_ms: Option<u64>,
+    /// Models moved onto the new build from the builds it updates.
+    moved_models: Vec<String>,
 }
 
 pub(super) struct EngineJob {
@@ -50,7 +52,7 @@ impl EngineJob {
         json!({
             "id": self.id, "engine": self.build.engine, "backend": self.build.backend,
             "gpu_target": self.build.gpu_target, "repository": self.build.repository,
-            "tag": self.build.tag, "asset": self.build.asset, "state": status.state,
+            "tag": catalog::release_tag(&self.build), "asset": self.build.asset, "state": status.state,
             "runtime": self.build.runtime.map(|runtime| json!({
                 "name": runtime.name, "version": runtime.version, "asset": runtime.asset,
                 "archive_bytes": runtime.archive_bytes, "archive_sha256": runtime.sha256,
@@ -63,6 +65,7 @@ impl EngineJob {
             "total_bytes": status.total_bytes, "archive_sha256": status.archive_sha256,
             "digest_source": status.digest_source, "package": status.package,
             "error": status.error, "started_at_unix_ms": self.started_at_unix_ms,
+            "moved_models": status.moved_models,
             "finished_at_unix_ms": status.finished_at_unix_ms,
         })
     }
@@ -130,6 +133,7 @@ impl EngineJobs {
                     build.archive_bytes + build.runtime.map_or(0, |runtime| runtime.archive_bytes),
                 ),
                 finished_at_unix_ms: None,
+                moved_models: Vec::new(),
             }),
         });
         while jobs.len() >= RETAINED_JOBS {
@@ -166,6 +170,10 @@ pub struct EngineInstall {
     pub engine: String,
     pub backend: String,
     pub expected_generation: u64,
+    /// The release to install: the tested one or the newer upstream one the last update check
+    /// found. The newest known release when omitted.
+    #[serde(default)]
+    pub tag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -327,7 +335,8 @@ impl Manager {
             "installation_active": packages["installation_active"],
             "recommendations": recommendations,
             "engines": Engine::all().map(Engine::descriptor).collect::<Vec<_>>(),
-            "installable": crate::engines::installable(&inventory, report, &installed),
+            "installable": crate::engines::installable_offering(&inventory, report, &installed, &|build| self.engine_updates.newer(build)),
+            "updates": self.engine_updates.view(),
             "installed": installed_view,
             "jobs": self.engine_jobs.views(),
             "compatibility": "unqualified",
@@ -370,7 +379,7 @@ impl Manager {
             ));
         }
         let (snapshot, inventory) = self.host().await?;
-        let build = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
+        let tested = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
             ApiError::new(
                 StatusCode::CONFLICT,
                 "engine_build_unavailable",
@@ -383,6 +392,23 @@ impl Manager {
                 },
             )
         })?;
+        let newer = self.engine_updates.newer(&tested);
+        let build = match request.tag.as_deref() {
+            Some(tag) if tag == catalog::release_tag(&tested) => tested,
+            Some(tag) => match newer.filter(|update| update.tag == tag) {
+                Some(update) => crate::engines::upstream::apply(tested, &update),
+                None => {
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "engine_release_unknown",
+                        "That release is neither the tested one nor the newest upstream release. Check for updates and retry.",
+                    ));
+                }
+            },
+            None => newer.map_or(tested, |update| {
+                crate::engines::upstream::apply(tested, &update)
+            }),
+        };
         if inventory.backends.iter().any(|variant| {
             variant.recipe == catalog::recipe_of(engine, &request.backend)
                 && variant.backend == request.backend
@@ -415,11 +441,18 @@ impl Manager {
         installed.extend(Self::environment_packages(
             &self.environment_records().await,
         ));
-        if let Some(existing) =
-            crate::engines::installable(&inventory, &snapshot.report, &installed)
-                .into_iter()
-                .find(|row| row.engine == engine && row.backend == build.backend)
-                .and_then(|row| row.installed_package)
+        let same_build = |package: &&crate::engines::Installed| {
+            package.installed
+                && package.engine == Some(engine)
+                && package.backend.as_deref() == Some(build.backend)
+                && package.gpu_target.as_deref() == build.gpu_target
+        };
+        if let Some(existing) = installed
+            .iter()
+            .rev()
+            .filter(same_build)
+            .find(|package| package.tag.as_deref() == Some(catalog::release_tag(&build)))
+            .map(|package| package.package.clone())
         {
             return Ok((
                 StatusCode::OK,
@@ -445,13 +478,38 @@ impl Manager {
             )
             .await?;
         }
+        // The builds this one updates; their models move to it once it installs.
+        let previous: Vec<String> = installed
+            .iter()
+            .filter(same_build)
+            .map(|package| package.package.clone())
+            .collect();
         let job = self.engine_jobs.begin(build)?;
         let manager = self.clone();
         let running = job.clone();
         let expected = request.expected_generation;
         tokio::spawn(async move {
             let result = manager.run_install(&running, policy, expected).await;
-            if result.is_ok() {
+            if let Ok(package) = &result {
+                let mut moved = Vec::new();
+                for from_package in previous.iter().filter(|previous| *previous != package) {
+                    if let Ok(reply) = manager
+                        .switch_engine_models(EngineSwitch {
+                            from_package: from_package.clone(),
+                            to_package: package.clone(),
+                        })
+                        .await
+                    {
+                        moved.extend(
+                            reply["moved"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|model| model.as_str().map(str::to_owned)),
+                        );
+                    }
+                }
+                running.update(|status| status.moved_models = moved);
                 manager.resume_native_adoption();
                 manager.retry_local_models();
             }
@@ -484,8 +542,11 @@ impl Manager {
         }
         let releases = &self.engine_releases;
         job.update(|status| status.state = "resolving");
+        let tested =
+            catalog::builds().any(|pinned| pinned.tag == build.tag && pinned.asset == build.asset);
         let (sha256, bytes, source) = match build.sha256.filter(|_| releases.pinned_digests) {
-            Some(sha256) => (sha256.to_owned(), build.archive_bytes, "pinned"),
+            Some(sha256) if tested => (sha256.to_owned(), build.archive_bytes, "pinned"),
+            Some(sha256) => (sha256.to_owned(), build.archive_bytes, "github-release-api"),
             None => {
                 let (sha256, bytes) = download::published_digest(
                     &build.release_api_url(&releases.api),

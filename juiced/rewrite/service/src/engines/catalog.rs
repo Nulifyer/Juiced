@@ -171,6 +171,43 @@ pub struct Environment {
     pub source: EnvironmentSource,
     /// Disk space the installed environment needs, checked before anything downloads.
     pub installed_bytes: u64,
+    /// Where newer releases of the engine are published, so Juiced can lock and install
+    /// them without a release of its own.
+    pub upstream: Option<&'static PythonUpstream>,
+}
+
+/// The upstream release a Python environment installs, and how to lock a newer one.
+#[derive(Debug, Serialize)]
+pub struct PythonUpstream {
+    /// The release this environment installs, as its project names it.
+    pub release: &'static str,
+    pub source: PythonRelease,
+    /// The requirements `uv pip compile` locks for another release: `{version}` is its
+    /// version and `{wheel}` the URL of its wheel, pinned to the published digest.
+    #[serde(skip)]
+    pub requirements: &'static str,
+    /// The environment's name for another release, with `{version}`.
+    pub display: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PythonRelease {
+    /// The newest version of a PyPI package.
+    Pypi { package: &'static str },
+    /// A wheel attached to the project's GitHub releases, named like `asset` in the
+    /// release tagged `PythonUpstream::release`.
+    GithubWheel {
+        repository: &'static str,
+        asset: &'static str,
+    },
+}
+
+impl PythonUpstream {
+    /// The version a release tag names.
+    pub fn version(release: &str) -> &str {
+        release.strip_prefix('v').unwrap_or(release)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -189,6 +226,10 @@ pub enum EnvironmentSource {
         /// Package indexes in place of PyPI with `torch_backend`, for vendors that publish
         /// their PyTorch builds on their own index. The first is the primary index.
         indexes: &'static [&'static str],
+        /// Requirements to lock at install time in place of `lock`, for a newer upstream
+        /// release than the catalog pinned.
+        #[serde(skip)]
+        compile: Option<&'static str>,
     },
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
@@ -201,17 +242,36 @@ pub enum EnvironmentSource {
     },
 }
 
-/// A pinned source release (`.tar.gz` with one top directory) placed in the environment root
-/// and put on the interpreter's module path.
+/// A server's source at one upstream commit, from GitHub's archive of that commit (one
+/// top directory, `<repository name>-<commit>`). It is placed in the environment root as
+/// `directory` and put on the interpreter's module path.
 #[derive(Debug, Serialize)]
 pub struct SourceTree {
     pub repository: &'static str,
-    pub tag: &'static str,
-    pub asset: &'static str,
+    pub commit: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
-    /// The archive's top directory, which is also its directory in the environment root.
     pub directory: &'static str,
+}
+
+impl SourceTree {
+    pub fn download_url(&self, base: &str) -> String {
+        format!(
+            "{}/{}/archive/{}.tar.gz",
+            base.trim_end_matches('/'),
+            self.repository,
+            self.commit
+        )
+    }
+    /// The archive's top directory.
+    pub fn top(&self) -> String {
+        let name = self
+            .repository
+            .rsplit('/')
+            .next()
+            .unwrap_or(self.repository);
+        format!("{name}-{}", self.commit)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -232,9 +292,16 @@ impl Environment {
                 lock_sha256,
                 source,
                 indexes,
+                compile,
                 ..
             } => {
-                let mut pin = format!("uv:{python}:{torch_backend}:{lock_sha256}");
+                let mut pin = match compile {
+                    Some(requirements) => format!(
+                        "uv-compiled:{python}:{torch_backend}:{:x}",
+                        <sha2::Sha256 as sha2::Digest>::digest(requirements.as_bytes())
+                    ),
+                    None => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
+                };
                 if let Some(source) = source {
                     pin = format!("{pin}:{}", source.sha256);
                 }
@@ -286,6 +353,15 @@ impl Runtime {
         path.to_str()
             .is_some_and(|path| self.members.iter().any(|member| path.starts_with(member)))
     }
+}
+
+/// The upstream release a build installs: a Python environment's engine release, otherwise
+/// the release tag of its archive.
+pub fn release_tag(build: &Build) -> &'static str {
+    build
+        .environment
+        .and_then(|environment| environment.upstream)
+        .map_or(build.tag, |upstream| upstream.release)
 }
 
 impl Build {

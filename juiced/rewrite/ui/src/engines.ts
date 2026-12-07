@@ -3,10 +3,13 @@ import { ApiError, type Client } from "./api";
 import { backendNames, type BackendRow } from "./hardware";
 
 export type EngineJob = { id: string; engine: string; backend: string; state: string; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null };
-export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null };
+/** A newer upstream release Juiced offers in place of the tested one. */
+export type UpstreamRelease = { published_at: string | null; release_url: string | null };
+export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null; tested_tag?: string | null; upstream?: UpstreamRelease | null };
+export type UpdateCheck = { checked_at_unix_ms: number | null; checking: boolean; failed: string[] };
 export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[] };
 export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[]; alternativeTo: string | null };
-export type Engines = { generation: number; descriptors: EngineDescriptor[]; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[] };
+export type Engines = { generation: number; descriptors: EngineDescriptor[]; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[]; updates: UpdateCheck };
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -32,9 +35,10 @@ export function parseEngines(value: unknown): Engines {
   return {
     generation: number(item.generation) ?? 0,
     descriptors: records(item.engines, 64).filter((row) => text(row.engine)).map((row) => ({ engine: text(row.engine)!, display: text(row.display) ?? text(row.engine)!, purpose: text(row.purpose) ?? "", tasks: strings(row.tasks), formats: strings(row.formats), upstream: text(row.upstream), note: text(row.note), kind: row.kind === "environment" ? "environment" : "binary", recipe: text(row.recipe) ?? "", backends: strings(row.backends), alternativeTo: text(row.alternative_to) })),
-    installable: records(item.installable).map((row) => ({ engine: text(row.engine) ?? "", backend: text(row.backend) ?? "", archive_bytes: downloadBytes(row.build), availability: text(row.availability) ?? "unknown", reasons: records(row.reasons).map((reason) => text(reason.message) ?? ""), recommended: row.recommended === true, installed_package: text(row.installed_package), tag: text(row.build?.tag) })),
+    installable: records(item.installable).map((row) => ({ engine: text(row.engine) ?? "", backend: text(row.backend) ?? "", archive_bytes: downloadBytes(row.build), availability: text(row.availability) ?? "unknown", reasons: records(row.reasons).map((reason) => text(reason.message) ?? ""), recommended: row.recommended === true, installed_package: text(row.installed_package), tag: text(row.release) ?? text(row.build?.tag), tested_tag: text(row.tested_tag), upstream: row.upstream && typeof row.upstream === "object" ? { published_at: text(row.upstream.published_at), release_url: text(row.upstream.release_url) } : null })),
     installed: records(item.installed).map((row) => ({ package: text(row.package) ?? "", engine: text(row.engine), backend: text(row.backend) ?? text(row.release?.backend), tag: text(row.release?.tag) ?? text(row.tag), models: records(row.models).map((model) => text(model.model) ?? "") })),
     jobs: records(item.jobs, 32).map(parseJob),
+    updates: { checked_at_unix_ms: number(item.updates?.checked_at_unix_ms), checking: item.updates?.checking === true, failed: strings(item.updates?.failed_repositories) },
   };
 }
 
@@ -60,9 +64,10 @@ export function lastFailure(engines: Pick<Engines, "jobs" | "installable">, engi
   return job?.state === "failed" && !installed ? installError(job.error ?? "engine_install_failed") : null;
 }
 
-export async function installEngine(client: Client, engine: string, backend: string, onProgress: (job: EngineJob) => void, signal?: AbortSignal): Promise<string> {
+/** Installs a build: `tag` picks the tested or the newer upstream release; the newest known by default. */
+export async function installEngine(client: Client, engine: string, backend: string, onProgress: (job: EngineJob) => void, signal?: AbortSignal, tag?: string | null): Promise<string> {
   const current = parseEngines(await client.request("juiced/engines", undefined, signal));
-  const started = await client.request<Record<string, any>>("juiced/engines/install", { engine, backend, expected_generation: current.generation }, signal);
+  const started = await client.request<Record<string, any>>("juiced/engines/install", { engine, backend, expected_generation: current.generation, ...(tag ? { tag } : {}) }, signal);
   if (started.already_installed) return text(started.package) ?? "";
   const id = text(started.job?.id) ?? text(started.job) ?? text(started.id);
   while (true) {
@@ -76,10 +81,11 @@ export async function installEngine(client: Client, engine: string, backend: str
 }
 
 const installErrors: Record<string, string> = {
-  engine_hash_mismatch: "the download did not match its pinned checksum.",
-  engine_size_limit: "the download was larger than its pinned size.",
+  engine_hash_mismatch: "the download did not match its published checksum.",
+  engine_size_limit: "the download was larger than allowed.",
+  engine_release_unknown: "that release is no longer offered. Check for updates and try again.",
   engine_storage_space: "there is not enough free disk space.",
-  engine_digest_unavailable: "no checksum is pinned for this build.",
+  engine_digest_unavailable: "the release publishes no checksum for this build.",
   engine_environment_layout: "the downloaded environment did not have the expected layout.",
   engine_install_busy: "another engine is installing. Try again when it finishes.",
   engine_install_interrupted: "the service restarted during the install.",
@@ -88,7 +94,7 @@ const installErrors: Record<string, string> = {
   engine_source_status: "the download server returned an error.",
   engine_network: "the download failed on the network.",
   engine_download_deadline: "the download took too long.",
-  engine_size_mismatch: "the download's size did not match its pinned size.",
+  engine_size_mismatch: "the download's size did not match its published size.",
   engine_storage: "writing the engine to disk failed.",
   engine_environment_install: "installing the Python environment failed. Its log has the details.",
   engine_environment_limit: "the installed environment grew past its size limit.",
@@ -112,7 +118,7 @@ export function engineName(engines: Pick<Engines, "descriptors"> | null | undefi
 const recipeEngines: Record<string, string> = { "llamacpp-hrx": "llama.cpp" };
 
 export type ChipState = "installed" | "installing" | "installable" | "unavailable" | "no-installer";
-export type BackendChip = { key: string; engine: string; backend: string; label: string; state: ChipState; recommended: boolean; download_bytes: number | null; models: number; reason: string; job: EngineJob | null; version?: string | null; replaces?: string | null; failure?: string | null };
+export type BackendChip = { key: string; engine: string; backend: string; label: string; state: ChipState; recommended: boolean; download_bytes: number | null; models: number; reason: string; job: EngineJob | null; version?: string | null; replaces?: string | null; failure?: string | null; tested?: string | null; upstream?: UpstreamRelease | null };
 export type EngineGroup = { key: string; name: string; purpose: string; installable: boolean; chips: BackendChip[] };
 
 const order: Record<ChipState, number> = { installed: 0, installing: 1, installable: 1, unavailable: 2, "no-installer": 2 };
@@ -132,7 +138,7 @@ export function engineGroups(engines: Engines, backends: BackendRow[], jobs: Rec
     if (row.installed_package) claimed.add(row.installed_package);
     const state: ChipState = row.installed_package ? "installed" : job ? "installing" : row.availability === "available" ? "installable" : "unavailable";
     const older = state !== "installed" ? engines.installed.find((entry) => entry.engine === row.engine && entry.backend === row.backend && entry.package !== row.installed_package) : undefined;
-    group.chips.push({ key, engine: row.engine, backend: row.backend, label: label(row.backend), state, recommended: row.recommended, download_bytes: row.archive_bytes, models: installed?.models.length ?? 0, reason: row.reasons.filter(Boolean).join(" "), job, version: installed?.tag ?? row.tag ?? null, replaces: older ? older.tag ?? "an older build" : null, failure: state === "installable" ? lastFailure(engines, row.engine, row.backend) : null });
+    group.chips.push({ key, engine: row.engine, backend: row.backend, label: label(row.backend), state, recommended: row.recommended, download_bytes: row.archive_bytes, models: installed?.models.length ?? 0, reason: row.reasons.filter(Boolean).join(" "), job, version: installed?.tag ?? row.tag ?? null, replaces: older ? older.tag ?? "an older build" : null, failure: state === "installable" ? lastFailure(engines, row.engine, row.backend) : null, tested: row.tested_tag ?? null, upstream: row.upstream ?? null });
   }
   const unclaimed = new Map<string, InstalledEngine[]>();
   for (const entry of engines.installed) {
@@ -171,4 +177,19 @@ export function modelEngine(engines: Engines, model: { id: string; runtime_packa
   if (!build?.engine) return null;
   const display = engines.descriptors.find((entry) => entry.engine === build.engine)?.display ?? build.engine;
   return { engine: build.engine, display, backend: build.backend ? backendNames[build.backend] ?? build.backend : "", tag: build.tag };
+}
+
+/** Asks the service to look for newer upstream engine releases now. */
+export async function checkEngineUpdates(client: Client): Promise<UpdateCheck> {
+  const result = await client.request<Record<string, any>>("juiced/engines/updates", { engine: "all" });
+  return { checked_at_unix_ms: number(result.checked_at_unix_ms), checking: result.checking === true, failed: strings(result.failed_repositories) };
+}
+
+/** When the last update check ran, for the Engines toolbar. */
+export function checkedText(updates: UpdateCheck, now = Date.now()): string {
+  if (updates.checking) return "Checking for updates…";
+  if (updates.checked_at_unix_ms === null) return "Not checked for updates yet";
+  const minutes = Math.max(0, Math.round((now - updates.checked_at_unix_ms) / 60000));
+  const ago = minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+  return `Checked for updates ${ago}`;
 }

@@ -188,7 +188,7 @@ fn package(id: &str, backend: &str, target: Option<&str>, tag: &str) -> Installe
 }
 
 #[test]
-fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_target() {
+fn automatic_choice_takes_the_newest_installed_package_for_the_detected_target() {
     let host = report(&rtx_host());
     let inventory = inventory(&host);
     let cpu = package("package-cpu", "cpu", None, "b12032");
@@ -223,12 +223,21 @@ fn automatic_choice_requires_the_recommended_installed_package_for_the_detected_
         Engine::LlamaCpp,
         &inventory,
         &host,
-        &[current.clone(), older, cpu.clone(), wrong_target],
+        &[older.clone(), current.clone(), cpu.clone(), wrong_target],
         None,
     )
     .unwrap();
     assert_eq!(choice.backend, "cuda");
     assert_eq!(choice.package, "package-new");
+    let rolled_back = choose(
+        Engine::LlamaCpp,
+        &inventory,
+        &host,
+        &[current.clone(), older],
+        None,
+    )
+    .unwrap();
+    assert_eq!(rolled_back.package, "package-old");
     assert!(choice.gpu);
     assert!(choice.reason.contains("recommended"));
     let explicit = choose(

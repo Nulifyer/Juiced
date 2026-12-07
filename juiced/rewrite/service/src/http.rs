@@ -234,6 +234,10 @@ macro_rules! define_routes {
         fn native_routes() -> Router<AppState> {
             let router = Router::new();
             $(let router = router.route($path, $method($handler).layer(DefaultBodyLimit::max(if $path == "/juiced/library/upload" { usize::MAX } else if $path == "/audio/transcriptions" || crate::media::upload_route($path) { crate::admission::SPEECH_INGRESS_BYTES } else { crate::admission::JSON_INGRESS_BYTES })));)*
+            // Engines install only from their upstream releases; importing a prepared bundle
+            // stays a test seam for the package store.
+            #[cfg(feature = "test-fixture")]
+            let router = router.route("/juiced/runtime-packages/import", post(runtime_import));
             router
         }
     };
@@ -273,9 +277,9 @@ define_routes! {
     (get, "/models/{model}/runtime", model_runtime, "operator"),
     (post, "/models/{model}/runtime", model_runtime_set, "operator"),
     (get, "/juiced/runtime-packages", runtime_packages, "operator"),
-    (post, "/juiced/runtime-packages/import", runtime_import, "operator"),
     (get, "/juiced/engines", engines, "operator"),
     (post, "/juiced/engines/install", engine_install, "operator"),
+    (post, "/juiced/engines/updates", engine_updates, "operator"),
     (post, "/juiced/engines/remove", engine_remove, "operator"),
     (post, "/juiced/engines/switch", engine_switch, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
@@ -1267,12 +1271,14 @@ async fn runtime_packages(State(state): State<AppState>) -> Result<Response, Api
         .into_response()
         .await
 }
+#[cfg(feature = "test-fixture")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RuntimeImportRequest {
     specification_file: PathBuf,
     expected_generation: u64,
 }
+#[cfg(feature = "test-fixture")]
 async fn runtime_import(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<RuntimeImportRequest>,
@@ -1285,10 +1291,17 @@ async fn runtime_import(
         .await
 }
 async fn engines(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    state.manager.refresh_engine_updates().await;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(state.manager.engines().await?),
     ))
+}
+async fn engine_updates(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineUpdateCheck>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.check_engine_updates(request).await.map(Json)
 }
 async fn engine_install(
     State(state): State<AppState>,

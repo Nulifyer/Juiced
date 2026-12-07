@@ -60,15 +60,28 @@ async fn open(
     policy: SourcePolicy,
     accept: &'static str,
 ) -> Result<reqwest::Response, DownloadError> {
+    open_with(url, policy, accept, None).await
+}
+
+async fn open_with(
+    url: &str,
+    policy: SourcePolicy,
+    accept: &'static str,
+    token: Option<&str>,
+) -> Result<reqwest::Response, DownloadError> {
     let mut url = source_url(url, policy, false)?;
     for _ in 0..=MAX_REDIRECTS {
         let client = policy_client(&url, policy).await?;
-        let request = client
+        let mut request = client
             .get(url.clone())
             .header(header::ACCEPT, accept)
             .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::USER_AGENT, USER_AGENT)
-            .send();
+            .header(header::USER_AGENT, USER_AGENT);
+        // A token goes only to the host it was given for, never along a redirect.
+        if let Some(token) = token.filter(|_| url.as_str().starts_with(GITHUB_API_PREFIX)) {
+            request = request.bearer_auth(token);
+        }
+        let request = request.send();
         let response = tokio::time::timeout(IDLE_TIMEOUT, request)
             .await
             .map_err(|_| DownloadError::Network)?
@@ -100,15 +113,19 @@ async fn open(
     Err(DownloadError::SourcePolicy)
 }
 
-pub async fn published_digest(
-    release_url: &str,
-    asset: &str,
+const GITHUB_API_PREFIX: &str = "https://api.github.com/";
+const RELEASE_LISTING_BYTES: usize = 16 * 1024 * 1024;
+
+async fn document(
+    url: &str,
     policy: SourcePolicy,
-) -> Result<(String, u64), DownloadError> {
-    let mut response = open(release_url, policy, "application/vnd.github+json").await?;
+    limit: usize,
+    token: Option<&str>,
+) -> Result<Vec<u8>, DownloadError> {
+    let mut response = open_with(url, policy, "application/vnd.github+json", token).await?;
     if response
         .content_length()
-        .is_some_and(|length| length > RELEASE_DOCUMENT_BYTES as u64)
+        .is_some_and(|length| length > limit as u64)
     {
         return Err(DownloadError::DigestUnavailable);
     }
@@ -118,11 +135,40 @@ pub async fn published_digest(
         .map_err(|_| DownloadError::Network)?
         .map_err(|_| DownloadError::Network)?
     {
-        if body.len() + chunk.len() > RELEASE_DOCUMENT_BYTES {
+        if body.len() + chunk.len() > limit {
             return Err(DownloadError::DigestUnavailable);
         }
         body.extend_from_slice(&chunk);
     }
+    Ok(body)
+}
+
+/// The newest releases of a GitHub repository. `JUICED_GITHUB_TOKEN`, when set, raises
+/// GitHub's limit of 60 anonymous API requests an hour.
+pub async fn releases(
+    url: &str,
+    policy: SourcePolicy,
+) -> Result<Vec<super::upstream::Release>, DownloadError> {
+    let token = std::env::var("JUICED_GITHUB_TOKEN").ok();
+    let body = document(url, policy, RELEASE_LISTING_BYTES, token.as_deref()).await?;
+    super::upstream::parse_releases(&body).ok_or(DownloadError::DigestUnavailable)
+}
+
+/// The newest release of a PyPI package.
+pub async fn pypi(
+    url: &str,
+    policy: SourcePolicy,
+) -> Result<super::upstream::PypiRelease, DownloadError> {
+    let body = document(url, policy, RELEASE_LISTING_BYTES, None).await?;
+    super::upstream::parse_pypi(&body).ok_or(DownloadError::DigestUnavailable)
+}
+
+pub async fn published_digest(
+    release_url: &str,
+    asset: &str,
+    policy: SourcePolicy,
+) -> Result<(String, u64), DownloadError> {
+    let body = document(release_url, policy, RELEASE_DOCUMENT_BYTES, None).await?;
     digest_from_release(&body, asset)
 }
 

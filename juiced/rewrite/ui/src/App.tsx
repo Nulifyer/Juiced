@@ -8,7 +8,6 @@ import { Downloading, useActiveDownloads } from "./Downloading";
 import { useLocalFiles } from "./LocalModels";
 import { Cache } from "./Cache";
 import { ServiceApis, type ConnectTab } from "./ServiceApis";
-import { InstalledRuntimes } from "./InstalledRuntimes";
 import { Dashboard } from "./Dashboard";
 import { Engines } from "./Backends";
 import { Storage } from "./Storage";
@@ -194,7 +193,7 @@ export function App() {
         {screen === "test" && <ServiceTest key={`${epoch}:${testMode}`} mode={testMode} models={snapshot.models} client={client} online={online} />}
         {screen === "connect" && <ServiceApis key={epoch} base={base} client={client} tab={connectTab} models={snapshot.models} online={online} consoleKey={key} onAdoptKey={(next) => { adoptingKey.current = true; setKey(next); }} />}
         {screen === "backend" && backendTab === "storage" && <Storage key={epoch} client={client} online={online} />}
-        {screen === "backend" && backendTab === "engines" && <Engines key={`${epoch}:${engineFocus ?? ""}`} initial={engineFocus} onOpenModel={openModel} client={client} online={online} importer={<InstalledRuntimes client={client} online={online} paused={resources?.paused === true} />} />}
+        {screen === "backend" && backendTab === "engines" && <Engines key={`${epoch}:${engineFocus ?? ""}`} initial={engineFocus} onOpenModel={openModel} client={client} online={online} />}
         {screen === "cache" && <Cache key={epoch} client={client} online={online} models={snapshot.models} />}
       </>}
     </main>

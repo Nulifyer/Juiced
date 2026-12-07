@@ -1900,6 +1900,7 @@ async fn install(
         .unwrap_or_default();
     let (_, body) = manager
         .install_engine(EngineInstall {
+            tag: None,
             engine: engine.name().into(),
             backend: backend.into(),
             expected_generation: generation,

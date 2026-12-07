@@ -87,8 +87,8 @@ pub const OPERATOR_READ_ROUTES: [&str; 31] = [
     "/juiced/barista",
 ];
 pub const WRITE_ROUTES: [&str; 50] = [
-    "/juiced/runtime-packages/import",
     "/juiced/engines/install",
+    "/juiced/engines/updates",
     "/juiced/engines/remove",
     "/juiced/engines/switch",
     "/juiced/models/add",
@@ -411,6 +411,7 @@ pub async fn rejected_manager(config: &Path) -> std::process::Output {
         .args(["--listen", "127.0.0.1:0"])
         .env_remove("LEMONADE_API_KEY")
         .env_remove("LEMONADE_ADMIN_API_KEY")
+        .env("JUICED_ENGINE_UPDATE_CHECKS", "manual")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -652,6 +653,7 @@ impl Server {
             .env_remove("LEMONADE_ADMIN_API_KEY")
             .env("JUICED_HUGGINGFACE_URL", "http://127.0.0.1:9")
             .env("JUICED_TEST_RELEASES_URL", "http://127.0.0.1:9/")
+            .env("JUICED_ENGINE_UPDATE_CHECKS", "manual")
             .env_remove("HF_TOKEN");
         // Live llama.cpp launches go stale when an entry is published beside their absent
         // user config, and other programs publish into the developer's ~/.config at any time.

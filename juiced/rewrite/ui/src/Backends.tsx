@@ -2,27 +2,34 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { Client } from "./api";
 import { gpuMemory, parseSystemInfo, type SystemInfo } from "./hardware";
 import { memorySize } from "./live";
-import { downloadSize, engineGroups, installBusy, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
+import { checkedText, checkEngineUpdates, downloadSize, engineGroups, installBusy, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
 import { Button, Empty, HelpTip, Icon, Switch } from "./ui";
 import { EngineDetail } from "./EngineDetail";
 import { useResource } from "./useResource";
 
-export function Engines({ client, online, importer, initial = null, onOpenModel }: { client: Client; online: boolean; importer: ReactNode; initial?: string | null; onOpenModel?: (id: string) => void }) {
+export function Engines({ client, online, initial = null, onOpenModel }: { client: Client; online: boolean; initial?: string | null; onOpenModel?: (id: string) => void }) {
   const info = useResource(client, "system-info", parseSystemInfo, 30000);
   const engines = useResource(client, "juiced/engines", parseEngines, 3000);
   const [installing, setInstalling] = useState<Record<string, EngineJob>>({});
   const [error, setError] = useState("");
   const [all, setAll] = useState(false);
   const [selected, setSelected] = useState<string | null>(initial);
+  const [checking, setChecking] = useState(false);
   const groups = useMemo(() => engines.data ? engineGroups(engines.data, info.data?.backends ?? [], installing) : [], [engines.data, info.data, installing]);
   const visible = groups.map((group) => ({ ...group, chips: all ? group.chips : group.chips.filter(shownByDefault) })).filter((group) => group.chips.length > 0);
-  async function install(chip: BackendChip) {
+  async function install(chip: BackendChip, tag?: string | null) {
     setError("");
     try {
-      await installEngine(client, chip.engine, chip.backend, (job) => setInstalling((current) => ({ ...current, [chip.key]: job })));
+      await installEngine(client, chip.engine, chip.backend, (job) => setInstalling((current) => ({ ...current, [chip.key]: job })), undefined, tag ?? (chip.state === "installable" ? chip.version : null));
       await engines.reload();
     } catch (failure) { setError(failure instanceof Error ? failure.message : "The engine didn't install."); }
     finally { setInstalling((current) => { const next = { ...current }; delete next[chip.key]; return next; }); }
+  }
+  async function check() {
+    setError(""); setChecking(true);
+    try { await checkEngineUpdates(client); await engines.reload(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "The update check failed."); }
+    finally { setChecking(false); }
   }
   const failure = info.error || engines.error;
   if (!engines.data) return failure ? <div className="action-row"><p className="inline-error" role="alert">{failure}</p><Button onClick={() => { void info.reload(); void engines.reload(); }}>Retry</Button></div> : <p className="muted">Loading engines…</p>;
@@ -38,9 +45,11 @@ export function Engines({ client, online, importer, initial = null, onOpenModel 
     <section aria-label="Engines">
       <div className="toolbar">
         <h2 className="toolbar-title">Engines</h2>
-        <HelpTip label="Engines">★ is the build Juiced picks for new models on this machine. Engines download from pinned releases and are checked against a published checksum. Select an engine to see its builds, the models that use them, and to update or remove them.</HelpTip>
+        <HelpTip label="Engines">★ is the build Juiced picks for new models on this machine. Engines download straight from their projects' releases and are checked against the checksum each release publishes. Juiced looks for newer releases every few hours and offers them as updates; an update moves your models onto it and keeps the build before it so you can move back. Select an engine to see its builds, the models that use them, and to update or remove them.</HelpTip>
         <span className="muted">{installed} installed · {ready} ready to install</span>
         <span className="spacer" />
+        <span className="muted" title={engines.data.updates.failed.length ? `Couldn't reach: ${engines.data.updates.failed.join(", ")}` : undefined}>{checkedText(engines.data.updates)}{engines.data.updates.failed.length ? ` · ${engines.data.updates.failed.length} project${engines.data.updates.failed.length === 1 ? "" : "s"} unreachable` : ""}</span>
+        <Button variant="ghost" disabled={!online || checking || engines.data.updates.checking} onClick={() => void check()}>{checking ? "Checking…" : "Check for updates"}</Button>
         <Switch checked={all} label="Show all engines" onChange={setAll}>Show all</Switch>
         <HelpTip label="Show all engines">Also lists builds that can't be installed here: they need other hardware or another OS, or Juiced has no installer for them yet. Select an engine to see why.</HelpTip>
       </div>
@@ -50,17 +59,16 @@ export function Engines({ client, online, importer, initial = null, onOpenModel 
           <span role="cell"><ul className="engine-chips" aria-label={`${group.name} builds`}>{group.chips.map((chip) => <li key={chip.key}><Chip chip={chip} name={group.name} online={online} busy={busy} onInstall={() => void install(chip)} /></li>)}</ul></span>
         </div>)}
       </div>}
-      <div className="engines-foot">{importer}</div>
     </section>
   </div>
-  {chosen?.installable && <EngineDetail client={client} online={online} engines={engines.data} engine={chosen.key} chips={chosen.chips} onChanged={engines.reload} onInstall={(chip) => void install(chip)} onClose={() => setSelected(null)} onOpenModel={onOpenModel} />}
+  {chosen?.installable && <EngineDetail client={client} online={online} engines={engines.data} engine={chosen.key} chips={chosen.chips} onChanged={engines.reload} onInstall={(chip, tag) => void install(chip, tag)} onClose={() => setSelected(null)} onOpenModel={onOpenModel} />}
   </div>;
 }
 
 function Chip({ chip, name, online, busy, onInstall }: { chip: BackendChip; name: string; online: boolean; busy: boolean; onInstall: () => void }) {
   const star = chip.recommended ? <span className="engine-star" aria-label="Recommended">★</span> : null;
   const version = chip.version ? <span className="engine-version" title={chip.version} aria-hidden="true">{chip.version}</span> : null;
-  if (chip.state === "installable") return <button type="button" className={`engine-chip installable ${chip.replaces ? "update" : ""} ${chip.failure ? "failed" : ""}`} disabled={!online || busy} title={busy ? "Another engine is installing. Juiced installs one at a time." : `${chip.failure ? `The last install failed: ${chip.failure} ` : ""}${chip.replaces ? `Update from ${chip.replaces}` : "Install"}${chip.version ? ` ${chip.version}` : ""}${chip.download_bytes ? ` · ${downloadSize(chip.download_bytes)} download` : ""}${chip.replaces ? ". Then move its models from the engine's details." : ""}`} aria-label={`${chip.replaces ? "Update" : "Install"} ${name} ${chip.label}${chip.download_bytes ? `, ${downloadSize(chip.download_bytes)}` : ""}${chip.recommended ? ", recommended" : ""}${chip.failure ? ", last install failed" : ""}`} onClick={onInstall}>
+  if (chip.state === "installable") return <button type="button" className={`engine-chip installable ${chip.replaces ? "update" : ""} ${chip.failure ? "failed" : ""}`} disabled={!online || busy} title={busy ? "Another engine is installing. Juiced installs one at a time." : `${chip.failure ? `The last install failed: ${chip.failure} ` : ""}${chip.replaces ? `Update from ${chip.replaces}` : "Install"}${chip.version ? ` ${chip.version}` : ""}${chip.tested ? `, the newest upstream release (Juiced was tested with ${chip.tested})` : ""}${chip.download_bytes ? ` · ${downloadSize(chip.download_bytes)} download` : ""}${chip.replaces ? ". Its models move to the update; the old build stays until you remove it." : ""}`} aria-label={`${chip.replaces ? "Update" : "Install"} ${name} ${chip.label}${chip.download_bytes ? `, ${downloadSize(chip.download_bytes)}` : ""}${chip.recommended ? ", recommended" : ""}${chip.failure ? ", last install failed" : ""}`} onClick={onInstall}>
     <Icon name={chip.replaces ? "upload" : "download"} size={12} />{star}{chip.replaces ? `Update ${chip.label}` : chip.label}{version}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}{chip.failure ? <span className="engine-failed">Failed</span> : null}
   </button>;
   if (chip.state === "installing") {

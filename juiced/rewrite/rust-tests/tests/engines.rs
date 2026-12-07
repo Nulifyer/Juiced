@@ -24,6 +24,8 @@ use tokio::{
 const LLAMA_CPU_REPOSITORY: &str = "ggml-org/llama.cpp";
 const LLAMA_CPU_TAG: &str = "b13035";
 const LLAMA_CPU_ASSET: &str = "llama-b13035-bin-ubuntu-x64.tar.gz";
+const LLAMA_NEWER_TAG: &str = "b13100";
+const LLAMA_NEWER_ASSET: &str = "llama-b13100-bin-ubuntu-x64.tar.gz";
 const WHISPER_REPOSITORY: &str = "lemonade-sdk/whisper.cpp-rocm";
 const WHISPER_TAG: &str = "v1.8.4";
 const WHISPER_ASSET: &str = "whisper-v1.8.4-linux-cpu-x86_64.tar.gz";
@@ -84,6 +86,39 @@ async fn fake_github(
                 let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
                 let reply = if path == "/weights/fixture-model.gguf" {
                     response("200 OK", "", &weights)
+                } else if let Some(repository) = path
+                    .strip_prefix("/api/repos/")
+                    .and_then(|rest| rest.strip_suffix("/releases"))
+                {
+                    let mut tags: Vec<&String> = releases
+                        .keys()
+                        .filter(|(r, _, _)| r == repository)
+                        .map(|(_, tag, _)| tag)
+                        .collect();
+                    tags.sort();
+                    tags.dedup();
+                    tags.reverse();
+                    let listing: Vec<_> = tags
+                        .iter()
+                        .enumerate()
+                        .map(|(index, tag)| {
+                            let assets: Vec<_> = releases
+                                .iter()
+                                .filter(|((r, t, _), _)| r == repository && t == *tag)
+                                .map(|((_, _, asset), release)| {
+                                    json!({"name":asset,"size":release.bytes.len(),"digest":format!("sha256:{}", release.published_sha256)})
+                                })
+                                .collect();
+                            json!({"tag_name":tag,"published_at":format!("2026-12-{:02}T00:00:00Z", 28 - index),
+                                "html_url":format!("https://github.com/{repository}/releases/tag/{tag}"),
+                                "draft":false,"prerelease":false,"assets":assets})
+                        })
+                        .collect();
+                    response(
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        json!(listing).to_string().as_bytes(),
+                    )
                 } else if let Some(rest) = path.strip_prefix("/api/repos/") {
                     let found = releases.iter().find(|((repository, tag, _), _)| {
                         rest == format!("{repository}/releases/tags/{tag}")
@@ -245,7 +280,19 @@ async fn engine_server_from(
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
     let llama = release_archive_with("llama-b13035", &worker, extra);
     let whisper = release_archive("whisper-v1.8.4-linux-cpu-x86_64", b"not published");
+    let newer = release_archive_with("llama-b13100", &worker, extra);
     let mut releases = BTreeMap::new();
+    releases.insert(
+        (
+            LLAMA_CPU_REPOSITORY.to_owned(),
+            LLAMA_NEWER_TAG.to_owned(),
+            LLAMA_NEWER_ASSET.to_owned(),
+        ),
+        Release {
+            published_sha256: digest(&newer),
+            bytes: newer,
+        },
+    );
     releases.insert(
         (
             LLAMA_CPU_REPOSITORY.to_owned(),
@@ -1925,4 +1972,120 @@ async fn large_model_add_restart_and_load_timings() {
         assert_eq!(status, StatusCode::OK, "{model}: {loaded}");
         report(&format!("load {model} after restart"), elapsed);
     }
+}
+
+#[tokio::test]
+async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() {
+    let server = engine_server().await;
+    let before = engines(&server, "/v1").await;
+    let cpu = row(&before, "llama.cpp", "cpu");
+    assert_eq!(cpu["build"]["tag"], LLAMA_CPU_TAG);
+    assert_eq!(cpu["tested_tag"], Value::Null);
+    assert_eq!(before["updates"]["checked_at_unix_ms"], Value::Null);
+
+    let (status, installed) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":0,"tag":LLAMA_CPU_TAG}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{installed}");
+    let job = wait_for_job(&server, installed["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    let tested = job["package"].as_str().unwrap().to_owned();
+    let artifact = pull_weights(&server).await;
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.fixture","policy":"on-demand"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+
+    for prefix in PREFIXES {
+        let response = server
+            .request(
+                Method::POST,
+                &format!("{prefix}/juiced/engines/updates"),
+                None,
+                Some(CLIENT_KEY),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{prefix}");
+    }
+    let (status, unknown) = server
+        .post("juiced/engines/updates", json!({"engine":"tensorrt-llm"}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{unknown}");
+    assert_eq!(unknown["error"]["code"], "unknown_engine");
+    let (status, checked) = server
+        .post("juiced/engines/updates", json!({"engine":"all"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert!(checked["checked_at_unix_ms"].is_u64(), "{checked}");
+    let failed = checked["failed_repositories"].as_array().unwrap();
+    assert!(!failed.contains(&json!(LLAMA_CPU_REPOSITORY)), "{checked}");
+
+    let document = engines(&server, "/v1").await;
+    let cpu = row(&document, "llama.cpp", "cpu");
+    assert_eq!(cpu["build"]["tag"], LLAMA_NEWER_TAG);
+    assert_eq!(cpu["build"]["asset"], LLAMA_NEWER_ASSET);
+    assert_eq!(cpu["tested_tag"], LLAMA_CPU_TAG);
+    assert_eq!(
+        cpu["upstream"]["release_url"],
+        format!("https://github.com/{LLAMA_CPU_REPOSITORY}/releases/tag/{LLAMA_NEWER_TAG}")
+    );
+    assert_eq!(cpu["installed_package"], Value::Null);
+
+    let generation = document["generation"].clone();
+    let (status, unknown) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":generation,"tag":"b99999"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{unknown}");
+    assert_eq!(unknown["error"]["code"], "engine_release_unknown");
+
+    let (status, update) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":generation}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{update}");
+    let job = wait_for_job(&server, update["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    assert_eq!(job["tag"], LLAMA_NEWER_TAG);
+    assert_eq!(job["moved_models"], json!(["user.fixture"]));
+    let newer = job["package"].as_str().unwrap().to_owned();
+    assert_ne!(newer, tested);
+
+    let document = engines(&server, "/v1").await;
+    assert_eq!(
+        row(&document, "llama.cpp", "cpu")["installed_package"],
+        newer
+    );
+    let models = |package: &str| {
+        document["installed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["package"] == package)
+            .unwrap()["models"]
+            .clone()
+    };
+    assert_eq!(models(&newer)[0]["model"], "user.fixture");
+    assert_eq!(
+        models(&tested),
+        json!([{"model": "user.fixture", "selection": "previous"}])
+    );
+    let reply = server
+        .post(
+            "chat/completions",
+            json!({"model":"user.fixture","messages":[{"role":"user","content":"hi"}],"max_tokens":4}),
+        )
+        .await;
+    assert_eq!(reply.0, StatusCode::OK, "{}", reply.1);
 }
