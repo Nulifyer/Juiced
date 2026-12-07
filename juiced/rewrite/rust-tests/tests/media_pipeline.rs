@@ -276,9 +276,9 @@ mod engines {
         net::TcpListener,
     };
 
-    const SD_REPOSITORY: &str = "lemonade-sdk/stable-diffusion.cpp";
-    const SD_TAG: &str = "master-1202-711e3f3";
-    const SD_ASSET: &str = "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip";
+    const SD_REPOSITORY: &str = "Nulifyer/engine-builds";
+    const SD_TAG: &str = "stable-diffusion.cpp-master-1203-da1c031";
+    const SD_ASSET: &str = "sd-master-1203-da1c031-linux-cpu-x86_64.tar.gz";
     const KOKOROS_REPOSITORY: &str = "Nulifyer/engine-builds";
     const KOKOROS_TAG: &str = "kokoros-b21";
     const KOKOROS_ASSET: &str = "kokoros-linux-x86_64.tar.gz";
@@ -528,10 +528,22 @@ mod engines {
         let mut assets = BTreeMap::new();
         assets.insert(
             (SD_REPOSITORY, SD_TAG, SD_ASSET),
-            stored_zip(&[
-                ("sd-server", 0o755, &worker),
-                ("libstable-diffusion.so", 0o755, b"fixture library bytes"),
-                ("LICENSE", 0o644, b"MIT fixture"),
+            tar_gz(&[
+                (
+                    "sd-master-1203-da1c031-linux-cpu-x86_64/sd-server",
+                    0o755,
+                    &worker,
+                ),
+                (
+                    "sd-master-1203-da1c031-linux-cpu-x86_64/libstable-diffusion.so",
+                    0o755,
+                    b"fixture library bytes",
+                ),
+                (
+                    "sd-master-1203-da1c031-linux-cpu-x86_64/licenses/LICENSE",
+                    0o644,
+                    b"MIT fixture",
+                ),
             ]),
         );
         assets.insert(

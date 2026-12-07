@@ -3,8 +3,8 @@ use crate::config::Provider;
 
 const WHISPER: &str = super::ENGINE_BUILDS;
 const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
-const SD: &str = "lemonade-sdk/stable-diffusion.cpp";
-const SD_TAG: &str = "master-1202-711e3f3";
+const SD: &str = super::ENGINE_BUILDS;
+const SD_TAG: &str = "stable-diffusion.cpp-master-1203-da1c031";
 const KOKOROS: &str = super::ENGINE_BUILDS;
 const KOKOROS_TAG: &str = "kokoros-b21";
 const PARAKEET: &str = super::ENGINE_BUILDS;
@@ -44,11 +44,28 @@ macro_rules! sd_cuda {
             Some($sm),
             (SD, SD_TAG),
             (
-                concat!("sd-master-711e3f3-ubuntu-cuda-", $sm, "-x64.tar.xz"),
+                concat!("sd-master-1203-da1c031-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
-            ArchiveFormat::TarXz,
+            ArchiveFormat::TarGz,
+        )
+    };
+}
+
+macro_rules! sd_rocm {
+    ($target:literal, $bytes:literal, $sha:literal) => {
+        linux(
+            Engine::StableDiffusionCpp,
+            "rocm",
+            Some($target),
+            (SD, SD_TAG),
+            (
+                concat!("sd-master-1203-da1c031-linux-rocm-", $target, ".tar.gz"),
+                $bytes,
+                $sha,
+            ),
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -320,26 +337,46 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip",
-            30465042,
-            "b11b76777b8a0d8ec1655a35e14b824eb7d0edc3cee66972374a26759924cb4b",
+            "sd-master-1203-da1c031-linux-cpu-x86_64.tar.gz",
+            28574860,
+            "3c478e9423beb02b2bc125ae9be0f8cfc831a8dacff2c799c41a75f6503ecc43",
         ),
-        ArchiveFormat::Zip,
+        ArchiveFormat::TarGz,
     ),
-    with_runtime(
-        linux(
-            Engine::StableDiffusionCpp,
-            "rocm",
-            Some("gfx1150"),
-            (SD, SD_TAG),
-            (
-                "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
-                306864969,
-                "a68d77dc7540957e962147ed9de50317a4e5ceb27b5f6a333c97de7cafe9c816",
-            ),
-            ArchiveFormat::Zip,
-        ),
-        &THEROCK_GFX1150,
+    sd_rocm!(
+        "gfx103X",
+        342752081,
+        "65d15d1b850ed0919a646a8f69dc88dd5c075a97ddfd2f50a52c354981a85064"
+    ),
+    sd_rocm!(
+        "gfx110X",
+        312534073,
+        "6bd486684d0ad11feb12e77154bec0d77fe8d91a86b151042b8c49b299578af3"
+    ),
+    sd_rocm!(
+        "gfx1150",
+        185415113,
+        "2f4ff6cf84d0105b57d4df1c848588cf838e7ad03983f871f863e18dee986772"
+    ),
+    sd_rocm!(
+        "gfx1151",
+        189065900,
+        "9edea74241a506ae1cbfe82d733690958adc7e67a4add2210a8dfdc6632b41a2"
+    ),
+    sd_rocm!(
+        "gfx120X",
+        613668000,
+        "cee244b363184801c067c39dd40636c779a67483ca578e66d51599a5386cb185"
+    ),
+    sd_rocm!(
+        "gfx908",
+        188798499,
+        "d8feab887b0882e19d4cdc5fb71fb6ae8193057608add4a3102dccd36c8ace56"
+    ),
+    sd_rocm!(
+        "gfx90a",
+        304128498,
+        "c83f2322c2b95d8ea99d4f7f573b5181f9c7120b2c8da74a84453e1b3eb00a30"
     ),
     linux(
         Engine::StableDiffusionCpp,
@@ -347,51 +384,51 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
-            41082115,
-            "e461cf8d122ed01b00602ba1458fff69ec10d816d1283838201f6ed150970faf",
+            "sd-master-1203-da1c031-linux-vulkan-x86_64.tar.gz",
+            39187347,
+            "86a1e70c347cb1aa21bebe6227bc2b3c66113a73be51b3d6ee3387611c1031a8",
         ),
-        ArchiveFormat::Zip,
+        ArchiveFormat::TarGz,
     ),
     sd_cuda!(
         "sm_75",
-        592350596,
-        "439802c972d4e80e8b0c9e6211547dd63af6060ef742a6f843654eb94d25b518"
+        454946917,
+        "3f66f9187f83bc24217c3b415c25b01e3f8f0fdbb10eef2023af3aa76e5631ea"
     ),
     sd_cuda!(
         "sm_80",
-        591852412,
-        "ef869d2a13d9f53aa3812cffc0c0060ea66989f022fdf587fff9fb8f3ef27b07"
+        454917905,
+        "987e9dd3bb7ed9f135948617b6a6177d376d9c020ce63bcee1c83540748eb8ec"
     ),
     sd_cuda!(
         "sm_86",
-        590796168,
-        "9bf5d627b597542d57268519d402c3e372d5b466bb8be0282ecb02e3b614854d"
+        453727347,
+        "8ba2f3dfaf38a48f85c216b08f994d919debac069aa8ac4677e9c6fed235f4b8"
     ),
     sd_cuda!(
         "sm_89",
-        590510392,
-        "293abe86b826b2e30fa69baa62b874893648089c170e15f4d2b3ae704ad0ae68"
+        453996039,
+        "d662a4eb17c6b3eb5d598fdd643b993d4c9328e0bfad737a21a02d6007f577e2"
     ),
     sd_cuda!(
         "sm_90",
-        591845852,
-        "c79fd606d33b5b8428df963bee69f3898ba505299ad37e2ead492f552bbfcf8f"
+        455411648,
+        "4712e04f0da53d84e6520941e99a13eb9edc1dc75c423fdb2b178c0673138661"
     ),
     sd_cuda!(
         "sm_100",
-        592850608,
-        "3f094cd1b257f64e9026dd9cab236414da2c55cd24d8a8abbe85da6e94b6fb03"
+        457926221,
+        "66d53b8139780b4e742cc8925058dcf9f2f23c43dff9889b08db066ca5b15f7a"
     ),
     sd_cuda!(
         "sm_120",
-        593382052,
-        "8a752e1b016e593d25923839e44b2f8698224cb9cbdb0235f303be4fdfc5630e"
+        457617488,
+        "0664b2c82b42e25e903d58574db90eef8a507131f5d35472ae77b1d4149ae58b"
     ),
     sd_cuda!(
         "sm_121",
-        593472116,
-        "bdf840665cce566a9a96a2fdd7d173f016098d8ecf2df0ef57f4e6536e8cc38f"
+        457578198,
+        "af2e744c24f70bf000790c22872e04f2de112bab284161617a896a745aa43837"
     ),
     linux(
         Engine::Kokoros,

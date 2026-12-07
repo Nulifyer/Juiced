@@ -742,8 +742,8 @@ mod tests {
     fn hashes_and_gpu_targets_keep_their_place() {
         let sd = build(Engine::StableDiffusionCpp, "cuda", Some("sm_120"));
         assert_eq!(
-            asset_for(&sd, "master-1210-abc1234").unwrap(),
-            "sd-master-abc1234-ubuntu-cuda-sm_120-x64.tar.xz"
+            asset_for(&sd, "stable-diffusion.cpp-master-1210-abc1234").unwrap(),
+            "sd-master-1210-abc1234-linux-cuda-sm_120.tar.gz"
         );
         let noise = build(Engine::TheNoise, "rocm", Some("gfx1151"));
         assert_eq!(

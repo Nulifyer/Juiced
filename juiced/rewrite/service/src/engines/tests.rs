@@ -1478,22 +1478,22 @@ fn media_registrations_bind_every_companion_and_pass_the_argument_grammar() {
 fn image_and_speech_engines_resolve_pinned_linux_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::StableDiffusionCpp, "cuda", &host).unwrap();
-    assert_eq!(cuda.repository, "lemonade-sdk/stable-diffusion.cpp");
-    assert_eq!(cuda.tag, "master-1202-711e3f3");
+    assert_eq!(cuda.repository, "Nulifyer/engine-builds");
+    assert_eq!(cuda.tag, "stable-diffusion.cpp-master-1203-da1c031");
     assert_eq!(
         cuda.asset,
-        "sd-master-711e3f3-ubuntu-cuda-sm_120-x64.tar.xz"
+        "sd-master-1203-da1c031-linux-cuda-sm_120.tar.gz"
     );
     assert_eq!(
         cuda.sha256,
-        Some("8a752e1b016e593d25923839e44b2f8698224cb9cbdb0235f303be4fdfc5630e")
+        Some("0664b2c82b42e25e903d58574db90eef8a507131f5d35472ae77b1d4149ae58b")
     );
     let cpu = report(&cpu_only_host());
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "cpu", &cpu)
             .unwrap()
             .format,
-        ArchiveFormat::Zip
+        ArchiveFormat::TarGz
     );
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "cuda", &cpu).unwrap_err(),

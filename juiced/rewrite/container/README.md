@@ -171,7 +171,7 @@ podman run -d --name juiced -p 8080:8080 -v juiced-data:/data \
 `system-info` reads the GPU's gfx target from KFD topology and picks the matching build. The host needs only the in-kernel `amdgpu` driver; the image adds no ROCm packages.
 
 - llama.cpp ROCm builds come from `Nulifyer/engine-builds`, one archive per target (gfx103X, gfx110X, gfx1150, gfx1151, gfx120X, gfx908, gfx90a). Each bundles the ROCm 10.2.0 libraries it links, the rocBLAS and hipBLASLt kernel data and the gfx kpack device code, so a gfx1150 build is about 180 MB to download.
-- sd.cpp ROCm is catalogued for gfx1150 only: the `lemonade-sdk` `master-1202-711e3f3` build links against ROCm without shipping it. The installer also downloads AMD's TheRock 10.1.0 gfx1150 runtime tarball (`therock-dist-linux-gfx1150-10.1.0.tar.gz`, 1.97 GB, from `stable.repo.amd.com`), checks its pinned SHA-256 and keeps about 670 MB of it inside the package under `rocm/`.
+- sd.cpp ROCm builds come from `Nulifyer/engine-builds` for the same seven targets and bundle ROCm 10.2.0 the same way.
 - whisper.cpp ROCm builds come from `Nulifyer/engine-builds` too and bundle ROCm 10.2.0 the same way (gfx103X, gfx110X, gfx1150, gfx1151, gfx120X, gfx908, gfx90a).
 
 On AMD GPUs, llama.cpp recommends ROCm. sd.cpp and whisper.cpp recommend Vulkan, matching native's backend order. A backend an adopted model names, such as `llamacpp_backend: rocm` or `sd-cpp_backend: vulkan`, still wins. When the recommended backend has no build for the detected target, for example gfx1152 or gfx942, automatic registration uses the best remaining backend that has one, usually Vulkan, and its `reason` names the skipped backend.

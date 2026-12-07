@@ -1,7 +1,7 @@
 use super::*;
 use crate::hardware::tests::{report, strix_host};
 use archive::{ArchiveError, assemble};
-use catalog::{ArchiveFormat, THEROCK_GFX1150, Unresolved, resolve};
+use catalog::{ArchiveFormat, THEROCK_GFX1150, resolve};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -98,13 +98,14 @@ fn gfx1150_resolves_a_self_contained_rocm_build_and_sd_keeps_the_therock_runtime
     );
 
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
-    assert_eq!(
-        sd.asset,
-        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
-    );
-    assert_eq!(sd.tag, "master-1202-711e3f3");
-    assert_eq!(sd.format, ArchiveFormat::Zip);
-    let runtime = sd.runtime.unwrap();
+    assert_eq!(sd.asset, "sd-master-1203-da1c031-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(sd.tag, "stable-diffusion.cpp-master-1203-da1c031");
+    assert_eq!(sd.format, ArchiveFormat::TarGz);
+    assert!(sd.runtime.is_none());
+    let runtime = resolve(Engine::Trellis, "rocm", &host)
+        .unwrap()
+        .runtime
+        .unwrap();
     assert_eq!(runtime.asset, THEROCK_GFX1150.asset);
     assert_eq!(
         runtime.download_url(catalog::THEROCK_HOST),
@@ -119,7 +120,7 @@ fn gfx1150_resolves_a_self_contained_rocm_build_and_sd_keeps_the_therock_runtime
         resolve(Engine::StableDiffusionCpp, "vulkan", &host)
             .unwrap()
             .asset,
-        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
+        "sd-master-1203-da1c031-linux-vulkan-x86_64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "vulkan", &host).unwrap().asset,
@@ -143,7 +144,7 @@ fn gfx1150_resolves_a_self_contained_rocm_build_and_sd_keeps_the_therock_runtime
 }
 
 #[test]
-fn other_rocm_targets_resolve_their_own_build_and_sd_rocm_stays_gfx1150_only() {
+fn other_rocm_targets_resolve_their_own_build_without_a_separate_runtime() {
     let tree = strix_host(true);
     tree.file(
         "sys/class/kfd/kfd/topology/nodes/1/properties",
@@ -153,10 +154,9 @@ fn other_rocm_targets_resolve_their_own_build_and_sd_rocm_stays_gfx1150_only() {
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1151.tar.gz");
     assert!(rocm.runtime.is_none());
-    assert_eq!(
-        resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap_err(),
-        Unresolved::NoMatchingGpu
-    );
+    let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
+    assert_eq!(sd.asset, "sd-master-1203-da1c031-linux-rocm-gfx1151.tar.gz");
+    assert!(sd.runtime.is_none());
     for build in catalog::builds().filter(|build| {
         build
             .runtime

@@ -23,9 +23,9 @@ const LLAMA: (&str, &str, &str) = (
     "llama-b13046-bin-ubuntu-x64.tar.gz",
 );
 const SD: (&str, &str, &str) = (
-    "lemonade-sdk/stable-diffusion.cpp",
-    "master-1202-711e3f3",
-    "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip",
+    "Nulifyer/engine-builds",
+    "stable-diffusion.cpp-master-1203-da1c031",
+    "sd-master-1203-da1c031-linux-cpu-x86_64.tar.gz",
 );
 const KOKOROS: (&str, &str, &str) = (
     "Nulifyer/engine-builds",
@@ -186,7 +186,18 @@ async fn releases(worker: &[u8]) -> Releases {
     );
     assets.insert(
         SD,
-        zip(&[("sd-server", 0o755, worker), ("LICENSE", 0o644, b"MIT")]),
+        tar_gz(&[
+            (
+                "sd-master-1203-da1c031-linux-cpu-x86_64/sd-server",
+                0o755,
+                worker,
+            ),
+            (
+                "sd-master-1203-da1c031-linux-cpu-x86_64/licenses/LICENSE",
+                0o644,
+                b"MIT",
+            ),
+        ]),
     );
     assets.insert(
         KOKOROS,
