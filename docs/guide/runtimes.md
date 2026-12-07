@@ -34,6 +34,7 @@ To install an engine bundle that is already on the server, use
 | llama.cpp hybrid | XDNA2 + ROCm | GGUF | gfx1150 iGPU and XDNA2 NPU |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
+| mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
 | FastFlowLM | NPU | FLM checkpoints | XDNA2 NPU |
 | ONNX Runtime | CPU | Exported encoder classifiers | Any x86_64 or arm64 CPU |
 
@@ -115,6 +116,24 @@ Other engines need their own architecture, tokenizer and file support.
 A successful llama.cpp load does not mean the same file works on vLLM or
 FastFlowLM. vLLM runs original checkpoint folders, not GGUF. DwarfStar4 runs only
 its own GGUFs. Choose it with the `engine` field of `POST /v1/juiced/models/add`.
+
+## Run a GGUF on mistral.rs
+
+mistral.rs is a second engine for GGUF chat models. Juiced never picks it on its
+own. On NVIDIA it uses paged attention, which shares one KV cache across
+parallel requests. AMD hosts get its CPU build only, because upstream publishes
+no ROCm or Vulkan build.
+
+1. In **Models → Discover**, select a GGUF chat quant, or pick a `.gguf` file from
+   the server or this computer.
+2. Under **Engine**, select **mistral.rs**.
+3. Select **Download** or **Install**. Juiced offers to install the mistral.rs
+   build for this machine when it is missing.
+
+The same file can be added again under another name on llama.cpp. From a script,
+send `"engine": "mistralrs"` to `POST /v1/juiced/models/add` or in the `then`
+object of `POST /v1/juiced/library/pull`. mistral.rs loads one GGUF file, so
+split GGUFs stay on llama.cpp.
 
 Use [published variants](variants.md) when another format or quant is needed.
 

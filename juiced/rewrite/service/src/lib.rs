@@ -36,6 +36,7 @@ mod llama_routes;
 pub mod logs;
 pub mod media;
 pub mod metrics;
+pub mod mistralrs;
 pub mod model_discovery;
 mod native_api;
 pub mod native_execution;

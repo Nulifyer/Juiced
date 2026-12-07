@@ -20,6 +20,8 @@ const DS4: &str = "lemonade-sdk/ds4-rocm";
 const DS4_TAG: &str = "b0012";
 const ORT: &str = "lemonade-sdk/ort-server";
 const ORT_TAG: &str = "0.4.0";
+const MISTRALRS: &str = "EricLBuehler/mistral.rs";
+const MISTRALRS_TAG: &str = "v0.9.5";
 const UV: &str = "astral-sh/uv";
 const UV_TAG: &str = "0.13.13";
 
@@ -84,6 +86,26 @@ macro_rules! cuda {
                 $sha,
             ),
             ArchiveFormat::TarXz,
+        )
+    };
+}
+macro_rules! mistralrs_cuda {
+    ($sm:literal, $target:literal, $bytes:literal, $sha:literal) => {
+        linux(
+            Engine::MistralRs,
+            "cuda",
+            Some($target),
+            (MISTRALRS, MISTRALRS_TAG),
+            (
+                concat!(
+                    "mistralrs-cuda130-",
+                    $sm,
+                    "-x86_64-unknown-linux-gnu.tar.gz"
+                ),
+                $bytes,
+                $sha,
+            ),
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -171,6 +193,22 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         note: None,
     },
     EngineInfo {
+        engine: Engine::MistralRs,
+        name: "mistralrs",
+        aliases: &["mistral.rs", "mistral-rs"],
+        recipe: "mistralrs",
+        provider: Provider::MistralRs,
+        entrypoint: "mistralrs",
+        accepts_experimental: true,
+        licenses: &["MIT"],
+        display: "mistral.rs",
+        purpose: "Chat from GGUF files in a Rust engine with paged attention and prefix caching on NVIDIA",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/EricLBuehler/mistral.rs",
+        note: Some("No AMD GPU build is published; AMD hosts run the CPU build."),
+    },
+    EngineInfo {
         engine: Engine::OnnxRuntime,
         name: "onnxruntime",
         aliases: &["ort-server", "onnx-runtime"],
@@ -189,14 +227,33 @@ pub(super) const ENGINES: &[EngineInfo] = &[
 ];
 
 /// vLLM on NVIDIA has no native support row; the CUDA 13 wheels cover these targets.
-pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[SupportRow {
-    recipe: "vllm",
-    backend: "cuda",
-    tier: "experimental",
-    format: "python",
-    os: &["linux"],
-    device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
-}];
+/// mistral.rs has no native recipe at all, so its rows are the whole of its support.
+pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
+    SupportRow {
+        recipe: "vllm",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "mistralrs",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_80, sm_86, sm_89, sm_90, sm_100, sm_120)",
+    },
+    SupportRow {
+        recipe: "mistralrs",
+        backend: "cpu",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "cpu (x86_64)",
+    },
+];
 
 /// Digests are the `sha256:` values GitHub publishes for each release asset.
 pub(super) const BUILDS: &[Build] = &[
@@ -359,6 +416,56 @@ pub(super) const BUILDS: &[Build] = &[
             "917d2b009aaa9f3e42e04ef94e19d93b73f922600c606105872ea6c37f0c2181",
         ),
         ArchiveFormat::TarGz,
+    ),
+    // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
+    // 13.0 runtime libraries.
+    linux(
+        Engine::MistralRs,
+        "cpu",
+        None,
+        (MISTRALRS, MISTRALRS_TAG),
+        (
+            "mistralrs-cpu-x86_64-unknown-linux-gnu.tar.gz",
+            36346799,
+            "9b542da90b6541abd599ff275e3246fa6e144885bdcd67d1f0aefdba1729f7b5",
+        ),
+        ArchiveFormat::TarGz,
+    ),
+    mistralrs_cuda!(
+        "sm80",
+        "sm_80",
+        814620413,
+        "9b3e92a2478ca203cd3627ac5e2822cf58016729b0d9da1aebb81a09afbd95fe"
+    ),
+    mistralrs_cuda!(
+        "sm86",
+        "sm_86",
+        813477683,
+        "457f64d7f6f346a3c6f306ac6b46f7abde90818e327a5319a2a18bd5883c8892"
+    ),
+    mistralrs_cuda!(
+        "sm89",
+        "sm_89",
+        806593804,
+        "c4e287c371b1a48090e5ce78b53bfc09ca52fc2689fa475dae73fb6c571e8deb"
+    ),
+    mistralrs_cuda!(
+        "sm90",
+        "sm_90",
+        814271937,
+        "84a4314967e6101bd303c80994650b73cb909ff0229acd8de8e5a56b10dc2a44"
+    ),
+    mistralrs_cuda!(
+        "sm100",
+        "sm_100",
+        827524794,
+        "0922184bca65267282c533df8e3ca084cec6e7e61853f9ad7d2b0cbfe2a4fb07"
+    ),
+    mistralrs_cuda!(
+        "sm120",
+        "sm_120",
+        825680799,
+        "e3f586d701e641ff3c61fd1efb4059e3bb2bdf7af108976f7a88354b883d7aa6"
     ),
     linux(
         Engine::OnnxRuntime,

@@ -1154,6 +1154,14 @@ impl Manager {
         if engine == Engine::Ds4 {
             models::ds4_registration(&mut registration, estimate.context_tokens, file_bytes);
         }
+        if engine == Engine::MistralRs {
+            crate::mistralrs::registration(
+                &mut registration,
+                estimate.context_tokens,
+                estimate.kv_bytes,
+                &choice.backend,
+            );
+        }
         if choice.backend == crate::hrx::BACKEND
             && let Some(args) = registration["execution_profile"]["args"].as_array_mut()
         {
@@ -1207,7 +1215,7 @@ impl Manager {
 }
 
 /// TheNoise and sd.cpp both read split diffusion safetensors, so the caller picks; any other
-/// named engine must be the one the format already selects.
+/// named engine must be one that reads the detected format, such as ds4 or mistral.rs for GGUF.
 fn select_engine(
     format: models::ModelFormat,
     engine: Option<&str>,
@@ -1230,7 +1238,7 @@ fn select_engine(
                 ..
             },
         ) => Ok(models::ModelFormat::TheNoiseDiffusion { architecture }),
-        (engine, format) if engine == format.engine() => Ok(format),
+        (engine, format) if format.engines().contains(&engine) => Ok(format),
         _ => Err(ApiError::new(
             StatusCode::CONFLICT,
             "engine_format_mismatch",

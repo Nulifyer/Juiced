@@ -169,6 +169,24 @@ send these as `engine_settings`, like the vLLM settings below.
 ds4 models show **Context**, **Threads** and, with **Advanced** on, **Prefill
 chunk**.
 
+## Set mistral.rs launch settings
+
+mistral.rs models show:
+
+- **Context and requests:** **Context** and **Parallel requests**.
+- **KV cache:** **Paged attention** (Auto turns it on for CUDA builds),
+  **KV cache size** in GiB, and **KV cache precision** (`f8e4m3` halves its
+  memory). The size applies only with paged attention, so leave it empty on
+  the CPU build.
+- **Prompt caching:** **Cached prefixes**, the number of earlier prompts whose
+  KV cache is kept for reuse. `0` turns prefix caching off.
+- **Batching** (with **Advanced** on): **Batch tokens** and **Prefill chunk**.
+
+On CUDA, Juiced sets the KV cache size to its memory estimate when the model is
+added, so the engine does not claim the rest of the GPU. Changing **KV cache
+size** moves the model's memory reservation by the same amount. Scripts send
+`engine_settings` such as `{"kv_cache_bytes":1073741824,"kv_cache_type":"f8e4m3"}`.
+
 ## Set vLLM launch settings
 
 vLLM models show their launch settings in groups:

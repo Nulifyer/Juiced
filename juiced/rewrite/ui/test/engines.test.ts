@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { downloadSize, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
 import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
@@ -87,5 +87,18 @@ describe("failed installs", () => {
     expect(lastFailure(retried, "llama.cpp", "cpu")).toBeNull();
     expect(installBusy(retried)).toBe(true);
     expect(lastFailure(failed, "llama.cpp", "rocm")).toBeNull();
+  });
+});
+
+describe("engine choices", () => {
+  test("lists the base engine first, then the engines offered in its place", () => {
+    const engines = parseEngines({ generation: 1, engines: [
+      { engine: "llama.cpp", display: "llama.cpp", recipe: "llamacpp" },
+      { engine: "mistralrs", display: "mistral.rs", recipe: "mistralrs", alternative_to: "llama.cpp" },
+      { engine: "ds4", display: "DwarfStar4", recipe: "ds4" },
+    ], installable: [], installed: [], jobs: [] });
+    expect(engineChoices(engines, "llama.cpp")).toEqual(["llama.cpp", "mistralrs"]);
+    expect(engineChoices(engines, "whisper.cpp")).toEqual(["whisper.cpp"]);
+    expect(engines.descriptors[1]!.alternativeTo).toBe("llama.cpp");
   });
 });

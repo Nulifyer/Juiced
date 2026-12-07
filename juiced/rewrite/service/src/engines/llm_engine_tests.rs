@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 16);
+    assert_eq!(Engine::all().count(), 17);
 }
 
 #[test]
@@ -351,4 +351,55 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(ds4["execution_profile"]["adapter"], "ds4");
     assert_eq!(ds4["resident_bytes"], (81u64 << 30) / 5);
     assert!(crate::runtime_arguments::validate(crate::config::Provider::Ds4, &args).is_ok());
+}
+
+#[test]
+fn mistralrs_runs_on_cuda_where_published_and_on_cpu_everywhere_else() {
+    let rtx = report(&rtx_host());
+    let nvidia = inventory(&rtx);
+    let cuda = resolve(Engine::MistralRs, "cuda", &rtx).unwrap();
+    assert_eq!(
+        cuda.asset,
+        "mistralrs-cuda130-sm120-x86_64-unknown-linux-gnu.tar.gz"
+    );
+    let package = |backend: &str, target: Option<&str>| Installed {
+        package: format!("package-{}", "e".repeat(64)),
+        engine: Some(Engine::MistralRs),
+        backend: Some(backend.into()),
+        gpu_target: target.map(str::to_owned),
+        tag: Some("v0.9.5".into()),
+        installed: true,
+        declared_host_match: true,
+    };
+    let choice = choose(
+        Engine::MistralRs,
+        &nvidia,
+        &rtx,
+        &[package("cuda", Some("sm_120"))],
+        None,
+    )
+    .unwrap();
+    assert_eq!(choice.backend, "cuda");
+    assert!(choice.gpu);
+
+    let strix = report(&strix_host(true));
+    let amd = inventory(&strix);
+    assert_eq!(
+        variant(&amd, "mistralrs", "cuda").state,
+        Availability::Unavailable
+    );
+    assert_eq!(
+        resolve(Engine::MistralRs, "cpu", &strix).unwrap().asset,
+        "mistralrs-cpu-x86_64-unknown-linux-gnu.tar.gz"
+    );
+    let choice = choose(
+        Engine::MistralRs,
+        &amd,
+        &strix,
+        &[package("cpu", None)],
+        None,
+    )
+    .unwrap();
+    assert_eq!(choice.backend, "cpu");
+    assert!(!choice.gpu);
 }

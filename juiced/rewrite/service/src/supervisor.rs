@@ -1644,9 +1644,11 @@ impl RequestLease {
 
     pub fn upstream_model(&self) -> Option<&str> {
         let profile = &self.worker.spec.execution_profile;
-        (profile.adapter == crate::config::Provider::FastFlowLm)
-            .then(|| crate::flm::checkpoint(&profile.args))
-            .flatten()
+        match profile.adapter {
+            crate::config::Provider::FastFlowLm => crate::flm::checkpoint(&profile.args),
+            crate::config::Provider::MistralRs => Some(crate::mistralrs::MODEL),
+            _ => None,
+        }
     }
 
     pub fn speech_dispatched(&mut self) {

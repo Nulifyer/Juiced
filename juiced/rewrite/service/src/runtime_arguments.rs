@@ -533,6 +533,12 @@ fn owned(
             "--host" => Some((2, "--host")),
             _ => None,
         },
+        Provider::MistralRs => match flag {
+            "-f" | "--quantized-file" => Some((0, "--quantized-file")),
+            "-p" | "--port" => Some((1, "--port")),
+            "--host" => Some((2, "--host")),
+            _ => None,
+        },
         Provider::TheNoise => match flag {
             "--dit" => Some((0, "--dit")),
             "--port" => Some((1, "--port")),
@@ -577,6 +583,10 @@ fn member_flag(flag: &str, adapter: Provider, server_phase: bool) -> Option<Arti
         },
         Provider::LlamaCpp => match flag {
             "-mm" | "--mmproj" => Some(ArtifactRole::Projector),
+            _ => None,
+        },
+        Provider::MistralRs => match flag {
+            "--mmproj" => Some(ArtifactRole::Projector),
             _ => None,
         },
         Provider::TheNoise => match flag {
@@ -807,7 +817,11 @@ fn validate_selected(
     let mut server_phase = false;
     let mut position = 0;
     while let Some(argument) = arguments.get(position) {
-        if adapter == Provider::TheNoise && position == 0 && argument == THENOISE_SERVER {
+        if matches!(
+            (adapter, argument.as_str()),
+            (Provider::TheNoise, THENOISE_SERVER) | (Provider::MistralRs, crate::mistralrs::SERVE)
+        ) && position == 0
+        {
             result.push(argument.clone());
             position += 1;
             continue;
@@ -912,6 +926,7 @@ fn validate_selected(
                 )
                 .then_some(1),
                 Provider::Ds4 => crate::vllm::ds4_arity(&flag),
+                Provider::MistralRs => crate::mistralrs::flag_arity(&flag),
                 Provider::OnnxRuntime => (flag == "--verbose").then_some(0),
                 Provider::Vllm => crate::vllm::flag_arity(&flag),
                 Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
@@ -949,6 +964,14 @@ fn validate_selected(
         return Err(Error::new(
             "missing_runtime_binding",
             "The selected worker needs one model binding, one port binding and its required loopback host.",
+        ));
+    }
+    if adapter == Provider::MistralRs
+        && result.first().map(String::as_str) != Some(crate::mistralrs::SERVE)
+    {
+        return Err(Error::new(
+            "missing_runtime_binding",
+            "The mistral.rs worker needs its serve subcommand first.",
         ));
     }
     if adapter == Provider::TheNoise && result.first().map(String::as_str) != Some(THENOISE_SERVER)
@@ -1038,6 +1061,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         | Provider::FastFlowLm
         | Provider::Vllm
         | Provider::Ds4
+        | Provider::MistralRs
         | Provider::OnnxRuntime => false,
         Provider::StableDiffusionCpp => matches!(
             flag,

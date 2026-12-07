@@ -16,6 +16,11 @@ pub enum Kind {
         min: u64,
         max: u64,
     },
+    /// A byte size the engine reads with a unit, written in whole MiB such as `4096MiB`.
+    Mebibytes {
+        min: u64,
+        max: u64,
+    },
     Choice(&'static [&'static str]),
     /// `true` writes the flag, `false` writes `off` (or nothing), `null` leaves the engine default.
     Switch {
@@ -329,6 +334,93 @@ const DS4: &[Setting] = &[
     THREADS,
 ];
 
+const MISTRALRS: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use.",
+        flag: "--max-model-len",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Requests the engine runs at once. They share the KV cache.",
+        flag: "--max-seqs",
+        kind: Kind::Count { min: 1, max: 1024 },
+        advanced: false,
+    },
+    Setting {
+        key: "paged_attention",
+        group: "kv_cache",
+        label: "Paged attention",
+        help: "Stores the KV cache in blocks so requests share memory. CUDA builds only; Auto turns it on there.",
+        flag: "--paged-attn",
+        kind: Kind::Choice(&["auto", "on", "off"]),
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_bytes",
+        group: "kv_cache",
+        label: "KV cache size",
+        help: "Memory reserved for the paged KV cache across all requests. Needs paged attention; without it the cache grows as needed.",
+        flag: "--kv-cache",
+        kind: Kind::Mebibytes {
+            min: 64 << 20,
+            max: 1024 * GIB,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_type",
+        group: "kv_cache",
+        label: "KV cache precision",
+        help: "FP8 halves paged KV cache memory and may lower quality.",
+        flag: "--pa-cache-type",
+        kind: Kind::Choice(&["auto", "f8e4m3"]),
+        advanced: false,
+    },
+    Setting {
+        key: "prefix_cache_count",
+        group: "prompt_cache",
+        label: "Cached prefixes",
+        help: "Earlier prompts whose KV cache is kept for reuse, such as a shared system prompt. 0 turns prefix caching off.",
+        flag: "--prefix-cache-n",
+        kind: Kind::Count { min: 0, max: 1024 },
+        advanced: false,
+    },
+    Setting {
+        key: "batch_size",
+        group: "batching",
+        label: "Batch tokens",
+        help: "Tokens scheduled per step with paged attention. Lower it to reduce peak memory.",
+        flag: "--max-num-batched-tokens",
+        kind: Kind::Count {
+            min: 1,
+            max: 16_777_216,
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "prefill_chunk",
+        group: "batching",
+        label: "Prefill chunk",
+        help: "Prompt tokens read per step while other requests are generating.",
+        flag: "--max-prefill-chunk-tokens",
+        kind: Kind::Count {
+            min: 1,
+            max: 1_048_576,
+        },
+        advanced: true,
+    },
+];
+
 /// The settings an engine adapter manages through its launch arguments.
 pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
@@ -337,6 +429,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
         Provider::WhisperCpp => WHISPER,
         Provider::Parakeet => PARAKEET,
         Provider::Ds4 => DS4,
+        Provider::MistralRs => MISTRALRS,
         _ => &[],
     }
 }
@@ -388,7 +481,7 @@ pub fn schema(provider: Provider) -> Value {
                     field["min"] = json!(min);
                     field["max"] = json!(max);
                 }
-                Kind::Bytes { min, max } => {
+                Kind::Bytes { min, max } | Kind::Mebibytes { min, max } => {
                     field["kind"] = json!("bytes");
                     field["min"] = json!(min);
                     field["max"] = json!(max);
@@ -493,7 +586,7 @@ pub fn values(provider: Provider, args: &[String]) -> Value {
                 .flatten()
                 .and_then(|text| text.parse::<u64>().ok())
                 .map(Value::from),
-            Kind::Bytes { .. } => find(args, setting.flag, 1)
+            Kind::Bytes { .. } | Kind::Mebibytes { .. } => find(args, setting.flag, 1)
                 .flatten()
                 .and_then(byte_count)
                 .map(Value::from),
@@ -598,6 +691,16 @@ pub fn apply(
                     .filter(|number| (min..=max).contains(number))
                     .ok_or_else(|| range(min, max))?;
                 Some(vec![setting.flag.to_owned(), number.to_string()])
+            }
+            (Kind::Mebibytes { min, max }, value) => {
+                let number = value
+                    .as_u64()
+                    .filter(|number| (min..=max).contains(number))
+                    .ok_or_else(|| range(min, max))?;
+                Some(vec![
+                    setting.flag.to_owned(),
+                    format!("{}MiB", number >> 20),
+                ])
             }
             (Kind::Choice(choices), Value::String(text)) if choices.contains(&text.as_str()) => {
                 Some(vec![setting.flag.to_owned(), text.clone()])
@@ -823,5 +926,53 @@ mod tests {
         assert_eq!(byte_count("4GiB"), Some(4 << 30));
         assert_eq!(byte_count("4G"), Some(4_000_000_000));
         assert_eq!(byte_count("4x"), None);
+    }
+
+    #[test]
+    fn mistralrs_settings_write_its_flags_and_byte_units() {
+        let base = args(&[
+            "serve",
+            "--quantized-file",
+            "{model}",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "{port}",
+            "--max-model-len",
+            "8192",
+            "--kv-cache",
+            "1GiB",
+        ]);
+        let view = values(Provider::MistralRs, &base);
+        assert_eq!(view["context_tokens"], 8192);
+        assert_eq!(view["kv_cache_bytes"], 1u64 << 30);
+        assert_eq!(view["paged_attention"], Value::Null);
+        let next = apply(
+            Provider::MistralRs,
+            &base,
+            &patch(
+                json!({"kv_cache_bytes": 1610612736u64, "paged_attention": "on",
+                "prefix_cache_count": 0, "context_tokens": 16384}),
+            ),
+        )
+        .unwrap();
+        assert!(
+            next.windows(2)
+                .any(|pair| pair == ["--kv-cache", "1536MiB"])
+        );
+        assert!(next.windows(2).any(|pair| pair == ["--paged-attn", "on"]));
+        assert!(
+            next.windows(2)
+                .any(|pair| pair == ["--prefix-cache-n", "0"])
+        );
+        assert!(crate::runtime_arguments::validate(Provider::MistralRs, &next).is_ok());
+        assert!(
+            apply(
+                Provider::MistralRs,
+                &base,
+                &patch(json!({"kv_cache_type": "fp8"}))
+            )
+            .is_err()
+        );
     }
 }

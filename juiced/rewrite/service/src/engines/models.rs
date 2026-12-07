@@ -170,7 +170,7 @@ impl ModelFormat {
     /// Engines that can serve this format; the first is the automatic choice.
     pub fn engines(&self) -> Vec<Engine> {
         match self {
-            Self::Gguf { .. } => vec![Engine::LlamaCpp, Engine::Ds4],
+            Self::Gguf { .. } => vec![Engine::LlamaCpp, Engine::Ds4, Engine::MistralRs],
             other => vec![other.engine()],
         }
     }

@@ -26,6 +26,8 @@ function modelId(file: string): string {
   return (splitPart(name)?.prefix ?? name.replace(/\.(gguf|bin|safetensors|onnx)$/, "")).trim();
 }
 /** The name a downloaded quant is added under. */
+/** A GGUF chat quant, which other chat engines can run in place of llama.cpp. */
+const ggufChat = (model: LibraryModel, quant: Quant) => quant.kind === "quant" && model.task === "chat" && (quant.engine ?? "llama.cpp") === "llama.cpp" && /\.gguf$/i.test(quant.file);
 const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" && model.nativeId ? model.nativeId : modelId(quant.file);
 type Row = { model: LibraryModel; quants: Quant[]; quant: Quant | undefined };
 /** A repository to open on arrival, with one of its quants when `file` or `label` is set. */
@@ -355,7 +357,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         {ready && <div className="add-name"><label htmlFor="local-model-id">Model name</label><input id="local-model-id" value={file.id} maxLength={128} onChange={(event) => local.rename(event.target.value)} /></div>}
         {ready && <ProjectorChoice file={file} onChoose={local.chooseProjector} />}
         {fileUsers.length > 0 && !installedHere.current.has(resetKey) ? <div className="added"><p className="inline-success" role="status">Installed as {fileUsers[0]}.</p><div className="action-row"><Button variant="primary" onClick={() => onOpenModel(fileUsers[0]!)}>Open model</Button></div></div>
-          : <AddModel client={client} online={online} target={target} id={targetId} ready={ready} resetKey={resetKey} onRegistered={async () => { installedHere.current.add(resetKey); await onRegistered(); }} onOpenModel={onOpenModel} />}
+          : <AddModel client={client} online={online} target={target} id={targetId} ready={ready} resetKey={resetKey} baseEngine={/\.gguf$/i.test(file.name) ? "llama.cpp" : undefined} onRegistered={async () => { installedHere.current.add(resetKey); await onRegistered(); }} onOpenModel={onOpenModel} />}
       </div>
     </aside>}
     {model && quant && <aside className="inspector find-detail" aria-label="Model detail">
@@ -393,7 +395,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : quant.present ? failedAdd ? <div className="action-row wrap"><p className="inline-warning">{thenFailure(failedAdd.then!) ?? "The model wasn't installed."}</p><Button variant="primary" disabled={!online} onClick={() => void retryInstall(failedAdd.id)}>Retry</Button></div>
               : onDisk?.install && onDisk.install.state !== "pending" ? <p className="inline-warning">On disk, but not a model yet. {onDisk.install.message}</p>
               : <p className="muted" role="status">Installing…</p>
-            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy) => download(model, quant, policy, { id: targetId, engine: quant.engine === "thenoise" ? "thenoise" : undefined }) } : undefined} />)}
+            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }) } : undefined} baseEngine={ggufChat(model, quant) ? "llama.cpp" : undefined} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
       </div>
     </aside>}

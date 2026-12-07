@@ -284,8 +284,10 @@ fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
         assert!(sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(build.archive_bytes > 0);
         if let Some(target) = build.gpu_target.filter(|_| !every_target) {
+            // mistral.rs names CUDA targets without the underscore (`sm80`).
             assert!(
                 build.asset.contains(target)
+                    || build.asset.contains(&target.replace('_', ""))
                     || build
                         .runtime
                         .is_some_and(|runtime| runtime.gpu_target == target

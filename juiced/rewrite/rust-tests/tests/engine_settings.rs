@@ -153,3 +153,45 @@ async fn vllm_kv_cache_prefix_caching_and_sampling_save_as_engine_arguments() {
         "extra arguments keep engine settings"
     );
 }
+
+#[tokio::test]
+async fn mistralrs_paged_kv_cache_and_prefix_cache_save_as_engine_arguments() {
+    let mut server = Server::prepare(true, |config| {
+        let model = &mut config["models"][0];
+        model["provider"] = json!("mistralrs");
+        let events = model["args"][5].clone();
+        model["args"] = json!([
+            "serve",
+            "--quantized-file",
+            "{model}",
+            "--port",
+            "{port}",
+            "--events",
+            events,
+            "--max-model-len",
+            "8192",
+            "--max-seqs",
+            "1"
+        ]);
+    });
+    server.start().await;
+    let view = server.get("models/fixture.one/options").await;
+    let settings = &view["engine_settings"];
+    assert_eq!(settings["values"]["context_tokens"], 8192, "{view}");
+    assert_eq!(settings["values"]["kv_cache_bytes"], Value::Null);
+    let (status, saved) = server
+        .post(
+            "models/fixture.one/options",
+            json!({"expected_revision":view["revision"],"engine_settings":{
+                "paged_attention": "on", "kv_cache_bytes": 2147483648u64, "kv_cache_type": "f8e4m3",
+                "prefix_cache_count": 4, "parallel_slots": 2}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let view = server.get("models/fixture.one/options").await;
+    let values = &view["engine_settings"]["values"];
+    assert_eq!(values["kv_cache_bytes"], 2147483648u64);
+    assert_eq!(values["paged_attention"], "on");
+    assert_eq!(values["prefix_cache_count"], 4);
+    assert_eq!(view["physical_slots"], 2);
+}

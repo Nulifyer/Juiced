@@ -2138,6 +2138,7 @@ pub(crate) async fn forward_prioritized(
         body
     };
     let model = request_model(&original_body)?;
+    let requested = model.to_string();
     let (base, mut lease, body) = if manager.memory_protected() {
         let prepared = manager.prepare_protected_request(&model, operation, &original_body)?;
         let (base, lease, normalized) = manager.begin_protected_request(prepared).await?;
@@ -2250,13 +2251,16 @@ pub(crate) async fn forward_prioritized(
             Operation::Chat | Operation::Completion | Operation::Responses
         ))
     .then(crate::engine_usage::Tail::default);
+    let rename = (lease.adapter() == crate::config::Provider::MistralRs)
+        .then(|| crate::mistralrs::ModelRename::new(&requested));
     let tracked = stream::unfold(
-        (upstream.bytes_stream(), lease, false, tail),
-        move |(mut upstream, mut lease, failed, mut tail): (
+        (upstream.bytes_stream(), lease, false, tail, rename),
+        move |(mut upstream, mut lease, failed, mut tail, mut rename): (
             _,
             RequestLease,
             bool,
             Option<crate::engine_usage::Tail>,
+            Option<crate::mistralrs::ModelRename>,
         )| async move {
             if failed {
                 return None;
@@ -2276,9 +2280,13 @@ pub(crate) async fn forward_prioritized(
                     if let Some(tail) = tail.as_mut() {
                         tail.push(&bytes);
                     }
+                    let bytes = match rename.as_mut() {
+                        Some(rename) => Bytes::from(rename.push(&bytes)),
+                        None => bytes,
+                    };
                     Some((
                         Ok::<_, std::io::Error>(bytes),
-                        (upstream, lease, false, tail),
+                        (upstream, lease, false, tail, rename),
                     ))
                 }
                 Some(Err(timed_out)) => {
@@ -2292,7 +2300,7 @@ pub(crate) async fn forward_prioritized(
                     );
                     Some((
                         Err(std::io::Error::other("The engine response was interrupted")),
-                        (upstream, lease, true, None),
+                        (upstream, lease, true, None, None),
                     ))
                 }
                 None => {
@@ -2308,7 +2316,9 @@ pub(crate) async fn forward_prioritized(
                         },
                         Some(status.as_u16()),
                     );
-                    None
+                    let held = rename.map(crate::mistralrs::ModelRename::finish)?;
+                    (!held.is_empty())
+                        .then(|| (Ok(Bytes::from(held)), (upstream, lease, true, None, None)))
                 }
             }
         },

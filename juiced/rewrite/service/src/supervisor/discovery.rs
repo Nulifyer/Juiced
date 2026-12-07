@@ -162,6 +162,7 @@ pub(crate) fn recipe(provider: Provider) -> Option<&'static str> {
         Provider::FastFlowLm => Some("flm"),
         Provider::Vllm => Some("vllm"),
         Provider::Ds4 => Some("ds4"),
+        Provider::MistralRs => Some("mistralrs"),
         Provider::OnnxRuntime => Some("onnxruntime"),
         Provider::AceStep => Some("acestep"),
         Provider::ThinkSound => Some("thinksound"),

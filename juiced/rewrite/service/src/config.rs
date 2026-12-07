@@ -277,6 +277,8 @@ pub enum Provider {
     FastFlowLm,
     Vllm,
     Ds4,
+    #[serde(rename = "mistralrs")]
+    MistralRs,
     #[serde(rename = "onnxruntime")]
     OnnxRuntime,
     #[serde(rename = "acestep")]
@@ -305,6 +307,7 @@ impl Provider {
             Self::FastFlowLm => Some("fastflowlm"),
             Self::Vllm => Some("vllm"),
             Self::Ds4 => Some("ds4"),
+            Self::MistralRs => Some("mistral-rs"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
             Self::ThinkSound => Some("thinksound-cpp"),
@@ -325,6 +328,7 @@ impl Provider {
             "fastflowlm" => Some(Self::FastFlowLm),
             "vllm" => Some(Self::Vllm),
             "ds4" => Some(Self::Ds4),
+            "mistral-rs" => Some(Self::MistralRs),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
             "thinksound-cpp" => Some(Self::ThinkSound),
@@ -354,6 +358,7 @@ impl Provider {
             | Self::FastFlowLm
             | Self::Vllm
             | Self::Ds4
+            | Self::MistralRs
             | Self::OnnxRuntime => &[],
         }
     }
@@ -376,6 +381,7 @@ impl Provider {
             | Self::Moonshine
             | Self::Asr4all
             | Self::Vllm
+            | Self::MistralRs
             | Self::OnnxRuntime
             | Self::AceStep
             | Self::ThinkSound

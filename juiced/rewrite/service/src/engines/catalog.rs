@@ -20,6 +20,7 @@ pub enum Engine {
     FastFlowLm,
     Vllm,
     Ds4,
+    MistralRs,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
     WhisperCpp,
@@ -98,6 +99,14 @@ impl Engine {
     pub fn accepts_experimental(self) -> bool {
         self.info().accepts_experimental
     }
+    /// An engine an operator may pick instead of `engine` for the same model files. The
+    /// automatic choice stays with the other engine.
+    pub fn alternative_to(self) -> Option<Self> {
+        match self {
+            Self::MistralRs => Some(Self::LlamaCpp),
+            _ => None,
+        }
+    }
     /// What the console shows for the engine, so it needs no table of its own.
     pub fn descriptor(self) -> serde_json::Value {
         let info = self.info();
@@ -114,6 +123,7 @@ impl Engine {
             "note": info.note, "licenses": info.licenses, "recipe": info.recipe,
             "kind": if environment { "environment" } else { "binary" },
             "backends": backends,
+            "alternative_to": self.alternative_to().map(Self::name),
         })
     }
 }
