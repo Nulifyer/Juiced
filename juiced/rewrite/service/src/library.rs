@@ -25,6 +25,7 @@ use crate::{
         ArtifactError, ArtifactRole, ArtifactSetMember, ArtifactSetOrigin, ArtifactSetSpec,
         ArtifactStore, DownloadRequest, JobState, Presence, SetOperation, SourcePolicy,
     },
+    engines::catalog::Engine,
 };
 use axum::http::StatusCode;
 use futures_util::StreamExt;
@@ -131,6 +132,70 @@ impl Task {
             None => self == Self::Chat && pipeline.is_none(),
         }
     }
+    /// Whether an engine's descriptor tasks include this task.
+    fn served_by(self, engine: Engine) -> bool {
+        let names: &[&str] = match self {
+            Self::Chat => &["chat"],
+            Self::Embeddings => &["embeddings"],
+            Self::Transcription => &["transcription"],
+            Self::Tts => &["speech"],
+            Self::Image => &["images"],
+            Self::AudioGeneration => &["music", "sound"],
+            Self::Model3d => &["3d"],
+            Self::Classify => &["classify"],
+        };
+        engine.info().tasks.iter().any(|task| names.contains(task))
+    }
+    /// The task an engine serves, when it serves only one.
+    fn of_engine(engine: Engine) -> Option<Self> {
+        let mut tasks = [
+            Self::Chat,
+            Self::Embeddings,
+            Self::Transcription,
+            Self::Tts,
+            Self::Image,
+            Self::AudioGeneration,
+            Self::Model3d,
+            Self::Classify,
+        ]
+        .into_iter()
+        .filter(|task| task.served_by(engine));
+        match (tasks.next(), tasks.next()) {
+            (Some(task), None) => Some(task),
+            _ => None,
+        }
+    }
+}
+
+/// The engines that can serve a search result: the one Juiced chooses by default, then the
+/// alternatives that run the same files for the entry's task and GGUF architecture.
+fn runs_on(
+    task: Option<Task>,
+    catalog_engine: Option<Engine>,
+    checkpoint: Option<checkpoint::Kind>,
+    architecture: Option<&str>,
+) -> Vec<Engine> {
+    let primary = checkpoint
+        .map(checkpoint::Kind::engine)
+        .or(catalog_engine)
+        .or(match task {
+            None | Some(Task::Chat | Task::Embeddings) => Some(Engine::LlamaCpp),
+            Some(Task::Image) => Some(Engine::StableDiffusionCpp),
+            Some(_) => None,
+        });
+    let Some(primary) = primary else {
+        return Vec::new();
+    };
+    std::iter::once(primary)
+        .chain(Engine::all().filter(|engine| {
+            engine.alternative_to() == Some(primary)
+                && checkpoint.is_none_or(|kind| checkpoint::Kind::for_engine(*engine) == Some(kind))
+                && task.is_none_or(|task| task.served_by(*engine))
+                && engine
+                    .architectures()
+                    .is_none_or(|known| architecture.is_some_and(|found| known.contains(&found)))
+        }))
+        .collect()
 }
 
 fn name_part(value: &str) -> bool {
@@ -1081,7 +1146,7 @@ impl Library {
         }
         let engine = match query.engine.as_deref() {
             None => None,
-            Some(name) => Some(crate::engines::catalog::Engine::parse(name).ok_or_else(|| {
+            Some(name) => Some(Engine::parse(name).ok_or_else(|| {
                 invalid("Use an engine name such as llama.cpp, vllm, onnxruntime or thenoise.")
             })?),
         };
@@ -1102,7 +1167,7 @@ impl Library {
             ));
         }
         let wanted_kind = engine.and_then(checkpoint::Kind::for_engine);
-        let task = query.task;
+        let task = query.task.or(engine.and_then(Task::of_engine));
         let first_page = query.cursor.is_none();
         let terms: Vec<String> = text
             .split_whitespace()
@@ -1117,11 +1182,13 @@ impl Library {
                     Some(repo) => model.repo.eq_ignore_ascii_case(repo),
                     None => model.matches(&terms, task),
                 })
-                .filter(|model| match engine {
-                    None => true,
-                    Some(engine) => model
-                        .engine
-                        .map_or(wanted_kind.is_none(), |known| known == engine),
+                .filter(|model| {
+                    // The architecture is known only once the repository is read.
+                    engine.is_none_or(|engine| {
+                        let assumed = engine.architectures().and_then(|known| known.first());
+                        runs_on(Some(model.task), model.engine, None, assumed.copied())
+                            .contains(&engine)
+                    })
                 })
                 .take(limit)
                 .collect()
@@ -1137,6 +1204,22 @@ impl Library {
         let streams: Vec<(hub::Stream, usize)> = match wanted_kind {
             _ if exact.is_some() || catalog_only => Vec::new(),
             Some(kind) => vec![(hub::Stream::Checkpoint(Some(kind.hub_filter())), limit)],
+            // Other engines' files are found through the catalog only.
+            None if engine.is_some_and(|engine| {
+                !runs_on(
+                    task,
+                    None,
+                    None,
+                    engine
+                        .architectures()
+                        .and_then(|known| known.first())
+                        .copied(),
+                )
+                .contains(&engine)
+            }) =>
+            {
+                Vec::new()
+            }
             None if engine.is_some() || !first_page => vec![(hub::Stream::Gguf, limit)],
             None => vec![
                 (hub::Stream::Gguf, limit),
@@ -1378,6 +1461,24 @@ impl Library {
             let leftovers = if catalog_only { 0 } else { limit };
             attach_local(&mut entries, local, &terms, task, leftovers);
         }
+        if let Some(engine) = engine {
+            entries.retain_mut(|entry| {
+                let (task, catalog_engine) =
+                    (entry.task, entry.catalog.and_then(|model| model.engine));
+                let architecture = entry.architecture.clone();
+                let runs = |checkpoint| {
+                    runs_on(task, catalog_engine, checkpoint, architecture.as_deref())
+                        .contains(&engine)
+                };
+                match &mut entry.variants {
+                    Some(variants) => {
+                        variants.retain(|variant| runs(variant.checkpoint));
+                        !variants.is_empty()
+                    }
+                    None => runs(None),
+                }
+            });
+        }
         let cache = self.cache_presence();
         let digests: BTreeSet<String> = entries
             .iter()
@@ -1413,7 +1514,7 @@ impl Library {
             "schema_version": 1,
             "query": text,
             "task": task,
-            "engine": engine.map(crate::engines::catalog::Engine::name),
+            "engine": engine.map(Engine::name),
             "offline": self.policy == SourcePolicy::Offline,
             "source_policy": self.policy,
             "artifact_generation": store.as_ref().map(|store| store.generation()),
@@ -2446,7 +2547,16 @@ fn variant_json(
             .checkpoint
             .map(|kind| kind.engine())
             .or(entry.catalog.and_then(|model| model.engine))
-            .map(crate::engines::catalog::Engine::name),
+            .map(Engine::name),
+        "engines": runs_on(
+            entry.task,
+            entry.catalog.and_then(|model| model.engine),
+            variant.checkpoint,
+            entry.architecture.as_deref(),
+        )
+        .into_iter()
+        .map(Engine::name)
+        .collect::<Vec<_>>(),
         "file": variant.primary,
         "parts": variant.parts,
         "complete": variant.complete,

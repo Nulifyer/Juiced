@@ -17,10 +17,16 @@ with the loading policy you want.
    | Filter | Choices |
    |---|---|
    | **Any type** | What the model does, such as **Chat** or **Speech to text** |
-   | **Any engine** | The engine that runs it, such as llama.cpp, vLLM or FastFlowLM |
+   | **Any engine** | Every engine Juiced knows, with the formats it loads. Engines not installed here are marked **not installed** |
    | **Any hardware** | **Fits GPU**, **Fits memory** (GPU or system memory) or **NPU** |
    | **Any size** | The size of a quant, from **Under 2 GiB** to **Over 24 GiB** |
    | **Best match** | The order of search results: **Most downloads** or **Smallest first** |
+
+   With an engine filter, results show only files that engine runs: its model
+   formats, its task, and for Strata only GGUFs of its one architecture. The
+   detail panel's **Runs on** lists every engine that can run a quant. When
+   there is a choice, **Engine** starts on the filter's engine, and Juiced
+   offers to install it on download if it is missing.
 
    With a hardware or size filter, each result offers a quant that matches.
    Results load 12 repositories at a time. When there are more, the count reads

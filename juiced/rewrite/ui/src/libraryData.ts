@@ -1,7 +1,7 @@
 import { wordsMatch } from "./search";
 export type QuantJob = { id: string; state: string; downloaded_bytes: number; expected_bytes: number | null };
 export type QuantFile = { file: string; bytes: number | null; member: string | null };
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; revision: string | null; file: string; parts: number; bytes: number | null; recommended: boolean; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; file: string; parts: number; bytes: number | null; recommended: boolean; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 export type LibraryModel = { id: string; repo: string; name: string; nativeId: string | null; publisher: string | null; task: string | null; source: "catalog" | "huggingface" | "local" | "flm"; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; quants: Quant[] };
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
@@ -26,7 +26,7 @@ export function parseSearch(value: unknown): SearchResult {
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
-          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), revision: text(quant.revision), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), recommended: quant.recommended === true, pullable: quant.pullable === true,
+          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), engines: Array.isArray(quant.engines) ? quant.engines.filter((name: unknown): name is string => typeof name === "string").slice(0, 16) : [], revision: text(quant.revision), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), recommended: quant.recommended === true, pullable: quant.pullable === true,
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
           jobs: list(quant.jobs, 16).map((job) => ({ id: text(job.id) ?? "", state: text(job.state) ?? "", downloaded_bytes: number(job.downloaded_bytes) ?? 0, expected_bytes: number(job.expected_bytes) })),
@@ -83,6 +83,13 @@ export function quantNames(quants: Quant[]): Map<Quant, string> {
 export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
 /** Engines Discover can narrow to; the checkpoint engines list original model folders. */
 export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["exllamav3", "ExLlamaV3 (EXL3)"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
+
+/** Discover's Engine filter: every engine Juiced knows, with its formats, marking the ones not installed here. FastFlowLM has its own NPU entry. */
+export function searchEngineOptions(engines: { descriptors: { engine: string; display: string; formats: string[] }[]; installed: { engine: string | null }[] } | null | undefined): [string, string][] {
+  if (!engines?.descriptors.length) return searchEngines.map(([id, label]) => [id, label]);
+  const installed = new Set(engines.installed.map((row) => row.engine));
+  return engines.descriptors.filter((row) => row.engine !== "fastflowlm").map((row) => [row.engine, `${row.display} (${row.formats.join(", ")})${installed.has(row.engine) ? "" : " · not installed"}`]);
+}
 export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
@@ -128,7 +135,7 @@ export function flmResults(flm: Flm | null, query: string, task: string | null):
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, revision: null, file: item.checkpoint, parts: 1, bytes, recommended: false, pullable: true,
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, file: item.checkpoint, parts: 1, bytes, recommended: false, pullable: true,
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }

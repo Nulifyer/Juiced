@@ -739,6 +739,115 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
     }
 }
 
+#[test]
+fn search_results_list_every_engine_that_runs_them() {
+    let names = |engines: Vec<Engine>| engines.into_iter().map(Engine::name).collect::<Vec<_>>();
+    assert_eq!(
+        names(runs_on(Some(Task::Chat), None, None, Some("llama"))),
+        ["llama.cpp", "ik_llama.cpp", "mistralrs"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Chat), None, None, Some("qwen35moe"))),
+        ["llama.cpp", "ik_llama.cpp", "mistralrs", "strata"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Embeddings), None, None, None)),
+        ["llama.cpp"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Chat),
+            None,
+            Some(checkpoint::Kind::Transformers),
+            None
+        )),
+        ["vllm", "sglang"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Chat),
+            None,
+            Some(checkpoint::Kind::Exl3),
+            None
+        )),
+        ["exllamav3"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Transcription),
+            Some(Engine::WhisperCpp),
+            None,
+            None
+        )),
+        ["whisper.cpp"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Image), None, None, None)),
+        ["sd.cpp"]
+    );
+    assert!(runs_on(Some(Task::Tts), None, None, None).is_empty());
+    assert_eq!(
+        Task::of_engine(Engine::WhisperCpp),
+        Some(Task::Transcription)
+    );
+    assert_eq!(Task::of_engine(Engine::LlamaCpp), None);
+}
+
+#[tokio::test]
+async fn an_engine_search_lists_only_files_that_engine_runs() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let search = |engine: &str| {
+        let library = library.clone();
+        let store = store.clone();
+        let engine = engine.to_owned();
+        async move {
+            library
+                .search(
+                    Some(store),
+                    SearchQuery {
+                        engine: Some(engine),
+                        ..query("fixture")
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let mistral = search("mistralrs").await;
+    let split = entry(&mistral, SPLIT_REPO);
+    assert_eq!(
+        quant(split, "Split-Q4_K_M-00001-of-00003.gguf")["engines"],
+        json!(["llama.cpp", "ik_llama.cpp", "mistralrs"])
+    );
+    let repos = |result: &Value| -> Vec<String> {
+        result["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["repo"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(!repos(&mistral).contains(&"fixture/Embed-GGUF".to_owned()));
+    // The fixture's GGUFs declare no architecture, so Strata runs none of them.
+    assert!(
+        !repos(&search("strata").await)
+            .iter()
+            .any(|repo| repo.starts_with("fixture/"))
+    );
+    let whisper = search("whisper.cpp").await;
+    assert!(
+        !repos(&whisper)
+            .iter()
+            .any(|repo| repo.starts_with("fixture/"))
+    );
+    for entry in whisper["data"].as_array().unwrap() {
+        assert_eq!(entry["task"], "transcription", "{entry}");
+    }
+}
+
 #[tokio::test]
 async fn bounded_upstream_failures_keep_the_catalog_available() {
     let fixture = fixture().await;

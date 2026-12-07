@@ -29,8 +29,8 @@ export type DownloadThenAdd = { disabled: boolean; start: (policy: Policy, engin
 /** A source the service registers through its own route, such as a FastFlowLM checkpoint. */
 export type Register = (policy: Policy) => Promise<{ model: string | { id?: string }; backend: string }>;
 
-/** Policy choice, engine choice and engine install for a download, or for a file the operator brought in (an upload, a linked file, a FastFlowLM checkpoint). `baseEngine` is the engine the files would run on by default; when the service offers alternatives for it, the operator picks one. */
-export function AddModel({ client, online, target, size, id, engine, baseEngine, architecture, ready, blocked, fallback, download, downloadLabel = "Download", register, onRegistered, onOpenModel, resetKey }: { client: Client; online: boolean; target: AddTarget | null; size?: number; id: string; engine?: string; baseEngine?: string; architecture?: string | null; ready: boolean; blocked?: string; fallback?: ReactNode; download?: DownloadThenAdd; downloadLabel?: string; register?: Register; onRegistered: () => Promise<void>; onOpenModel: (id: string) => void; resetKey: string }) {
+/** Policy choice, engine choice and engine install for a download, or for a file the operator brought in (an upload, a linked file, a FastFlowLM checkpoint). `baseEngine` is the engine the files would run on by default; when the service offers alternatives for it, the operator picks one, starting from `preferred` when that is one of them. */
+export function AddModel({ client, online, target, size, id, engine, baseEngine, preferred, architecture, ready, blocked, fallback, download, downloadLabel = "Download", register, onRegistered, onOpenModel, resetKey }: { client: Client; online: boolean; target: AddTarget | null; size?: number; id: string; engine?: string; baseEngine?: string; preferred?: string | null; architecture?: string | null; ready: boolean; blocked?: string; fallback?: ReactNode; download?: DownloadThenAdd; downloadLabel?: string; register?: Register; onRegistered: () => Promise<void>; onOpenModel: (id: string) => void; resetKey: string }) {
   const [needs, setNeeds] = useState<Install | null>(null);
   const [installing, setInstalling] = useState<EngineJob | null>(null);
   const [added, setAdded] = useState<{ model: string; backend: string; policy: Policy } | null>(null);
@@ -43,8 +43,9 @@ export function AddModel({ client, online, target, size, id, engine, baseEngine,
   const engineLabel = useId();
   const engines = useResource(client, "juiced/engines", parseEngines, 30000, true, !!baseEngine);
   const choices = baseEngine ? engineChoices(engines.data, baseEngine, architecture) : [];
-  const picked = choices.length > 1 && chosen && chosen !== baseEngine ? chosen : engine;
-  const pickedMeta = engines.data?.descriptors.find((entry) => entry.engine === (chosen || baseEngine));
+  const selected = chosen || (preferred && choices.includes(preferred) ? preferred : "");
+  const picked = choices.length > 1 && selected && selected !== baseEngine ? selected : engine;
+  const pickedMeta = engines.data?.descriptors.find((entry) => entry.engine === (selected || baseEngine));
   useEffect(() => { setNeeds(null); setAdded(null); setError(""); setCode(undefined); setChosen(""); }, [resetKey]);
   async function add(install?: Install) {
     if (!target && !register) return;
@@ -72,7 +73,7 @@ export function AddModel({ client, online, target, size, id, engine, baseEngine,
   }
   if (added) return <div className="added"><p className="inline-success" role="status">Installed {added.model}. {policyNames[added.policy]} on {backendNames[added.backend] ?? added.backend}.</p><div className="action-row"><Button variant="primary" onClick={() => onOpenModel(added.model)}>Open model</Button></div></div>;
   return <>
-    {(ready || download) && choices.length > 1 && <div className="add-policy"><span className="field-label" id={engineLabel}>Engine</span><div className="segmented" role="radiogroup" aria-labelledby={engineLabel}>{choices.map((value) => <button key={value} role="radio" aria-checked={(chosen || baseEngine) === value} disabled={adding} onClick={() => { setChosen(value); setNeeds(null); }}>{engineName(engines.data, value)}</button>)}</div>{pickedMeta && <p className="field-help">{pickedMeta.purpose}{pickedMeta.note ? ` ${pickedMeta.note}` : ""}</p>}</div>}
+    {(ready || download) && choices.length > 1 && <div className="add-policy"><span className="field-label" id={engineLabel}>Engine</span><div className="segmented" role="radiogroup" aria-labelledby={engineLabel}>{choices.map((value) => <button key={value} role="radio" aria-checked={(selected || baseEngine) === value} disabled={adding} onClick={() => { setChosen(value); setNeeds(null); }}>{engineName(engines.data, value)}</button>)}</div>{pickedMeta && <p className="field-help">{pickedMeta.purpose}{pickedMeta.note ? ` ${pickedMeta.note}` : ""}</p>}</div>}
     {(ready || download) && <div className="add-policy"><span className="field-label" id={label}>{policyLabel}</span><div className="segmented" role="radiogroup" aria-labelledby={label}>{(["disabled", "on-demand", "hot"] as Policy[]).map((value) => <button key={value} role="radio" aria-checked={policy === value} disabled={adding} onClick={() => setPolicy(value)}>{policyNames[value]}</button>)}</div></div>}
     {needs ? <div className="needs-engine"><p className="field-help">Needs the {needs.name ?? needs.engine} {backendNames[needs.backend] ?? needs.backend} engine{needs.size ? ` (${bytes(needs.size)})` : ""}.</p>
       {installing ? <><progress aria-label="Engine install progress" max={installing.total_bytes ?? 1} value={installing.total_bytes ? installing.downloaded_bytes : undefined} /><p className="field-help">Installing engine… {installing.state}</p></> : <Button variant="primary" disabled={!online || adding || !target} onClick={() => void add(needs)}>Install engine and model</Button>}</div>
