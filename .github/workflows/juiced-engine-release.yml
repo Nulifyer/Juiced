@@ -1,11 +1,12 @@
 name: Juiced engine release
 on:
   push:
-    tags: ['engine-futo-*']
+    tags: ['engine-futo-*', 'engine-tabbyapi-*']
 permissions:
   contents: write
 jobs:
   futo:
+    if: startsWith(github.ref_name, 'engine-futo-')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -32,3 +33,30 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag \
             --title "FUTO transcribe.cpp engine (${GITHUB_REF_NAME#engine-futo-})" \
             --notes "CPU build of FUTO transcribe.cpp at the pinned source revision with Juiced's HTTP adapter (juiced/runtime/futo_server.cpp). Built from juiced/rewrite/engines/futo/Containerfile on Debian trixie. Installed by Juiced from Backends & hardware; not meant for direct use."
+  tabbyapi:
+    if: startsWith(github.ref_name, 'engine-tabbyapi-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Package the TabbyAPI source at the pinned commit
+        id: package
+        run: |
+          commit="${GITHUB_REF_NAME#engine-tabbyapi-}"
+          git clone --filter=blob:none https://github.com/theroyallab/tabbyAPI src
+          git -C src checkout --detach "$commit"
+          full="$(git -C src rev-parse HEAD)"
+          asset="${GITHUB_REF_NAME}.tar.gz"
+          git -C src archive --format=tar --prefix=tabbyapi/ HEAD -- . \
+            ':!docs' ':!colab' ':!tests' ':!docker' ':!update_scripts' | gzip -n -9 > "$asset"
+          sha256sum "$asset" | tee "$asset.sha256"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "${{ steps.package.outputs.asset }}" "${{ steps.package.outputs.asset }}.sha256" \
+            --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag \
+            --title "TabbyAPI source (${{ steps.package.outputs.full }})" \
+            --notes "Unmodified TabbyAPI source (AGPL-3.0, https://github.com/theroyallab/tabbyAPI) at commit ${{ steps.package.outputs.full }}, packed with git archive so its bytes are stable. Juiced's ExLlamaV3 engine environment runs it as a subprocess; not meant for direct use."
