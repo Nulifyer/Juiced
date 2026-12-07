@@ -47,7 +47,7 @@ pub struct Record {
     pub pin: String,
     pub interpreter: PathBuf,
     pub library_directories: Vec<PathBuf>,
-    /// Values may start with `{root}`, the environment root at launch.
+    /// `{root}` in a value is the environment root at launch.
     pub variables: BTreeMap<String, String>,
     pub files: u64,
     pub bytes: u64,
@@ -311,10 +311,7 @@ pub fn verify(entry: &Path) -> Result<Verified, Error> {
 }
 
 fn resolve(root: &Path, value: &str) -> String {
-    match value.strip_prefix(ROOT_PLACEHOLDER) {
-        Some(rest) => format!("{}{rest}", root.display()),
-        None => value.to_owned(),
-    }
+    value.replace(ROOT_PLACEHOLDER, &root.display().to_string())
 }
 
 /// `libcuda.so.1` from the driver the container runtime injected. Triton links its
@@ -413,6 +410,9 @@ pub fn launch_for(executable: &Path, workspace: &Path) -> Result<Vec<(String, St
 pub fn reserved_variable(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     name.starts_with("VLLM_")
+        || name.starts_with("SGLANG_")
+        || name.starts_with("SGL_")
+        || name.starts_with("FLASHINFER_")
         || name.starts_with("PYTHON")
         || name.starts_with("TORCH")
         || name.starts_with("TRITON_")
@@ -789,6 +789,29 @@ fn uv(
         "CC".into(),
         format!("{ROOT_PLACEHOLDER}/python/bin/juiced-cc"),
     );
+    // Kernel JITs (FlashInfer, DeepGEMM, SGLang's own) run `ninja` from the environment,
+    // find nvcc through CUDA_HOME, which NVIDIA's nvcc wheel provides, and link
+    // `-L$CUDA_HOME/lib64 -lcudart`, names the wheels' toolkit layout lacks.
+    let mut path = format!("{ROOT_PLACEHOLDER}/python/bin");
+    let toolkit = format!("python/lib/python{minor}/site-packages/nvidia/cu13");
+    if root.join(&toolkit).join("bin/nvcc").is_file() {
+        #[cfg(unix)]
+        {
+            let lib = root.join(&toolkit).join("lib");
+            if !root.join(&toolkit).join("lib64").exists() {
+                std::os::unix::fs::symlink("lib", root.join(&toolkit).join("lib64"))?;
+            }
+            if lib.join("libcudart.so.13").is_file() && !lib.join("libcudart.so").exists() {
+                std::os::unix::fs::symlink("libcudart.so.13", lib.join("libcudart.so"))?;
+            }
+        }
+        variables.insert("CUDA_HOME".into(), format!("{ROOT_PLACEHOLDER}/{toolkit}"));
+        path.push_str(&format!(":{ROOT_PLACEHOLDER}/{toolkit}/bin"));
+        // FlashInfer hands `CC` to nvcc as its host compiler, which must be the system
+        // C++ compiler: nvcc rejects zig's clang.
+        variables.remove("CC");
+    }
+    variables.insert("PATH".into(), path);
     if let Some((tree, source)) = tree {
         let unpacked = request.staging.join("source-tree");
         fs::create_dir_all(&unpacked)?;

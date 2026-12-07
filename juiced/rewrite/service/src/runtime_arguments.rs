@@ -330,12 +330,12 @@ pub fn validate(adapter: Provider, arguments: &[String]) -> Result<ArgumentTempl
     if adapter == Provider::FastFlowLm {
         return validate_flm(arguments);
     }
-    if matches!(adapter, Provider::Vllm | Provider::ExLlamaV3) {
+    if adapter.python_environment() {
         bounded(arguments)?;
-        let (arguments, bindings) = if adapter == Provider::Vllm {
-            crate::vllm::validate(arguments)?
-        } else {
-            crate::exllamav3::validate(arguments)?
+        let (arguments, bindings) = match adapter {
+            Provider::Vllm => crate::vllm::validate(arguments)?,
+            Provider::Sglang => crate::sglang::validate(arguments)?,
+            _ => crate::exllamav3::validate(arguments)?,
         };
         return Ok(ArgumentTemplate {
             arguments,
@@ -676,10 +676,7 @@ impl ArgumentTemplate {
         ) {
             return verify_named_members(companions);
         }
-        if matches!(
-            self.adapter,
-            Provider::Vllm | Provider::ExLlamaV3 | Provider::OnnxRuntime
-        ) {
+        if self.adapter.reads_checkpoint_directory() {
             return verify_checkpoint_members(companions);
         }
         if self.adapter == Provider::Moonshine {
@@ -938,6 +935,7 @@ fn validate_selected(
                 Provider::OnnxRuntime => (flag == "--verbose").then_some(0),
                 Provider::Vllm => crate::vllm::flag_arity(&flag),
                 Provider::ExLlamaV3 => crate::exllamav3::flag_arity(&flag),
+                Provider::Sglang => crate::sglang::flag_arity(&flag),
                 Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
             .ok_or_else(|| {
@@ -1070,6 +1068,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         | Provider::FastFlowLm
         | Provider::Vllm
         | Provider::ExLlamaV3
+        | Provider::Sglang
         | Provider::Ds4
         | Provider::MistralRs
         | Provider::OnnxRuntime => false,

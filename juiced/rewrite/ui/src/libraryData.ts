@@ -83,7 +83,7 @@ export function quantNames(quants: Quant[]): Map<Quant, string> {
 export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
 /** Engines Discover can narrow to; the checkpoint engines list original model folders. */
 export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["exllamav3", "ExLlamaV3 (EXL3)"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
-export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
+export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
 export const npuEngine = "flm";
@@ -138,7 +138,7 @@ export function flmResults(flm: Flm | null, query: string, task: string | null):
 export type Machine = { gpu: number | null; ram: number | null };
 export type Fit = "gpu" | "memory" | "npu" | "none" | "unknown";
 export type FitTone = "good" | "warning" | "bad" | "quiet";
-const gpuOnly = new Set(["vllm", "exllamav3", "thenoise"]);
+const gpuOnly = new Set(["vllm", "sglang", "exllamav3", "thenoise"]);
 /** Weights need room above their file size for context and compute buffers. */
 const headroom = 1.15;
 

@@ -176,6 +176,9 @@ impl ModelFormat {
                 Engine::Ds4,
                 Engine::MistralRs,
             ],
+            Self::Transformers { checkpoint } if !crate::exllamav3::serves(checkpoint) => {
+                vec![Engine::Vllm, Engine::Sglang]
+            }
             other => vec![other.engine()],
         }
     }

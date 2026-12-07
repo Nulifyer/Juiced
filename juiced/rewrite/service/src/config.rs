@@ -282,6 +282,8 @@ pub enum Provider {
     MistralRs,
     #[serde(rename = "exllamav3")]
     ExLlamaV3,
+    #[serde(rename = "sglang")]
+    Sglang,
     #[serde(rename = "onnxruntime")]
     OnnxRuntime,
     #[serde(rename = "acestep")]
@@ -313,6 +315,7 @@ impl Provider {
             Self::Ds4 => Some("ds4"),
             Self::MistralRs => Some("mistral-rs"),
             Self::ExLlamaV3 => Some("exllamav3"),
+            Self::Sglang => Some("sglang"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
             Self::ThinkSound => Some("thinksound-cpp"),
@@ -336,6 +339,7 @@ impl Provider {
             "ds4" => Some(Self::Ds4),
             "mistral-rs" => Some(Self::MistralRs),
             "exllamav3" => Some(Self::ExLlamaV3),
+            "sglang" => Some(Self::Sglang),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
             "thinksound-cpp" => Some(Self::ThinkSound),
@@ -368,6 +372,7 @@ impl Provider {
             | Self::Ds4
             | Self::MistralRs
             | Self::ExLlamaV3
+            | Self::Sglang
             | Self::OnnxRuntime => &[],
         }
     }
@@ -393,12 +398,21 @@ impl Provider {
             | Self::Vllm
             | Self::MistralRs
             | Self::ExLlamaV3
+            | Self::Sglang
             | Self::OnnxRuntime
             | Self::AceStep
             | Self::ThinkSound
             | Self::Trellis
             | Self::OpenMoss
             | Self::TheNoise => "/health",
+        }
+    }
+    /// How long one readiness probe may take. SGLang's `/health` answers only after a
+    /// one-token test generation, which takes about a second.
+    pub fn readiness_timeout(self) -> std::time::Duration {
+        match self {
+            Self::Sglang => std::time::Duration::from_secs(10),
+            _ => std::time::Duration::from_millis(250),
         }
     }
     pub fn accepts_companions(self) -> bool {
@@ -414,6 +428,7 @@ impl Provider {
                 | Self::TheNoise
                 | Self::Vllm
                 | Self::ExLlamaV3
+                | Self::Sglang
                 | Self::OnnxRuntime
         )
     }
@@ -426,6 +441,14 @@ impl Provider {
     /// session files and launch options.
     pub fn llama_server(self) -> bool {
         matches!(self, Self::LlamaCpp | Self::IkLlamaCpp)
+    }
+    /// Engines that run from a Python engine environment's interpreter.
+    pub fn python_environment(self) -> bool {
+        matches!(self, Self::Vllm | Self::ExLlamaV3 | Self::Sglang)
+    }
+    /// Engines that read a whole checkpoint directory beside the registered file.
+    pub fn reads_checkpoint_directory(self) -> bool {
+        self.python_environment() || self == Self::OnnxRuntime
     }
     pub fn transcription_path(self) -> &'static str {
         match self {

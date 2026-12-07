@@ -26,7 +26,7 @@ requirements. Complete an inference test after all three are available.
 
 Engines download from their own projects, not from Juiced. Binary engines come
 from GitHub releases, and each download is checked against the SHA-256 digest
-the release publishes. Python engines come from PyPI (vLLM) or from the
+the release publishes. Python engines come from PyPI (vLLM, SGLang) or from the
 project's GitHub release wheel (ExLlamaV3). Juiced locks every package of a new
 release with its hash when it installs it. Juiced looks for newer releases every
 6 hours while the Engines list is open, so engines update without a new Juiced
@@ -60,6 +60,7 @@ own packages, so it updates with Juiced releases.
 | llama.cpp HRX | HRX | GGUF | Radeon gfx1100 or gfx1151 (Linux) |
 | llama.cpp hybrid | XDNA2 + ROCm | GGUF | gfx1150 iGPU and XDNA2 NPU |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
+| SGLang | CUDA | Transformers checkpoint folders, chosen in place of vLLM | NVIDIA sm_80 or newer |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
 | ik_llama.cpp | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | An x86_64 CPU with AVX2; NVIDIA sm_75 or newer |
 | mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
@@ -145,6 +146,33 @@ Other engines need their own architecture, tokenizer and file support.
 A successful llama.cpp load does not mean the same file works on vLLM or
 FastFlowLM. vLLM runs original checkpoint folders, not GGUF. DwarfStar4 runs only
 its own GGUFs. Choose it with the `engine` field of `POST /v1/juiced/models/add`.
+
+## Run a checkpoint on SGLang
+
+SGLang is a second engine for Transformers checkpoint folders. Juiced never picks
+it on its own. It keeps finished requests in a radix-tree prefix cache, so a
+shared system prompt or an earlier turn is not read again, and it can move
+evicted prefixes to host memory instead of dropping them. Upstream publishes no
+ROCm wheels, so SGLang runs on NVIDIA GPUs only.
+
+1. Download the checkpoint from **Models → Discover**, or pick a checkpoint
+   folder's `config.json` on the server, as for vLLM.
+2. Under **Engine**, select **SGLang**.
+3. Select **Download** or **Install**. Juiced offers to install SGLang when it is
+   missing.
+
+SGLang installs as a Python environment of about 11 GB. The first load compiles
+its kernels for the GPU and can take several minutes; later loads reuse the
+compiled kernels. On an RTX 5080 with an 8-core CPU, the first load of
+Qwen3-0.6B took about 3 minutes and later loads under a minute. From a script, send `"engine": "sglang"` to
+`POST /v1/juiced/models/add`.
+
+Juiced sizes the KV cache to one full context, shared by up to 4 parallel
+requests, and picks the same reasoning and tool-call parsers as for vLLM, under
+SGLang's names. SGLang models show **Prefix caching**, **Host memory cache**, the
+KV cache size and precision, and sampling defaults. Extra arguments accept
+reviewed `launch_server` flags, such as `--schedule-policy` and
+`--speculative-algorithm`.
 
 ## Run a GGUF on ik_llama.cpp
 

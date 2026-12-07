@@ -2190,13 +2190,18 @@ pub(crate) async fn forward_prioritized(
             )
         })?;
     }
-    if lease.adapter() == crate::config::Provider::Vllm
+    let context_flag = match lease.adapter() {
+        crate::config::Provider::Vllm => Some("--max-model-len"),
+        crate::config::Provider::Sglang => Some("--context-length"),
+        _ => None,
+    };
+    if let Some(flag) = context_flag
         && let Some(prepared) = crate::vllm::prepare_request(
             &manager.client,
             &base,
             &body,
             matches!(operation, Operation::Chat | Operation::Completion),
-            crate::vllm::max_model_len(lease.worker_arguments()),
+            crate::vllm::context_argument(lease.worker_arguments(), flag),
         )
         .await
     {

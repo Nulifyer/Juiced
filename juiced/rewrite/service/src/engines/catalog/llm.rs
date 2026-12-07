@@ -111,6 +111,28 @@ pub(super) const VLLM_CUDA: Environment = Environment {
     }),
 };
 
+/// SGLang 1.0.0 with PyTorch 2.14 for CUDA 13.0. Its kernels compile at first start with
+/// NVIDIA's nvcc wheel, pinned to the CUDA 13.0 headers PyTorch's runtime ships.
+static SGLANG_CUDA: Environment = Environment {
+    version: "sglang 1.0.0 (CUDA 13.0)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "cu130",
+        lock: include_str!("locks/sglang-1.0.0-cu130.txt"),
+        lock_sha256: "186c5ce156537ffab65a710090240636a47b981a196e2561b6fe1133f5fcf018",
+        source: None,
+        indexes: &[],
+        compile: None,
+    },
+    installed_bytes: 12 * GIB,
+    upstream: Some(&PythonUpstream {
+        release: "1.0.0",
+        source: PythonRelease::Pypi { package: "sglang" },
+        requirements: "sglang=={version}\nnvidia-cuda-nvcc==13.0.*\nnvidia-cuda-crt==13.0.*\nnvidia-nvvm==13.0.*\nnvidia-cuda-cccl==13.0.*\nziglang==0.17.1\n",
+        display: "sglang {version} (CUDA 13.0)",
+    }),
+};
+
 /// TabbyAPI publishes no releases, so its source comes from GitHub's archive of one commit.
 static TABBYAPI: SourceTree = SourceTree {
     repository: "theroyallab/tabbyAPI",
@@ -403,6 +425,24 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         ),
     },
     EngineInfo {
+        engine: Engine::Sglang,
+        name: "sglang",
+        aliases: &["sgl"],
+        recipe: "sglang",
+        provider: Provider::Sglang,
+        entrypoint: "python3",
+        accepts_experimental: true,
+        licenses: &["Apache-2.0", "BSD-3-Clause", "MIT", "PSF-2.0"],
+        display: "SGLang",
+        purpose: "Chat from Transformers checkpoints with a shared prefix cache, on NVIDIA GPUs",
+        tasks: &["chat"],
+        formats: &["safetensors folder"],
+        upstream: "https://github.com/sgl-project/sglang",
+        note: Some(
+            "Installs as a Python environment of about 11 GB. The first load compiles kernels for the GPU and can take several minutes.",
+        ),
+    },
+    EngineInfo {
         engine: Engine::Ds4,
         name: "ds4",
         aliases: &["dwarfstar4", "ds4-server"],
@@ -487,6 +527,14 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "python",
         os: &["linux"],
         device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "sglang",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
     },
     SupportRow {
         recipe: "exllamav3",
@@ -820,6 +868,21 @@ pub(super) const BUILDS: &[Build] = &[
             ArchiveFormat::TarGz,
         ),
         &EXLLAMAV3_CUDA,
+    ),
+    with_environment(
+        linux(
+            Engine::Sglang,
+            "cuda",
+            None,
+            (UV, UV_TAG),
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+            ),
+            ArchiveFormat::TarGz,
+        ),
+        &SGLANG_CUDA,
     ),
     exllamav3_rocm!("gfx1150", &EXLLAMAV3_ROCM_GFX1150),
     exllamav3_rocm!("gfx1151", &EXLLAMAV3_ROCM_GFX1151),

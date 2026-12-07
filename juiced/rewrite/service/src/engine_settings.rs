@@ -26,6 +26,9 @@ pub enum Kind {
     Switch {
         off: Option<&'static str>,
     },
+    /// A feature the engine runs by default; `false` writes the flag that turns it off and
+    /// `true` or `null` leaves the default.
+    Disable,
     /// A field inside the engine's JSON generation-config override.
     Generation {
         field: &'static str,
@@ -58,6 +61,74 @@ pub const GROUPS: [(&str, &str); 7] = [
 
 const GIB: u64 = 1 << 30;
 const VLLM_GENERATION: &str = "--override-generation-config";
+
+const fn temperature(flag: &'static str) -> Setting {
+    Setting {
+        key: "temperature",
+        group: "sampling",
+        label: "Temperature",
+        help: "Higher values give more varied replies.",
+        flag,
+        kind: Kind::Generation {
+            field: "temperature",
+            min: 0.0,
+            max: 100.0,
+            whole: false,
+        },
+        advanced: false,
+    }
+}
+
+const fn top_p(flag: &'static str) -> Setting {
+    Setting {
+        key: "top_p",
+        group: "sampling",
+        label: "Top P",
+        help: "Keeps the most likely tokens that add up to this probability.",
+        flag,
+        kind: Kind::Generation {
+            field: "top_p",
+            min: 0.0,
+            max: 1.0,
+            whole: false,
+        },
+        advanced: false,
+    }
+}
+
+const fn min_p(flag: &'static str) -> Setting {
+    Setting {
+        key: "min_p",
+        group: "sampling",
+        label: "Min P",
+        help: "Drops tokens less likely than this share of the best token.",
+        flag,
+        kind: Kind::Generation {
+            field: "min_p",
+            min: 0.0,
+            max: 1.0,
+            whole: false,
+        },
+        advanced: false,
+    }
+}
+
+const fn repetition_penalty(flag: &'static str) -> Setting {
+    Setting {
+        key: "repeat_penalty",
+        group: "sampling",
+        label: "Repetition penalty",
+        help: "1 leaves repetition unchanged. Higher values discourage repeats.",
+        flag,
+        kind: Kind::Generation {
+            field: "repetition_penalty",
+            min: 0.0,
+            max: 100.0,
+            whole: false,
+        },
+        advanced: false,
+    }
+}
 
 const VLLM: &[Setting] = &[
     Setting {
@@ -145,34 +216,8 @@ const VLLM: &[Setting] = &[
         kind: Kind::Switch { off: None },
         advanced: true,
     },
-    Setting {
-        key: "temperature",
-        group: "sampling",
-        label: "Temperature",
-        help: "Higher values give more varied replies.",
-        flag: VLLM_GENERATION,
-        kind: Kind::Generation {
-            field: "temperature",
-            min: 0.0,
-            max: 100.0,
-            whole: false,
-        },
-        advanced: false,
-    },
-    Setting {
-        key: "top_p",
-        group: "sampling",
-        label: "Top P",
-        help: "Keeps the most likely tokens that add up to this probability.",
-        flag: VLLM_GENERATION,
-        kind: Kind::Generation {
-            field: "top_p",
-            min: 0.0,
-            max: 1.0,
-            whole: false,
-        },
-        advanced: false,
-    },
+    temperature(VLLM_GENERATION),
+    top_p(VLLM_GENERATION),
     Setting {
         key: "top_k",
         group: "sampling",
@@ -187,34 +232,8 @@ const VLLM: &[Setting] = &[
         },
         advanced: false,
     },
-    Setting {
-        key: "min_p",
-        group: "sampling",
-        label: "Min P",
-        help: "Drops tokens less likely than this share of the best token.",
-        flag: VLLM_GENERATION,
-        kind: Kind::Generation {
-            field: "min_p",
-            min: 0.0,
-            max: 1.0,
-            whole: false,
-        },
-        advanced: false,
-    },
-    Setting {
-        key: "repeat_penalty",
-        group: "sampling",
-        label: "Repetition penalty",
-        help: "1 leaves repetition unchanged. Higher values discourage repeats.",
-        flag: VLLM_GENERATION,
-        kind: Kind::Generation {
-            field: "repetition_penalty",
-            min: 0.0,
-            max: 100.0,
-            whole: false,
-        },
-        advanced: false,
-    },
+    min_p(VLLM_GENERATION),
+    repetition_penalty(VLLM_GENERATION),
 ];
 
 const CACHE_RAM: Setting = Setting {
@@ -428,6 +447,137 @@ const EXLLAMAV3: &[Setting] = &[
     },
 ];
 
+const SGLANG_SAMPLING: &str = "--preferred-sampling-params";
+
+const SGLANG: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use.",
+        flag: "--context-length",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Requests the engine batches together. They share the KV cache.",
+        flag: "--max-running-requests",
+        kind: Kind::Count { min: 1, max: 4096 },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_tokens",
+        group: "kv_cache",
+        label: "KV cache size",
+        help: "Tokens the KV cache holds across all requests and cached prefixes. It must hold at least one full context.",
+        flag: "--max-total-tokens",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_type",
+        group: "kv_cache",
+        label: "KV cache precision",
+        help: "FP8 halves KV cache memory and may lower quality. Auto follows the model.",
+        flag: "--kv-cache-dtype",
+        kind: Kind::Choice(crate::sglang::KV_CACHE_TYPES),
+        advanced: false,
+    },
+    Setting {
+        key: "prefix_caching",
+        group: "prompt_cache",
+        label: "Prefix caching",
+        help: "Keeps finished requests' KV cache in a radix tree, so a shared system prompt or earlier turns are not read again.",
+        flag: "--disable-radix-cache",
+        kind: Kind::Disable,
+        advanced: false,
+    },
+    Setting {
+        key: "hierarchical_cache",
+        group: "prompt_cache",
+        label: "Host memory cache",
+        help: "Moves prefixes evicted from GPU memory to host memory instead of dropping them, so longer histories stay cached.",
+        flag: "--enable-hierarchical-cache",
+        kind: Kind::Switch { off: None },
+        advanced: false,
+    },
+    Setting {
+        key: "hierarchical_cache_gib",
+        group: "prompt_cache",
+        label: "Host memory cache size",
+        help: "GiB of host memory for the host memory cache. Empty uses twice the GPU KV cache.",
+        flag: "--hicache-size",
+        kind: Kind::Count { min: 1, max: 4096 },
+        advanced: true,
+    },
+    Setting {
+        key: "batch_size",
+        group: "batching",
+        label: "Prefill chunk",
+        help: "Prompt tokens read per step, so replies keep streaming while a long prompt is read. Lower it to reduce peak memory.",
+        flag: "--chunked-prefill-size",
+        kind: Kind::Count {
+            min: 1,
+            max: 16_777_216,
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "mixed_chunk",
+        group: "batching",
+        label: "Mix prefill with decoding",
+        help: "Generates for running requests in the same step that reads a new prompt.",
+        flag: "--enable-mixed-chunk",
+        kind: Kind::Switch { off: None },
+        advanced: true,
+    },
+    Setting {
+        key: "eager",
+        group: "execution",
+        label: "Eager mode",
+        help: "Skips CUDA graph capture. Starts faster and uses less memory, but generates slower.",
+        flag: "--disable-cuda-graph",
+        kind: Kind::Switch { off: None },
+        advanced: true,
+    },
+    Setting {
+        key: "torch_compile",
+        group: "execution",
+        label: "Torch compile",
+        help: "Compiles the model with torch.compile for faster small batches. The first start takes longer.",
+        flag: "--enable-torch-compile",
+        kind: Kind::Switch { off: None },
+        advanced: true,
+    },
+    temperature(SGLANG_SAMPLING),
+    top_p(SGLANG_SAMPLING),
+    Setting {
+        key: "top_k",
+        group: "sampling",
+        label: "Top K",
+        help: "Picks from this many candidate tokens. -1 turns the limit off.",
+        flag: SGLANG_SAMPLING,
+        kind: Kind::Generation {
+            field: "top_k",
+            min: -1.0,
+            max: 2_147_483_647.0,
+            whole: true,
+        },
+        advanced: false,
+    },
+    min_p(SGLANG_SAMPLING),
+    repetition_penalty(SGLANG_SAMPLING),
+];
+
 const MISTRALRS: &[Setting] = &[
     Setting {
         key: "context_tokens",
@@ -526,6 +676,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
         Provider::Ds4 => DS4,
         Provider::MistralRs => MISTRALRS,
         Provider::ExLlamaV3 => EXLLAMAV3,
+        Provider::Sglang => SGLANG,
         _ => &[],
     }
 }
@@ -589,7 +740,7 @@ pub fn schema(provider: Provider) -> Value {
                     field["kind"] = json!("choice");
                     field["choices"] = json!(choices);
                 }
-                Kind::Switch { .. } => field["kind"] = json!("switch"),
+                Kind::Switch { .. } | Kind::Disable => field["kind"] = json!("switch"),
                 Kind::Generation {
                     min, max, whole, ..
                 } => {
@@ -629,7 +780,7 @@ fn find<'a>(args: &'a [String], flag: &str, arity: usize) -> Option<Option<&'a s
 
 fn arity(setting: &Setting) -> usize {
     match setting.kind {
-        Kind::Switch { .. } => 0,
+        Kind::Switch { .. } | Kind::Disable => 0,
         _ => 1,
     }
 }
@@ -701,6 +852,7 @@ pub fn values(provider: Provider, args: &[String]) -> Value {
                     None
                 }
             }
+            Kind::Disable => find(args, setting.flag, 0).map(|_| Value::Bool(false)),
             Kind::Generation { field, .. } => generation(args, setting.flag).get(field).cloned(),
         };
         view.insert(setting.key.to_owned(), value.unwrap_or(Value::Null));
@@ -816,7 +968,12 @@ pub fn apply(
                 (false, Some(off)) => vec![off.to_owned()],
                 (false, None) => Vec::new(),
             }),
-            (Kind::Switch { .. }, _) => {
+            (Kind::Disable, Value::Bool(on)) => Some(if *on {
+                Vec::new()
+            } else {
+                vec![setting.flag.to_owned()]
+            }),
+            (Kind::Switch { .. } | Kind::Disable, _) => {
                 return Err(invalid(format!(
                     "{} must be on, off or empty for the default.",
                     setting.label

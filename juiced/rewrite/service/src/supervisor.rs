@@ -3887,6 +3887,8 @@ impl Manager {
             configured.max(crate::vllm::STARTUP)
         } else if adapter == crate::config::Provider::ExLlamaV3 {
             configured.max(crate::exllamav3::STARTUP)
+        } else if adapter == crate::config::Provider::Sglang {
+            configured.max(crate::sglang::STARTUP)
         } else {
             configured
         }
@@ -4200,6 +4202,7 @@ impl Manager {
                     ),
                     crate::config::Provider::Vllm
                     | crate::config::Provider::ExLlamaV3
+                    | crate::config::Provider::Sglang
                     | crate::config::Provider::OnnxRuntime => Some(
                         tempfile::Builder::new()
                             .prefix("juiced-vllm-")
@@ -4352,6 +4355,7 @@ impl Manager {
         loading.error = None;
         *worker.observation.lock().unwrap_or_else(|e| e.into_inner()) = Some(loading);
         let readiness = worker.spec.execution_profile.adapter.readiness_path();
+        let probe_timeout = worker.spec.execution_profile.adapter.readiness_timeout();
         let ready =
             tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), async {
                 loop {
@@ -4364,7 +4368,7 @@ impl Manager {
                     if let Ok(response) = self
                         .client
                         .get(format!("{base}{readiness}"))
-                        .timeout(Duration::from_millis(250))
+                        .timeout(probe_timeout)
                         .send()
                         .await
                         && response.status().is_success()

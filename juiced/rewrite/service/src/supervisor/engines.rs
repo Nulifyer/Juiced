@@ -1353,7 +1353,7 @@ impl Manager {
             estimate: &estimate,
             companion_arguments: &companion_arguments,
         });
-        if matches!(engine, Engine::Vllm | Engine::ExLlamaV3) {
+        if engine.provider().python_environment() {
             self.environment_registration(&mut registration, &choice, &snapshot.report)
                 .await?;
         }
@@ -1364,6 +1364,20 @@ impl Manager {
                     .context_tokens
                     .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
                 crate::exllamav3::PARALLEL,
+            );
+        }
+        if engine == Engine::Sglang
+            && let models::ModelFormat::Transformers { checkpoint } = &format
+        {
+            let context = estimate
+                .context_tokens
+                .unwrap_or(models::DEFAULT_CONTEXT_TOKENS);
+            let hint = format!("{id} {}", model_file.display());
+            crate::sglang::registration(
+                &mut registration,
+                context,
+                crate::sglang::PARALLEL,
+                &crate::sglang::family_arguments(&checkpoint.architecture, Some(&hint)),
             );
         }
         if engine == Engine::IkLlamaCpp {

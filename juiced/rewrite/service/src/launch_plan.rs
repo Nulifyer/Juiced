@@ -615,7 +615,7 @@ impl LaunchPlan {
             adapter_environment.extend(crate::flm::runtime_environment(&root.root));
             adapter_environment.push(flm_store(bindings.model.path())?);
         }
-        if matches!(profile.adapter, Provider::Vllm | Provider::ExLlamaV3) {
+        if profile.adapter.python_environment() {
             let workspace = bindings.workspace.as_ref().ok_or_else(|| {
                 Error::new(
                     "vllm_workspace",
@@ -700,10 +700,7 @@ impl LaunchPlan {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let checkpoint = matches!(
-            profile.adapter,
-            Provider::Vllm | Provider::ExLlamaV3 | Provider::OnnxRuntime
-        );
+        let checkpoint = profile.adapter.reads_checkpoint_directory();
         let directory = if checkpoint && bindings.artifact.is_none() {
             // The registered anchor, not its canonical target, sits beside the checkpoint.
             Some(
@@ -964,7 +961,7 @@ impl LaunchPlan {
         self.environment.apply(&mut command);
         for (key, value) in &self.adapter_environment {
             let mut value = OsString::from(value);
-            if key == "LD_LIBRARY_PATH"
+            if (key == "LD_LIBRARY_PATH" || key == "PATH")
                 && let Some(inherited) = self.environment.0.get(std::ffi::OsStr::new(key))
             {
                 value.push(":");

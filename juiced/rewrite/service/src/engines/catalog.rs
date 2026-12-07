@@ -23,6 +23,7 @@ pub enum Engine {
     Ds4,
     MistralRs,
     ExLlamaV3,
+    Sglang,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
     WhisperCpp,
@@ -106,6 +107,7 @@ impl Engine {
     pub fn alternative_to(self) -> Option<Self> {
         match self {
             Self::MistralRs | Self::IkLlamaCpp => Some(Self::LlamaCpp),
+            Self::Sglang => Some(Self::Vllm),
             _ => None,
         }
     }

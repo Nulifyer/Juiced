@@ -215,6 +215,27 @@ Juiced sizes the cache to one full context when the model is added. Changing the
 cache size or precision moves the model's memory reservation with it. Scripts
 send `engine_settings` such as `{"kv_cache_tokens":16384,"kv_cache_type":"Q8"}`.
 
+## Set SGLang launch settings
+
+SGLang models show:
+
+- **Context and requests:** **Context** and **Parallel requests**. Parallel
+  requests share one KV cache.
+- **KV cache:** **KV cache size** in tokens, at least the context, and **KV cache
+  precision** (`fp8_e4m3` and `fp8_e5m2` halve its memory).
+- **Prompt caching:** **Prefix caching**, on by default, keeps finished requests'
+  KV cache for reuse; turn it off to free that memory for running requests.
+  **Host memory cache** moves prefixes evicted from GPU memory to host memory;
+  with **Advanced** on, **Host memory cache size** sets its GiB.
+- **Batching** and **Execution** (with **Advanced** on): prefill chunk, mixing
+  prefill with decoding, eager mode and torch compile.
+- **Sampling defaults:** temperature, top P, top K (`-1` for no limit), min P
+  and repetition penalty, for requests that don't set their own.
+
+Changing the KV cache size or precision moves the model's memory reservation
+with it. Scripts send `engine_settings` such as
+`{"kv_cache_tokens":32768,"kv_cache_type":"fp8_e4m3","hierarchical_cache":true}`.
+
 ## Set vLLM launch settings
 
 vLLM models show their launch settings in groups:

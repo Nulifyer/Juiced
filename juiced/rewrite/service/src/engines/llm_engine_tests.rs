@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 19);
+    assert_eq!(Engine::all().count(), 20);
 }
 
 #[test]
@@ -68,6 +68,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                 );
                 assert!(lock.contains(match build.engine {
                     Engine::ExLlamaV3 => "exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.0/",
+                    Engine::Sglang => "sglang==1.0.0 \\",
                     _ => "vllm==0.34.0 \\",
                 }));
                 assert!(lock.contains("ziglang==0.17.1 \\"));
@@ -106,7 +107,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
         }
         assert!(environment.pin().len() > 10);
     }
-    assert_eq!(environments, 8);
+    assert_eq!(environments, 9);
 }
 
 #[test]
@@ -368,7 +369,7 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     let (format, bytes) = models::detect(&config).unwrap();
     assert_eq!(bytes, 1024);
     assert_eq!(format.engine(), Engine::Vllm);
-    assert_eq!(format.engines(), [Engine::Vllm]);
+    assert_eq!(format.engines(), [Engine::Vllm, Engine::Sglang]);
     let estimate = models::estimate(&format, bytes, models::context_tokens(&format));
     assert_eq!(estimate.context_tokens, Some(8192));
     let registration = models::registration(&models::ProfileInputs {
@@ -388,7 +389,10 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(profile["adapter"], "vllm");
     let args: Vec<String> = serde_json::from_value(profile["args"].clone()).unwrap();
     assert!(crate::vllm::validate(&args).is_ok(), "{args:?}");
-    assert_eq!(crate::vllm::max_model_len(&args), Some(8192));
+    assert_eq!(
+        crate::vllm::context_argument(&args, "--max-model-len"),
+        Some(8192)
+    );
     assert_eq!(registration["max_inflight"], 4);
     assert_eq!(
         registration["operations"],

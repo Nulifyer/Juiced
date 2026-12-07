@@ -39,7 +39,7 @@ impl Kind {
             Self::Exl3,
         ]
         .into_iter()
-        .find(|kind| kind.engine() == engine)
+        .find(|kind| kind.engine() == engine.alternative_to().unwrap_or(engine))
     }
     /// The hub tag that narrows a search to repositories with this kind of weights.
     pub fn hub_filter(self) -> &'static str {

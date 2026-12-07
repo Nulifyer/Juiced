@@ -63,6 +63,7 @@ pub mod runtime_inputs;
 pub mod runtime_packages;
 pub mod sessions;
 pub mod settings_backup;
+pub mod sglang;
 pub mod speech;
 pub mod startup;
 pub mod storage;

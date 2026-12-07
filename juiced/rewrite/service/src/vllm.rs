@@ -402,11 +402,11 @@ pub fn family_arguments(architecture: &str, hint: Option<&str>) -> Vec<String> {
     arguments
 }
 
-/// `--max-model-len` of a validated template.
-pub fn max_model_len(arguments: &[String]) -> Option<u64> {
+/// The context length a validated template sets with `flag`.
+pub fn context_argument(arguments: &[String], flag: &str) -> Option<u64> {
     arguments
         .iter()
-        .position(|argument| argument == "--max-model-len")
+        .position(|argument| argument == flag)
         .and_then(|position| arguments.get(position + 1))
         .and_then(|value| value.parse().ok())
 }
@@ -414,7 +414,7 @@ pub fn max_model_len(arguments: &[String]) -> Option<u64> {
 /// Requests above this many output tokens are fitted to the context before dispatch.
 const MAX_TOKENS_PREFLIGHT: u64 = 8192;
 
-/// vLLM rejects a request whose prompt plus `max_tokens` exceeds `--max-model-len`, where
+/// vLLM and SGLang reject a request whose prompt plus `max_tokens` exceeds the context, where
 /// llama.cpp would stop at the context end. Oversized limits are reduced to what the prompt
 /// leaves, using the worker's own `/tokenize`, and streams always report usage so request
 /// accounting has token counts.
