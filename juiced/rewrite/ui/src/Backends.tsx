@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { Client } from "./api";
 import { gpuMemory, parseSystemInfo, type SystemInfo } from "./hardware";
 import { memorySize } from "./live";
-import { downloadSize, engineGroups, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
+import { downloadSize, engineGroups, installBusy, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
 import { Button, Empty, HelpTip, Icon, Switch } from "./ui";
 import { EngineDetail } from "./EngineDetail";
 import { useResource } from "./useResource";
@@ -29,6 +29,7 @@ export function Engines({ client, online, importer, initial = null, onOpenModel 
   const chips = groups.flatMap((group) => group.chips);
   const installed = chips.filter((chip) => chip.state === "installed").length, ready = chips.filter((chip) => chip.state === "installable").length;
   const chosen = selected ? groups.find((group) => group.key === selected) : undefined;
+  const busy = installBusy(engines.data) || Object.keys(installing).length > 0;
   return <div className={`page-body engines-page ${chosen?.installable ? "with-detail" : ""}`}><div className="engines-main">
     {info.data ? <MachineStrip data={info.data} /> : <p className={info.error ? "inline-warning" : "muted"}>{info.error ? `Hardware detection failed. ${info.error}` : "Detecting hardware…"}</p>}
     {info.data && info.error && <p className="inline-warning">Showing the last detection. {info.error}</p>}
@@ -46,7 +47,7 @@ export function Engines({ client, online, importer, initial = null, onOpenModel 
       {visible.length === 0 ? <Empty title="No engines for this machine">Turn on Show all to see what Juiced knows about.</Empty> : <div className="data-table engine-list" role="table" aria-label="Engines">
         {visible.map((group) => <div role="row" className={`data-row ${group.installable ? "" : "uninstallable"}`} key={group.key} aria-label={group.name}>
           <span role="rowheader" className="engine-name">{group.installable ? <button type="button" className={`engine-open ${selected === group.key ? "active" : ""}`} aria-expanded={selected === group.key} onClick={() => setSelected(selected === group.key ? null : group.key)}><strong>{group.name}</strong></button> : <strong>{group.name}</strong>}<span className="muted">{group.purpose}</span></span>
-          <span role="cell"><ul className="engine-chips" aria-label={`${group.name} builds`}>{group.chips.map((chip) => <li key={chip.key}><Chip chip={chip} name={group.name} online={online} onInstall={() => void install(chip)} /></li>)}</ul></span>
+          <span role="cell"><ul className="engine-chips" aria-label={`${group.name} builds`}>{group.chips.map((chip) => <li key={chip.key}><Chip chip={chip} name={group.name} online={online} busy={busy} onInstall={() => void install(chip)} /></li>)}</ul></span>
         </div>)}
       </div>}
       <div className="engines-foot">{importer}</div>
@@ -56,11 +57,11 @@ export function Engines({ client, online, importer, initial = null, onOpenModel 
   </div>;
 }
 
-function Chip({ chip, name, online, onInstall }: { chip: BackendChip; name: string; online: boolean; onInstall: () => void }) {
+function Chip({ chip, name, online, busy, onInstall }: { chip: BackendChip; name: string; online: boolean; busy: boolean; onInstall: () => void }) {
   const star = chip.recommended ? <span className="engine-star" aria-label="Recommended">★</span> : null;
   const version = chip.version ? <span className="engine-version" title={chip.version} aria-hidden="true">{chip.version}</span> : null;
-  if (chip.state === "installable") return <button type="button" className={`engine-chip installable ${chip.replaces ? "update" : ""}`} disabled={!online} title={`${chip.replaces ? `Update from ${chip.replaces}` : "Install"}${chip.version ? ` ${chip.version}` : ""}${chip.download_bytes ? ` · ${downloadSize(chip.download_bytes)} download` : ""}${chip.replaces ? ". Models switch to it when you choose it in their Settings." : ""}`} aria-label={`${chip.replaces ? "Update" : "Install"} ${name} ${chip.label}${chip.download_bytes ? `, ${downloadSize(chip.download_bytes)}` : ""}${chip.recommended ? ", recommended" : ""}`} onClick={onInstall}>
-    <Icon name={chip.replaces ? "upload" : "download"} size={12} />{star}{chip.replaces ? `Update ${chip.label}` : chip.label}{version}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}
+  if (chip.state === "installable") return <button type="button" className={`engine-chip installable ${chip.replaces ? "update" : ""} ${chip.failure ? "failed" : ""}`} disabled={!online || busy} title={busy ? "Another engine is installing. Juiced installs one at a time." : `${chip.failure ? `The last install failed: ${chip.failure} ` : ""}${chip.replaces ? `Update from ${chip.replaces}` : "Install"}${chip.version ? ` ${chip.version}` : ""}${chip.download_bytes ? ` · ${downloadSize(chip.download_bytes)} download` : ""}${chip.replaces ? ". Then move its models from the engine's details." : ""}`} aria-label={`${chip.replaces ? "Update" : "Install"} ${name} ${chip.label}${chip.download_bytes ? `, ${downloadSize(chip.download_bytes)}` : ""}${chip.recommended ? ", recommended" : ""}${chip.failure ? ", last install failed" : ""}`} onClick={onInstall}>
+    <Icon name={chip.replaces ? "upload" : "download"} size={12} />{star}{chip.replaces ? `Update ${chip.label}` : chip.label}{version}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}{chip.failure ? <span className="engine-failed">Failed</span> : null}
   </button>;
   if (chip.state === "installing") {
     const total = chip.job?.total_bytes, done = chip.job?.downloaded_bytes ?? 0;

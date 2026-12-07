@@ -43,7 +43,7 @@ export function RuntimeInspector({ model, client, busy, online, otherDirty, onDi
     {!view ? null
       : !view.supported ? <p className="field-help">This model runs a command from its registration, so there is no engine to switch.</p>
       : view.worker_in_use || model.loaded || model.state === "loading" || model.active_requests > 0 ? <p className="field-help">Unload the model to switch engines.</p>
-      : candidates.length === 0 && !view.previous && !draft.selected ? <p className="field-help">No other installed engine fits this model. Install one from Backends &amp; hardware.</p>
+      : candidates.length === 0 && !view.previous && !draft.selected ? <p className="field-help">No other installed engine fits this model. Install one from Engines &amp; hardware.</p>
       : <>
         {(candidates.length > 0 || draft.selected) && <><label htmlFor="runtime-package">Switch to</label><Picker id="runtime-package" value={draft.selected} view={engines} noun={["engine", "engines"]} placeholder="Choose an installed engine" display={(id) => { const item = candidates.find((entry) => entry.id === id); return item ? packageLabel(item) : "Selected engine needs review"; }} disabled={busy || !online || otherDirty || revision.loading || inventory.loading} onChange={(id) => draft.select(id, view.revision)} /></>}
         {target && <dl className="facts"><div><dt>Build</dt><dd>{target.provenance.build_revision}</dd></div><div><dt>Target</dt><dd>{target.declared_target.operating_system} / {target.declared_target.architecture}</dd></div><div><dt>Size</dt><dd>{bytes(target.reserved_bytes)}</dd></div></dl>}

@@ -43,6 +43,22 @@ export function downloadSize(value: number | null): string {
 }
 
 export const activeJob = (job: EngineJob) => !["complete", "failed"].includes(job.state);
+/** Whether an engine is installing; the service installs one at a time. */
+export const installBusy = (engines: Pick<Engines, "jobs">) => engines.jobs.some(activeJob);
+
+/** The newest job for each engine build: the service lists retained jobs oldest first. */
+export function latestJobs(jobs: EngineJob[]): EngineJob[] {
+  const latest = new Map<string, EngineJob>();
+  for (const job of jobs) latest.set(`${job.engine}:${job.backend}`, job);
+  return [...latest.values()];
+}
+
+/** Why the last install of a build failed, while the build is still not installed. */
+export function lastFailure(engines: Pick<Engines, "jobs" | "installable">, engine: string, backend: string): string | null {
+  const job = latestJobs(engines.jobs).find((entry) => entry.engine === engine && entry.backend === backend);
+  const installed = engines.installable.some((row) => row.engine === engine && row.backend === backend && row.installed_package);
+  return job?.state === "failed" && !installed ? installError(job.error ?? "engine_install_failed") : null;
+}
 
 export async function installEngine(client: Client, engine: string, backend: string, onProgress: (job: EngineJob) => void, signal?: AbortSignal): Promise<string> {
   const current = parseEngines(await client.request("juiced/engines", undefined, signal));
@@ -92,7 +108,7 @@ export function engineName(engines: Pick<Engines, "descriptors"> | null | undefi
 const recipeEngines: Record<string, string> = { "llamacpp-hrx": "llama.cpp" };
 
 export type ChipState = "installed" | "installing" | "installable" | "unavailable" | "no-installer";
-export type BackendChip = { key: string; engine: string; backend: string; label: string; state: ChipState; recommended: boolean; download_bytes: number | null; models: number; reason: string; job: EngineJob | null; version?: string | null; replaces?: string | null };
+export type BackendChip = { key: string; engine: string; backend: string; label: string; state: ChipState; recommended: boolean; download_bytes: number | null; models: number; reason: string; job: EngineJob | null; version?: string | null; replaces?: string | null; failure?: string | null };
 export type EngineGroup = { key: string; name: string; purpose: string; installable: boolean; chips: BackendChip[] };
 
 const order: Record<ChipState, number> = { installed: 0, installing: 1, installable: 1, unavailable: 2, "no-installer": 2 };
@@ -112,7 +128,7 @@ export function engineGroups(engines: Engines, backends: BackendRow[], jobs: Rec
     if (row.installed_package) claimed.add(row.installed_package);
     const state: ChipState = row.installed_package ? "installed" : job ? "installing" : row.availability === "available" ? "installable" : "unavailable";
     const older = state !== "installed" ? engines.installed.find((entry) => entry.engine === row.engine && entry.backend === row.backend && entry.package !== row.installed_package) : undefined;
-    group.chips.push({ key, engine: row.engine, backend: row.backend, label: label(row.backend), state, recommended: row.recommended, download_bytes: row.archive_bytes, models: installed?.models.length ?? 0, reason: row.reasons.filter(Boolean).join(" "), job, version: installed?.tag ?? row.tag ?? null, replaces: older ? older.tag ?? "an older build" : null });
+    group.chips.push({ key, engine: row.engine, backend: row.backend, label: label(row.backend), state, recommended: row.recommended, download_bytes: row.archive_bytes, models: installed?.models.length ?? 0, reason: row.reasons.filter(Boolean).join(" "), job, version: installed?.tag ?? row.tag ?? null, replaces: older ? older.tag ?? "an older build" : null, failure: state === "installable" ? lastFailure(engines, row.engine, row.backend) : null });
   }
   const unclaimed = new Map<string, InstalledEngine[]>();
   for (const entry of engines.installed) {

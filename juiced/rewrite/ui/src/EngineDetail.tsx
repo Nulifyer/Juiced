@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError, type Client } from "./api";
 import { backendNames } from "./hardware";
-import { downloadSize, type BackendChip, type Engines } from "./engines";
+import { downloadSize, installBusy, type BackendChip, type Engines } from "./engines";
 import { Button, Icon } from "./ui";
 
 type Build = { package: string; backend: string; tag: string | null; models: string[]; current: boolean };
@@ -40,6 +40,7 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
     return result.skipped.length ? `${moved} Kept ${result.skipped.map((entry) => `${entry.model} (${entry.message})`).join("; ")}.` : moved;
   });
   const available = chips.filter((chip) => chip.state === "installable" || chip.state === "installing");
+  const installing = installBusy(engines) || chips.some((chip) => chip.state === "installing");
   const unavailable = chips.filter((chip) => chip.state === "unavailable" || chip.state === "no-installer");
   return <aside className="inspector engine-detail" aria-label={`${meta?.display ?? engine} engine`} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
     <div className="inspector-top"><Button variant="ghost" className="close-inspector" aria-label="Close engine details" onClick={onClose}><Icon name="close" /></Button></div>
@@ -71,8 +72,9 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
         <h4>Available</h4>
         <ul className="engine-builds">{available.map((chip) => <li key={chip.key}>
           <div className="engine-build-head"><strong>{chip.label}</strong>{chip.version && <span className="engine-version">{chip.version}</span>}{chip.recommended && <span className="engine-star" aria-label="Recommended">★</span>}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}</div>
+          {chip.failure && chip.state === "installable" && <p className="inline-error">The last install failed: {chip.failure}</p>}
           {chip.state === "installing" ? <progress aria-label={`Installing ${chip.label}`} max={chip.job?.total_bytes ?? 1} value={chip.job?.total_bytes ? chip.job.downloaded_bytes : undefined} />
-            : <div className="action-row"><Button variant={chip.recommended ? "primary" : undefined} disabled={!online || !!busy} onClick={() => onInstall(chip)}>{chip.replaces ? `Update from ${chip.replaces}` : "Install"}</Button></div>}
+            : <div className="action-row"><Button variant={chip.recommended ? "primary" : undefined} disabled={!online || !!busy || installing} title={installing ? "Another engine is installing. Juiced installs one at a time." : undefined} onClick={() => onInstall(chip)}>{chip.failure ? "Retry" : chip.replaces ? `Update from ${chip.replaces}` : "Install"}</Button></div>}
         </li>)}</ul>
       </section>}
       {unavailable.length > 0 && <section aria-label="Builds that don't fit this machine">

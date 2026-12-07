@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { downloadSize, engineGroups, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { downloadSize, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
 import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
@@ -74,5 +74,18 @@ describe("engine builds", () => {
     expect(modelEngine(engines, { id: "a" })).toEqual({ engine: "llama.cpp", display: "llama.cpp", backend: "ROCm", tag: null });
     expect(modelEngine(engines, { id: "z", runtime_package: "package-local" })?.engine).toBe("llama.cpp");
     expect(modelEngine(engines, { id: "z" })).toBeNull();
+  });
+});
+
+describe("failed installs", () => {
+  const failed = { ...engines, jobs: [...engines.jobs, { id: "job-0", engine: "llama.cpp", backend: "cpu", state: "failed", downloaded_bytes: 5, total_bytes: 9, error: "engine_hash_mismatch", package: null }] };
+  test("the last failed install stays on its build until a later install replaces it", () => {
+    expect(lastFailure(failed, "llama.cpp", "cpu")).toBe("the download did not match its pinned checksum. (engine_hash_mismatch)");
+    const chip = engineGroups(failed, []).find((group) => group.key === "llama.cpp")!.chips.find((entry) => entry.backend === "cpu")!;
+    expect([chip.state, chip.failure]).toEqual(["installable", lastFailure(failed, "llama.cpp", "cpu")]);
+    const retried = { ...failed, jobs: [...failed.jobs, { ...failed.jobs.at(-1)!, id: "job-1", state: "downloading", error: null }] };
+    expect(lastFailure(retried, "llama.cpp", "cpu")).toBeNull();
+    expect(installBusy(retried)).toBe(true);
+    expect(lastFailure(failed, "llama.cpp", "rocm")).toBeNull();
   });
 });

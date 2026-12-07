@@ -151,3 +151,24 @@ test("an engine's detail panel lists its builds and the models on them, and link
   await expect(page.getByRole("complementary", { name: "llama.cpp engine" })).toBeVisible();
   await noHorizontalOverflow(page, "Engine detail");
 });
+
+test("a failed install stays on its build with the reason and a Retry, in Engines and Downloads", async ({ page }) => {
+  await page.route("**/v1/juiced/engines", async (route) => {
+    const document = await (await route.fetch()).json();
+    document.jobs.push({ id: "browser-failed", engine: "futo-transcribe.cpp", backend: "cpu", state: "failed", downloaded_bytes: 10, total_bytes: 20, error: "engine_hash_mismatch", package: null });
+    await route.fulfill({ json: document });
+  });
+  await open(page);
+  await navigate(page, "Engines & hardware");
+  const futo = row(page, "FUTO transcribe");
+  await expect(futo.getByRole("button", { name: /^Install FUTO transcribe CPU.*last install failed$/ })).toContainText("Failed");
+  await futo.getByRole("button", { name: "FUTO transcribe", exact: true }).click();
+  const detail = page.getByRole("complementary", { name: "FUTO transcribe engine" });
+  await expect(detail.getByText(/The last install failed: the download did not match its pinned checksum/)).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+  await navigate(page, "Models");
+  await page.getByRole("main").getByRole("tab", { name: /^Downloads/ }).click();
+  const failed = page.getByRole("list", { name: "Download list" }).getByRole("listitem", { name: /FUTO transcribe CPU engine/ });
+  await expect(failed).toContainText("The install failed: the download did not match its pinned checksum.");
+  await expect(failed.getByRole("button", { name: "Retry" })).toBeVisible();
+});

@@ -920,3 +920,5 @@ html, body { height: 100%; overflow: hidden; }
 @media (max-width: 540px) { .app-shell .global-footer { display: none; } .tile .stat-detail { white-space: normal; overflow-wrap: anywhere; } }
 .engine-settings-group { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
 .engine-settings-group > legend { padding: 0; }
+.engine-chip.failed { border-color: var(--bad-border); }
+.engine-failed { font-size: .7rem; font-weight: 600; color: var(--bad); }

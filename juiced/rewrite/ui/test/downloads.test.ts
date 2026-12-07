@@ -26,7 +26,8 @@ test("a row offers one way forward and one way out, never Dismiss", () => {
   expect(rowActions({ pull: { ...dropped, error: "artifact_hash_mismatch" }, jobs: [] })).toEqual(["retry", "remove"]);
   expect(rowActions({ jobs: [job("paused", "paused")] })).toEqual(["resume", "remove"]);
   expect(rowActions({ jobs: [job("pausing", "pausing", true)] })).toEqual(["cancel"]);
-  expect(rowActions({ jobs: [], engine: true })).toEqual([]);
+  expect(rowActions({ jobs: [], engine: { engine: "llama.cpp", backend: "cpu" }, state: "downloading" })).toEqual([]);
+  expect(rowActions({ jobs: [], engine: { engine: "llama.cpp", backend: "cpu" }, state: "failed" })).toEqual(["retry"]);
 });
 
 test("a follow-up failure reads in plain words", () => {
@@ -56,4 +57,11 @@ test("the removal confirmation says what is deleted and what stays", () => {
   const refused = parseRemoval({ removable: false, refusal: { code: "model_files_read_only", message: "a.gguf is in a read-only folder." }, deletes: [], keeps: [] });
   expect([refused.removable, refused.refusal]).toEqual([false, "a.gguf is in a read-only folder."]);
   expect(() => parseRemoval({})).toThrow();
+});
+
+test("an engine install lists only its newest failure, and none once the build is installed", () => {
+  const engine = (id: string, state: string) => ({ id, engine: "llama.cpp", backend: "cpu", state, downloaded_bytes: 0, total_bytes: null, error: state === "failed" ? "engine_network" : null, package: null });
+  const rows = downloadRows([], [], [engine("a", "failed"), engine("b", "failed")]);
+  expect(rows.map((row) => [row.key, row.note])).toEqual([["engine:b", "The install failed: the download failed on the network. (engine_network)"]]);
+  expect(downloadRows([], [], [engine("a", "failed")], [], [{ engine: "llama.cpp", backend: "cpu", archive_bytes: null, availability: "available", reasons: [], recommended: false, installed_package: "p" }])).toEqual([]);
 });
