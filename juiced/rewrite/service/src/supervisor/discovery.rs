@@ -163,6 +163,7 @@ pub(crate) fn recipe(provider: Provider) -> Option<&'static str> {
         Provider::Vllm => Some("vllm"),
         Provider::Ds4 => Some("ds4"),
         Provider::MistralRs => Some("mistralrs"),
+        Provider::ExLlamaV3 => Some("exllamav3"),
         Provider::OnnxRuntime => Some("onnxruntime"),
         Provider::AceStep => Some("acestep"),
         Provider::ThinkSound => Some("thinksound"),

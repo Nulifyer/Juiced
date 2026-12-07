@@ -992,11 +992,12 @@ impl Manager {
                 .and_then(|store| self.library().checkpoint_id(&store, artifact)),
             _ => None,
         };
-        let pulled_id = match (&request.id, &checkpoint_id, artifact_set.as_deref()) {
-            (None, None, Some(set)) => self.library().set_suggested_id(set),
+        // The pull that published the set knows its variant, such as an EXL3 bitrate branch.
+        let pulled_id = match (&request.id, artifact_set.as_deref()) {
+            (None, Some(set)) => self.library().set_suggested_id(set),
             _ => None,
         };
-        let id = match request.id.or(checkpoint_id).or(pulled_id) {
+        let id = match request.id.or(pulled_id).or(checkpoint_id) {
             Some(id) => id,
             None => models::native_default_id(&format)
                 .or_else(|| name.as_deref().and_then(models::default_id))
@@ -1147,9 +1148,18 @@ impl Manager {
             estimate: &estimate,
             companion_arguments: &companion_arguments,
         });
-        if engine == Engine::Vllm {
+        if matches!(engine, Engine::Vllm | Engine::ExLlamaV3) {
             self.environment_registration(&mut registration, &choice, &snapshot.report)
                 .await?;
+        }
+        if engine == Engine::ExLlamaV3 {
+            crate::exllamav3::registration(
+                &mut registration,
+                estimate
+                    .context_tokens
+                    .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
+                crate::exllamav3::PARALLEL,
+            );
         }
         if engine == Engine::Ds4 {
             models::ds4_registration(&mut registration, estimate.context_tokens, file_bytes);

@@ -21,6 +21,7 @@ pub enum Engine {
     Vllm,
     Ds4,
     MistralRs,
+    ExLlamaV3,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
     WhisperCpp,
@@ -183,6 +184,8 @@ pub enum EnvironmentSource {
         #[serde(skip)]
         lock: &'static str,
         lock_sha256: &'static str,
+        /// A server the engine runs from source, extracted into the environment.
+        source: Option<&'static SourceTree>,
     },
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
@@ -193,6 +196,19 @@ pub enum EnvironmentSource {
         path: &'static str,
         sha256: &'static str,
     },
+}
+
+/// A pinned source release (`.tar.gz` with one top directory) placed in the environment root
+/// and put on the interpreter's module path.
+#[derive(Debug, Serialize)]
+pub struct SourceTree {
+    pub repository: &'static str,
+    pub tag: &'static str,
+    pub asset: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    /// The archive's top directory, which is also its directory in the environment root.
+    pub directory: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,8 +227,15 @@ impl Environment {
                 python,
                 torch_backend,
                 lock_sha256,
+                source,
                 ..
-            } => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
+            } => match source {
+                Some(source) => format!(
+                    "uv:{python}:{torch_backend}:{lock_sha256}:{}",
+                    source.sha256
+                ),
+                None => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
+            },
             EnvironmentSource::Parts { parts } => format!(
                 "parts:{}",
                 parts

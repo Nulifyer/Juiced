@@ -1,6 +1,6 @@
 use super::{
-    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, SupportRow,
-    THEROCK_GFX1150, arm64, linux, with_environment, with_runtime,
+    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, SourceTree,
+    SupportRow, THEROCK_GFX1150, arm64, linux, with_environment, with_runtime,
 };
 use crate::config::Provider;
 
@@ -36,8 +36,33 @@ pub(super) const VLLM_CUDA: Environment = Environment {
         torch_backend: "cu130",
         lock: include_str!("locks/vllm-0.34.0-cu130.txt"),
         lock_sha256: "bff40364bdd6c3a2265fafd59694fd2210c8235e9907dcdbb70339b02e44a3e2",
+        source: None,
     },
     installed_bytes: 12 * GIB,
+};
+
+/// TabbyAPI publishes no releases; Juiced's `engine-tabbyapi-<commit>` release packs its
+/// source at that commit with `git archive`.
+static TABBYAPI: SourceTree = SourceTree {
+    repository: "Nulifyer/Juiced",
+    tag: "engine-tabbyapi-5a9afb162073",
+    asset: "engine-tabbyapi-5a9afb162073.tar.gz",
+    bytes: 745141,
+    sha256: "da15a1396780097a1554792d92ce7709fb25e71cb449fa070f3be179e63dd744",
+    directory: "tabbyapi",
+};
+
+/// ExLlamaV3 1.7.0 with PyTorch 2.11 for CUDA 13.0, served by TabbyAPI.
+static EXLLAMAV3_CUDA: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (CUDA 13.0)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "cu130",
+        lock: include_str!("locks/exllamav3-1.7.0-cu130.txt"),
+        lock_sha256: "b38da90797408bf2f40b1d6ea67fda25a156b5632adb3ff4983a25dd38c07d1f",
+        source: Some(&TABBYAPI),
+    },
+    installed_bytes: 10 * GIB,
 };
 
 /// AMD's portable vLLM ROCm environment carries every supported GPU target in one archive,
@@ -209,6 +234,30 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         note: Some("No AMD GPU build is published; AMD hosts run the CPU build."),
     },
     EngineInfo {
+        engine: Engine::ExLlamaV3,
+        name: "exllamav3",
+        aliases: &["exl3", "tabbyapi"],
+        recipe: "exllamav3",
+        provider: Provider::ExLlamaV3,
+        entrypoint: "python3",
+        accepts_experimental: true,
+        licenses: &[
+            "MIT",
+            "AGPL-3.0-only",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "PSF-2.0",
+        ],
+        display: "ExLlamaV3",
+        purpose: "Chat from EXL3-quantized checkpoints on NVIDIA GPUs, served by TabbyAPI",
+        tasks: &["chat"],
+        formats: &["EXL3 folder"],
+        upstream: "https://github.com/turboderp-org/exllamav3",
+        note: Some(
+            "Installs as a Python environment of about 9 GB. The first request after a load compiles kernels.",
+        ),
+    },
+    EngineInfo {
         engine: Engine::OnnxRuntime,
         name: "onnxruntime",
         aliases: &["ort-server", "onnx-runtime"],
@@ -236,6 +285,14 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "python",
         os: &["linux"],
         device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "exllamav3",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120)",
     },
     SupportRow {
         recipe: "mistralrs",
@@ -505,6 +562,21 @@ pub(super) const BUILDS: &[Build] = &[
             ArchiveFormat::TarGz,
         ),
         &VLLM_CUDA,
+    ),
+    with_environment(
+        linux(
+            Engine::ExLlamaV3,
+            "cuda",
+            None,
+            (UV, UV_TAG),
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+            ),
+            ArchiveFormat::TarGz,
+        ),
+        &EXLLAMAV3_CUDA,
     ),
     vllm_rocm!("gfx1150"),
     vllm_rocm!("gfx1151"),

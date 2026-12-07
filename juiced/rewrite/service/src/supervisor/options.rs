@@ -669,15 +669,14 @@ impl Manager {
         let (replacement, previous) = self
             .replace_local_profile(worker, state, move |spec| {
                 let before = crate::engine_settings::values(adapter, &spec.execution_profile.args);
+                let old_cache = cache_bytes(adapter, &spec.model_file, &spec.execution_profile.args, &before);
                 spec.execution_profile.args =
                     crate::engine_settings::apply(adapter, &spec.execution_profile.args, &patch)
                         .map_err(invalid)?;
                 let after = crate::engine_settings::values(adapter, &spec.execution_profile.args);
-                // A KV cache sized by bytes is part of the reservation, so it moves with it.
-                if let (Some(old), Some(new)) = (
-                    before["kv_cache_bytes"].as_u64(),
-                    after["kv_cache_bytes"].as_u64(),
-                ) {
+                let new_cache = cache_bytes(adapter, &spec.model_file, &spec.execution_profile.args, &after);
+                // A KV cache sized up front is part of the reservation, so it moves with it.
+                if let (Some(old), Some(new)) = (old_cache, new_cache) {
                     let resident = spec.resident_bytes.saturating_sub(old).saturating_add(new);
                     if new > old && budget.is_some_and(|budget| resident > budget) {
                         return Err(ApiError::new(
@@ -914,6 +913,21 @@ impl Manager {
             ));
         }
         Ok((replacement, previous))
+    }
+}
+
+/// The KV cache an engine allocates up front, from its saved settings.
+fn cache_bytes(
+    adapter: crate::config::Provider,
+    model_file: &std::path::Path,
+    args: &[String],
+    values: &serde_json::Value,
+) -> Option<u64> {
+    match adapter {
+        crate::config::Provider::ExLlamaV3 => {
+            crate::exllamav3::registered_cache_bytes(model_file, args)
+        }
+        _ => values["kv_cache_bytes"].as_u64(),
     }
 }
 

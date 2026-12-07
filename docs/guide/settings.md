@@ -187,6 +187,21 @@ added, so the engine does not claim the rest of the GPU. Changing **KV cache
 size** moves the model's memory reservation by the same amount. Scripts send
 `engine_settings` such as `{"kv_cache_bytes":1073741824,"kv_cache_type":"f8e4m3"}`.
 
+## Set ExLlamaV3 launch settings
+
+ExLlamaV3 models show:
+
+- **Context and requests:** **Context** and **Parallel requests**. Parallel
+  requests share one cache.
+- **KV cache:** **KV cache size** in tokens and **KV cache precision**. The size
+  must be a multiple of 256 and at least the context. `Q8` halves cache memory;
+  `Q6` and `Q4` save more.
+- **Batching** (with **Advanced** on): **Prefill chunk**.
+
+Juiced sizes the cache to one full context when the model is added. Changing the
+cache size or precision moves the model's memory reservation with it. Scripts
+send `engine_settings` such as `{"kv_cache_tokens":16384,"kv_cache_type":"Q8"}`.
+
 ## Set vLLM launch settings
 
 vLLM models show their launch settings in groups:

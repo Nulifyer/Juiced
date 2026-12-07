@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 17);
+    assert_eq!(Engine::all().count(), 18);
 }
 
 #[test]
@@ -66,14 +66,22 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                     &format!("{:x}", Sha256::digest(lock.as_bytes())),
                     lock_sha256
                 );
-                assert!(lock.contains("vllm==0.34.0 \\"));
+                assert!(lock.contains(match build.engine {
+                    Engine::ExLlamaV3 => "exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.0/",
+                    _ => "vllm==0.34.0 \\",
+                }));
                 assert!(lock.contains("ziglang==0.17.1 \\"));
                 for requirement in lock
                     .lines()
                     .filter(|line| !line.starts_with([' ', '#']) && !line.is_empty())
                 {
+                    // A wheel only its project's own release publishes is pinned by URL.
+                    let release_wheel = requirement.contains(" @ https://github.com/")
+                        && requirement.contains("/releases/download/")
+                        && requirement.ends_with(".whl \\");
                     assert!(
-                        requirement.contains("==") && requirement.ends_with(" \\"),
+                        (requirement.contains("==") || release_wheel)
+                            && requirement.ends_with(" \\"),
                         "{requirement}"
                     );
                 }
@@ -98,7 +106,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
         }
         assert!(environment.pin().len() > 10);
     }
-    assert_eq!(environments, 5);
+    assert_eq!(environments, 6);
 }
 
 #[test]
@@ -274,6 +282,65 @@ fn cpu_only_hosts_get_onnxruntime_and_reasons_for_every_gpu_engine() {
     let ryzenai = variant(&inventory, "ryzenai-llm", "npu");
     assert_ne!(ryzenai.state, Availability::Available);
     assert!(!ryzenai.reasons.is_empty());
+}
+
+#[test]
+fn exl3_checkpoints_register_on_exllamav3_with_a_paged_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.json");
+    std::fs::write(
+        &config,
+        r#"{"architectures":["Qwen3ForCausalLM"],"max_position_embeddings":40960,"num_hidden_layers":28,"num_attention_heads":16,"num_key_value_heads":8,"head_dim":128,"quantization_config":{"quant_method":"exl3","bits":4.0}}"#,
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("model.safetensors"), vec![0; 1024]).unwrap();
+    let (format, bytes) = models::detect(&config).unwrap();
+    assert_eq!(format.engines(), [Engine::ExLlamaV3]);
+    let estimate = models::estimate(&format, bytes, models::context_tokens(&format));
+    assert_eq!(estimate.basis, "exllamav3-cache");
+    assert_eq!(estimate.kv_bytes, 2 * 2 * 28 * 8 * 128 * 8192);
+    let mut registration = models::registration(&models::ProfileInputs {
+        id: "Qwen3-0.6B-exl3",
+        model_file: &config,
+        artifact: None,
+        artifact_set: None,
+        package: "unused",
+        backend: "cuda",
+        gpu: true,
+        cpu_threads: None,
+        format: &format,
+        estimate: &estimate,
+        companion_arguments: &[],
+    });
+    assert_eq!(registration["execution_profile"]["adapter"], "exllamav3");
+    crate::exllamav3::registration(&mut registration, 8192, crate::exllamav3::PARALLEL);
+    let args: Vec<String> =
+        serde_json::from_value(registration["execution_profile"]["args"].clone()).unwrap();
+    let template =
+        crate::runtime_arguments::validate(crate::config::Provider::ExLlamaV3, &args).unwrap();
+    assert_eq!(
+        crate::exllamav3::registered_cache_bytes(&config, &args),
+        Some(estimate.kv_bytes)
+    );
+    let values = crate::engine_settings::values(crate::config::Provider::ExLlamaV3, &args);
+    assert_eq!(values["kv_cache_tokens"], 8192);
+    assert_eq!(values["parallel_slots"], 4);
+    let quarter = crate::engine_settings::apply(
+        crate::config::Provider::ExLlamaV3,
+        &args,
+        serde_json::json!({"kv_cache_type": "Q4", "kv_cache_tokens": 16384})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        crate::runtime_arguments::validate(crate::config::Provider::ExLlamaV3, &quarter).is_ok()
+    );
+    assert_eq!(
+        crate::exllamav3::registered_cache_bytes(&config, &quarter),
+        Some(estimate.kv_bytes / 2)
+    );
+    drop(template);
 }
 
 #[test]

@@ -331,9 +331,13 @@ pub fn validate(adapter: Provider, arguments: &[String]) -> Result<ArgumentTempl
     if adapter == Provider::FastFlowLm {
         return validate_flm(arguments);
     }
-    if adapter == Provider::Vllm {
+    if matches!(adapter, Provider::Vllm | Provider::ExLlamaV3) {
         bounded(arguments)?;
-        let (arguments, bindings) = crate::vllm::validate(arguments)?;
+        let (arguments, bindings) = if adapter == Provider::Vllm {
+            crate::vllm::validate(arguments)?
+        } else {
+            crate::exllamav3::validate(arguments)?
+        };
         return Ok(ArgumentTemplate {
             arguments,
             cache_binding: false,
@@ -672,7 +676,10 @@ impl ArgumentTemplate {
         ) {
             return verify_named_members(companions);
         }
-        if matches!(self.adapter, Provider::Vllm | Provider::OnnxRuntime) {
+        if matches!(
+            self.adapter,
+            Provider::Vllm | Provider::ExLlamaV3 | Provider::OnnxRuntime
+        ) {
             return verify_checkpoint_members(companions);
         }
         if self.adapter == Provider::Moonshine {
@@ -929,6 +936,7 @@ fn validate_selected(
                 Provider::MistralRs => crate::mistralrs::flag_arity(&flag),
                 Provider::OnnxRuntime => (flag == "--verbose").then_some(0),
                 Provider::Vllm => crate::vllm::flag_arity(&flag),
+                Provider::ExLlamaV3 => crate::exllamav3::flag_arity(&flag),
                 Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
             .ok_or_else(|| {
@@ -1060,6 +1068,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         Provider::ExternalHttp
         | Provider::FastFlowLm
         | Provider::Vllm
+        | Provider::ExLlamaV3
         | Provider::Ds4
         | Provider::MistralRs
         | Provider::OnnxRuntime => false,

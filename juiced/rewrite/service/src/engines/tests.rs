@@ -275,8 +275,13 @@ fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
                 catalog::EnvironmentSource::Vendor { .. }
             )
         }) && build.asset.contains("-device-all-");
+        // Python environments share the uv download and differ by their lock.
         assert!(
-            assets.insert((build.asset, every_target.then_some(build.gpu_target))),
+            assets.insert((
+                build.engine,
+                build.asset,
+                every_target.then_some(build.gpu_target)
+            )),
             "{}",
             build.asset
         );

@@ -279,6 +279,8 @@ pub enum Provider {
     Ds4,
     #[serde(rename = "mistralrs")]
     MistralRs,
+    #[serde(rename = "exllamav3")]
+    ExLlamaV3,
     #[serde(rename = "onnxruntime")]
     OnnxRuntime,
     #[serde(rename = "acestep")]
@@ -308,6 +310,7 @@ impl Provider {
             Self::Vllm => Some("vllm"),
             Self::Ds4 => Some("ds4"),
             Self::MistralRs => Some("mistral-rs"),
+            Self::ExLlamaV3 => Some("exllamav3"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
             Self::ThinkSound => Some("thinksound-cpp"),
@@ -329,6 +332,7 @@ impl Provider {
             "vllm" => Some(Self::Vllm),
             "ds4" => Some(Self::Ds4),
             "mistral-rs" => Some(Self::MistralRs),
+            "exllamav3" => Some(Self::ExLlamaV3),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
             "thinksound-cpp" => Some(Self::ThinkSound),
@@ -359,6 +363,7 @@ impl Provider {
             | Self::Vllm
             | Self::Ds4
             | Self::MistralRs
+            | Self::ExLlamaV3
             | Self::OnnxRuntime => &[],
         }
     }
@@ -382,6 +387,7 @@ impl Provider {
             | Self::Asr4all
             | Self::Vllm
             | Self::MistralRs
+            | Self::ExLlamaV3
             | Self::OnnxRuntime
             | Self::AceStep
             | Self::ThinkSound
@@ -402,6 +408,7 @@ impl Provider {
                 | Self::OpenMoss
                 | Self::TheNoise
                 | Self::Vllm
+                | Self::ExLlamaV3
                 | Self::OnnxRuntime
         )
     }

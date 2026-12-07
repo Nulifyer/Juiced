@@ -2251,8 +2251,11 @@ pub(crate) async fn forward_prioritized(
             Operation::Chat | Operation::Completion | Operation::Responses
         ))
     .then(crate::engine_usage::Tail::default);
-    let rename = (lease.adapter() == crate::config::Provider::MistralRs)
-        .then(|| crate::mistralrs::ModelRename::new(&requested));
+    let rename = matches!(
+        lease.adapter(),
+        crate::config::Provider::MistralRs | crate::config::Provider::ExLlamaV3
+    )
+    .then(|| crate::model_rename::ModelRename::new(&requested));
     let tracked = stream::unfold(
         (upstream.bytes_stream(), lease, false, tail, rename),
         move |(mut upstream, mut lease, failed, mut tail, mut rename): (
@@ -2260,7 +2263,7 @@ pub(crate) async fn forward_prioritized(
             RequestLease,
             bool,
             Option<crate::engine_usage::Tail>,
-            Option<crate::mistralrs::ModelRename>,
+            Option<crate::model_rename::ModelRename>,
         )| async move {
             if failed {
                 return None;
@@ -2316,7 +2319,7 @@ pub(crate) async fn forward_prioritized(
                         },
                         Some(status.as_u16()),
                     );
-                    let held = rename.map(crate::mistralrs::ModelRename::finish)?;
+                    let held = rename.map(crate::model_rename::ModelRename::finish)?;
                     (!held.is_empty())
                         .then(|| (Ok(Bytes::from(held)), (upstream, lease, true, None, None)))
                 }

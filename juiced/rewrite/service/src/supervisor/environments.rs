@@ -152,12 +152,29 @@ impl Manager {
                 build.archive_bytes,
                 staging.join("part-0"),
             )],
-            catalog::EnvironmentSource::Uv { .. } => vec![(
-                self.engine_releases.archive_url(&build),
-                build.sha256.ok_or("engine_digest_unavailable")?,
-                build.archive_bytes,
-                staging.join("archive"),
-            )],
+            catalog::EnvironmentSource::Uv { source, .. } => {
+                let mut downloads = vec![(
+                    self.engine_releases.archive_url(&build),
+                    build.sha256.ok_or("engine_digest_unavailable")?,
+                    build.archive_bytes,
+                    staging.join("archive"),
+                )];
+                if let Some(source) = source {
+                    downloads.push((
+                        format!(
+                            "{}/{}/releases/download/{}/{}",
+                            self.engine_releases.downloads.trim_end_matches('/'),
+                            source.repository,
+                            source.tag,
+                            source.asset
+                        ),
+                        source.sha256,
+                        source.bytes,
+                        staging.join("source"),
+                    ));
+                }
+                downloads
+            }
         };
         job.update(|status| {
             status.state = "downloading";

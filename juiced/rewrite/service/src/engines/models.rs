@@ -183,6 +183,9 @@ impl ModelFormat {
             Self::ParakeetGguf { .. } => Engine::Parakeet,
             Self::Asr4allGguf { .. } => Engine::Asr4all,
             Self::MoonshineOrt { .. } => Engine::Moonshine,
+            Self::Transformers { checkpoint } if crate::exllamav3::serves(checkpoint) => {
+                Engine::ExLlamaV3
+            }
             Self::Transformers { .. } => Engine::Vllm,
             Self::OnnxClassifier { .. } => Engine::OnnxRuntime,
             Self::AceStepGguf {} => Engine::AceStep,
@@ -643,6 +646,19 @@ pub fn estimate_with(
             || crate::vllm::default_context(checkpoint),
             |plan| plan.context_tokens,
         );
+        if crate::exllamav3::serves(checkpoint) {
+            let memory = crate::exllamav3::memory(checkpoint, context);
+            return Estimate {
+                file_bytes,
+                context_tokens: Some(context),
+                kv_bytes: memory.kv_bytes,
+                workspace_bytes: crate::exllamav3::RUNTIME_OVERHEAD_BYTES,
+                resident_bytes: memory.resident_bytes,
+                basis: "exllamav3-cache",
+                formula: "EXL3 weights + 16-bit cache for the context rounded to 256 tokens + 1 GiB runtime",
+                breakdown: None,
+            };
+        }
         let memory = crate::vllm::memory(checkpoint, context);
         return Estimate {
             file_bytes,

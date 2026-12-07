@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { filterResults, fitLabel, flmJob, flmResults, isSearch, mergePages, npuEngine, parseFlm, parseSearch, progress, quantFit, quantMatches, rowQuant, searchPath, suggest, suggestedTasks, suggestionPath, type LibraryModel, type ResultFilters, type Search } from "../src/libraryData";
+import { filterResults, fitLabel, quantKey, flmJob, flmResults, isSearch, mergePages, npuEngine, parseFlm, parseSearch, progress, quantFit, quantMatches, rowQuant, searchPath, suggest, suggestedTasks, suggestionPath, type LibraryModel, type ResultFilters, type Search } from "../src/libraryData";
 
 test("checkpoint variants keep their engine, member files and hub credential state", () => {
   const result = parseSearch({
@@ -16,6 +16,15 @@ test("checkpoint variants keep their engine, member files and hub credential sta
   expect(checkpoint).toMatchObject({ kind: "checkpoint", engine: "vllm", set: "set-abc", present: true });
   expect(checkpoint!.files.map((file) => file.member)).toEqual(["config.json", "model.safetensors"]);
   expect(quant).toMatchObject({ kind: "quant", engine: null, files: [] });
+});
+
+test("EXL3 bitrates on their own branches stay distinct and keep their commit", () => {
+  const branch = (label: string, revision: string) => ({ label, kind: "checkpoint", format: "exl3", engine: "exllamav3", revision, file: "config.json", parts: 1, bytes: 10, pullable: true, files: [] });
+  const result = parseSearch({ data: [{ repo: "turboderp/Qwen3-0.6B-exl3", quants: [branch("4.0bpw", "c".repeat(40)), branch("6.0bpw", "d".repeat(40))] }] });
+  const [four, six] = result.models[0]!.quants;
+  expect(four).toMatchObject({ engine: "exllamav3", revision: "c".repeat(40) });
+  expect(quantKey(four!)).not.toBe(quantKey(six!));
+  expect(parseSearch({ data: [{ repo: "a/b", quants: [{ label: "Q4", file: "q.gguf" }] }] }).models[0]!.quants[0]!.revision).toBeNull();
 });
 
 const flm = parseFlm({

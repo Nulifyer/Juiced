@@ -1829,3 +1829,84 @@ async fn removing_a_download_cancels_it_and_deletes_only_its_own_files() {
     assert!(freed["freed_bytes"].as_u64().unwrap() > 0, "{freed}");
     assert!(store.presence(&digests).unwrap().artifacts.is_empty());
 }
+
+#[test]
+fn exl3_branches_list_one_variant_per_bitrate_with_its_commit() {
+    let branches = hub::parse_branches(
+        br#"{"branches":[
+            {"name":"main","targetCommit":"ae608a6054100aa0a60ec63f7cabb45d44a35a3a"},
+            {"name":"4.0bpw","targetCommit":"c24eb896c739f9dea5801dea865866d940d139e6"},
+            {"name":"../evil","targetCommit":"c24eb896c739f9dea5801dea865866d940d139e6"},
+            {"name":"short","targetCommit":"c24eb8"}],"tags":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        branches,
+        [
+            hub::Branch {
+                name: "main".into(),
+                commit: "ae608a6054100aa0a60ec63f7cabb45d44a35a3a".into()
+            },
+            hub::Branch {
+                name: "4.0bpw".into(),
+                commit: "c24eb896c739f9dea5801dea865866d940d139e6".into()
+            },
+        ]
+    );
+    let summary = hub::parse_info(
+        br#"{"id":"turboderp/Qwen3-0.6B-exl3","sha":"ae608a6054100aa0a60ec63f7cabb45d44a35a3a","tags":["exl3"],"siblings":[{"rfilename":"README.md"}]}"#,
+        64,
+    )
+    .unwrap();
+    let file = |path: &str, lfs: bool| {
+        json!({"rfilename": path, "size": 100, "blobId": "b".repeat(40),
+               "lfs": if lfs { json!({"sha256": "a".repeat(64), "size": 100}) } else { Value::Null }})
+    };
+    let branch = hub::parse_info(
+        serde_json::to_vec(&json!({
+            "id": "turboderp/Qwen3-0.6B-exl3", "sha": "c24eb896c739f9dea5801dea865866d940d139e6",
+            "tags": ["safetensors", "exl3"], "pipeline_tag": "text-generation",
+            "siblings": [file("config.json", false), file("model.safetensors", true),
+                file("quantization_config.json", false), file("tokenizer.json", true)],
+        }))
+        .unwrap()
+        .as_slice(),
+        64,
+    )
+    .unwrap();
+    assert!(summary.summary.formats.unwrap().exl3);
+    let mut entry = Entry {
+        id: "turboderp/Qwen3-0.6B-exl3".into(),
+        repo: "turboderp/Qwen3-0.6B-exl3".into(),
+        name: "Qwen3-0.6B-exl3".into(),
+        family: None,
+        task: None,
+        source: "huggingface",
+        catalog: None,
+        summary: None,
+        revision: None,
+        metadata: "unavailable",
+        metadata_error: None,
+        files_truncated: None,
+        variants: None,
+    };
+    apply_info(
+        &mut entry,
+        Some(&Ok(Arc::new(summary))),
+        |_| true,
+        None,
+        Some(&[(branches[1].clone(), Arc::new(branch))]),
+    );
+    let variants = entry.variants.unwrap();
+    assert_eq!(variants.len(), 1);
+    assert_eq!(variants[0].label.as_deref(), Some("4.0bpw"));
+    assert_eq!(variants[0].checkpoint, Some(checkpoint::Kind::Exl3));
+    assert_eq!(
+        variants[0].revision.as_deref(),
+        Some("c24eb896c739f9dea5801dea865866d940d139e6")
+    );
+    assert_eq!(
+        entry.revision.as_deref(),
+        Some("ae608a6054100aa0a60ec63f7cabb45d44a35a3a")
+    );
+}

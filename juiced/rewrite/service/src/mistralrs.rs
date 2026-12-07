@@ -97,77 +97,6 @@ pub fn registration(registration: &mut Value, context: Option<u64>, kv_bytes: u6
     profile["options"] = json!({});
 }
 
-const MODEL_FIELD: &[u8] = b"\"model\":\"";
-
-/// Replaces the value of every `"model":"..."` field in a streamed JSON or SSE reply, because
-/// mistral.rs reports the model file's directory there. Quotes inside generated text arrive
-/// escaped, so the unescaped field pattern only matches the JSON structure itself.
-pub struct ModelRename {
-    id: Vec<u8>,
-    pending: Vec<u8>,
-}
-
-impl ModelRename {
-    pub fn new(id: &str) -> Self {
-        let quoted = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into());
-        Self {
-            id: quoted.as_bytes()[1..quoted.len() - 1].to_vec(),
-            pending: Vec::new(),
-        }
-    }
-
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut input = std::mem::take(&mut self.pending);
-        input.extend_from_slice(bytes);
-        let mut output = Vec::with_capacity(input.len());
-        let mut position = 0;
-        while let Some(found) = find(&input[position..], MODEL_FIELD) {
-            let start = position + found;
-            let value = start + MODEL_FIELD.len();
-            let Some(end) = closing_quote(&input[value..]) else {
-                output.extend_from_slice(&input[position..start]);
-                self.pending = input[start..].to_vec();
-                return output;
-            };
-            output.extend_from_slice(&input[position..value]);
-            output.extend_from_slice(&self.id);
-            position = value + end;
-        }
-        let rest = &input[position..];
-        let keep = (1..MODEL_FIELD.len().min(rest.len() + 1))
-            .rev()
-            .find(|length| rest.ends_with(&MODEL_FIELD[..*length]))
-            .unwrap_or(0);
-        output.extend_from_slice(&rest[..rest.len() - keep]);
-        self.pending = rest[rest.len() - keep..].to_vec();
-        output
-    }
-
-    /// Bytes still held back when the reply ends.
-    pub fn finish(self) -> Vec<u8> {
-        self.pending
-    }
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-/// The offset of the quote that closes a JSON string, skipping escaped characters.
-fn closing_quote(text: &[u8]) -> Option<usize> {
-    let mut position = 0;
-    while position < text.len() {
-        match text[position] {
-            b'\\' => position += 2,
-            b'"' => return Some(position),
-            _ => position += 1,
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,30 +163,6 @@ mod tests {
             "-l",
         ] {
             assert_eq!(flag_arity(flag), None, "{flag}");
-        }
-    }
-
-    #[test]
-    fn replies_name_the_juiced_model_even_when_split_across_chunks() {
-        let reply = br#"data: {"id":"3","model":"/srv/models/x\"y","choices":[{"delta":{"content":"say \"model\":\"no\""}}]}
-
-data: {"model":"/srv/models/x\"y"}
-
-"#;
-        let expected = String::from_utf8_lossy(reply)
-            .replace(r#""model":"/srv/models/x\"y""#, r#""model":"user.qwen""#);
-        for split in [1, 2, 5, 9, 13, 40, reply.len()] {
-            let mut rename = ModelRename::new("user.qwen");
-            let mut output = Vec::new();
-            for chunk in reply.chunks(split) {
-                output.extend(rename.push(chunk));
-            }
-            output.extend(rename.finish());
-            assert_eq!(
-                String::from_utf8(output).unwrap(),
-                expected,
-                "chunks of {split}"
-            );
         }
     }
 }

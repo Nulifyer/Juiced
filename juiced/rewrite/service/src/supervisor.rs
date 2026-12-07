@@ -3881,6 +3881,8 @@ impl Manager {
         let configured = configured.max(adapter.minimum_startup());
         if adapter == crate::config::Provider::Vllm {
             configured.max(crate::vllm::STARTUP)
+        } else if adapter == crate::config::Provider::ExLlamaV3 {
+            configured.max(crate::exllamav3::STARTUP)
         } else {
             configured
         }
@@ -4192,7 +4194,9 @@ impl Manager {
                             .tempdir()
                             .map_err(preparation_identity_error)?,
                     ),
-                    crate::config::Provider::Vllm | crate::config::Provider::OnnxRuntime => Some(
+                    crate::config::Provider::Vllm
+                    | crate::config::Provider::ExLlamaV3
+                    | crate::config::Provider::OnnxRuntime => Some(
                         tempfile::Builder::new()
                             .prefix("juiced-vllm-")
                             .tempdir()

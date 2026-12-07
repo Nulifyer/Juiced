@@ -327,6 +327,11 @@ impl PullRecord {
     /// A checkpoint is named after its repository and a catalog bundle by its native name;
     /// a bundle's first file (`ss_flow.gguf`) says nothing about the model.
     fn suggested_id(&self) -> Option<String> {
+        if self.checkpoint == Some(checkpoint::Kind::Exl3)
+            && let Some(branch) = self.label.as_deref().filter(|label| *label != "Checkpoint")
+        {
+            return Some(format!("{}-{branch}", suggested_id(&self.repo)));
+        }
         if self.checkpoint.is_some() {
             return Some(suggested_id(&self.repo));
         }
@@ -960,6 +965,49 @@ impl Library {
         Ok(view)
     }
 
+    /// EXL3 repositories that keep only a README on their default branch publish each bitrate
+    /// on its own branch; each branch with a checkpoint becomes a variant.
+    async fn branch_infos(
+        &self,
+        infos: &BTreeMap<String, Result<Arc<RepoInfo>, HubError>>,
+    ) -> BTreeMap<String, Vec<(hub::Branch, Arc<RepoInfo>)>> {
+        let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
+        let mut found = BTreeMap::new();
+        for (repo, info) in infos {
+            let Ok(info) = info else {
+                continue;
+            };
+            if !info.summary.formats.is_some_and(|formats| formats.exl3)
+                || info.files.iter().any(|file| file.path == "config.json")
+            {
+                continue;
+            }
+            let work = async {
+                let branches = self.hub.branches(repo).await.ok()?;
+                let fetched = futures_util::future::join_all(
+                    branches
+                        .iter()
+                        .filter(|branch| info.revision.as_ref() != Some(&branch.commit))
+                        .take(BRANCH_VARIANTS)
+                        .map(|branch| async move {
+                            let (info, _) = self
+                                .hub
+                                .info(repo, Some(&branch.commit), false)
+                                .await
+                                .ok()?;
+                            Some((branch.clone(), info))
+                        }),
+                )
+                .await;
+                Some(fetched.into_iter().flatten().collect::<Vec<_>>())
+            };
+            if let Ok(Some(branches)) = tokio::time::timeout_at(deadline, work).await {
+                found.insert(repo.clone(), branches);
+            }
+        }
+        found
+    }
+
     async fn infos(&self, repos: Vec<String>) -> BTreeMap<String, Result<Arc<RepoInfo>, HubError>> {
         let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
         let mut fetches = futures_util::stream::iter(repos.clone())
@@ -1137,7 +1185,7 @@ impl Library {
                 }
                 if checkpoints {
                     if repo.formats.is_some_and(|formats| {
-                        formats.gguf || !(formats.safetensors || formats.onnx)
+                        formats.gguf || !(formats.safetensors || formats.onnx || formats.exl3)
                     }) {
                         continue;
                     }
@@ -1171,6 +1219,11 @@ impl Library {
         } else {
             BTreeMap::new()
         };
+        let branches = if skip_hub || blocked.is_some() {
+            BTreeMap::new()
+        } else {
+            self.branch_infos(&infos).await
+        };
         let summaries: BTreeMap<&str, &RepoSummary> = pages
             .iter()
             .flat_map(|(_, page)| page.repos.iter())
@@ -1196,7 +1249,13 @@ impl Library {
                 files_truncated: None,
                 variants: None,
             };
-            apply_info(&mut entry, info, |path| model.includes(path), Some(model));
+            apply_info(
+                &mut entry,
+                info,
+                |path| model.includes(path),
+                Some(model),
+                None,
+            );
             entries.push(entry);
         }
         let mut found = Vec::new();
@@ -1220,7 +1279,13 @@ impl Library {
                 files_truncated: None,
                 variants: None,
             };
-            apply_info(&mut entry, infos.get(&repo.id), |_| true, None);
+            apply_info(
+                &mut entry,
+                infos.get(&repo.id),
+                |_| true,
+                None,
+                branches.get(&repo.id).map(Vec::as_slice),
+            );
             if let Some(variants) = &mut entry.variants {
                 variants.retain(|variant| {
                     let kind = variant.checkpoint;
@@ -1257,7 +1322,13 @@ impl Library {
                         files_truncated: None,
                         variants: None,
                     };
-                    apply_info(&mut entry, infos.get(repo), |_| true, None);
+                    apply_info(
+                        &mut entry,
+                        infos.get(repo),
+                        |_| true,
+                        None,
+                        branches.get(repo).map(Vec::as_slice),
+                    );
                     found.push(entry);
                 }
                 // A repository that doesn't exist is an answer, not a hub failure.
@@ -1276,8 +1347,9 @@ impl Library {
             .map(|store| self.learned_digests(store))
             .unwrap_or_default();
         for entry in &mut entries {
-            let (repo, revision) = (entry.repo.clone(), entry.revision.clone());
+            let (repo, default) = (entry.repo.clone(), entry.revision.clone());
             for variant in entry.variants.iter_mut().flatten() {
+                let revision = variant.revision.clone().or(default.clone());
                 for file in &mut variant.files {
                     if file.sha256.is_none()
                         && let Some(revision) = &revision
@@ -1483,10 +1555,7 @@ impl Library {
             .filter_map(|model| model.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
-        variants.extend(checkpoint::variants(
-            &info.files,
-            info.summary.pipeline_tag.as_deref(),
-        ));
+        variants.extend(checkpoint::variants(&info.files, &info.summary));
         let listed = |file: &String| {
             variants
                 .iter()
@@ -1530,6 +1599,16 @@ impl Library {
             ));
         }
         let mut variant = variant.clone();
+        // A bitrate published on its own branch is named after that branch.
+        if variant.checkpoint == Some(checkpoint::Kind::Exl3)
+            && request.revision.is_some()
+            && let Ok(branches) = self.hub.branches(&request.repo).await
+            && let Some(branch) = branches
+                .iter()
+                .find(|branch| branch.commit == revision && branch.name != "main")
+        {
+            variant.label = Some(branch.name.clone());
+        }
         self.resolve_small_files(&store, &request.repo, &revision, &mut variant)
             .await?;
         let variant = &variant;
@@ -1734,13 +1813,16 @@ const CHECKPOINT_SEARCH: usize = 6;
 /// The console task a checkpoint kind serves.
 fn kind_task(kind: checkpoint::Kind) -> Task {
     match kind {
-        checkpoint::Kind::Transformers => Task::Chat,
+        checkpoint::Kind::Transformers | checkpoint::Kind::Exl3 => Task::Chat,
         checkpoint::Kind::OnnxClassifier => Task::Classify,
         checkpoint::Kind::TheNoiseDiffusion => Task::Image,
     }
 }
 
 /// The model id a checkpoint pull suggests: the repository name.
+/// Branches one search reads for an EXL3 repository's bitrates.
+const BRANCH_VARIANTS: usize = 12;
+
 fn suggested_id(repo: &str) -> String {
     repo.split_once('/')
         .map_or(repo, |(_, name)| name)
@@ -2091,6 +2173,7 @@ fn apply_info(
     info: Option<&Result<Arc<RepoInfo>, HubError>>,
     include: impl Fn(&str) -> bool,
     model: Option<&catalog::CatalogModel>,
+    branches: Option<&[(hub::Branch, Arc<RepoInfo>)]>,
 ) {
     match info {
         Some(Ok(info)) => {
@@ -2106,10 +2189,19 @@ fn apply_info(
             entry.files_truncated = Some(info.files_truncated);
             let mut variants = grouped(&files, model);
             if model.is_none() {
-                variants.extend(checkpoint::variants(
-                    &files,
-                    info.summary.pipeline_tag.as_deref(),
-                ));
+                variants.extend(checkpoint::variants(&files, &info.summary));
+            }
+            for (branch, info) in branches.into_iter().flatten() {
+                variants.extend(
+                    checkpoint::variants(&info.files, &info.summary)
+                        .into_iter()
+                        .filter(|variant| variant.checkpoint == Some(checkpoint::Kind::Exl3))
+                        .map(|mut variant| {
+                            variant.label = Some(branch.name.clone());
+                            variant.revision = info.revision.clone();
+                            variant
+                        }),
+                );
             }
             entry.variants = Some(variants);
             if entry.summary.is_none() {
@@ -2250,7 +2342,8 @@ fn variant_json(
     // present only as the exact set its pull publishes.
     let checkpoint_set = variant.checkpoint.and_then(|_| {
         let names = checkpoint::member_names(variant)?;
-        let specification = set_specification(variant, names, entry.revision.as_deref()?)?;
+        let revision = variant.revision.as_deref().or(entry.revision.as_deref())?;
+        let specification = set_specification(variant, names, revision)?;
         store?.plan_set(specification).ok().map(|(_, id)| id)
     });
     let files: Vec<Value> = variant
@@ -2340,6 +2433,7 @@ fn variant_json(
         "label": variant.label,
         "kind": kind,
         "format": variant.checkpoint,
+        "revision": variant.revision,
         "engine": variant
             .checkpoint
             .map(|kind| kind.engine())

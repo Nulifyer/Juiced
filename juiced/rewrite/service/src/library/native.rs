@@ -134,10 +134,7 @@ impl Library {
             .map_err(hub_api_error)?;
         let mut variants = quant::group(&info.files);
         variants.retain(|variant| !mmproj(&variant.primary));
-        variants.extend(checkpoint::variants(
-            &info.files,
-            info.summary.pipeline_tag.as_deref(),
-        ));
+        variants.extend(checkpoint::variants(&info.files, &info.summary));
         let bundles: Vec<_> = catalog::catalog()
             .models
             .iter()

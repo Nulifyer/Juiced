@@ -23,6 +23,8 @@ pub struct Variant {
     /// Artifact-set member names when they differ from the repository basenames.
     pub names: Vec<String>,
     pub checkpoint: Option<super::checkpoint::Kind>,
+    /// The commit of a variant published on another branch than the repository default.
+    pub revision: Option<String>,
 }
 
 impl Variant {
@@ -88,6 +90,7 @@ pub fn bundle(
         roles,
         names: Vec::new(),
         checkpoint: None,
+        revision: None,
     })
 }
 
@@ -281,6 +284,7 @@ pub fn group(files: &[FileMeta]) -> Vec<Variant> {
                 roles: Vec::new(),
                 names: Vec::new(),
                 checkpoint: None,
+                revision: None,
             });
         }
     }
@@ -297,6 +301,7 @@ pub fn group(files: &[FileMeta]) -> Vec<Variant> {
             roles: Vec::new(),
             names: Vec::new(),
             checkpoint: None,
+            revision: None,
         });
     }
     variants.sort_by(|left, right| left.primary.cmp(&right.primary));

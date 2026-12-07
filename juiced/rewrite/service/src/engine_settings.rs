@@ -334,6 +334,63 @@ const DS4: &[Setting] = &[
     THREADS,
 ];
 
+const EXLLAMAV3: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use.",
+        flag: "--max-seq-len",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Requests the engine generates at once. They share the KV cache.",
+        flag: "--max-batch-size",
+        kind: Kind::Count { min: 1, max: 1024 },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_tokens",
+        group: "kv_cache",
+        label: "KV cache size",
+        help: "Tokens the cache holds across all requests, in steps of 256. It must hold at least one full context.",
+        flag: "--cache-size",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_type",
+        group: "kv_cache",
+        label: "KV cache precision",
+        help: "Q8 halves cache memory with little quality loss; Q6 and Q4 save more.",
+        flag: "--cache-mode",
+        kind: Kind::Choice(&["FP16", "Q8", "Q6", "Q4"]),
+        advanced: false,
+    },
+    Setting {
+        key: "batch_size",
+        group: "batching",
+        label: "Prefill chunk",
+        help: "Prompt tokens read per step. Lower it to reduce peak memory.",
+        flag: "--chunk-size",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: true,
+    },
+];
+
 const MISTRALRS: &[Setting] = &[
     Setting {
         key: "context_tokens",
@@ -430,6 +487,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
         Provider::Parakeet => PARAKEET,
         Provider::Ds4 => DS4,
         Provider::MistralRs => MISTRALRS,
+        Provider::ExLlamaV3 => EXLLAMAV3,
         _ => &[],
     }
 }

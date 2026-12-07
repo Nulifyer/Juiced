@@ -483,8 +483,9 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
             python,
             torch_backend,
             lock,
+            source,
             ..
-        } => uv(&request, &root, python, torch_backend, lock)?,
+        } => uv(&request, &root, python, torch_backend, lock, *source)?,
         EnvironmentSource::Parts { .. } | EnvironmentSource::Vendor { .. } => {
             parts(&request, &root)?
         }
@@ -627,10 +628,13 @@ fn uv(
     python: &str,
     torch_backend: &str,
     lock: &str,
+    source: Option<&super::catalog::SourceTree>,
 ) -> Result<Layout, Error> {
     let tools = request.staging.join("uv");
-    let [archive] = request.archives.as_slice() else {
-        return Err(Error::Layout);
+    let (archive, tree) = match (request.archives.as_slice(), source) {
+        ([archive], None) => (archive, None),
+        ([archive, tree], Some(source)) => (archive, Some((tree, source))),
+        _ => return Err(Error::Layout),
     };
     fs::create_dir_all(&tools)?;
     super::archive::extract(
@@ -724,7 +728,36 @@ fn uv(
         "CC".into(),
         format!("{ROOT_PLACEHOLDER}/python/bin/juiced-cc"),
     );
-    variables.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), "0".into());
+    if let Some((tree, source)) = tree {
+        let unpacked = request.staging.join("source-tree");
+        fs::create_dir_all(&unpacked)?;
+        super::archive::extract(
+            tree,
+            super::catalog::ArchiveFormat::TarGz,
+            &unpacked,
+            &super::archive::LIMITS,
+            request.cancelled,
+        )
+        .map_err(|error| {
+            (request.log)(format!(
+                "The {} source could not be extracted: {}",
+                source.directory,
+                error.code()
+            ));
+            Error::Layout
+        })?;
+        let top = unpacked.join(source.directory);
+        if !top.is_dir() {
+            return Err(Error::Layout);
+        }
+        fs::rename(&top, root.join(source.directory))?;
+        variables.insert(
+            "PYTHONPATH".into(),
+            format!("{ROOT_PLACEHOLDER}/{}", source.directory),
+        );
+    } else {
+        variables.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), "0".into());
+    }
     Ok((interpreter, Vec::new(), variables))
 }
 

@@ -611,11 +611,11 @@ impl LaunchPlan {
             adapter_environment.extend(crate::flm::runtime_environment(&root.root));
             adapter_environment.push(flm_store(bindings.model.path())?);
         }
-        if profile.adapter == Provider::Vllm {
+        if matches!(profile.adapter, Provider::Vllm | Provider::ExLlamaV3) {
             let workspace = bindings.workspace.as_ref().ok_or_else(|| {
                 Error::new(
                     "vllm_workspace",
-                    "The vLLM worker needs its private workspace.",
+                    "The Python engine worker needs its private workspace.",
                 )
             })?;
             adapter_environment.extend(
@@ -626,7 +626,7 @@ impl LaunchPlan {
                 .map_err(|error| {
                     Error::new(
                         error.code(),
-                        "vLLM runs only from an installed, unchanged vLLM engine environment.",
+                        "Python engines run only from an installed, unchanged engine environment.",
                     )
                 })?,
             );
@@ -696,7 +696,10 @@ impl LaunchPlan {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let checkpoint = matches!(profile.adapter, Provider::Vllm | Provider::OnnxRuntime);
+        let checkpoint = matches!(
+            profile.adapter,
+            Provider::Vllm | Provider::ExLlamaV3 | Provider::OnnxRuntime
+        );
         let directory = if checkpoint && bindings.artifact.is_none() {
             // The registered anchor, not its canonical target, sits beside the checkpoint.
             Some(

@@ -235,7 +235,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     if (!result) return;
     setError(""); setNotice("");
     try {
-      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, file: item.file, expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
+      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, file: item.file, ...(item.revision ? { revision: item.revision } : {}), expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
       // Another download finishing a part moves the generation; starting this one doesn't depend on that, and a repeated pull joins the first.
       await pull(result.generation).catch(async (failure) => {
         if (!(failure instanceof ApiError) || failure.code !== "artifact_revision_conflict") throw failure;

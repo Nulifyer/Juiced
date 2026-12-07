@@ -114,6 +114,7 @@ pub struct Formats {
     pub gguf: bool,
     pub safetensors: bool,
     pub onnx: bool,
+    pub exl3: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,6 +223,44 @@ pub struct Hub {
     pub limits: HubLimits,
     searches: TtlCache<SearchPage>,
     infos: TtlCache<RepoInfo>,
+    branches: TtlCache<Vec<Branch>>,
+}
+
+/// A repository branch and the commit it points at.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Branch {
+    pub name: String,
+    pub commit: String,
+}
+
+const MAXIMUM_BRANCHES: usize = 32;
+
+fn branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+pub fn parse_branches(body: &[u8]) -> Result<Vec<Branch>, HubError> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| HubError::Malformed)?;
+    Ok(value["branches"]
+        .as_array()
+        .ok_or(HubError::Malformed)?
+        .iter()
+        .filter_map(|branch| {
+            let name = branch["name"].as_str().filter(|name| branch_name(name))?;
+            let commit = branch["targetCommit"]
+                .as_str()
+                .filter(|commit| valid_revision(commit))?;
+            Some(Branch {
+                name: name.to_owned(),
+                commit: commit.to_owned(),
+            })
+        })
+        .take(MAXIMUM_BRANCHES)
+        .collect())
 }
 
 pub fn parse_base(value: &str) -> Option<Url> {
@@ -245,6 +284,7 @@ impl Hub {
     ) -> Self {
         let searches = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes / 4);
         let infos = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes);
+        let branches = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes / 16);
         Self {
             base,
             token,
@@ -252,6 +292,7 @@ impl Hub {
             limits,
             searches,
             infos,
+            branches,
         }
     }
 
@@ -442,6 +483,27 @@ impl Hub {
         self.infos.insert(key, info.clone(), weight);
         Ok((info, false))
     }
+
+    /// The repository's branches. Some quantizers publish each bitrate on its own branch.
+    pub async fn branches(&self, repo: &str) -> Result<Arc<Vec<Branch>>, HubError> {
+        if !valid_repo(repo) {
+            return Err(HubError::Malformed);
+        }
+        let url = self.url(&["api", "models", repo, "refs"])?;
+        let key = url.to_string();
+        if let Some(branches) = self.branches.get(&key) {
+            return Ok(branches);
+        }
+        let (body, _) = self.fetch(url, self.limits.info_bytes).await?;
+        let branches = Arc::new(parse_branches(&body)?);
+        let weight = branches
+            .iter()
+            .map(|branch| branch.name.len() + 96)
+            .sum::<usize>()
+            + 64;
+        self.branches.insert(key, branches.clone(), weight);
+        Ok(branches)
+    }
 }
 
 impl Hub {
@@ -593,6 +655,7 @@ fn summary(item: &Value) -> Option<RepoSummary> {
                 gguf: has("gguf"),
                 safetensors: has("safetensors"),
                 onnx: has("onnx"),
+                exl3: has("exl3"),
             }
         }),
     })
