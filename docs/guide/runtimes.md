@@ -32,6 +32,12 @@ release with its hash when it installs it. Juiced looks for newer releases every
 6 hours while the Engines list is open, so engines update without a new Juiced
 version.
 
+FUTO publishes transcribe.cpp as source only. The
+[futo-transcribe](https://github.com/Nulifyer/futo-transcribe) repository builds
+each new FUTO commit within a day and publishes it as a GitHub release, so FUTO
+transcribe updates the same way. Strata is the exception: a newer Strata build
+arrives only with a Juiced release.
+
 1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
    Select **Check for updates** to check now.
 2. A build with a newer release shows **Update** and the new version. Select the

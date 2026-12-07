@@ -671,6 +671,11 @@ mod tests {
             asset_for(&noise, "thenoise-0.19.0-rocm10.2.0").unwrap(),
             "thenoise-0.19.0-rocm10.2.0-gfx1151-x64.tar.gz"
         );
+        let futo = build(Engine::Asr4all, "cpu", None);
+        assert_eq!(
+            asset_for(&futo, "2026.12.20-0f1e2d3c4b5a").unwrap(),
+            "futo-transcribe-2026.12.20-0f1e2d3c4b5a-linux-x86_64.tar.gz"
+        );
         let mistral = build(Engine::MistralRs, "cuda", Some("sm_120"));
         assert_eq!(asset_for(&mistral, "v0.10.0").unwrap(), mistral.asset);
         assert_eq!(asset_for(&mistral, "nightly"), None);

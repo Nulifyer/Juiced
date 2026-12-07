@@ -183,8 +183,8 @@ async fn speech_engine_rows_are_listed_with_their_install_sources() {
             .unwrap()
     };
     let futo = row("futo-transcribe.cpp");
-    assert_eq!(futo["build"]["repository"], "Nulifyer/Juiced");
-    assert_eq!(futo["build"]["tag"], "engine-futo-26d75933c16b");
+    assert_eq!(futo["build"]["repository"], "Nulifyer/futo-transcribe");
+    assert_eq!(futo["build"]["tag"], "2026.11.12-2763a3e277ce");
     let parakeet = row("parakeet.cpp");
     assert_eq!(parakeet["build"]["repository"], "mudler/parakeet.cpp");
     assert_eq!(parakeet["build"]["tag"], "v0.6.1");

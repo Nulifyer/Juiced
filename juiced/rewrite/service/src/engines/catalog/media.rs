@@ -11,8 +11,8 @@ const PARAKEET: &str = "mudler/parakeet.cpp";
 const PARAKEET_TAG: &str = "v0.6.1";
 const MOONSHINE: &str = "lemonade-sdk/moonshine-server-rocm";
 const MOONSHINE_TAG: &str = "moonshine0.1.5";
-const FUTO: &str = "Nulifyer/Juiced";
-const FUTO_TAG: &str = "engine-futo-26d75933c16b";
+const FUTO: &str = "Nulifyer/futo-transcribe";
+const FUTO_TAG: &str = "2026.11.12-2763a3e277ce";
 const ACESTEP: (&str, &str) = ("pwilkin/acestep.cpp", "v0.1.2");
 const THINKSOUND: (&str, &str) = ("pwilkin/thinksound.cpp", "v0.1.2");
 const TRELLIS: (&str, &str) = ("pwilkin/trellis.cpp", "v0.8.1");
@@ -167,7 +167,7 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         purpose: "Speech to text, English only",
         tasks: &["transcription"],
         formats: &["GGUF"],
-        upstream: "https://github.com/futo-org",
+        upstream: "https://gitlab.futo.org/keyboard/transcribe.cpp",
         note: None,
     },
     EngineInfo {
@@ -404,16 +404,16 @@ pub(super) const BUILDS: &[Build] = &[
         ),
         ArchiveFormat::TarGz,
     ),
-    // FUTO publishes no builds; Juiced's engine release workflow builds the pinned source.
+    // FUTO publishes source only; Nulifyer/futo-transcribe builds each new commit.
     linux(
         Engine::Asr4all,
         "cpu",
         None,
         (FUTO, FUTO_TAG),
         (
-            "engine-futo-26d75933c16b-linux-x86_64.tar.gz",
-            2167861,
-            "17202f6584a42ad428cd7217f94a9adfdecd30bb75046e1fe4a267bcd126b1f4",
+            "futo-transcribe-2026.11.12-2763a3e277ce-linux-x86_64.tar.gz",
+            2167801,
+            "7fc8ecf774433f71f8534fe1369257f77f12e26dd92c7054d39a313b490e84e8",
         ),
         ArchiveFormat::TarGz,
     ),

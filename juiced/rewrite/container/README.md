@@ -26,7 +26,7 @@ The build has three stages. A Rust stage runs `cargo build --release --locked` f
 
 ## Engines
 
-The image ships no engines. Install them from Engines & hardware (or `POST /v1/juiced/engines/install`); each one downloads a pinned release, checks its SHA-256 and lands in `/data/runtime-packages`. FUTO publishes no transcribe.cpp builds, so Juiced publishes its own: pushing an `engine-futo-*` tag runs `.github/workflows/juiced-engine-release.yml`, which builds `juiced/rewrite/engines/futo/Containerfile` (the pinned source archive, commit `26d75933`, and `juiced/runtime/futo_server.cpp`, CPU only) and attaches the tarball to a GitHub release that the engine catalog pins like any other.
+The image ships no engines. Install them from Engines & hardware (or `POST /v1/juiced/engines/install`); each one downloads a pinned release, checks its SHA-256 and lands in `/data/runtime-packages`. FUTO publishes transcribe.cpp as source only, so [Nulifyer/futo-transcribe](https://github.com/Nulifyer/futo-transcribe) builds each new commit of the branch Juiced uses (CPU only, with `juiced/runtime/futo_server.cpp` as its HTTP adapter) and publishes it as a GitHub release, which Juiced pins and follows like any other engine release.
 
 Mount a separate volume at `/data/runtime-packages` to keep engines apart from settings and models. An empty volume is claimed on first start; one with unrelated content is refused.
 
@@ -248,7 +248,7 @@ curl -X POST http://localhost:8080/v1/juiced/engines/install \
   -d '{"engine":"llama.cpp","backend":"cuda","expected_generation":0}'
 ```
 
-Read `expected_generation` from `GET /v1/juiced/engines` first. Installed engines stay in `/data/runtime-packages` across container restarts and image upgrades. Newer engine releases arrive with a newer image, and earlier packages stay installed for rollback.
+Read `expected_generation` from `GET /v1/juiced/engines` first. Installed engines stay in `/data/runtime-packages` across container restarts and image upgrades. Juiced offers newer upstream engine releases without a new image (see the runtimes guide), and earlier packages stay installed for rollback.
 
 ## Updating GPU userspace
 
