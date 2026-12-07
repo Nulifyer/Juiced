@@ -32,6 +32,7 @@ pub mod hrx;
 pub mod http;
 pub mod hybrid;
 pub mod identity;
+pub mod ik_llama;
 pub mod library;
 mod llama_routes;
 pub mod logs;

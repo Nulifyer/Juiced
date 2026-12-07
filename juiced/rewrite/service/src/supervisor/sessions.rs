@@ -427,7 +427,7 @@ impl Manager {
         if configured == Mode::Off {
             return (Mode::Off, None);
         }
-        if worker.spec.execution_profile.adapter != crate::config::Provider::LlamaCpp {
+        if !worker.spec.execution_profile.adapter.llama_server() {
             return (Mode::Off, Some("engine_unsupported"));
         }
         if self.memory_protected() {
@@ -451,8 +451,7 @@ impl Manager {
     }
 
     pub(super) fn automatic_eligible(worker: &Worker, slot: u32) -> Result<(), ApiError> {
-        if worker.spec.execution_profile.adapter != crate::config::Provider::LlamaCpp
-            || slot >= worker.spec.max_inflight
+        if !worker.spec.execution_profile.adapter.llama_server() || slot >= worker.spec.max_inflight
         {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,

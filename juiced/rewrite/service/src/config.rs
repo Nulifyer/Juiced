@@ -267,6 +267,7 @@ pub enum Provider {
     #[default]
     ExternalHttp,
     LlamaCpp,
+    IkLlamaCpp,
     WhisperCpp,
     StableDiffusionCpp,
     Kokoros,
@@ -300,6 +301,7 @@ impl Provider {
         match self {
             Self::ExternalHttp => None,
             Self::LlamaCpp => Some("llama-cpp"),
+            Self::IkLlamaCpp => Some("ik-llama-cpp"),
             Self::WhisperCpp => Some("whisper-cpp"),
             Self::StableDiffusionCpp => Some("stable-diffusion-cpp"),
             Self::Kokoros => Some("kokoros"),
@@ -322,6 +324,7 @@ impl Provider {
     pub fn from_implementation(id: &str) -> Option<Self> {
         match id {
             "llama-cpp" => Some(Self::LlamaCpp),
+            "ik-llama-cpp" => Some(Self::IkLlamaCpp),
             "whisper-cpp" => Some(Self::WhisperCpp),
             "stable-diffusion-cpp" => Some(Self::StableDiffusionCpp),
             "kokoros" => Some(Self::Kokoros),
@@ -359,6 +362,7 @@ impl Provider {
             Self::OpenMoss => &[Operation::Speech, Operation::AudioGeneration],
             Self::ExternalHttp
             | Self::LlamaCpp
+            | Self::IkLlamaCpp
             | Self::FastFlowLm
             | Self::Vllm
             | Self::Ds4
@@ -381,6 +385,7 @@ impl Provider {
             Self::FastFlowLm => "/api/tags",
             Self::ExternalHttp
             | Self::LlamaCpp
+            | Self::IkLlamaCpp
             | Self::WhisperCpp
             | Self::Parakeet
             | Self::Moonshine
@@ -415,7 +420,12 @@ impl Provider {
     /// Adapters whose managed artifact sets may carry companions: llama.cpp binds a projector
     /// through `--mmproj` and reads split parts beside the first one.
     pub fn holds_companion_sets(self) -> bool {
-        self.accepts_companions() || self == Self::LlamaCpp
+        self.accepts_companions() || self.llama_server()
+    }
+    /// llama.cpp and its ik_llama.cpp fork run `llama-server` with the same HTTP API, slots,
+    /// session files and launch options.
+    pub fn llama_server(self) -> bool {
+        matches!(self, Self::LlamaCpp | Self::IkLlamaCpp)
     }
     pub fn transcription_path(self) -> &'static str {
         match self {
@@ -946,7 +956,7 @@ impl Config {
                     operation.path()
                 ));
             }
-            if profile.adapter == Provider::LlamaCpp && profile.options().is_some() {
+            if profile.adapter.llama_server() && profile.options().is_some() {
                 let applied = profile
                     .resolved_arguments()
                     .map_err(|error| error.to_string())?

@@ -107,14 +107,13 @@ impl ArgumentTemplate {
                     .split_once('=')
                     .map_or(token.as_str(), |(flag, _)| flag),
             );
-            if self.adapter == Provider::LlamaCpp && flag == "--no-slots" {
+            if self.adapter.llama_server() && flag == "--no-slots" {
                 return Err(Error::new(
                     "extra_argument_managed",
                     "The service reads engine slots; --no-slots cannot be set.",
                 ));
             }
-            if (self.adapter == Provider::LlamaCpp
-                && crate::profiles::option_field(&flag).is_some())
+            if (self.adapter.llama_server() && crate::profiles::option_field(&flag).is_some())
                 || crate::engine_settings::manages(self.adapter, &flag)
             {
                 return Err(Error::new(
@@ -173,7 +172,7 @@ impl ArgumentTemplate {
         &self,
         options: &crate::profiles::LaunchOptions,
     ) -> Result<(Self, crate::profiles::LaunchOptions), Error> {
-        if self.adapter != Provider::LlamaCpp {
+        if !self.adapter.llama_server() {
             return Err(Error::new(
                 "typed_options_unsupported",
                 "Typed llama.cpp options require the selected llama.cpp adapter.",
@@ -479,7 +478,7 @@ fn argument_limit() -> Error {
 }
 
 fn normalized_flag(adapter: Provider, flag: &str) -> String {
-    if adapter == Provider::LlamaCpp && flag.starts_with("--") {
+    if adapter.llama_server() && flag.starts_with("--") {
         flag.replace('_', "-")
     } else {
         flag.to_owned()
@@ -553,7 +552,7 @@ fn owned(
             "-m" | "--model" => Some((0, "--model")),
             "--port" => Some((1, "--port")),
             "--host" => Some((2, "--host")),
-            "--slot-save-path" if adapter == Provider::LlamaCpp || fixture => {
+            "--slot-save-path" if adapter.llama_server() || fixture => {
                 Some((3, "--slot-save-path"))
             }
             _ => None,
@@ -585,7 +584,7 @@ fn member_flag(flag: &str, adapter: Provider, server_phase: bool) -> Option<Arti
             "-d" | "--data" => Some(ArtifactRole::Voice),
             _ => None,
         },
-        Provider::LlamaCpp => match flag {
+        Provider::LlamaCpp | Provider::IkLlamaCpp => match flag {
             "-mm" | "--mmproj" => Some(ArtifactRole::Projector),
             _ => None,
         },
@@ -638,6 +637,7 @@ pub fn passthrough(adapter: Provider, flag: &str) -> Passthrough {
     }
     match match adapter {
         Provider::LlamaCpp => llama_arity(&flag),
+        Provider::IkLlamaCpp => crate::ik_llama::arity(&flag),
         Provider::WhisperCpp => whisper_arity(&flag),
         Provider::StableDiffusionCpp => stable_diffusion_arity(&flag),
         Provider::Moonshine => (flag == "--model-arch").then_some(1),
@@ -699,7 +699,7 @@ impl ArgumentTemplate {
         let mut available = std::collections::BTreeMap::new();
         for (name, role) in companions {
             // llama.cpp finds the other parts of a split model beside the first one.
-            if self.adapter == Provider::LlamaCpp && role == ArtifactRole::WeightShard {
+            if self.adapter.llama_server() && role == ArtifactRole::WeightShard {
                 continue;
             }
             if available.insert(name, role).is_some() {
@@ -915,6 +915,7 @@ fn validate_selected(
         let arity = if fixture { fixture_arity(&flag) } else { None }
             .or_else(|| match adapter {
                 Provider::LlamaCpp => llama_arity(&flag),
+                Provider::IkLlamaCpp => crate::ik_llama::arity(&flag),
                 Provider::WhisperCpp => whisper_arity(&flag),
                 Provider::StableDiffusionCpp => stable_diffusion_arity(&flag),
                 Provider::Kokoros if !server_phase => kokoros_arity(&flag),
@@ -946,7 +947,7 @@ fn validate_selected(
                 )
             })?;
         let start = result.len();
-        if adapter == Provider::LlamaCpp
+        if adapter.llama_server()
             && let Some(field) = crate::profiles::option_field(&flag)
         {
             typed_spans.push((start, field));
@@ -1018,7 +1019,7 @@ fn validate_selected(
 }
 
 fn service_kept(adapter: Provider, flag: &str) -> bool {
-    adapter == Provider::LlamaCpp && matches!(flag, "--slots" | "--metrics")
+    adapter.llama_server() && matches!(flag, "--slots" | "--metrics")
 }
 
 /// Arguments the extra-arguments editor neither shows nor replaces: switches the service reads
@@ -1124,7 +1125,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
                 | "-fp"
                 | "--font-path"
         ),
-        Provider::LlamaCpp => {
+        Provider::LlamaCpp | Provider::IkLlamaCpp => {
             flag.starts_with("--models-")
                 || (flag.starts_with("--spec-draft-") && !DRAFT_LENGTHS.contains(&flag))
                 || matches!(
@@ -1215,7 +1216,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
     }
 }
 
-fn llama_arity(flag: &str) -> Option<u8> {
+pub(crate) fn llama_arity(flag: &str) -> Option<u8> {
     if crate::hybrid::flag(flag) {
         return Some(1);
     }

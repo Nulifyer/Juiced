@@ -25,6 +25,8 @@ use serde_json::Value;
 pub const GITHUB: &str = "https://github.com";
 pub const GITHUB_API: &str = "https://api.github.com";
 pub const PYPI: &str = "https://pypi.org";
+/// The container registry image builds come from; only GitHub's is catalogued.
+pub const REGISTRY: &str = "https://ghcr.io";
 
 #[derive(Clone, Debug)]
 pub struct ReleaseEndpoints {
@@ -34,6 +36,7 @@ pub struct ReleaseEndpoints {
     pub vendor: String,
     /// The Python package index whose JSON API names each package's newest release.
     pub pypi: String,
+    pub registry: String,
     pub pinned_digests: bool,
 }
 
@@ -49,6 +52,7 @@ impl ReleaseEndpoints {
                 runtimes: format!("{base}/runtimes"),
                 vendor: format!("{base}/vendor"),
                 pypi: format!("{base}/pypi-index"),
+                registry: format!("{base}/registry"),
                 downloads: base,
                 pinned_digests: false,
             };
@@ -59,6 +63,7 @@ impl ReleaseEndpoints {
             runtimes: catalog::THEROCK_HOST.into(),
             vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
             pypi: PYPI.into(),
+            registry: REGISTRY.into(),
             pinned_digests: true,
         }
     }

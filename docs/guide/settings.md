@@ -169,6 +169,19 @@ send these as `engine_settings`, like the vLLM settings below.
 ds4 models show **Context**, **Threads** and, with **Advanced** on, **Prefill
 chunk**.
 
+## Set ik_llama.cpp launch settings
+
+ik_llama.cpp models show llama.cpp's settings without **Cache reuse chunk**, and:
+
+- **Repack weights at load:** rearranges weights for faster CPU math. The model
+  then loads into RAM instead of being mapped from disk.
+- **MLA mode** (with **Advanced** on): `1` to `3` for DeepSeek models, trading KV
+  cache size against speed. Other models ignore it.
+- **Attention batch limit** (with **Advanced** on): MiB the attention step may
+  use at once, which caps its buffer on long contexts.
+
+Scripts send `engine_settings` such as `{"run_time_repack":true,"mla":3}`.
+
 ## Set mistral.rs launch settings
 
 mistral.rs models show:

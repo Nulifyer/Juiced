@@ -289,6 +289,21 @@ fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
         let uv = build.environment.is_some_and(|environment| {
             matches!(environment.source, catalog::EnvironmentSource::Uv { .. })
         });
+        // An image build's targets share its layers; the layers are the pin.
+        if let Some(image) = build.image {
+            assert!(build.tag.contains("-server-"), "{}", build.tag);
+            assert!(!image.layers.is_empty());
+            for layer in image.layers {
+                assert!(layer.position < image.layer_count && layer.bytes > 0);
+                assert!(layer.sha256.len() == 64 && !layer.members.is_empty());
+            }
+            assert_eq!(
+                build.archive_bytes,
+                image.layers.iter().map(|layer| layer.bytes).sum::<u64>()
+            );
+            assert!(assets.insert((build.engine, build.tag, Some(build.gpu_target))));
+            continue;
+        }
         assert!(
             assets.insert((
                 build.engine,

@@ -82,7 +82,7 @@ test("a GGUF from the server folder can run on mistral.rs instead of llama.cpp",
     await files.getByRole("button", { name: /Local-Import-Q8_0\.gguf/ }).click();
     const detail = page.getByRole("complementary", { name: "Model detail" });
     const engine = detail.getByRole("radiogroup", { name: "Engine" });
-    await expect(engine.getByRole("radio", { name: "llama.cpp" })).toHaveAttribute("aria-checked", "true");
+    await expect(engine.getByRole("radio", { name: "llama.cpp", exact: true })).toHaveAttribute("aria-checked", "true");
     await engine.getByRole("radio", { name: "mistral.rs" }).click();
     await expect(detail).toContainText("paged attention");
     await detail.getByLabel("Model name").fill(id);

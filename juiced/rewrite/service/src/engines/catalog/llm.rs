@@ -1,7 +1,7 @@
 use super::{
-    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, PythonRelease,
-    PythonUpstream, SourceTree, SupportRow, THEROCK_GFX1150, arm64, linux, with_environment,
-    with_runtime,
+    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
+    PythonRelease, PythonUpstream, SourceTree, SupportRow, THEROCK_GFX1150, arm64, image, linux,
+    with_environment, with_runtime,
 };
 use crate::config::Provider;
 
@@ -23,6 +23,67 @@ const ORT: &str = "lemonade-sdk/ort-server";
 const ORT_TAG: &str = "0.4.0";
 const MISTRALRS: &str = "EricLBuehler/mistral.rs";
 const MISTRALRS_TAG: &str = "v0.9.5";
+const IK_LLAMA: &str = "ikawrakow/ik_llama.cpp";
+const IK_CPU: (&str, &str) = (
+    "cpu-server-5325",
+    "9b349eccbf9b81c1628d3b54d4712912d03e41cf476eb6d1378a7440b07c4883",
+);
+const IK_CUDA: (&str, &str) = (
+    "cu13-server-5325",
+    "4d688c366ea86ee20ee16aa9b2943533886d1ed4a02595a7967ce139de876e85",
+);
+/// The CPU image's library and `llama-server` layers.
+const IK_CPU_IMAGE: Image = Image {
+    registry: "ghcr.io",
+    repository: "ikawrakow/ik-llama-cpp",
+    layer_count: 5,
+    layers: &[
+        Layer {
+            position: 3,
+            sha256: "cfafbd885ef26062e2b3de83670e8cd59bbe0f7fe675a37c61cd9e9d5d1ce3f8",
+            bytes: 11119985,
+            members: &["app/"],
+        },
+        Layer {
+            position: 4,
+            sha256: "2ebe86bc74aed85af80045c64a734c048d66cc4b2604d57b3355d59474bfb3c9",
+            bytes: 7189947,
+            members: &["app/"],
+        },
+    ],
+};
+/// The CUDA 13 image also takes the CUDA runtime and cuBLAS from NVIDIA's base layers.
+const IK_CUDA_IMAGE: Image = Image {
+    registry: "ghcr.io",
+    repository: "ikawrakow/ik-llama-cpp",
+    layer_count: 14,
+    layers: &[
+        Layer {
+            position: 2,
+            sha256: "2461f341662cdfe9c286bfdc0c697d1ef3e31b196ef3d95990494c27902e537a",
+            bytes: 148277847,
+            members: &["libcudart.so"],
+        },
+        Layer {
+            position: 6,
+            sha256: "e057baa91bc24d2a2ca33cebf7b7236e044ef239b15aef11710c0e59fc58d9ae",
+            bytes: 1276111780,
+            members: &["libcublas.so", "libcublasLt.so"],
+        },
+        Layer {
+            position: 12,
+            sha256: "0fac14a23bd68e6b03585920c85a789467949e4d7e550027d631728f2e6a3130",
+            bytes: 634091547,
+            members: &["app/"],
+        },
+        Layer {
+            position: 13,
+            sha256: "c456ae2127e837619ca7f6c8d96418d9f9ccc8b8ee4f13d9e41bbe877c5fa45c",
+            bytes: 7169644,
+            members: &["app/"],
+        },
+    ],
+};
 const UV: &str = "astral-sh/uv";
 const UV_TAG: &str = "0.13.13";
 
@@ -244,6 +305,18 @@ macro_rules! mistralrs_cuda {
         )
     };
 }
+macro_rules! ik_cuda {
+    ($target:literal) => {
+        image(
+            Engine::IkLlamaCpp,
+            "cuda",
+            Some($target),
+            IK_LLAMA,
+            IK_CUDA,
+            &IK_CUDA_IMAGE,
+        )
+    };
+}
 macro_rules! rocm {
     ($target:literal, $bytes:literal, $sha:literal) => {
         linux(
@@ -276,6 +349,24 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         formats: &["GGUF"],
         upstream: "https://github.com/ggml-org/llama.cpp",
         note: None,
+    },
+    EngineInfo {
+        engine: Engine::IkLlamaCpp,
+        name: "ik_llama.cpp",
+        aliases: &["ik-llama-cpp", "ik_llama", "ikllamacpp"],
+        recipe: "ik-llamacpp",
+        provider: Provider::IkLlamaCpp,
+        entrypoint: "llama-server",
+        accepts_experimental: true,
+        licenses: &["MIT"],
+        display: "ik_llama.cpp",
+        purpose: "Chat from GGUF files with faster CPU and hybrid CPU and GPU runs of large MoE models, and its own IQ_K quantizations",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/ikawrakow/ik_llama.cpp",
+        note: Some(
+            "Installs from the project's container images. No AMD GPU build is published; AMD hosts run the CPU build. The CUDA build carries kernels for RTX 30 and 40 GPUs; other NVIDIA GPUs compile them on first load, which takes several minutes once.",
+        ),
     },
     EngineInfo {
         engine: Engine::FastFlowLm,
@@ -386,7 +477,8 @@ pub(super) const ENGINES: &[EngineInfo] = &[
 ];
 
 /// vLLM on NVIDIA has no native support row; the CUDA 13 wheels cover these targets.
-/// mistral.rs has no native recipe at all, so its rows are the whole of its support.
+/// mistral.rs and ik_llama.cpp have no native recipe at all, so their rows are the whole of
+/// their support.
 pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
     SupportRow {
         recipe: "vllm",
@@ -411,6 +503,22 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "python",
         os: &["linux"],
         device_declaration: "amd_gpu (gfx1150, gfx1151)",
+    },
+    SupportRow {
+        recipe: "ik-llamacpp",
+        backend: "cpu",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "cpu (x86_64)",
+    },
+    SupportRow {
+        recipe: "ik-llamacpp",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
     },
     SupportRow {
         recipe: "mistralrs",
@@ -592,6 +700,23 @@ pub(super) const BUILDS: &[Build] = &[
         ),
         ArchiveFormat::TarGz,
     ),
+    // ik_llama.cpp publishes container images only; the install keeps their engine layers.
+    image(
+        Engine::IkLlamaCpp,
+        "cpu",
+        None,
+        IK_LLAMA,
+        IK_CPU,
+        &IK_CPU_IMAGE,
+    ),
+    ik_cuda!("sm_75"),
+    ik_cuda!("sm_80"),
+    ik_cuda!("sm_86"),
+    ik_cuda!("sm_89"),
+    ik_cuda!("sm_90"),
+    ik_cuda!("sm_100"),
+    ik_cuda!("sm_120"),
+    ik_cuda!("sm_121"),
     // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
     // 13.0 runtime libraries.
     linux(

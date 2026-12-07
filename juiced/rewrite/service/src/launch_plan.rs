@@ -330,7 +330,7 @@ fn model_defaults(
     if profile.adapter == Provider::Vllm {
         return vllm_defaults(spec, bindings, arguments);
     }
-    if profile.adapter != Provider::LlamaCpp {
+    if !profile.adapter.llama_server() {
         return Vec::new();
     }
     let Some((declared, shape)) = std::fs::File::open(bindings.model.path())
@@ -342,13 +342,17 @@ fn model_defaults(
     let slots = effective
         .and_then(|options| options.parallel_slots)
         .map_or(u64::from(spec.max_inflight), u64::from);
-    crate::engines::memory::LlamaDefaults::for_model(
+    let mut entries = crate::engines::memory::LlamaDefaults::for_model(
         &shape,
         declared.architecture.as_deref(),
         slots,
     )
     .with_tuned(spec.current_tuning())
-    .apply(&mut arguments.to_vec())
+    .apply(&mut arguments.to_vec());
+    if profile.adapter == Provider::IkLlamaCpp {
+        entries.retain(crate::ik_llama::accepts_default);
+    }
+    entries
 }
 
 /// The reasoning and tool parsers for the checkpoint's architecture, so a vLLM registration
@@ -491,7 +495,7 @@ impl LaunchPlan {
         let (template, effective) = profile
             .resolved_arguments()
             .map_err(|error| Error::new(error.code, error.message))?;
-        let public_alias = if profile.adapter == Provider::LlamaCpp {
+        let public_alias = if profile.adapter.llama_server() {
             if spec.id.is_empty()
                 || spec.id.len() > 256
                 || spec.id.trim() != spec.id
@@ -509,8 +513,8 @@ impl LaunchPlan {
         };
         let model_defaults =
             model_defaults(spec, &bindings, template.arguments(), effective.as_ref());
-        let managed_cache = profile.adapter == Provider::LlamaCpp && !template.has_cache_binding();
-        let managed_prompt_cache = profile.adapter == Provider::LlamaCpp
+        let managed_cache = profile.adapter.llama_server() && !template.has_cache_binding();
+        let managed_prompt_cache = profile.adapter.llama_server()
             && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram");
         let cache_binding = template.has_cache_binding() || managed_cache;
         let identity = serde_json::to_vec(&(
@@ -749,7 +753,7 @@ impl LaunchPlan {
         };
         // A linked split model keeps its registered path: the verified file is the link
         // target, whose name in a Hugging Face cache is a digest rather than a part name.
-        let split = if profile.adapter == Provider::LlamaCpp
+        let split = if profile.adapter.llama_server()
             && companions
                 .iter()
                 .any(|(_, role, _)| *role == crate::artifacts::ArtifactRole::WeightShard)

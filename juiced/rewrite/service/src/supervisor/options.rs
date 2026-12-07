@@ -198,7 +198,7 @@ pub(super) fn settings_view(
     view["saved"] = serde_json::json!(profile.options());
     view["effective_launch"] = serde_json::json!(effective);
     match profile.adapter {
-        Provider::LlamaCpp => {
+        Provider::LlamaCpp | Provider::IkLlamaCpp => {
             view["defaults"] = LaunchOptions::engine_defaults();
             view["extra_args"] = serde_json::json!(profile.extra_arguments().unwrap_or_default());
         }
@@ -429,7 +429,7 @@ impl Manager {
             )
             .into());
         }
-        if worker.spec.execution_profile.adapter != Provider::LlamaCpp {
+        if !worker.spec.execution_profile.adapter.llama_server() {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
                 "typed_options_unsupported",

@@ -182,6 +182,11 @@ impl Manager {
                         .await
                         .map(Listing::Pypi)
                 }
+                Source::Registry(_, repository) => {
+                    download::image_tags(&releases.registry, repository, policy)
+                        .await
+                        .map(Listing::Registry)
+                }
             }
         }))
         .await;
@@ -193,7 +198,31 @@ impl Manager {
                 continue;
             };
             for (build, _) in builds.iter().filter(|(_, from)| from == source) {
-                if let Some(update) = upstream::newer(build, &listing) {
+                let update = match (&listing, build.image) {
+                    (Listing::Registry(tags), Some(image)) => {
+                        let Some(tag) = upstream::newest_tag(build, tags) else {
+                            continue;
+                        };
+                        match download::image_manifest(
+                            &releases.registry,
+                            image.repository,
+                            &tag,
+                            policy,
+                        )
+                        .await
+                        {
+                            Ok(manifest) => upstream::image_update(build, &tag, &manifest),
+                            Err(_) => {
+                                if !failed.contains(&source.name()) {
+                                    failed.push(source.name());
+                                }
+                                None
+                            }
+                        }
+                    }
+                    (listing, _) => upstream::newer(build, listing),
+                };
+                if let Some(update) = update {
                     updates.push((key(build), update));
                 }
             }

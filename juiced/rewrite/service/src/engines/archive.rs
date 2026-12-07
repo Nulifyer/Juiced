@@ -620,6 +620,36 @@ pub fn assemble(
     describe(&root, build.engine, &limits, cancelled)
 }
 
+/// Image layers hold a whole operating system beside the few members an engine keeps.
+const LAYER_LIMITS: Limits = Limits {
+    entries: 262144,
+    ..LIMITS
+};
+
+/// Extracts the kept members of each downloaded image layer into its own directory of the
+/// empty `tree`, then describes them as one bundle.
+pub fn assemble_layers(
+    build: &super::catalog::Build,
+    layers: &[(&super::catalog::Layer, PathBuf)],
+    tree: &Path,
+    cancelled: &AtomicBool,
+) -> Result<Described, ArchiveError> {
+    for (layer, archive) in layers {
+        let destination = tree.join(format!("layer-{}", layer.position));
+        fs::create_dir(&destination)?;
+        extract_members(
+            archive,
+            ArchiveFormat::TarGz,
+            &destination,
+            &LAYER_LIMITS,
+            cancelled,
+            &|path| layer.keeps(path),
+        )?;
+        let _ = fs::remove_file(archive);
+    }
+    describe(tree, build.engine, &limits_for(build.engine), cancelled)
+}
+
 pub fn describe(
     root: &Path,
     engine: super::catalog::Engine,

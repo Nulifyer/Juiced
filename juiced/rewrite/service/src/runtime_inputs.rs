@@ -108,7 +108,7 @@ impl ConfigurationInputs {
         environment: &BTreeMap<OsString, OsString>,
         deadline: Instant,
     ) -> Result<Self, Refusal> {
-        if adapter != Provider::LlamaCpp || crate::runtime_arguments::fixture_command(command) {
+        if !adapter.llama_server() || crate::runtime_arguments::fixture_command(command) {
             return Self::inspect(Vec::new(), deadline);
         }
         Self::inspect(candidate_paths(environment, deadline)?, deadline)

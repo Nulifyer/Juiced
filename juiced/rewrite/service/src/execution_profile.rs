@@ -407,7 +407,7 @@ impl ExecutionProfile {
         let template = self
             .argument_template()
             .map_err(|error| error.to_string())?;
-        if self.adapter == Provider::LlamaCpp
+        if self.adapter.llama_server()
             && let Some(options) = &self.options
         {
             template
@@ -424,7 +424,7 @@ impl ExecutionProfile {
             self.options.as_ref(),
         ) {
             (1, None, Some(_)) => {}
-            (2, Some(id), _) if self.adapter == Provider::LlamaCpp => {
+            (2, Some(id), _) if self.adapter.llama_server() => {
                 if id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
                     return Err("A native profile needs a nonempty model ID of at most 256 bytes without control characters".into());
                 }
@@ -471,7 +471,7 @@ impl ExecutionProfile {
 
     fn validate_options(&self, options: &LaunchOptions) -> Result<(), String> {
         options.validate().map_err(|error| error.to_string())?;
-        if self.adapter != Provider::LlamaCpp && options != &LaunchOptions::default() {
+        if !self.adapter.llama_server() && options != &LaunchOptions::default() {
             return Err("Typed llama.cpp options require an explicit llama-cpp adapter".into());
         }
         Ok(())
@@ -515,7 +515,7 @@ impl ExecutionProfile {
 
     /// Whether launches bind a llama.cpp vision projector, so chat requests can carry images.
     pub fn binds_projector(&self) -> bool {
-        self.adapter == Provider::LlamaCpp
+        self.adapter.llama_server()
             && self.resolved_arguments().is_ok_and(|(template, _)| {
                 template
                     .member_requirements()
@@ -549,7 +549,7 @@ impl ExecutionProfile {
             Some(binding) => self.template_with_extras(&binding.extra_arguments)?,
             None => self.argument_template()?,
         };
-        if self.adapter == Provider::LlamaCpp {
+        if self.adapter.llama_server() {
             let options = self.options.as_ref().ok_or_else(|| {
                 runtime_error(
                     "native_settings_unresolved",

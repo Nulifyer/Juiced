@@ -153,6 +153,7 @@ pub(crate) fn recipe(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::ExternalHttp => None,
         Provider::LlamaCpp => Some("llamacpp"),
+        Provider::IkLlamaCpp => Some("ik-llamacpp"),
         Provider::WhisperCpp => Some("whispercpp"),
         Provider::StableDiffusionCpp => Some("sd-cpp"),
         Provider::Kokoros => Some("kokoro"),
@@ -389,7 +390,7 @@ impl Manager {
         probe: bool,
     ) -> Map<String, Value> {
         let profile = &worker.spec.execution_profile;
-        let llama = profile.adapter == Provider::LlamaCpp;
+        let llama = profile.adapter.llama_server();
         let configured_args = profile
             .resolved_arguments()
             .ok()

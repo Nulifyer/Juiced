@@ -17,6 +17,7 @@ pub enum ArchiveFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Engine {
     LlamaCpp,
+    IkLlamaCpp,
     FastFlowLm,
     Vllm,
     Ds4,
@@ -104,7 +105,7 @@ impl Engine {
     /// automatic choice stays with the other engine.
     pub fn alternative_to(self) -> Option<Self> {
         match self {
-            Self::MistralRs => Some(Self::LlamaCpp),
+            Self::MistralRs | Self::IkLlamaCpp => Some(Self::LlamaCpp),
             _ => None,
         }
     }
@@ -160,6 +161,63 @@ pub struct Build {
     pub runtime: Option<&'static Runtime>,
     /// A Python engine installs as an environment rather than a runtime package.
     pub environment: Option<&'static Environment>,
+    /// The engine is published as a container image; `tag` is the image tag and `sha256` its
+    /// linux/amd64 manifest digest.
+    pub image: Option<&'static Image>,
+}
+
+/// Layers of a container image that together hold an engine. Each layer is a `.tar.gz`
+/// blob named by its SHA-256, so its digest verifies the download.
+#[derive(Debug, Serialize)]
+pub struct Image {
+    pub registry: &'static str,
+    pub repository: &'static str,
+    /// Layers in the manifest. A newer tag with another count has a different layout.
+    pub layer_count: usize,
+    pub layers: &'static [Layer],
+}
+
+#[derive(Debug, Serialize)]
+pub struct Layer {
+    /// Index in the manifest's layer list.
+    pub position: usize,
+    pub sha256: &'static str,
+    pub bytes: u64,
+    /// Kept paths: a member with a `/` is a path prefix, otherwise a file name prefix.
+    #[serde(skip)]
+    pub members: &'static [&'static str],
+}
+
+impl Image {
+    pub fn blob_url(&self, base: &str, sha256: &str) -> String {
+        format!(
+            "{}/v2/{}/blobs/sha256:{sha256}",
+            base.trim_end_matches('/'),
+            self.repository
+        )
+    }
+    /// The image's name with its registry, as people pull it.
+    pub fn reference(&self, tag: &str) -> String {
+        format!("{}/{}:{tag}", self.registry, self.repository)
+    }
+}
+
+impl Layer {
+    pub fn keeps(&self, path: &std::path::Path) -> bool {
+        let (Some(text), Some(name)) = (
+            path.to_str(),
+            path.file_name().and_then(|name| name.to_str()),
+        ) else {
+            return false;
+        };
+        self.members.iter().any(|member| {
+            if member.contains('/') {
+                text.starts_with(member)
+            } else {
+                name.starts_with(member)
+            }
+        })
+    }
 }
 
 /// A Python engine environment. It is installed into the engine-environments store and
@@ -407,6 +465,40 @@ pub(super) const fn linux(
         format,
         runtime: None,
         environment: None,
+        image: None,
+    }
+}
+
+/// A build from container image layers. `manifest` is the linux/amd64 manifest digest.
+pub(super) const fn image(
+    engine: Engine,
+    backend: &'static str,
+    gpu_target: Option<&'static str>,
+    project: &'static str,
+    (tag, manifest): (&'static str, &'static str),
+    image: &'static Image,
+) -> Build {
+    let mut bytes = 0;
+    let mut index = 0;
+    while index < image.layers.len() {
+        bytes += image.layers[index].bytes;
+        index += 1;
+    }
+    Build {
+        engine,
+        backend,
+        os: "linux",
+        architecture: "x86_64",
+        gpu_target,
+        repository: project,
+        tag,
+        asset: "linux/amd64",
+        archive_bytes: bytes,
+        sha256: Some(manifest),
+        format: ArchiveFormat::TarGz,
+        runtime: None,
+        environment: None,
+        image: Some(image),
     }
 }
 

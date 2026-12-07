@@ -203,7 +203,7 @@ fn ineligible(
     target: &Entry,
     facts: &Facts,
 ) -> Option<&'static str> {
-    if source.adapter != Provider::LlamaCpp {
+    if !source.adapter.llama_server() {
         return Some("typed_options_unsupported");
     }
     if target.adapter != source.adapter {
@@ -310,7 +310,7 @@ impl Manager {
             .map(|entry| (entry.id.as_str(), entry))
             .collect();
         let source = by_id[id];
-        let syncable = source.adapter == Provider::LlamaCpp;
+        let syncable = source.adapter.llama_server();
         let mut view = json!({
             "model": id,
             "revision": source.revision,
@@ -411,7 +411,7 @@ impl Manager {
         if source.revision != request.expected_revision {
             return Err(conflict());
         }
-        if source.adapter != Provider::LlamaCpp {
+        if !source.adapter.llama_server() {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
                 "typed_options_unsupported",

@@ -217,19 +217,31 @@ const VLLM: &[Setting] = &[
     },
 ];
 
-const LLAMA: &[Setting] = &[
-    Setting {
-        key: "cache_ram_mib",
-        group: "prompt_cache",
-        label: "Prompt cache memory",
-        help: "MiB of memory that keeps recent prompts' KV cache, so a returning conversation skips re-reading its start. 0 turns it off. Empty uses Juiced's default.",
-        flag: "--cache-ram",
-        kind: Kind::Count {
-            min: 0,
-            max: 1_048_576,
-        },
-        advanced: false,
+const CACHE_RAM: Setting = Setting {
+    key: "cache_ram_mib",
+    group: "prompt_cache",
+    label: "Prompt cache memory",
+    help: "MiB of memory that keeps recent prompts' KV cache, so a returning conversation skips re-reading its start. 0 turns it off. Empty uses Juiced's default.",
+    flag: "--cache-ram",
+    kind: Kind::Count {
+        min: 0,
+        max: 1_048_576,
     },
+    advanced: false,
+};
+
+const CTX_CHECKPOINTS: Setting = Setting {
+    key: "ctx_checkpoints",
+    group: "prompt_cache",
+    label: "Context checkpoints",
+    help: "Snapshots kept per request for sliding-window and hybrid models, so an edited conversation resumes without a full re-read. Each uses memory.",
+    flag: "--ctx-checkpoints",
+    kind: Kind::Count { min: 0, max: 256 },
+    advanced: true,
+};
+
+const LLAMA: &[Setting] = &[
+    CACHE_RAM,
     Setting {
         key: "cache_reuse",
         group: "prompt_cache",
@@ -239,13 +251,38 @@ const LLAMA: &[Setting] = &[
         kind: Kind::Count { min: 0, max: 65536 },
         advanced: true,
     },
+    CTX_CHECKPOINTS,
+];
+
+/// ik_llama.cpp has no `--cache-reuse`; its own CPU and MoE paths add settings.
+const IK_LLAMA: &[Setting] = &[
+    CACHE_RAM,
+    CTX_CHECKPOINTS,
     Setting {
-        key: "ctx_checkpoints",
-        group: "prompt_cache",
-        label: "Context checkpoints",
-        help: "Snapshots kept per request for sliding-window and hybrid models, so an edited conversation resumes without a full re-read. Each uses memory.",
-        flag: "--ctx-checkpoints",
-        kind: Kind::Count { min: 0, max: 256 },
+        key: "run_time_repack",
+        group: "execution",
+        label: "Repack weights at load",
+        help: "Rearranges weights at load into layouts the CPU multiplies faster. The model then loads into RAM instead of being mapped from disk.",
+        flag: "--run-time-repack",
+        kind: Kind::Switch { off: None },
+        advanced: false,
+    },
+    Setting {
+        key: "mla",
+        group: "kv_cache",
+        label: "MLA mode",
+        help: "Multi-head latent attention for DeepSeek models: 1, 2 or 3 trade KV cache size against speed. 0 turns it off. Other models ignore it.",
+        flag: "--mla-use",
+        kind: Kind::Count { min: 0, max: 3 },
+        advanced: true,
+    },
+    Setting {
+        key: "attention_max_batch",
+        group: "batching",
+        label: "Attention batch limit",
+        help: "MiB the attention step may use at once. Lower values cap the compute buffer for long contexts at some speed.",
+        flag: "--attention-max-batch",
+        kind: Kind::Count { min: 0, max: 65536 },
         advanced: true,
     },
 ];
@@ -483,6 +520,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
         Provider::Vllm => VLLM,
         Provider::LlamaCpp => LLAMA,
+        Provider::IkLlamaCpp => IK_LLAMA,
         Provider::WhisperCpp => WHISPER,
         Provider::Parakeet => PARAKEET,
         Provider::Ds4 => DS4,
@@ -496,7 +534,10 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
 fn aliases(flag: &str) -> &'static [&'static str] {
     match flag {
         "--cache-ram" => &["-cram"],
-        "--ctx-checkpoints" => &["-ctxcp", "--swa-checkpoints"],
+        "--ctx-checkpoints" => &["-ctxcp", "--swa-checkpoints", "-ctx-ckpt"],
+        "--run-time-repack" => &["-rtr"],
+        "--mla-use" => &["-mla"],
+        "--attention-max-batch" => &["-amb"],
         "--threads" => &["-t"],
         "--flash-attn" => &["-fa"],
         "--no-flash-attn" => &["-nfa"],

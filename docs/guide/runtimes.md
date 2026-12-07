@@ -61,6 +61,7 @@ own packages, so it updates with Juiced releases.
 | llama.cpp hybrid | XDNA2 + ROCm | GGUF | gfx1150 iGPU and XDNA2 NPU |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
+| ik_llama.cpp | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | An x86_64 CPU with AVX2; NVIDIA sm_75 or newer |
 | mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
 | ExLlamaV3 | CUDA, ROCm | EXL3-quantized checkpoint folders | NVIDIA sm_75 or newer; Radeon gfx1150, gfx1151 |
 | FastFlowLM | NPU | FLM checkpoints | XDNA2 NPU |
@@ -144,6 +145,30 @@ Other engines need their own architecture, tokenizer and file support.
 A successful llama.cpp load does not mean the same file works on vLLM or
 FastFlowLM. vLLM runs original checkpoint folders, not GGUF. DwarfStar4 runs only
 its own GGUFs. Choose it with the `engine` field of `POST /v1/juiced/models/add`.
+
+## Run a GGUF on ik_llama.cpp
+
+ik_llama.cpp is a llama.cpp fork that is often faster on the CPU and when a large
+MoE model is split between the CPU and the GPU. It also runs its own IQ_K
+quantizations. Juiced never picks it on its own. Upstream publishes it only as
+container images, so Juiced downloads the image layers that hold the engine and
+checks each one against its SHA-256 digest. AMD hosts get its CPU build only.
+
+1. In **Models → Discover**, select a GGUF chat quant, or pick a `.gguf` file from
+   the server or this computer.
+2. Under **Engine**, select **ik_llama.cpp**.
+3. Select **Download** or **Install**. Juiced offers to install the ik_llama.cpp
+   build for this machine when it is missing.
+
+The CUDA build downloads about 2 GB, because it includes the CUDA runtime and
+cuBLAS. Its kernels are built for RTX 30 and RTX 40 GPUs. On other NVIDIA GPUs,
+the first load compiles them, which took about 30 seconds on an RTX 5080. From a
+script, send `"engine": "ik_llama.cpp"` to `POST /v1/juiced/models/add`.
+
+ik_llama.cpp models show the llama.cpp settings except **Cache reuse chunk**,
+plus **Repack weights at load** and, with **Advanced** on, **MLA mode** and
+**Attention batch limit**. Extra arguments accept its own flags, such as `-ser`
+and `-ot`, and refuse llama.cpp flags it does not have.
 
 ## Run a GGUF on mistral.rs
 

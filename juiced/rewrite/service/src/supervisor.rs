@@ -2739,7 +2739,7 @@ impl Manager {
             .1;
         let applied = state.running.as_ref().map(|run| serde_json::json!({"source":"spawned argument vector","launch":run.plan.effective(),"launch_plan":run.plan.summary(),"pid":run.child.id(),"execution_fingerprint":run.fingerprint,"runtime_identity":run.runtime_summary.lock().unwrap_or_else(|error| error.into_inner()).clone(),"engine_confirmed":false}));
         let (observed, observation_error) = if let Some(run) = &state.running {
-            if worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp {
+            if worker.spec.execution_profile.adapter.llama_server() {
                 match self.profile_observation(&run.base).await {
                     Ok((props, slots)) => {
                         (Some(serde_json::json!({"props":props,"slots":slots})), None)
@@ -3199,7 +3199,7 @@ impl Manager {
             .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.code, error.message))?
             .0
             .has_cache_binding()
-            || worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp;
+            || worker.spec.execution_profile.adapter.llama_server();
         if worker.spec.max_inflight != 1 || slot != 0 || !binding {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
@@ -4216,7 +4216,7 @@ impl Manager {
                             .tempdir()
                             .map_err(preparation_identity_error)?,
                     ),
-                    crate::config::Provider::LlamaCpp
+                    crate::config::Provider::LlamaCpp | crate::config::Provider::IkLlamaCpp
                         if artifact.as_ref().is_some_and(|artifact| {
                             artifact.companions().iter().any(|(_, role, _)| {
                                 *role == crate::artifacts::ArtifactRole::WeightShard
@@ -4316,8 +4316,8 @@ impl Manager {
             .then(Arc::default),
             state: (plan.has_cache_binding()
                 || (worker.spec.max_inflight == 1
-                    && worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp))
-                .then(|| Arc::new(state::RetainedStates::default())),
+                    && worker.spec.execution_profile.adapter.llama_server()))
+            .then(|| Arc::new(state::RetainedStates::default())),
             writer_model: self.cache.as_ref().map(|_| worker.record_model.clone()),
             writer_generation: AtomicU64::new(0),
             uncertain: self
@@ -4400,7 +4400,7 @@ impl Manager {
             Self::publish(worker, state);
             return Err(error);
         }
-        if worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp {
+        if worker.spec.execution_profile.adapter.llama_server() {
             let observation = tokio::time::timeout(
                 deadline.saturating_duration_since(Instant::now()),
                 self.profile_observation(&base),

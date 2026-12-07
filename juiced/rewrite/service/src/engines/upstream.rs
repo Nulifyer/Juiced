@@ -3,10 +3,12 @@
 //! to it when its tag has the same shape (the same text around its version numbers and commit
 //! hashes) and it publishes the pinned asset under the new version, with a SHA-256 digest.
 //! Python environments follow their engine's PyPI package or GitHub wheel instead, and lock
-//! the newer release's requirements when they install.
+//! the newer release's requirements when they install. Container image builds follow the
+//! image tag that differs from the pinned one only in its final build number, and keep the
+//! same layers of its manifest.
 
 use super::catalog::{
-    Build, Environment, EnvironmentSource, PythonRelease, PythonUpstream, release_tag,
+    Build, Environment, EnvironmentSource, Image, Layer, PythonRelease, PythonUpstream, release_tag,
 };
 use serde::Serialize;
 use std::{
@@ -45,6 +47,22 @@ pub struct Update {
     pub requirements: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
+    /// For an image build: the digest and size of each layer it keeps, in catalog order.
+    #[serde(skip)]
+    pub layers: Option<Vec<(String, u64)>>,
+}
+
+/// An image manifest's digest and its layers' digests and sizes, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    pub digest: String,
+    pub layers: Vec<(String, u64)>,
+}
+
+pub enum Parsed {
+    /// A multi-platform index: the linux/amd64 manifest's digest.
+    Index(String),
+    Manifest(Vec<(String, u64)>),
 }
 
 /// The newest release of a PyPI package.
@@ -58,13 +76,17 @@ pub struct PypiRelease {
 pub enum Listing {
     Github(Vec<Release>),
     Pypi(PypiRelease),
+    /// An image repository's tags.
+    Registry(Vec<String>),
 }
 
-/// Where a build's newer releases are published: a GitHub repository or a PyPI package.
+/// Where a build's newer releases are published: a GitHub repository, a PyPI package or a
+/// container image repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
     Github(&'static str),
     Pypi(&'static str),
+    Registry(&'static str, &'static str),
 }
 
 impl Source {
@@ -72,8 +94,114 @@ impl Source {
         match self {
             Self::Github(repository) => repository.to_owned(),
             Self::Pypi(package) => format!("pypi:{package}"),
+            Self::Registry(registry, repository) => format!("{registry}/{repository}"),
         }
     }
+}
+
+fn sha256_hex(value: &str) -> Option<String> {
+    value
+        .strip_prefix("sha256:")
+        .filter(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+        .map(str::to_owned)
+}
+
+/// The tags of a registry's `tags/list` reply.
+pub fn parse_tags(body: &[u8]) -> Option<Vec<String>> {
+    let document: serde_json::Value = serde_json::from_slice(body).ok()?;
+    Some(
+        document["tags"]
+            .as_array()?
+            .iter()
+            .filter_map(|tag| tag.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// An image index (its linux/amd64 entry) or an image manifest (its layers).
+pub fn parse_manifest(body: &[u8]) -> Option<Parsed> {
+    let document: serde_json::Value = serde_json::from_slice(body).ok()?;
+    if let Some(manifests) = document["manifests"].as_array() {
+        return manifests
+            .iter()
+            .find(|entry| {
+                entry["platform"]["os"] == "linux" && entry["platform"]["architecture"] == "amd64"
+            })
+            .and_then(|entry| sha256_hex(entry["digest"].as_str()?))
+            .map(Parsed::Index);
+    }
+    document["layers"]
+        .as_array()?
+        .iter()
+        .map(|layer| {
+            let compressed = layer["mediaType"]
+                .as_str()
+                .is_some_and(|kind| kind.ends_with("tar+gzip") || kind.ends_with(".tar.gzip"));
+            Some((
+                sha256_hex(layer["digest"].as_str()?)?,
+                layer["size"]
+                    .as_u64()
+                    .filter(|bytes| *bytes > 0 && compressed)?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Parsed::Manifest)
+}
+
+/// The newest tag that differs from the pinned one only in its final build number.
+pub fn newest_tag(build: &Build, tags: &[String]) -> Option<String> {
+    let number = |tag: &str| -> Option<(String, u64)> {
+        let (prefix, number) = tag.rsplit_once('-')?;
+        number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| Some((prefix.to_owned(), number.parse().ok()?)))?
+    };
+    let (prefix, pinned) = number(build.tag)?;
+    tags.iter()
+        .filter_map(|tag| {
+            let (series, number) = number(tag)?;
+            (series == prefix && number > pinned).then_some((number, tag))
+        })
+        .max_by_key(|(number, _)| *number)
+        .map(|(_, tag)| tag.clone())
+}
+
+/// `build` from the image tagged `tag`, when its manifest has the pinned layout.
+pub fn image_update(build: &Build, tag: &str, manifest: &Manifest) -> Option<Update> {
+    let image = build.image?;
+    if manifest.layers.len() != image.layer_count {
+        return None;
+    }
+    let layers = image
+        .layers
+        .iter()
+        .map(|layer| manifest.layers.get(layer.position).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let name = image
+        .repository
+        .rsplit('/')
+        .next()
+        .unwrap_or(image.repository);
+    Some(Update {
+        tag: tag.to_owned(),
+        published_at: String::new(),
+        release_url: format!(
+            "https://github.com/{}/pkgs/container/{name}",
+            build.repository
+        ),
+        asset: build.asset.to_owned(),
+        archive_bytes: layers.iter().map(|(_, bytes)| bytes).sum(),
+        sha256: manifest.digest.clone(),
+        requirements: None,
+        display: None,
+        layers: Some(layers),
+    })
 }
 
 /// The newest page of a repository's releases (GitHub lists 30). Only the newest matching
@@ -209,6 +337,9 @@ fn asset_for(build: &Build, tag: &str) -> Option<String> {
 /// The source Juiced follows for a build, if any. Builds outside GitHub releases and Python
 /// environments without an upstream have none.
 pub fn source(build: &Build) -> Option<Source> {
+    if let Some(image) = build.image {
+        return Some(Source::Registry(image.registry, image.repository));
+    }
     match build.environment {
         None if build.repository.contains('/') => Some(Source::Github(build.repository)),
         None => None,
@@ -254,6 +385,7 @@ pub fn latest(build: &Build, releases: &[Release]) -> Option<Update> {
             sha256,
             requirements: None,
             display: None,
+            layers: None,
         });
     }
     None
@@ -265,7 +397,7 @@ pub fn newer(build: &Build, listing: &Listing) -> Option<Update> {
         .environment
         .and_then(|environment| environment.upstream);
     match (python, listing) {
-        (None, Listing::Github(releases)) => latest(build, releases),
+        (None, Listing::Github(releases)) if build.image.is_none() => latest(build, releases),
         (Some(upstream), Listing::Pypi(release)) => {
             let PythonRelease::Pypi { package } = upstream.source else {
                 return None;
@@ -279,6 +411,7 @@ pub fn newer(build: &Build, listing: &Listing) -> Option<Update> {
                 sha256: build.sha256.unwrap_or_default().to_owned(),
                 requirements: Some(upstream.requirements.replace("{version}", &release.version)),
                 display: Some(upstream.display.replace("{version}", &release.version)),
+                layers: None,
             })
         }
         (Some(upstream), Listing::Github(releases)) => {
@@ -314,7 +447,7 @@ pub fn newer(build: &Build, listing: &Listing) -> Option<Update> {
                 ..found
             })
         }
-        (None, Listing::Pypi(_)) => None,
+        _ => None,
     }
 }
 
@@ -342,6 +475,15 @@ fn intern(value: &str) -> &'static str {
 /// The build as published by `update`. A Python environment keeps its uv archive and locks
 /// the update's requirements at install time.
 pub fn apply(build: Build, update: &Update) -> Build {
+    if let (Some(image), Some(layers)) = (build.image, &update.layers) {
+        return Build {
+            tag: intern(&update.tag),
+            archive_bytes: update.archive_bytes,
+            sha256: Some(intern(&update.sha256)),
+            image: Some(image_for(image, layers)),
+            ..build
+        };
+    }
     if let (Some(environment), Some(requirements)) = (build.environment, &update.requirements) {
         return Build {
             environment: Some(environment_for(environment, update, requirements)),
@@ -355,6 +497,39 @@ pub fn apply(build: Build, update: &Update) -> Build {
         sha256: Some(intern(&update.sha256)),
         ..build
     }
+}
+
+/// The pinned image's layout with another manifest's layers, kept for the process.
+fn image_for(pinned: &'static Image, layers: &[(String, u64)]) -> &'static Image {
+    type Known = HashMap<(usize, Vec<(String, u64)>), &'static Image>;
+    static IMAGES: OnceLock<Mutex<Known>> = OnceLock::new();
+    let mut known = IMAGES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let key = (std::ptr::from_ref(pinned) as usize, layers.to_vec());
+    if let Some(image) = known.get(&key) {
+        return image;
+    }
+    let kept: Vec<Layer> = pinned
+        .layers
+        .iter()
+        .zip(layers)
+        .map(|(layer, (sha256, bytes))| Layer {
+            position: layer.position,
+            sha256: intern(sha256),
+            bytes: *bytes,
+            members: layer.members,
+        })
+        .collect();
+    let image: &'static Image = Box::leak(Box::new(Image {
+        registry: pinned.registry,
+        repository: pinned.repository,
+        layer_count: pinned.layer_count,
+        layers: Box::leak(kept.into_boxed_slice()),
+    }));
+    known.insert(key, image);
+    image
 }
 
 /// One environment per upstream release, kept for the process like interned names, since the
@@ -659,5 +834,85 @@ mod tests {
             &["exllamav3-1.8.0+rocm10.1.torch2.14.0-cp312-cp312-linux_x86_64.whl"],
         )];
         assert_eq!(newer(&rocm, &Listing::Github(torch_changed.to_vec())), None);
+    }
+
+    #[test]
+    fn an_image_follows_its_series_build_number_and_keeps_the_same_layers() {
+        let cuda = build(Engine::IkLlamaCpp, "cuda", Some("sm_120"));
+        assert_eq!(
+            source(&cuda),
+            Some(Source::Registry("ghcr.io", "ikawrakow/ik-llama-cpp"))
+        );
+        let tags: Vec<String> = [
+            "cu13-server-5325",
+            "cu13-server-5400",
+            "cu12-server-5500",
+            "cu13-swap-5600",
+            "cu13-server-5401-ab12cd3",
+            "cu13-server",
+        ]
+        .map(str::to_owned)
+        .into();
+        assert_eq!(
+            newest_tag(&cuda, &tags).as_deref(),
+            Some("cu13-server-5400")
+        );
+        assert_eq!(newest_tag(&cuda, &tags[..1]), None);
+        let digest = |n: u8| format!("{n:02x}").repeat(32);
+        let manifest = Manifest {
+            digest: digest(0xee),
+            layers: (0..14u8).map(|n| (digest(n), 100 + u64::from(n))).collect(),
+        };
+        let update = image_update(&cuda, "cu13-server-5400", &manifest).unwrap();
+        assert_eq!(update.sha256, digest(0xee));
+        assert_eq!(update.archive_bytes, 102 + 106 + 112 + 113);
+        let updated = apply(cuda, &update);
+        assert_eq!(updated.tag, "cu13-server-5400");
+        let image = updated.image.unwrap();
+        assert_eq!(
+            image
+                .layers
+                .iter()
+                .map(|layer| (layer.position, layer.sha256))
+                .collect::<Vec<_>>(),
+            [2, 6, 12, 13]
+                .map(|n| (n, digest(n as u8)))
+                .map(|(n, d)| (n, &*d.leak()))
+        );
+        assert!(image.layers[1].keeps(std::path::Path::new(
+            "usr/local/cuda-13.2/targets/x86_64-linux/lib/libcublasLt.so.13"
+        )));
+        assert!(!image.layers[1].keeps(std::path::Path::new("usr/lib/libcufft.so.12")));
+        let mut moved = manifest.clone();
+        moved.layers.pop();
+        assert_eq!(image_update(&cuda, "cu13-server-5400", &moved), None);
+    }
+
+    #[test]
+    fn manifests_name_their_amd64_image_and_its_gzip_layers() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let index = serde_json::json!({"manifests": [
+            {"digest": format!("sha256:{}", "b".repeat(64)), "platform": {"os": "unknown", "architecture": "unknown"}},
+            {"digest": digest, "platform": {"os": "linux", "architecture": "amd64"}},
+        ]});
+        assert!(matches!(
+            parse_manifest(index.to_string().as_bytes()),
+            Some(Parsed::Index(found)) if found == "a".repeat(64)
+        ));
+        let manifest = serde_json::json!({"layers": [
+            {"digest": digest, "size": 5, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"},
+        ]});
+        assert!(matches!(
+            parse_manifest(manifest.to_string().as_bytes()),
+            Some(Parsed::Manifest(layers)) if layers == [("a".repeat(64), 5)]
+        ));
+        let zstd = serde_json::json!({"layers": [
+            {"digest": digest, "size": 5, "mediaType": "application/vnd.oci.image.layer.v1.tar+zstd"},
+        ]});
+        assert!(parse_manifest(zstd.to_string().as_bytes()).is_none());
+        assert_eq!(
+            parse_tags(br#"{"name":"x","tags":["a","b"]}"#),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
     }
 }
