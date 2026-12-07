@@ -186,9 +186,9 @@ async fn speech_engine_rows_are_listed_with_their_install_sources() {
     assert_eq!(futo["build"]["repository"], "Nulifyer/futo-transcribe");
     assert_eq!(futo["build"]["tag"], "2026.11.12-2763a3e277ce");
     let parakeet = row("parakeet.cpp");
-    assert_eq!(parakeet["build"]["repository"], "mudler/parakeet.cpp");
-    assert_eq!(parakeet["build"]["tag"], "v0.6.1");
+    assert_eq!(parakeet["build"]["repository"], "Nulifyer/engine-builds");
+    assert_eq!(parakeet["build"]["tag"], "parakeet.cpp-v0.6.1");
     let moonshine = row("moonshine");
-    assert_eq!(moonshine["build"]["tag"], "moonshine0.1.5");
+    assert_eq!(moonshine["build"]["tag"], "moonshine-server-moonshine0.1.5");
     assert!(engines["recommendations"].get("parakeet").is_some());
 }

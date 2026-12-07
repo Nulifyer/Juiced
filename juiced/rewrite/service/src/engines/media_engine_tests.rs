@@ -42,10 +42,10 @@ fn generation_engines_resolve_pinned_releases_per_backend() {
     let mut rtx = report(&rtx_host());
     rtx.devices.cpu.as_mut().unwrap().isa.push("avx512f");
     for (engine, prefix, tag) in [
-        (Engine::AceStep, "acestep", "v0.1.2"),
-        (Engine::ThinkSound, "thinksound", "v0.1.2"),
-        (Engine::Trellis, "trellis", "v0.8.1"),
-        (Engine::OpenMoss, "moss-tts", "v0.3.0"),
+        (Engine::AceStep, "acestep", "acestep.cpp-v0.1.2"),
+        (Engine::ThinkSound, "thinksound", "thinksound.cpp-v0.1.2"),
+        (Engine::Trellis, "trellis", "trellis.cpp-v0.8.1"),
+        (Engine::OpenMoss, "moss-tts", "openmoss-v0.3.0"),
     ] {
         for backend in ["cuda", "vulkan"] {
             let build = resolve(engine, backend, &rtx).unwrap();

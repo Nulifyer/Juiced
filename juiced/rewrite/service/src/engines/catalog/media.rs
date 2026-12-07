@@ -1,23 +1,23 @@
 use super::{ArchiveFormat, Build, Engine, EngineInfo, THEROCK_GFX1150, linux, with_runtime};
 use crate::config::Provider;
 
-const WHISPER: &str = "Nulifyer/whisper.cpp-builds";
-const WHISPER_TAG: &str = "v1.9.6";
+const WHISPER: &str = super::ENGINE_BUILDS;
+const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
 const SD: &str = "lemonade-sdk/stable-diffusion.cpp";
 const SD_TAG: &str = "master-1202-711e3f3";
-const KOKOROS: &str = "lemonade-sdk/Kokoros";
-const KOKOROS_TAG: &str = "b21";
-const PARAKEET: &str = "mudler/parakeet.cpp";
-const PARAKEET_TAG: &str = "v0.6.1";
-const MOONSHINE: &str = "lemonade-sdk/moonshine-server-rocm";
-const MOONSHINE_TAG: &str = "moonshine0.1.5";
+const KOKOROS: &str = super::ENGINE_BUILDS;
+const KOKOROS_TAG: &str = "kokoros-b21";
+const PARAKEET: &str = super::ENGINE_BUILDS;
+const PARAKEET_TAG: &str = "parakeet.cpp-v0.6.1";
+const MOONSHINE: &str = super::ENGINE_BUILDS;
+const MOONSHINE_TAG: &str = "moonshine-server-moonshine0.1.5";
 const FUTO: &str = "Nulifyer/futo-transcribe";
 const FUTO_TAG: &str = "2026.11.12-2763a3e277ce";
-const ACESTEP: (&str, &str) = ("pwilkin/acestep.cpp", "v0.1.2");
-const THINKSOUND: (&str, &str) = ("pwilkin/thinksound.cpp", "v0.1.2");
-const TRELLIS: (&str, &str) = ("pwilkin/trellis.cpp", "v0.8.1");
-const OPENMOSS: (&str, &str) = ("pwilkin/openmoss", "v0.3.0");
-const THENOISE: (&str, &str) = ("lemonade-sdk/thenoise", "thenoise-0.18.0-rocm10.1.0");
+const ACESTEP: (&str, &str) = (super::ENGINE_BUILDS, "acestep.cpp-v0.1.2");
+const THINKSOUND: (&str, &str) = (super::ENGINE_BUILDS, "thinksound.cpp-v0.1.2");
+const TRELLIS: (&str, &str) = (super::ENGINE_BUILDS, "trellis.cpp-v0.8.1");
+const OPENMOSS: (&str, &str) = (super::ENGINE_BUILDS, "openmoss-v0.3.0");
+const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.18.0-rocm10.1.0");
 
 macro_rules! whisper_rocm {
     ($target:literal, $bytes:literal, $sha:literal) => {
@@ -262,8 +262,8 @@ pub(super) const BUILDS: &[Build] = &[
         (WHISPER, WHISPER_TAG),
         (
             "whisper-v1.9.6-linux-cpu-x86_64.tar.gz",
-            8263792,
-            "046e8777975e5c0681761104e0b573f25603653236007bb62b517694c77c2c6c",
+            8263738,
+            "6675032670f7d45de970b62f293f266ff9784d03364379556abaa53416c7b8ee",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -274,30 +274,45 @@ pub(super) const BUILDS: &[Build] = &[
         (WHISPER, WHISPER_TAG),
         (
             "whisper-v1.9.6-linux-vulkan-x86_64.tar.gz",
-            18759043,
-            "cbe31798a57266a7710dab386108f4a580b4ccd227c784a95b04d3fcc01b0fc9",
+            18759039,
+            "f822d430290c50de13af0a37fed90fc55d753cbf76b0fce05f15680f90796bee",
         ),
         ArchiveFormat::TarGz,
     ),
     whisper_rocm!(
         "gfx110X",
-        198287980,
-        "b3c847e3271c3e086963304e3e2750dd5fa086fc7aa7beb8015469d95e7d329a"
+        291099959,
+        "6665f98e07ccadc238e5561cb928eaa74bbde0f390c45f1eef8e2227305f25e7"
     ),
     whisper_rocm!(
         "gfx1150",
-        134612845,
-        "f7b8d12f233c27e7ced77036872256b513ca8e9a6ba6ba60a7fcafc1aff75960"
+        165021721,
+        "04f31ace90b5e381999e5dee5e73238dcc765d23b12f26e819254c0cf2c98f26"
     ),
     whisper_rocm!(
         "gfx1151",
-        137486796,
-        "825d1cbfb0589405a77bfd54a74eefefe07ad24ee6a161013abab7d6aebc616d"
+        168687521,
+        "68503fde7503ed9f0fdc81d969b647a47c39c98cb00513de74b3013c7f023b43"
     ),
     whisper_rocm!(
         "gfx120X",
-        529695775,
-        "e2f479d195206749bd6cdd0e4e3e66da82d7dc7ff19d7a2f4ba3bc4e072d399f"
+        592779467,
+        "7d974d20c4cb0a06bf2b2f7182a394ef035fd87f7e0117350377f1837dc93dcf"
+    ),
+    whisper_rocm!(
+        "gfx103X",
+        321192911,
+        "2912bb02f5e2c2d918156437d0bd02430b0d57aa05ecf7cf63ad5b1caead0fd1"
+    ),
+    whisper_rocm!(
+        "gfx908",
+        168514110,
+        "ce838aa96419147598b24d3b2632755a8cbb432aa89aad5460cb581385f9799a"
+    ),
+    whisper_rocm!(
+        "gfx90a",
+        283850639,
+        "ede3a13c6cd14d9b770dbc93943e35be2c6c4304fca3eb29f0bee6763e7d7a34"
     ),
     linux(
         Engine::StableDiffusionCpp,

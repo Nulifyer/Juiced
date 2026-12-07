@@ -14,8 +14,8 @@ use tokio::{
     net::TcpListener,
 };
 
-const FLM_REPOSITORY: &str = "ROCm/FastFlowLM";
-const FLM_TAG: &str = "v1.0.14";
+const FLM_REPOSITORY: &str = "Nulifyer/engine-builds";
+const FLM_TAG: &str = "fastflowlm-v1.0.14";
 const FLM_ASSET: &str = "fastflowlm_1.0.14_linux.tar.gz";
 const HYBRID_REPOSITORY: &str = "Nulifyer/llama-xdna-hybrid";
 const HYBRID_TAG: &str = "rocm-v0.3.2";

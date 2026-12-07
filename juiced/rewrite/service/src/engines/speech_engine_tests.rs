@@ -48,8 +48,8 @@ fn gguf_with_architecture(architecture: &str) -> Vec<u8> {
 fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() {
     let host = report(&cpu_only_host());
     let parakeet = resolve(Engine::Parakeet, "cpu", &host).unwrap();
-    assert_eq!(parakeet.repository, "mudler/parakeet.cpp");
-    assert_eq!(parakeet.tag, "v0.6.1");
+    assert_eq!(parakeet.repository, "Nulifyer/engine-builds");
+    assert_eq!(parakeet.tag, "parakeet.cpp-v0.6.1");
     assert_eq!(parakeet.asset, "parakeet-v0.6.1-bin-linux-cpu-x64.tar.gz");
     assert_eq!(parakeet.archive_bytes, 2727511);
     assert_eq!(
@@ -57,8 +57,8 @@ fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() 
         Some("cce60d122ab72e1068cd0d164e54a21655a0b83f1b9c21befc20124f5a972c10")
     );
     let moonshine = resolve(Engine::Moonshine, "cpu", &host).unwrap();
-    assert_eq!(moonshine.repository, "lemonade-sdk/moonshine-server-rocm");
-    assert_eq!(moonshine.tag, "moonshine0.1.5");
+    assert_eq!(moonshine.repository, "Nulifyer/engine-builds");
+    assert_eq!(moonshine.tag, "moonshine-server-moonshine0.1.5");
     assert_eq!(moonshine.format, ArchiveFormat::TarGz);
     assert_eq!(
         moonshine.sha256,

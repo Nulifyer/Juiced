@@ -279,8 +279,8 @@ mod engines {
     const SD_REPOSITORY: &str = "lemonade-sdk/stable-diffusion.cpp";
     const SD_TAG: &str = "master-1202-711e3f3";
     const SD_ASSET: &str = "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip";
-    const KOKOROS_REPOSITORY: &str = "lemonade-sdk/Kokoros";
-    const KOKOROS_TAG: &str = "b21";
+    const KOKOROS_REPOSITORY: &str = "Nulifyer/engine-builds";
+    const KOKOROS_TAG: &str = "kokoros-b21";
     const KOKOROS_ASSET: &str = "kokoros-linux-x86_64.tar.gz";
     const SD_REPO: &str = "Green-Sky/SD-Turbo-GGUF";
     const SD_FILE: &str = "sd_turbo-f16-q8_0.gguf";

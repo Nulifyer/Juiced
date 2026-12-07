@@ -565,6 +565,12 @@ pub(super) const fn with_runtime(build: Build, runtime: &'static Runtime) -> Bui
     }
 }
 
+/// The repository that builds and mirrors every engine release Juiced follows from it.
+pub const ENGINE_BUILDS: &str = "Nulifyer/engine-builds";
+/// Its `index.json`: the newest releases of each engine, in GitHub's release listing shape.
+pub const ENGINE_BUILDS_INDEX: &str =
+    "https://raw.githubusercontent.com/Nulifyer/engine-builds/index/index.json";
+
 pub const THEROCK_HOST: &str = "https://stable.repo.amd.com";
 /// AMD's framework nightlies, which publish the portable vLLM ROCm environments.
 pub const ROCM_FRAMEWORKS_HOST: &str = "https://rocm.frameworks-nightlies.amd.com";

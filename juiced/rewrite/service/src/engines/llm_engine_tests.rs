@@ -454,6 +454,7 @@ fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
         vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
         pypi: crate::engines::PYPI.into(),
         registry: crate::engines::REGISTRY.into(),
+        engine_index: catalog::ENGINE_BUILDS_INDEX.into(),
         pinned_digests: true,
     };
     assert_eq!(

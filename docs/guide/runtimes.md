@@ -24,23 +24,24 @@ requirements. Complete an inference test after all three are available.
 
 ## Update an engine
 
-Engines download from their own projects, not from Juiced. Binary engines come
-from GitHub releases, and each download is checked against the SHA-256 digest
-the release publishes. Python engines come from PyPI (vLLM, SGLang) or from the
-project's GitHub release wheel (ExLlamaV3). Juiced locks every package of a new
-release with its hash when it installs it. Juiced looks for newer releases every
-6 hours while the Engines list is open, so engines update without a new Juiced
-version.
+Engines download from GitHub releases or PyPI, not from Juiced, and each
+download is checked against the SHA-256 digest its release publishes. Python
+engines come from PyPI (vLLM, SGLang) or from the project's GitHub release wheel
+(ExLlamaV3). Juiced locks every package of a new release with its hash when it
+installs it. Juiced looks for newer releases every 6 hours while the Engines
+list is open, so engines update without a new Juiced version.
 
-FUTO publishes transcribe.cpp as source only. The
-[futo-transcribe](https://github.com/Nulifyer/futo-transcribe) repository builds
-each new FUTO commit within a day and publishes it as a GitHub release, so FUTO
-transcribe updates the same way.
-[whisper.cpp-builds](https://github.com/Nulifyer/whisper.cpp-builds) does the
-same for whisper.cpp, whose project publishes no Linux GPU builds: each new
-whisper.cpp release is built for CPU, Vulkan and ROCm within a day. Strata is
-the exception: a newer Strata build
-arrives only with a Juiced release.
+Most binary engines come from
+[engine-builds](https://github.com/Nulifyer/engine-builds). Within a day of each
+upstream release, it either builds the release from source or copies upstream's
+own files unchanged. Each GPU build targets one CUDA architecture or ROCm GPU
+family, so downloads stay small. Juiced reads the repository's `index.json` to find new releases.
+FUTO transcribe still comes from its own repository,
+[futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
+each new FUTO commit the same way. ik_llama.cpp comes from its project's
+container images.
+Strata is the exception: a newer Strata build arrives only with a Juiced
+release.
 
 1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
    Select **Check for updates** to check now.
@@ -54,7 +55,8 @@ arrives only with a Juiced release.
    engine's details, or **Install tested** to install the tested version.
    Remove the build you no longer want once no model uses it.
 
-The check reads `https://api.github.com` and `https://pypi.org`. GitHub allows
+The check reads `https://api.github.com`, `https://raw.githubusercontent.com`
+and `https://pypi.org`. GitHub allows
 60 anonymous requests an hour. Set `JUICED_GITHUB_TOKEN` to a read-only GitHub token to raise that limit.
 Set `JUICED_ENGINE_UPDATE_CHECKS=manual` to check only when you select **Check for
 updates**. The offline artifact source policy turns checks off.

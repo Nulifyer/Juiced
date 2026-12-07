@@ -37,6 +37,8 @@ pub struct ReleaseEndpoints {
     /// The Python package index whose JSON API names each package's newest release.
     pub pypi: String,
     pub registry: String,
+    /// The release index of the engine builds repository, read instead of its listing.
+    pub engine_index: String,
     pub pinned_digests: bool,
 }
 
@@ -53,6 +55,7 @@ impl ReleaseEndpoints {
                 vendor: format!("{base}/vendor"),
                 pypi: format!("{base}/pypi-index"),
                 registry: format!("{base}/registry"),
+                engine_index: format!("{base}/api/repos/{}/releases", catalog::ENGINE_BUILDS),
                 downloads: base,
                 pinned_digests: false,
             };
@@ -64,6 +67,7 @@ impl ReleaseEndpoints {
             vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
             pypi: PYPI.into(),
             registry: REGISTRY.into(),
+            engine_index: catalog::ENGINE_BUILDS_INDEX.into(),
             pinned_digests: true,
         }
     }

@@ -1,28 +1,24 @@
 use super::{
     ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
-    PythonRelease, PythonUpstream, Runtime, RuntimeHost, SourceTree, SupportRow, THEROCK_GFX1150,
-    arm64, image, linux, with_environment, with_runtime,
+    PythonRelease, PythonUpstream, Runtime, RuntimeHost, SourceTree, SupportRow, arm64, image,
+    linux, with_environment, with_runtime,
 };
 use crate::config::Provider;
 
-const LLAMA_GGML: &str = "ggml-org/llama.cpp";
-const LLAMA_GGML_TAG: &str = "b13035";
-const LLAMA_LEMONADE: &str = "lemonade-sdk/llama.cpp";
-const LLAMA_CUDA_TAG: &str = "b13026";
-const LLAMA_ROCM: &str = "lemonade-sdk/llamacpp-rocm";
-const LLAMA_ROCM_TAG: &str = "b1400";
-const FLM: &str = "ROCm/FastFlowLM";
-const FLM_TAG: &str = "v1.0.14";
+const LLAMA: &str = super::ENGINE_BUILDS;
+const LLAMA_TAG: &str = "llama.cpp-b13046";
+const FLM: &str = super::ENGINE_BUILDS;
+const FLM_TAG: &str = "fastflowlm-v1.0.14";
 const HYBRID: &str = "Nulifyer/llama-xdna-hybrid";
 const HYBRID_TAG: &str = "rocm-v0.3.2";
-const HRX: &str = "ROCm/ggml-staging-automation";
-const HRX_TAG: &str = "hrx-b148";
-const DS4: &str = "lemonade-sdk/ds4-rocm";
-const DS4_TAG: &str = "b0012";
-const ORT: &str = "lemonade-sdk/ort-server";
-const ORT_TAG: &str = "0.4.0";
-const MISTRALRS: &str = "EricLBuehler/mistral.rs";
-const MISTRALRS_TAG: &str = "v0.9.5";
+const HRX: &str = super::ENGINE_BUILDS;
+const HRX_TAG: &str = "llama-hrx-hrx-b148";
+const DS4: &str = super::ENGINE_BUILDS;
+const DS4_TAG: &str = "ds4-b0012";
+const ORT: &str = super::ENGINE_BUILDS;
+const ORT_TAG: &str = "ort-server-0.4.0";
+const MISTRALRS: &str = super::ENGINE_BUILDS;
+const MISTRALRS_TAG: &str = "mistral.rs-v0.9.5";
 const STRATA: &str = "Niko1221/Strata";
 /// Strata publishes each component on the release that first built it, so the engine package
 /// and the Control bundle come from different releases.
@@ -330,13 +326,13 @@ macro_rules! cuda {
             Engine::LlamaCpp,
             "cuda",
             Some($sm),
-            (LLAMA_LEMONADE, LLAMA_CUDA_TAG),
+            (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13026-ubuntu-cuda-", $sm, "-x64.tar.xz"),
+                concat!("llama-b13046-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
-            ArchiveFormat::TarXz,
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -378,13 +374,13 @@ macro_rules! rocm {
             Engine::LlamaCpp,
             "rocm",
             Some($target),
-            (LLAMA_ROCM, LLAMA_ROCM_TAG),
+            (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b1400-ubuntu-rocm-", $target, "-x64.zip"),
+                concat!("llama-b13046-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
-            ArchiveFormat::Zip,
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -651,11 +647,11 @@ pub(super) const BUILDS: &[Build] = &[
         Engine::LlamaCpp,
         "cpu",
         None,
-        (LLAMA_GGML, LLAMA_GGML_TAG),
+        (LLAMA, LLAMA_TAG),
         (
-            "llama-b13035-bin-ubuntu-x64.tar.gz",
-            23818265,
-            "45dbc421170350b8aaaa1f22ddf07342fb46097fd6eb0d53974348cccaef7cdb",
+            "llama-b13046-bin-ubuntu-x64.tar.gz",
+            23820334,
+            "a54bf0b79e28349f5a4e4bbe35b5ac8eb172823583cb96fce0eb9d04e3bbedef",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -663,99 +659,88 @@ pub(super) const BUILDS: &[Build] = &[
         Engine::LlamaCpp,
         "vulkan",
         None,
-        (LLAMA_GGML, LLAMA_GGML_TAG),
+        (LLAMA, LLAMA_TAG),
         (
-            "llama-b13035-bin-ubuntu-vulkan-x64.tar.gz",
-            36597935,
-            "b6934909c4701f9057d17192e0be0bd656879f5cbfddf1d53386515ba4a26762",
+            "llama-b13046-bin-ubuntu-vulkan-x64.tar.gz",
+            36596231,
+            "7fc9ba213d93dabd4f5d353f684e01c4f8fb0818978e29a8fd42760ed9bb09c0",
         ),
         ArchiveFormat::TarGz,
     ),
     cuda!(
         "sm_75",
-        535946188,
-        "a616bb481776a65bb6c9c920fa1679569d216a4585ff42c47c3fca62f6824937"
+        448371962,
+        "5b20828731f3b5e7363272a2d15cd35ff5f22917f3ad3c5ffb84239eb5f493d9"
     ),
     cuda!(
         "sm_80",
-        535248572,
-        "3d8091fe7589e2997eefdb15f335a6fd5d186b1fb8c6ce9ebe6983219738e3d3"
+        448008598,
+        "388aa79f5a6514c00252493a52ce481b4ee5c3d9b305536bf2725c8ff22a533b"
     ),
     cuda!(
         "sm_86",
-        533302088,
-        "2cb5973931a84dd22432358a684d355833ca42c98f196a4b77a963623cf49f72"
+        446125996,
+        "c1c4a9eeace059889fce134ebb3811819cb5ddddc03636f26e8c9d202e3fae73"
     ),
     cuda!(
         "sm_89",
-        532786852,
-        "cbf8b55675c72fc4628bd0f87e8eed5d44bee277abda4686c04b0555060be984"
+        446275905,
+        "0ffa8b6911b0481b33e55a173c2434a837418aab09406810caa8bb16648b3d33"
     ),
     cuda!(
         "sm_90",
-        534796076,
-        "03ca00da129ddb5df0e23e04a313666605180684d5504b15aa78518f1a39156a"
+        448373316,
+        "057647fc7820adc2402bb1fab45a8509707f925c00eb8f6a34e8c644e09f3bc7"
     ),
     cuda!(
         "sm_100",
-        537941088,
-        "585d079b155c19eb68b1752360c3177fb9e1059df09c991d63485d06934870b2"
+        450523043,
+        "4c73b72058bc5cc25dd45a46d117e8fdbd8c0b125ace842751bd7da85c5d403a"
     ),
     cuda!(
         "sm_120",
-        538641740,
-        "ed74a2a7d5afd2e95b09425e3e1457e3194974a18ce3108bd7c46aa67188b1b9"
+        450545794,
+        "3f9680bffee34ee28242397113af271005bcd7a131cf32dc75c0c87846f87ed4"
     ),
     cuda!(
         "sm_121",
-        538750392,
-        "d8a78147a9357eeb7a823e3714a5ab23770b4eb40515ef9e8bc0338733b035a7"
+        450509971,
+        "eb17affa48524608b59c7d9c83d8c6163397f5cf746dcbed1ca17060477a7c52"
     ),
     rocm!(
         "gfx103X",
-        1194883545,
-        "84c3f087413a4d0a97fe2d05ee6faa8cd094212a7da35e95008afbfcd242527c"
+        336425502,
+        "e966da7957d5985386124a6d9a9e8713e22ced457c05dbaa96eeddf5c3b7ad41"
     ),
     rocm!(
         "gfx110X",
-        1184514139,
-        "be5f3412cfa2c26817c289e16b29f3f48922703ee3547b2b28e9fb157a00225b"
+        308111238,
+        "37cffcfb5de3aab9e6d810b5767fbcadfe6d04adf796387ea44322be0284c6fb"
     ),
-    // Upstream's ROCm 10.0 build carries gfx1150 code and runs on the TheRock 10.1 runtime.
-    with_runtime(
-        linux(
-            Engine::LlamaCpp,
-            "rocm",
-            Some("gfx1150"),
-            (LLAMA_GGML, LLAMA_GGML_TAG),
-            (
-                "llama-b13035-bin-ubuntu-rocm-10.0-x64.tar.gz",
-                306399148,
-                "4d8e1c9151c5012c8cfb90d8e8ee4934168d2a0914d0ee4e6540bd2666c8ac25",
-            ),
-            ArchiveFormat::TarGz,
-        ),
-        &THEROCK_GFX1150,
+    rocm!(
+        "gfx1150",
+        177852346,
+        "39f2e43e9ffcf2952da6a2bb84d31fd2f95d4bdb9a355aa14f6e8178367668f2"
     ),
     rocm!(
         "gfx1151",
-        716009442,
-        "9de19078925c6896ba6a7af90e4d00d6bfa6603e027bcb67414137e2bd6d266f"
+        181544336,
+        "e2be9d65b7571d99118d3e7a3a094656f914dd51328465ead7e880f8a8315277"
     ),
     rocm!(
         "gfx120X",
-        1240382100,
-        "ace99d86d23e589e608c1c7e2fee56d6cd63e6fd471bd793566bc9536f743836"
+        607610071,
+        "1a4c0d24564e2374284ad5483ad3276a44b9c995f7ba2fd66fae16c86563eb8d"
     ),
     rocm!(
         "gfx908",
-        740179653,
-        "f4630886d5955065462e17d55c116166c747d50ee1d7ad72fddde2cee51b4e0e"
+        179885525,
+        "95aee2f78a8732f2ef1d062f569eddf93ce181d24ef701c34d57d118d10cdff1"
     ),
     rocm!(
         "gfx90a",
-        850716845,
-        "bad7e574cc40dd5819f028c082eeac718af82ccf7051481223158dfcfff25488"
+        295204322,
+        "3be57dc671a470e8a1b7ef0c1fd9df4bbbb9720b5264425b1ec9206c067838f6"
     ),
     linux(
         Engine::FastFlowLm,
@@ -794,7 +779,7 @@ pub(super) const BUILDS: &[Build] = &[
         ArchiveFormat::TarGz,
     ),
     // Upstream ds4 publishes no binaries; lemonade-sdk/ds4-rocm builds a pinned commit
-    // and bundles the ROCm runtime. Only gfx1151 is published.
+    // and bundles the ROCm runtime, and engine-builds mirrors it. Only gfx1151 is published.
     linux(
         Engine::Ds4,
         "rocm",

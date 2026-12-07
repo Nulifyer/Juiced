@@ -396,8 +396,8 @@ impl Drop for Github {
     }
 }
 
-const ORT_REPOSITORY: &str = "lemonade-sdk/ort-server";
-const ORT_TAG: &str = "0.4.0";
+const ORT_REPOSITORY: &str = "Nulifyer/engine-builds";
+const ORT_TAG: &str = "ort-server-0.4.0";
 const ORT_ASSET: &str = "ort-server-0.4.0-linux-x64.tar.gz";
 
 /// Serves an ort-server release whose entrypoint is the test worker.

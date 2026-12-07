@@ -15,28 +15,28 @@ fn inventory(host: &HostReport) -> Inventory {
 }
 
 #[test]
-fn rtx_5080_resolves_the_sm_120_cuda_build_and_ggml_cpu_vulkan_builds() {
+fn rtx_5080_resolves_the_sm_120_cuda_build_and_the_cpu_and_vulkan_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::LlamaCpp, "cuda", &host).unwrap();
-    assert_eq!(cuda.repository, "lemonade-sdk/llama.cpp");
-    assert_eq!(cuda.tag, "b13026");
+    assert_eq!(cuda.repository, "Nulifyer/engine-builds");
+    assert_eq!(cuda.tag, "llama.cpp-b13046");
     assert_eq!(cuda.gpu_target, Some("sm_120"));
-    assert_eq!(cuda.asset, "llama-b13026-ubuntu-cuda-sm_120-x64.tar.xz");
-    assert_eq!(cuda.format, ArchiveFormat::TarXz);
+    assert_eq!(cuda.asset, "llama-b13046-linux-cuda-sm_120.tar.gz");
+    assert_eq!(cuda.format, ArchiveFormat::TarGz);
     assert_eq!(
         cuda.sha256,
-        Some("ed74a2a7d5afd2e95b09425e3e1457e3194974a18ce3108bd7c46aa67188b1b9")
+        Some("3f9680bffee34ee28242397113af271005bcd7a131cf32dc75c0c87846f87ed4")
     );
     assert_eq!(
         cuda.download_url(GITHUB),
-        "https://github.com/lemonade-sdk/llama.cpp/releases/download/b13026/llama-b13026-ubuntu-cuda-sm_120-x64.tar.xz"
+        "https://github.com/Nulifyer/engine-builds/releases/download/llama.cpp-b13046/llama-b13046-linux-cuda-sm_120.tar.gz"
     );
     let cpu = resolve(Engine::LlamaCpp, "cpu", &host).unwrap();
-    assert_eq!(cpu.repository, "ggml-org/llama.cpp");
-    assert_eq!(cpu.asset, "llama-b13035-bin-ubuntu-x64.tar.gz");
+    assert_eq!(cpu.repository, "Nulifyer/engine-builds");
+    assert_eq!(cpu.asset, "llama-b13046-bin-ubuntu-x64.tar.gz");
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().asset,
-        "llama-b13035-bin-ubuntu-vulkan-x64.tar.gz"
+        "llama-b13046-bin-ubuntu-vulkan-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
@@ -60,8 +60,8 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_ggml_cpu_vulkan_builds() {
 fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request() {
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
-    assert_eq!(rocm.repository, "ggml-org/llama.cpp");
-    assert_eq!(rocm.asset, "llama-b13035-bin-ubuntu-rocm-10.0-x64.tar.gz");
+    assert_eq!(rocm.repository, "Nulifyer/engine-builds");
+    assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1150.tar.gz");
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,
@@ -84,8 +84,8 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
         Some("f9d2825c59a2c7a755c36a6482a20525ebf16521441e1b3b4860c709c1016a1b")
     );
     let flm = resolve(Engine::FastFlowLm, "npu", &host).unwrap();
-    assert_eq!(flm.repository, "ROCm/FastFlowLM");
-    assert_eq!(flm.tag, "v1.0.14");
+    assert_eq!(flm.repository, "Nulifyer/engine-builds");
+    assert_eq!(flm.tag, "fastflowlm-v1.0.14");
     assert_eq!(flm.asset, "fastflowlm_1.0.14_linux.tar.gz");
     assert_eq!(flm.engine.entrypoint(), "flm-real");
     assert_eq!(
@@ -1478,7 +1478,7 @@ fn image_and_speech_engines_resolve_pinned_linux_builds() {
     );
     let kokoros = resolve(Engine::Kokoros, "cpu", &cpu).unwrap();
     assert_eq!(kokoros.asset, "kokoros-linux-x86_64.tar.gz");
-    assert_eq!(kokoros.repository, "lemonade-sdk/Kokoros");
+    assert_eq!(kokoros.repository, "Nulifyer/engine-builds");
     assert_eq!(
         resolve(Engine::Kokoros, "cuda", &host).unwrap_err(),
         Unresolved::BackendUnknown

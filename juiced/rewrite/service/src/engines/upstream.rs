@@ -210,6 +210,17 @@ pub fn releases_url(api: &str, repository: &str) -> String {
     format!("{}/repos/{repository}/releases", api.trim_end_matches('/'))
 }
 
+/// Where a repository's releases are listed. The engine builds repository publishes many
+/// engines, so a page of GitHub's listing would hold only the busiest; its own index keeps
+/// the newest releases of each.
+pub fn listing_url(releases: &super::ReleaseEndpoints, repository: &str) -> String {
+    if repository == super::catalog::ENGINE_BUILDS {
+        releases.engine_index.clone()
+    } else {
+        releases_url(&releases.api, repository)
+    }
+}
+
 pub fn pypi_url(index: &str, package: &str) -> String {
     format!("{}/pypi/{package}/json", index.trim_end_matches('/'))
 }
@@ -638,21 +649,56 @@ mod tests {
     }
 
     #[test]
+    fn engine_builds_releases_are_followed_through_its_index_per_engine() {
+        let endpoints = crate::engines::ReleaseEndpoints::from_environment();
+        assert_eq!(
+            listing_url(&endpoints, catalog::ENGINE_BUILDS),
+            catalog::ENGINE_BUILDS_INDEX
+        );
+        assert_eq!(
+            listing_url(&endpoints, "ggml-org/llama.cpp"),
+            "https://api.github.com/repos/ggml-org/llama.cpp/releases"
+        );
+        let cuda = Build {
+            repository: catalog::ENGINE_BUILDS,
+            tag: "llama.cpp-b13046",
+            asset: "llama-b13046-linux-cuda-sm_120.tar.gz",
+            ..build(Engine::LlamaCpp, "vulkan", None)
+        };
+        let releases = [
+            release(
+                "whisper.cpp-v1.9.7",
+                "2026-12-09T00:00:00Z",
+                &["whisper-v1.9.7-linux-cuda-sm_120.tar.gz"],
+            ),
+            release(
+                "llama.cpp-b13050",
+                "2026-12-08T00:00:00Z",
+                &["llama-b13050-linux-cuda-sm_120.tar.gz"],
+            ),
+            release("llama.cpp-b13046", "2026-12-07T00:00:00Z", &[cuda.asset]),
+        ];
+        let update = latest(&cuda, &releases).unwrap();
+        assert_eq!(update.tag, "llama.cpp-b13050");
+        assert_eq!(update.asset, "llama-b13050-linux-cuda-sm_120.tar.gz");
+    }
+
+    #[test]
     fn a_newer_release_publishes_the_same_asset_under_its_version() {
         let vulkan = build(Engine::LlamaCpp, "vulkan", None);
         let releases = [
             release(
-                "b13100",
+                "llama.cpp-b13100",
                 "2026-12-08T00:00:00Z",
                 &["llama-b13100-bin-ubuntu-vulkan-x64.tar.gz"],
             ),
-            release("b13035", "2026-12-01T00:00:00Z", &[vulkan.asset]),
+            release("llama.cpp-b13046", "2026-12-01T00:00:00Z", &[vulkan.asset]),
         ];
         let update = latest(&vulkan, &releases).unwrap();
-        assert_eq!(update.tag, "b13100");
+        assert_eq!(update.tag, "llama.cpp-b13100");
         assert_eq!(update.asset, "llama-b13100-bin-ubuntu-vulkan-x64.tar.gz");
         let applied = apply(vulkan, &update);
-        assert_eq!(applied.tag, "b13100");
+        assert_eq!(applied.tag, "llama.cpp-b13100");
         assert_eq!(applied.sha256, Some("a".repeat(64).as_str()));
         assert_eq!(applied.gpu_target, vulkan.gpu_target);
         assert!(!differs(&applied, &update));
@@ -668,7 +714,7 @@ mod tests {
         );
         let noise = build(Engine::TheNoise, "rocm", Some("gfx1151"));
         assert_eq!(
-            asset_for(&noise, "thenoise-0.19.0-rocm10.2.0").unwrap(),
+            asset_for(&noise, "thenoise-thenoise-0.19.0-rocm10.2.0").unwrap(),
             "thenoise-0.19.0-rocm10.2.0-gfx1151-x64.tar.gz"
         );
         let futo = build(Engine::Asr4all, "cpu", None);
@@ -677,7 +723,10 @@ mod tests {
             "futo-transcribe-2026.12.20-0f1e2d3c4b5a-linux-x86_64.tar.gz"
         );
         let mistral = build(Engine::MistralRs, "cuda", Some("sm_120"));
-        assert_eq!(asset_for(&mistral, "v0.10.0").unwrap(), mistral.asset);
+        assert_eq!(
+            asset_for(&mistral, "mistral.rs-v0.10.0").unwrap(),
+            mistral.asset
+        );
         assert_eq!(asset_for(&mistral, "nightly"), None);
     }
 
@@ -685,7 +734,7 @@ mod tests {
     fn releases_without_the_asset_or_a_digest_are_skipped() {
         let cpu = build(Engine::LlamaCpp, "cpu", None);
         let mut undigested = release(
-            "b13102",
+            "llama.cpp-b13102",
             "2026-12-09T00:00:00Z",
             &["llama-b13102-bin-ubuntu-x64.tar.gz"],
         );
@@ -693,18 +742,18 @@ mod tests {
         let releases = [
             undigested,
             release(
-                "b13101",
+                "llama.cpp-b13101",
                 "2026-12-08T12:00:00Z",
                 &["llama-b13101-bin-win-x64.zip"],
             ),
             release("other-7", "2026-12-08T06:00:00Z", &["llama-other-7.tar.gz"]),
             release(
-                "b13100",
+                "llama.cpp-b13100",
                 "2026-12-08T00:00:00Z",
                 &["llama-b13100-bin-ubuntu-x64.tar.gz"],
             ),
         ];
-        assert_eq!(latest(&cpu, &releases).unwrap().tag, "b13100");
+        assert_eq!(latest(&cpu, &releases).unwrap().tag, "llama.cpp-b13100");
     }
 
     #[test]
@@ -732,7 +781,13 @@ mod tests {
 
     #[test]
     fn prereleases_count_only_in_a_series_without_stable_releases() {
-        let cpu = build(Engine::LlamaCpp, "cpu", None);
+        // ggml-org marks every b-tag a prerelease beside its stable v-tags.
+        let cpu = Build {
+            repository: "ggml-org/llama.cpp",
+            tag: "b13035",
+            asset: "llama-b13035-bin-ubuntu-x64.tar.gz",
+            ..build(Engine::LlamaCpp, "cpu", None)
+        };
         let prerelease = |tag: &str, published: &str| Release {
             prerelease: true,
             ..release(
@@ -771,7 +826,7 @@ mod tests {
         );
         assert_eq!(
             source(&build(Engine::LlamaCpp, "vulkan", None)),
-            Some(Source::Github("ggml-org/llama.cpp"))
+            Some(Source::Github(catalog::ENGINE_BUILDS))
         );
         assert!(!tracks(&build(Engine::Vllm, "rocm", Some("gfx1150"))));
     }

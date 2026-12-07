@@ -173,7 +173,7 @@ impl Manager {
         let listings = futures_util::future::join_all(sources.iter().map(|source| async move {
             match source {
                 Source::Github(repository) => {
-                    download::releases(&upstream::releases_url(&releases.api, repository), policy)
+                    download::releases(&upstream::listing_url(releases, repository), policy)
                         .await
                         .map(Listing::Github)
                 }
