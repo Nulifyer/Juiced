@@ -41,12 +41,13 @@ pub struct Setting {
     pub advanced: bool,
 }
 
-pub const GROUPS: [(&str, &str); 6] = [
+pub const GROUPS: [(&str, &str); 7] = [
     ("context", "Context and requests"),
     ("kv_cache", "KV cache"),
     ("prompt_cache", "Prompt caching"),
     ("batching", "Batching"),
     ("execution", "Execution"),
+    ("decoding", "Decoding"),
     ("sampling", "Sampling defaults"),
 ];
 
@@ -244,11 +245,98 @@ const LLAMA: &[Setting] = &[
     },
 ];
 
+const THREADS: Setting = Setting {
+    key: "threads",
+    group: "execution",
+    label: "Threads",
+    help: "CPU threads the engine uses. Empty lets the engine choose.",
+    flag: "--threads",
+    kind: Kind::Count { min: 1, max: 1024 },
+    advanced: false,
+};
+
+const WHISPER: &[Setting] = &[
+    THREADS,
+    Setting {
+        key: "flash_attention",
+        group: "execution",
+        label: "Flash attention",
+        help: "Faster attention where the backend supports it.",
+        flag: "--flash-attn",
+        kind: Kind::Switch {
+            off: Some("--no-flash-attn"),
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "beam_size",
+        group: "decoding",
+        label: "Beam size",
+        help: "Transcripts the engine compares at each step. Larger can be more accurate and is slower.",
+        flag: "--beam-size",
+        kind: Kind::Count { min: 1, max: 16 },
+        advanced: false,
+    },
+    Setting {
+        key: "best_of",
+        group: "decoding",
+        label: "Best of",
+        help: "Candidates sampled when the engine falls back from greedy decoding.",
+        flag: "--best-of",
+        kind: Kind::Count { min: 1, max: 16 },
+        advanced: true,
+    },
+];
+
+const PARAKEET: &[Setting] = &[
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Transcriptions the engine runs at once.",
+        flag: "--concurrency",
+        kind: Kind::Count { min: 1, max: 64 },
+        advanced: false,
+    },
+    THREADS,
+];
+
+const DS4: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use.",
+        flag: "--ctx",
+        kind: Kind::Count {
+            min: 256,
+            max: 16_777_216,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "batch_size",
+        group: "batching",
+        label: "Prefill chunk",
+        help: "Prompt tokens read per step. Lower it to reduce peak memory.",
+        flag: "--prefill-chunk",
+        kind: Kind::Count {
+            min: 1,
+            max: 1_048_576,
+        },
+        advanced: true,
+    },
+    THREADS,
+];
+
 /// The settings an engine adapter manages through its launch arguments.
 pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
         Provider::Vllm => VLLM,
         Provider::LlamaCpp => LLAMA,
+        Provider::WhisperCpp => WHISPER,
+        Provider::Parakeet => PARAKEET,
+        Provider::Ds4 => DS4,
         _ => &[],
     }
 }
@@ -258,6 +346,12 @@ fn aliases(flag: &str) -> &'static [&'static str] {
     match flag {
         "--cache-ram" => &["-cram"],
         "--ctx-checkpoints" => &["-ctxcp", "--swa-checkpoints"],
+        "--threads" => &["-t"],
+        "--flash-attn" => &["-fa"],
+        "--no-flash-attn" => &["-nfa"],
+        "--beam-size" => &["-bs"],
+        "--best-of" => &["-bo"],
+        "--ctx" => &["-c"],
         _ => &[],
     }
 }
@@ -271,7 +365,7 @@ pub fn manages(provider: Provider, flag: &str) -> bool {
     let flag = split(flag).0;
     settings(provider).iter().any(|setting| {
         names(flag, setting.flag)
-            || matches!(setting.kind, Kind::Switch { off: Some(off) } if off == flag)
+            || matches!(setting.kind, Kind::Switch { off: Some(off) } if names(flag, off))
     })
 }
 
@@ -664,6 +758,44 @@ mod tests {
         assert!(manages(Provider::LlamaCpp, "--cache-reuse=64"));
         assert!(!manages(Provider::LlamaCpp, "--swa-full"));
         assert!(manages(Provider::Vllm, "--no-enable-prefix-caching"));
+    }
+
+    #[test]
+    fn speech_and_ds4_settings_use_their_engine_flags() {
+        let whisper = args(&["--port", "{port}", "-m", "{model}", "-t", "4", "-nfa"]);
+        let view = values(Provider::WhisperCpp, &whisper);
+        assert_eq!(view["threads"], 4);
+        assert_eq!(view["flash_attention"], false);
+        let next = apply(
+            Provider::WhisperCpp,
+            &whisper,
+            &patch(json!({"flash_attention": true, "beam_size": 5, "threads": null})),
+        )
+        .unwrap();
+        assert_eq!(
+            next,
+            args(&[
+                "--port",
+                "{port}",
+                "-m",
+                "{model}",
+                "--beam-size",
+                "5",
+                "--flash-attn"
+            ])
+        );
+        let parakeet = apply(
+            Provider::Parakeet,
+            &args(&["--port", "{port}"]),
+            &patch(json!({"parallel_slots": 2})),
+        )
+        .unwrap();
+        assert_eq!(parakeet, args(&["--port", "{port}", "--concurrency", "2"]));
+        assert_eq!(
+            values(Provider::Ds4, &args(&["-c", "65536"]))["context_tokens"],
+            65536
+        );
+        assert!(manages(Provider::WhisperCpp, "-nfa"));
     }
 
     #[test]

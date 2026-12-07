@@ -133,6 +133,15 @@ test("vLLM models edit context, KV cache, prefix caching and sampling from the e
   }
 });
 
+test("speech models show their engine's threads and decoding settings", async ({ page }) => {
+  await open(page);
+  const inspector = await openModel(page, "fixture.speech-tiny");
+  await tab(page, "Model sections", "Settings").click();
+  const form = inspector.getByRole("form", { name: "Engine launch settings" });
+  await expect(form.getByRole("group", { name: "Execution" }).getByLabel("Threads", { exact: true })).toHaveValue("");
+  await expect(form.getByRole("group", { name: "Decoding" }).getByLabel("Beam size", { exact: true })).toBeVisible();
+});
+
 test("selected models change policy together and the list sorts", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

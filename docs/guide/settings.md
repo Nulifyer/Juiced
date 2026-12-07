@@ -162,6 +162,13 @@ asr4all (FUTO) models have **Threads**, **Commit** and **Right context** in
 **Settings**. From a script, send `asr_options` the same way as `image_defaults`:
 `{"expected_revision":7,"asr_options":{"threads":4,"commit":null}}`.
 
+whisper.cpp models show **Threads**, **Flash attention**, **Beam size** and
+**Best of**. Parakeet models show **Parallel requests** and **Threads**. Scripts
+send these as `engine_settings`, like the vLLM settings below.
+
+ds4 models show **Context**, **Threads** and, with **Advanced** on, **Prefill
+chunk**.
+
 ## Set vLLM launch settings
 
 vLLM models show their launch settings in groups:
