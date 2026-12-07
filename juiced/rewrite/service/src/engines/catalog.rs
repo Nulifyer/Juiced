@@ -186,6 +186,9 @@ pub enum EnvironmentSource {
         lock_sha256: &'static str,
         /// A server the engine runs from source, extracted into the environment.
         source: Option<&'static SourceTree>,
+        /// Package indexes in place of PyPI with `torch_backend`, for vendors that publish
+        /// their PyTorch builds on their own index. The first is the primary index.
+        indexes: &'static [&'static str],
     },
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
@@ -228,14 +231,18 @@ impl Environment {
                 torch_backend,
                 lock_sha256,
                 source,
+                indexes,
                 ..
-            } => match source {
-                Some(source) => format!(
-                    "uv:{python}:{torch_backend}:{lock_sha256}:{}",
-                    source.sha256
-                ),
-                None => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
-            },
+            } => {
+                let mut pin = format!("uv:{python}:{torch_backend}:{lock_sha256}");
+                if let Some(source) = source {
+                    pin = format!("{pin}:{}", source.sha256);
+                }
+                if !indexes.is_empty() {
+                    pin = format!("{pin}:{}", indexes.join(","));
+                }
+                pin
+            }
             EnvironmentSource::Parts { parts } => format!(
                 "parts:{}",
                 parts

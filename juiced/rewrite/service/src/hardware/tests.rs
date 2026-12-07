@@ -253,7 +253,7 @@ fn nvidia_host_reports_cuda_device_and_recommends_cuda() {
     );
 
     let inventory = inventory(&report);
-    assert_eq!(inventory.backends.len(), 44);
+    assert_eq!(inventory.backends.len(), 45);
     assert_eq!(inventory.recommendations.len(), 20);
     let mistralrs = variant(&inventory, "mistralrs", "cuda");
     assert_eq!(mistralrs.state, Availability::Available);
@@ -1004,7 +1004,7 @@ async fn detector_caches_within_ttl_and_refreshes_after_it() {
     assert_eq!(document["cache_ttl_ms"], 60000);
     assert_eq!(document["devices"]["gpus"][0]["family"], "sm_120");
     assert_eq!(document["recommendations"]["llamacpp"], "cuda");
-    assert_eq!(document["backends"].as_array().unwrap().len(), 44);
+    assert_eq!(document["backends"].as_array().unwrap().len(), 45);
     assert!(document["backends"][0]["installed"].is_null());
 }
 

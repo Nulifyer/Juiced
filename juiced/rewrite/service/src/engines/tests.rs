@@ -275,12 +275,16 @@ fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
                 catalog::EnvironmentSource::Vendor { .. }
             )
         }) && build.asset.contains("-device-all-");
-        // Python environments share the uv download and differ by their lock.
+        // Python environments share the uv download and differ by their lock, which may
+        // name the GPU target instead of the asset.
+        let uv = build.environment.is_some_and(|environment| {
+            matches!(environment.source, catalog::EnvironmentSource::Uv { .. })
+        });
         assert!(
             assets.insert((
                 build.engine,
                 build.asset,
-                every_target.then_some(build.gpu_target)
+                (every_target || uv).then_some(build.gpu_target)
             )),
             "{}",
             build.asset
@@ -288,7 +292,7 @@ fn every_catalog_build_is_pinned_unique_and_named_for_its_backend() {
         let sha = build.sha256.unwrap();
         assert!(sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(build.archive_bytes > 0);
-        if let Some(target) = build.gpu_target.filter(|_| !every_target) {
+        if let Some(target) = build.gpu_target.filter(|_| !every_target && !uv) {
             // mistral.rs names CUDA targets without the underscore (`sm80`).
             assert!(
                 build.asset.contains(target)

@@ -35,7 +35,7 @@ To install an engine bundle that is already on the server, use
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
 | mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
-| ExLlamaV3 | CUDA | EXL3-quantized checkpoint folders | NVIDIA sm_75 or newer |
+| ExLlamaV3 | CUDA, ROCm | EXL3-quantized checkpoint folders | NVIDIA sm_75 or newer; Radeon gfx1150, gfx1151 |
 | FastFlowLM | NPU | FLM checkpoints | XDNA2 NPU |
 | ONNX Runtime | CPU | Exported encoder classifiers | Any x86_64 or arm64 CPU |
 
@@ -142,8 +142,9 @@ Use [published variants](variants.md) when another format or quant is needed.
 
 ExLlamaV3 runs EXL3 quants: checkpoint folders whose `config.json` names the
 `exl3` quantization method. Juiced serves them through TabbyAPI, which is part of
-the ExLlamaV3 engine. The engine needs an NVIDIA GPU and installs as a Python
-environment of about 9 GB.
+the ExLlamaV3 engine. It installs as a Python environment: about 9 GB on NVIDIA
+and 7 GB on Radeon gfx1150 or gfx1151. Its ROCm port is new upstream, so
+expect rough edges on Radeon.
 
 1. In **Models → Discover**, set **Engine** to **ExLlamaV3 (EXL3)** and search for
    a model, such as `Qwen3 exl3`.

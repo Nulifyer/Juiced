@@ -106,7 +106,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
         }
         assert!(environment.pin().len() > 10);
     }
-    assert_eq!(environments, 6);
+    assert_eq!(environments, 8);
 }
 
 #[test]
@@ -228,6 +228,18 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
     assert_eq!(
         resolve(Engine::Vllm, "rocm", &host).unwrap().gpu_target,
         Some("gfx1151")
+    );
+    let exl3 = resolve(Engine::ExLlamaV3, "rocm", &host).unwrap();
+    assert_eq!(exl3.gpu_target, Some("gfx1151"));
+    assert!(
+        exl3.environment
+            .unwrap()
+            .pin()
+            .ends_with("https://stable.repo.amd.com/rocm/pytorch/whl-next/,https://stable.repo.amd.com/rocm/core/whl-next/,https://pypi.org/simple")
+    );
+    assert_eq!(
+        variant(&inventory, "exllamav3", "rocm").state,
+        Availability::Available
     );
     assert_eq!(
         variant(&inventory, "llamacpp-hrx", "hrx").state,

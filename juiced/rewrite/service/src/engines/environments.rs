@@ -484,8 +484,17 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
             torch_backend,
             lock,
             source,
+            indexes,
             ..
-        } => uv(&request, &root, python, torch_backend, lock, *source)?,
+        } => uv(
+            &request,
+            &root,
+            python,
+            torch_backend,
+            lock,
+            *source,
+            indexes,
+        )?,
         EnvironmentSource::Parts { .. } | EnvironmentSource::Vendor { .. } => {
             parts(&request, &root)?
         }
@@ -629,6 +638,7 @@ fn uv(
     torch_backend: &str,
     lock: &str,
     source: Option<&super::catalog::SourceTree>,
+    indexes: &[&str],
 ) -> Result<Layout, Error> {
     let tools = request.staging.join("uv");
     let (archive, tree) = match (request.archives.as_slice(), source) {
@@ -693,25 +703,30 @@ fn uv(
     let requirements = request.staging.join("requirements.txt");
     fs::write(&requirements, lock)?;
     (request.log)(format!("Installing {} wheels", request.environment.version));
-    run(
-        request,
-        &uv,
-        &[
-            "pip",
-            "install",
-            "--python",
-            &root.join(&interpreter).to_string_lossy(),
-            "--break-system-packages",
-            "--require-hashes",
-            "--no-deps",
-            "--compile-bytecode",
-            "--torch-backend",
-            torch_backend,
-            "-r",
-            &requirements.to_string_lossy(),
-        ],
-        &environment,
-    )?;
+    let python_path = root.join(&interpreter).to_string_lossy().into_owned();
+    let requirements_path = requirements.to_string_lossy().into_owned();
+    let mut arguments = vec![
+        "pip",
+        "install",
+        "--python",
+        &python_path,
+        "--break-system-packages",
+        "--require-hashes",
+        "--no-deps",
+        "--compile-bytecode",
+    ];
+    match indexes {
+        [] => arguments.extend(["--torch-backend", torch_backend]),
+        [primary, extra @ ..] => {
+            arguments.extend(["--index-url", primary]);
+            for index in extra {
+                arguments.extend(["--extra-index-url", index]);
+            }
+            arguments.extend(["--index-strategy", "unsafe-best-match"]);
+        }
+    }
+    arguments.extend(["-r", &requirements_path]);
+    run(request, &uv, &arguments, &environment)?;
     let compiler = prefix.join("bin/juiced-cc");
     fs::write(&compiler, ZIG_CC)?;
     #[cfg(unix)]

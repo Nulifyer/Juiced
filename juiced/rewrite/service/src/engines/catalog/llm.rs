@@ -37,6 +37,7 @@ pub(super) const VLLM_CUDA: Environment = Environment {
         lock: include_str!("locks/vllm-0.34.0-cu130.txt"),
         lock_sha256: "bff40364bdd6c3a2265fafd59694fd2210c8235e9907dcdbb70339b02e44a3e2",
         source: None,
+        indexes: &[],
     },
     installed_bytes: 12 * GIB,
 };
@@ -61,9 +62,62 @@ static EXLLAMAV3_CUDA: Environment = Environment {
         lock: include_str!("locks/exllamav3-1.7.0-cu130.txt"),
         lock_sha256: "b38da90797408bf2f40b1d6ea67fda25a156b5632adb3ff4983a25dd38c07d1f",
         source: Some(&TABBYAPI),
+        indexes: &[],
     },
     installed_bytes: 10 * GIB,
 };
+
+/// AMD publishes PyTorch for ROCm, with one device package per GPU target, on its own indexes.
+const AMD_INDEXES: &[&str] = &[
+    "https://stable.repo.amd.com/rocm/pytorch/whl-next/",
+    "https://stable.repo.amd.com/rocm/core/whl-next/",
+    "https://pypi.org/simple",
+];
+
+/// ExLlamaV3 1.7.0 with PyTorch 2.13 for ROCm 10.0, served by TabbyAPI.
+static EXLLAMAV3_ROCM_GFX1150: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "rocm10.0",
+        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1150.txt"),
+        lock_sha256: "c7608f491808436782f68679639778b5900263dab4f9452095fab86f857ce177",
+        source: Some(&TABBYAPI),
+        indexes: AMD_INDEXES,
+    },
+    installed_bytes: 7 * GIB,
+};
+static EXLLAMAV3_ROCM_GFX1151: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "rocm10.0",
+        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1151.txt"),
+        lock_sha256: "4eedaf4a80724b74b2b5bed4c8bb08455965f03b35a42171b822e31dc4c95e50",
+        source: Some(&TABBYAPI),
+        indexes: AMD_INDEXES,
+    },
+    installed_bytes: 7 * GIB,
+};
+macro_rules! exllamav3_rocm {
+    ($target:literal, $environment:expr) => {
+        with_environment(
+            linux(
+                Engine::ExLlamaV3,
+                "rocm",
+                Some($target),
+                (UV, UV_TAG),
+                (
+                    "uv-x86_64-unknown-linux-gnu.tar.gz",
+                    17316400,
+                    "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+                ),
+                ArchiveFormat::TarGz,
+            ),
+            $environment,
+        )
+    };
+}
 
 /// AMD's portable vLLM ROCm environment carries every supported GPU target in one archive,
 /// so each declared target resolves to the same build.
@@ -254,7 +308,7 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         formats: &["EXL3 folder"],
         upstream: "https://github.com/turboderp-org/exllamav3",
         note: Some(
-            "Installs as a Python environment of about 9 GB. The first request after a load compiles kernels.",
+            "Installs as a Python environment of about 9 GB on NVIDIA or 7 GB on Radeon. The first request after a load compiles kernels.",
         ),
     },
     EngineInfo {
@@ -293,6 +347,14 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "python",
         os: &["linux"],
         device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120)",
+    },
+    SupportRow {
+        recipe: "exllamav3",
+        backend: "rocm",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "amd_gpu (gfx1150, gfx1151)",
     },
     SupportRow {
         recipe: "mistralrs",
@@ -578,6 +640,8 @@ pub(super) const BUILDS: &[Build] = &[
         ),
         &EXLLAMAV3_CUDA,
     ),
+    exllamav3_rocm!("gfx1150", &EXLLAMAV3_ROCM_GFX1150),
+    exllamav3_rocm!("gfx1151", &EXLLAMAV3_ROCM_GFX1151),
     vllm_rocm!("gfx1150"),
     vllm_rocm!("gfx1151"),
     vllm_rocm!("gfx110X"),
