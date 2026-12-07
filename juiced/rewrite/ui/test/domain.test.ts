@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bytes, bytesPair, eligible, hotFit, hotFitNote, hotOption, loadReason, normalizeBase, parseSnapshot, parseSuitability, stateLabel, unloadReason, workerState, workerReady, workerTone, type Model, type Resources, type Suitability } from "../src/domain";
+import { taskNames, bytes, bytesPair, eligible, hotFit, hotFitNote, hotOption, loadReason, normalizeBase, parseSnapshot, parseSuitability, stateLabel, unloadReason, workerState, workerReady, workerTone, type Model, type Resources, type Suitability } from "../src/domain";
 
 const model: Model = { id: "Publisher/Long-Model-Q4", policy: "on-demand", revision: 0, state: "unloaded", downloaded: true, loaded: false, pid: null, active_requests: 0, max_inflight: 2, resident_bytes: 1024 ** 3, operations: ["chat/completions"], error: null };
 
@@ -165,4 +165,10 @@ describe("memory figures", () => {
     expect(hotOption(loaded, hotFit(loaded, [loaded], resources))).toBe("Hot");
     expect(hotFit(coder, [coder], { ...resources, resident_budget_bytes: null })).toBeNull();
   });
+});
+
+test("every task a model can serve has a name", () => {
+  const model = (operations: string[]) => ({ operations }) as unknown as Parameters<typeof taskNames>[0];
+  expect(taskNames(model(["rerank", "classify"]))).toEqual(["Rerank", "Classify"]);
+  expect(taskNames(model(["audio/generations", "3d/generations", "chat/completions"]))).toEqual(["Chat", "Audio", "3D"]);
 });
