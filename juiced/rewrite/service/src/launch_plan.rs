@@ -834,6 +834,29 @@ impl LaunchPlan {
                 tcp.to_string(),
             ]);
         }
+        if profile.adapter == Provider::Strata {
+            let workspace = bindings.workspace.as_ref().ok_or_else(|| {
+                Error::new(
+                    "strata_workspace",
+                    "The Strata worker needs its private workspace.",
+                )
+            })?;
+            let root = bindings.bundle.as_ref().ok_or_else(|| {
+                Error::new(
+                    "strata_runtime_unbound",
+                    "Strata models run only from an installed Strata engine package.",
+                )
+            })?;
+            args = crate::strata::launch(
+                &root.root,
+                bindings.executable.path(),
+                workspace.path(),
+                &args,
+                &spec.id,
+                std::time::Instant::now() + std::time::Duration::from_secs(120),
+            )
+            .map_err(|error| Error::new(error.code, error.message))?;
+        }
         let args = args.into_boxed_slice();
         Ok(Self {
             model: bindings.model,
@@ -971,6 +994,11 @@ impl LaunchPlan {
         }
         if let Some(workspace) = &self.workspace {
             command.current_dir(workspace.path());
+            if self.adapter == Provider::Strata {
+                command
+                    .env("HOME", workspace.path())
+                    .env("TMPDIR", workspace.path());
+            }
             if self.adapter == Provider::Kokoros {
                 command
                     .env("PIPER_ESPEAKNG_DATA_DIRECTORY", workspace.path())

@@ -236,6 +236,25 @@ Changing the KV cache size or precision moves the model's memory reservation
 with it. Scripts send `engine_settings` such as
 `{"kv_cache_tokens":32768,"kv_cache_type":"fp8_e4m3","hierarchical_cache":true}`.
 
+## Set Strata launch settings
+
+Strata models show:
+
+- **Context and requests:** **Context**, whose KV cache the engine reserves at
+  start, and **Parallel requests**. Empty decodes one request at a time; 2 to 8
+  decode together, each with its own KV cache in VRAM.
+- **KV cache:** **KV cache precision**. `fp16`, `fp8` and `fp4` leave more VRAM
+  for experts; empty keeps FP32.
+- **Prompt caching:** **Prompt checkpoints**, conversation checkpoints of about
+  118 MB of RAM each that save re-reading a follow-up turn (`0` turns them off).
+  With **Advanced** on, **Parked conversations** sets the MiB of RAM that keep
+  conversations another request displaced.
+- **Decoding** (with **Advanced** on): **MTP drafts**, the tokens the MTP layer
+  drafts per step. Empty starts without the MTP layer.
+
+Scripts send `engine_settings` such as
+`{"context_tokens":16384,"kv_cache_type":"fp8","prefix_cache_count":2}`.
+
 ## Set vLLM launch settings
 
 vLLM models show their launch settings in groups:

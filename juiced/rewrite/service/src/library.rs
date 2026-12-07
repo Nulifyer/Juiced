@@ -261,6 +261,8 @@ struct Entry {
     metadata: &'static str,
     metadata_error: Option<&'static str>,
     files_truncated: Option<bool>,
+    /// The GGUF architecture Hugging Face reports for the repository.
+    architecture: Option<String>,
     variants: Option<Vec<quant::Variant>>,
 }
 
@@ -1247,6 +1249,7 @@ impl Library {
                 metadata: "unavailable",
                 metadata_error: blocked.map(HubError::code),
                 files_truncated: None,
+                architecture: None,
                 variants: None,
             };
             apply_info(
@@ -1277,6 +1280,7 @@ impl Library {
                 metadata: "unavailable",
                 metadata_error: None,
                 files_truncated: None,
+                architecture: None,
                 variants: None,
             };
             apply_info(
@@ -1320,6 +1324,7 @@ impl Library {
                         metadata: "unavailable",
                         metadata_error: None,
                         files_truncated: None,
+                        architecture: None,
                         variants: None,
                     };
                     apply_info(
@@ -2187,6 +2192,7 @@ fn apply_info(
             entry.metadata = "huggingface";
             entry.metadata_error = None;
             entry.files_truncated = Some(info.files_truncated);
+            entry.architecture = info.gguf_architecture.clone();
             let mut variants = grouped(&files, model);
             if model.is_none() {
                 variants.extend(checkpoint::variants(&files, &info.summary));
@@ -2285,6 +2291,7 @@ fn attach_local(
             metadata: "local",
             metadata_error: None,
             files_truncated: None,
+            architecture: None,
             variants: Some(variants),
         });
     }
@@ -2326,6 +2333,7 @@ fn entry_json(
         "metadata": entry.metadata,
         "metadata_error": entry.metadata_error,
         "files_truncated": entry.files_truncated,
+        "architecture": entry.architecture,
         "quants": variants,
     })
 }

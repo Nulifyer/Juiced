@@ -877,6 +877,13 @@ fn gguf_and_whisper_weights_are_detected_and_other_bytes_refused() {
         panic!("GGUF expected");
     };
     assert_eq!(declared.architecture.as_deref(), Some("qwen3"));
+    assert!(!format.engines().contains(&Engine::Strata));
+    let mut qwen36 = format.clone();
+    if let ModelFormat::Gguf { declared, .. } = &mut qwen36 {
+        declared.architecture = Some(models::STRATA_ARCHITECTURE.into());
+    }
+    assert_eq!(qwen36.engines().last(), Some(&Engine::Strata));
+    assert_eq!(qwen36.engine(), Engine::LlamaCpp);
     assert_eq!(declared.training_context_tokens, Some(40960));
     assert_eq!(shape.block_count, Some(28));
     assert_eq!(shape.head_count_kv, Some(8));

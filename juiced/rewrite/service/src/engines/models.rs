@@ -166,16 +166,26 @@ pub enum ModelFormat {
     },
 }
 
+/// The GGUF architecture of Qwen3.6-35B-A3B and its fine-tunes, the one Strata's engine runs.
+pub const STRATA_ARCHITECTURE: &str = "qwen35moe";
+
 impl ModelFormat {
-    /// Engines that can serve this format; the first is the automatic choice.
+    /// Engines that can serve this format; the first is the automatic choice. Strata's engine
+    /// runs only Qwen3.6-35B-A3B's GGUF architecture.
     pub fn engines(&self) -> Vec<Engine> {
         match self {
-            Self::Gguf { .. } => vec![
-                Engine::LlamaCpp,
-                Engine::IkLlamaCpp,
-                Engine::Ds4,
-                Engine::MistralRs,
-            ],
+            Self::Gguf { declared, .. } => {
+                let mut engines = vec![
+                    Engine::LlamaCpp,
+                    Engine::IkLlamaCpp,
+                    Engine::Ds4,
+                    Engine::MistralRs,
+                ];
+                if declared.architecture.as_deref() == Some(STRATA_ARCHITECTURE) {
+                    engines.push(Engine::Strata);
+                }
+                engines
+            }
             Self::Transformers { checkpoint } if !crate::exllamav3::serves(checkpoint) => {
                 vec![Engine::Vllm, Engine::Sglang]
             }

@@ -536,6 +536,11 @@ fn owned(
             "--host" => Some((2, "--host")),
             _ => None,
         },
+        Provider::Strata => match flag {
+            "--native" => Some((0, "--native")),
+            "--port" => Some((1, "--port")),
+            _ => None,
+        },
         Provider::MistralRs => match flag {
             "-f" | "--quantized-file" => Some((0, "--quantized-file")),
             "-p" | "--port" => Some((1, "--port")),
@@ -565,7 +570,7 @@ fn host_flag(adapter: Provider) -> Option<&'static str> {
     match adapter {
         Provider::StableDiffusionCpp => Some("--listen-ip"),
         Provider::Kokoros => Some("--ip"),
-        Provider::Moonshine | Provider::Asr4all | Provider::OnnxRuntime => None,
+        Provider::Moonshine | Provider::Asr4all | Provider::OnnxRuntime | Provider::Strata => None,
         _ => Some("--host"),
     }
 }
@@ -936,6 +941,7 @@ fn validate_selected(
                 Provider::Vllm => crate::vllm::flag_arity(&flag),
                 Provider::ExLlamaV3 => crate::exllamav3::flag_arity(&flag),
                 Provider::Sglang => crate::sglang::flag_arity(&flag),
+                Provider::Strata => crate::strata::flag_arity(&flag),
                 Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
             .ok_or_else(|| {
@@ -1069,6 +1075,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         | Provider::Vllm
         | Provider::ExLlamaV3
         | Provider::Sglang
+        | Provider::Strata
         | Provider::Ds4
         | Provider::MistralRs
         | Provider::OnnxRuntime => false,

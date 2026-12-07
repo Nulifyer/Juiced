@@ -135,6 +135,8 @@ pub struct SearchPage {
 pub struct RepoInfo {
     pub id: String,
     pub revision: Option<String>,
+    /// The architecture Hugging Face reads from the repository's GGUF metadata.
+    pub gguf_architecture: Option<String>,
     pub files: Vec<quant::FileMeta>,
     pub files_truncated: bool,
     pub summary: RepoSummary,
@@ -739,6 +741,7 @@ pub fn parse_info(body: &[u8], maximum_files: usize) -> Result<RepoInfo, HubErro
             .as_str()
             .filter(|revision| valid_revision(revision))
             .map(str::to_owned),
+        gguf_architecture: short_text(&value["gguf"]["architecture"], 64),
         files,
         files_truncated,
         summary,

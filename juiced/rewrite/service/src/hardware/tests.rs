@@ -253,13 +253,15 @@ fn nvidia_host_reports_cuda_device_and_recommends_cuda() {
     );
 
     let inventory = inventory(&report);
-    assert_eq!(inventory.backends.len(), 48);
-    assert_eq!(inventory.recommendations.len(), 22);
+    assert_eq!(inventory.backends.len(), 49);
+    assert_eq!(inventory.recommendations.len(), 23);
     let ik = variant(&inventory, "ik-llamacpp", "cuda");
     assert_eq!(ik.state, Availability::Available);
     assert_eq!(ik.implementation_id, "ik-llama-cpp");
     let mistralrs = variant(&inventory, "mistralrs", "cuda");
     assert_eq!(mistralrs.state, Availability::Available);
+    let strata = variant(&inventory, "strata", "cuda");
+    assert_eq!(strata.state, Availability::Available);
     assert_eq!(mistralrs.implementation_id, "mistral-rs");
     let vllm = variant(&inventory, "vllm", "cuda");
     assert_eq!(vllm.state, Availability::Available);
@@ -1010,7 +1012,7 @@ async fn detector_caches_within_ttl_and_refreshes_after_it() {
     assert_eq!(document["cache_ttl_ms"], 60000);
     assert_eq!(document["devices"]["gpus"][0]["family"], "sm_120");
     assert_eq!(document["recommendations"]["llamacpp"], "cuda");
-    assert_eq!(document["backends"].as_array().unwrap().len(), 48);
+    assert_eq!(document["backends"].as_array().unwrap().len(), 49);
     assert!(document["backends"][0]["installed"].is_null());
 }
 

@@ -3889,6 +3889,8 @@ impl Manager {
             configured.max(crate::exllamav3::STARTUP)
         } else if adapter == crate::config::Provider::Sglang {
             configured.max(crate::sglang::STARTUP)
+        } else if adapter == crate::config::Provider::Strata {
+            configured.max(crate::strata::STARTUP)
         } else {
             configured
         }
@@ -4203,6 +4205,7 @@ impl Manager {
                     crate::config::Provider::Vllm
                     | crate::config::Provider::ExLlamaV3
                     | crate::config::Provider::Sglang
+                    | crate::config::Provider::Strata
                     | crate::config::Provider::OnnxRuntime => Some(
                         tempfile::Builder::new()
                             .prefix("juiced-vllm-")

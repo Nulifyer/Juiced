@@ -30,7 +30,7 @@ export type DownloadThenAdd = { disabled: boolean; start: (policy: Policy, engin
 export type Register = (policy: Policy) => Promise<{ model: string | { id?: string }; backend: string }>;
 
 /** Policy choice, engine choice and engine install for a download, or for a file the operator brought in (an upload, a linked file, a FastFlowLM checkpoint). `baseEngine` is the engine the files would run on by default; when the service offers alternatives for it, the operator picks one. */
-export function AddModel({ client, online, target, size, id, engine, baseEngine, ready, blocked, fallback, download, downloadLabel = "Download", register, onRegistered, onOpenModel, resetKey }: { client: Client; online: boolean; target: AddTarget | null; size?: number; id: string; engine?: string; baseEngine?: string; ready: boolean; blocked?: string; fallback?: ReactNode; download?: DownloadThenAdd; downloadLabel?: string; register?: Register; onRegistered: () => Promise<void>; onOpenModel: (id: string) => void; resetKey: string }) {
+export function AddModel({ client, online, target, size, id, engine, baseEngine, architecture, ready, blocked, fallback, download, downloadLabel = "Download", register, onRegistered, onOpenModel, resetKey }: { client: Client; online: boolean; target: AddTarget | null; size?: number; id: string; engine?: string; baseEngine?: string; architecture?: string | null; ready: boolean; blocked?: string; fallback?: ReactNode; download?: DownloadThenAdd; downloadLabel?: string; register?: Register; onRegistered: () => Promise<void>; onOpenModel: (id: string) => void; resetKey: string }) {
   const [needs, setNeeds] = useState<Install | null>(null);
   const [installing, setInstalling] = useState<EngineJob | null>(null);
   const [added, setAdded] = useState<{ model: string; backend: string; policy: Policy } | null>(null);
@@ -42,7 +42,7 @@ export function AddModel({ client, online, target, size, id, engine, baseEngine,
   const label = useId();
   const engineLabel = useId();
   const engines = useResource(client, "juiced/engines", parseEngines, 30000, true, !!baseEngine);
-  const choices = baseEngine ? engineChoices(engines.data, baseEngine) : [];
+  const choices = baseEngine ? engineChoices(engines.data, baseEngine, architecture) : [];
   const picked = choices.length > 1 && chosen && chosen !== baseEngine ? chosen : engine;
   const pickedMeta = engines.data?.descriptors.find((entry) => entry.engine === (chosen || baseEngine));
   useEffect(() => { setNeeds(null); setAdded(null); setError(""); setCode(undefined); setChosen(""); }, [resetKey]);

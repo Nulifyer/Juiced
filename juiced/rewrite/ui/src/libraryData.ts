@@ -2,7 +2,7 @@ import { wordsMatch } from "./search";
 export type QuantJob = { id: string; state: string; downloaded_bytes: number; expected_bytes: number | null };
 export type QuantFile = { file: string; bytes: number | null; member: string | null };
 export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; revision: string | null; file: string; parts: number; bytes: number | null; recommended: boolean; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
-export type LibraryModel = { id: string; repo: string; name: string; nativeId: string | null; publisher: string | null; task: string | null; source: "catalog" | "huggingface" | "local" | "flm"; downloads: number | null; likes: number | null; license: string | null; gated: boolean; quants: Quant[] };
+export type LibraryModel = { id: string; repo: string; name: string; nativeId: string | null; publisher: string | null; task: string | null; source: "catalog" | "huggingface" | "local" | "flm"; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; quants: Quant[] };
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
 export type Pull = { id: string; state: string; error: string | null; repo: string; label: string | null; files: PullFile[]; set: string | null };
@@ -22,7 +22,7 @@ export function parseSearch(value: unknown): SearchResult {
     models: list(item.data, 64).map((model) => ({
       id: text(model.id) ?? text(model.repo) ?? "", repo: text(model.repo) ?? "", name: text(model.name) ?? text(model.repo) ?? "", nativeId: text(model.native_id), publisher: text(model.publisher), task: text(model.task),
       source: model.source === "catalog" || model.source === "local" ? model.source : "huggingface",
-      downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true,
+      downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true, architecture: text(model.architecture),
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
@@ -83,7 +83,7 @@ export function quantNames(quants: Quant[]): Map<Quant, string> {
 export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
 /** Engines Discover can narrow to; the checkpoint engines list original model folders. */
 export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["exllamav3", "ExLlamaV3 (EXL3)"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
-export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
+export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
 export const npuEngine = "flm";
@@ -132,13 +132,13 @@ export function flmResults(flm: Flm | null, query: string, task: string | null):
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, nativeId: null, publisher: "FastFlowLM", task: "chat", source: "flm" as const, downloads: null, likes: null, license: null, gated: false, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, nativeId: null, publisher: "FastFlowLM", task: "chat", source: "flm" as const, downloads: null, likes: null, license: null, gated: false, architecture: null, quants }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };
 export type Fit = "gpu" | "memory" | "npu" | "none" | "unknown";
 export type FitTone = "good" | "warning" | "bad" | "quiet";
-const gpuOnly = new Set(["vllm", "sglang", "exllamav3", "thenoise"]);
+const gpuOnly = new Set(["vllm", "sglang", "strata", "exllamav3", "thenoise"]);
 /** Weights need room above their file size for context and compute buffers. */
 const headroom = 1.15;
 

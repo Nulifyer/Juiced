@@ -697,7 +697,7 @@ impl Manager {
             }
             let manager = Arc::downgrade(self);
             download::fetch(
-                &runtime.download_url(&self.engine_releases.runtimes),
+                &self.engine_releases.runtime_url(runtime),
                 policy,
                 runtime.sha256,
                 runtime.archive_bytes,
@@ -731,7 +731,7 @@ impl Manager {
                     name: runtime.name.into(),
                     version: runtime.version.into(),
                     gpu_target: runtime.gpu_target.into(),
-                    url: runtime.download_url(&self.engine_releases.runtimes),
+                    url: self.engine_releases.runtime_url(runtime),
                     archive_sha256: runtime.sha256.into(),
                     archive_bytes: runtime.archive_bytes,
                 }),
@@ -1386,6 +1386,17 @@ impl Manager {
         if engine == Engine::Ds4 {
             models::ds4_registration(&mut registration, estimate.context_tokens, file_bytes);
         }
+        if engine == Engine::Strata {
+            let mtp = matches!(&format, models::ModelFormat::Gguf { shape, .. }
+                if shape.nextn_predict_layers.is_some_and(|layers| layers > 0));
+            crate::strata::registration(
+                &mut registration,
+                estimate
+                    .context_tokens
+                    .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
+                mtp,
+            );
+        }
         if engine == Engine::MistralRs {
             crate::mistralrs::registration(
                 &mut registration,
@@ -1471,6 +1482,13 @@ fn select_engine(
             },
         ) => Ok(models::ModelFormat::TheNoiseDiffusion { architecture }),
         (engine, format) if format.engines().contains(&engine) => Ok(format),
+        (crate::engines::catalog::Engine::Strata, models::ModelFormat::Gguf { .. }) => {
+            Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "engine_architecture_unsupported",
+                "Strata runs only Qwen3.6-35B-A3B GGUF files (architecture qwen35moe) and their fine-tunes.",
+            ))
+        }
         _ => Err(ApiError::new(
             StatusCode::CONFLICT,
             "engine_format_mismatch",

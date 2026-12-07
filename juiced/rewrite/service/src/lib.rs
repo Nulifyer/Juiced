@@ -68,6 +68,7 @@ pub mod speech;
 pub mod startup;
 pub mod storage;
 mod storage_api;
+pub mod strata;
 pub mod supervisor;
 pub mod system_stats;
 pub mod variants;

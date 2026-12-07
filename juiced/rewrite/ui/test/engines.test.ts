@@ -101,6 +101,16 @@ describe("engine choices", () => {
     expect(engineChoices(engines, "whisper.cpp")).toEqual(["whisper.cpp"]);
     expect(engines.descriptors[1]!.alternativeTo).toBe("llama.cpp");
   });
+  test("an engine that runs only some GGUF architectures is offered when the file's is one of them or unknown", () => {
+    const engines = parseEngines({ generation: 1, engines: [
+      { engine: "llama.cpp", display: "llama.cpp", recipe: "llamacpp" },
+      { engine: "mistralrs", display: "mistral.rs", recipe: "mistralrs", alternative_to: "llama.cpp" },
+      { engine: "strata", display: "Strata", recipe: "strata", alternative_to: "llama.cpp", architectures: ["qwen35moe"] },
+    ], installable: [], installed: [], jobs: [] });
+    expect(engineChoices(engines, "llama.cpp", "qwen35moe")).toEqual(["llama.cpp", "mistralrs", "strata"]);
+    expect(engineChoices(engines, "llama.cpp", "qwen3")).toEqual(["llama.cpp", "mistralrs"]);
+    expect(engineChoices(engines, "llama.cpp", null)).toEqual(["llama.cpp", "mistralrs", "strata"]);
+  });
 });
 
 describe("upstream updates", () => {

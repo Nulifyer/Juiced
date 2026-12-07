@@ -8,7 +8,7 @@ export type UpstreamRelease = { published_at: string | null; release_url: string
 export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null; tested_tag?: string | null; upstream?: UpstreamRelease | null };
 export type UpdateCheck = { checked_at_unix_ms: number | null; checking: boolean; failed: string[] };
 export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[] };
-export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[]; alternativeTo: string | null };
+export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[]; alternativeTo: string | null; architectures: string[] };
 export type Engines = { generation: number; descriptors: EngineDescriptor[]; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[]; updates: UpdateCheck };
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
@@ -34,7 +34,7 @@ export function parseEngines(value: unknown): Engines {
   const item = value as Record<string, any>;
   return {
     generation: number(item.generation) ?? 0,
-    descriptors: records(item.engines, 64).filter((row) => text(row.engine)).map((row) => ({ engine: text(row.engine)!, display: text(row.display) ?? text(row.engine)!, purpose: text(row.purpose) ?? "", tasks: strings(row.tasks), formats: strings(row.formats), upstream: text(row.upstream), note: text(row.note), kind: row.kind === "environment" ? "environment" : "binary", recipe: text(row.recipe) ?? "", backends: strings(row.backends), alternativeTo: text(row.alternative_to) })),
+    descriptors: records(item.engines, 64).filter((row) => text(row.engine)).map((row) => ({ engine: text(row.engine)!, display: text(row.display) ?? text(row.engine)!, purpose: text(row.purpose) ?? "", tasks: strings(row.tasks), formats: strings(row.formats), upstream: text(row.upstream), note: text(row.note), kind: row.kind === "environment" ? "environment" : "binary", recipe: text(row.recipe) ?? "", backends: strings(row.backends), alternativeTo: text(row.alternative_to), architectures: strings(row.architectures) })),
     installable: records(item.installable).map((row) => ({ engine: text(row.engine) ?? "", backend: text(row.backend) ?? "", archive_bytes: downloadBytes(row.build), availability: text(row.availability) ?? "unknown", reasons: records(row.reasons).map((reason) => text(reason.message) ?? ""), recommended: row.recommended === true, installed_package: text(row.installed_package), tag: text(row.release) ?? text(row.build?.tag), tested_tag: text(row.tested_tag), upstream: row.upstream && typeof row.upstream === "object" ? { published_at: text(row.upstream.published_at), release_url: text(row.upstream.release_url) } : null })),
     installed: records(item.installed).map((row) => ({ package: text(row.package) ?? "", engine: text(row.engine), backend: text(row.backend) ?? text(row.release?.backend), tag: text(row.release?.tag) ?? text(row.tag), models: records(row.models).map((model) => text(model.model) ?? "") })),
     jobs: records(item.jobs, 32).map(parseJob),
@@ -106,9 +106,9 @@ const installErrors: Record<string, string> = {
 export function installError(code: string): string {
   return installErrors[code] ? `${installErrors[code]} (${code})` : `${code}.`;
 }
-/** `base` first, then the engines the service offers in its place for the same files. */
-export function engineChoices(engines: Pick<Engines, "descriptors"> | null | undefined, base: string): string[] {
-  return [base, ...(engines?.descriptors ?? []).filter((entry) => entry.alternativeTo === base).map((entry) => entry.engine)];
+/** `base` first, then the engines the service offers in its place for the same files. An engine that runs only some GGUF architectures is left out when the file's `architecture` is known and not one of them. */
+export function engineChoices(engines: Pick<Engines, "descriptors"> | null | undefined, base: string, architecture?: string | null): string[] {
+  return [base, ...(engines?.descriptors ?? []).filter((entry) => entry.alternativeTo === base && (!architecture || entry.architectures.length === 0 || entry.architectures.includes(architecture))).map((entry) => entry.engine)];
 }
 /** The engine's display name, or its id when the service did not describe it. */
 export function engineName(engines: Pick<Engines, "descriptors"> | null | undefined, engine: string): string {

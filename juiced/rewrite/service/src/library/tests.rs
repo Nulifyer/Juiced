@@ -501,7 +501,7 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     );
     let sha = "AB".repeat(32);
     let body = json!({
-        "id": "a/b", "sha": REVISION,
+        "id": "a/b", "sha": REVISION, "gguf": {"architecture": "qwen35moe", "total": 1},
         "siblings": [
             {"rfilename": "m-Q4_K_M.gguf", "size": 10, "lfs": {"sha256": sha, "size": 10}},
             {"rfilename": "m-Q8_0.gguf", "size": 11, "lfs": {"sha256": sha, "size": 12}},
@@ -514,6 +514,7 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     });
     let info = super::hub::parse_info(body.to_string().as_bytes(), 4).unwrap();
     assert_eq!(info.revision.as_deref(), Some(REVISION));
+    assert_eq!(info.gguf_architecture.as_deref(), Some("qwen35moe"));
     assert_eq!(info.files.len(), 4);
     assert!(info.files_truncated);
     assert_eq!(info.files[0].bytes, Some(10));
@@ -531,12 +532,9 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
         (None, None)
     );
     let unpinned = json!({"id":"a/b","sha":"main","siblings":[]});
-    assert_eq!(
-        super::hub::parse_info(unpinned.to_string().as_bytes(), 4)
-            .unwrap()
-            .revision,
-        None
-    );
+    let unpinned = super::hub::parse_info(unpinned.to_string().as_bytes(), 4).unwrap();
+    assert_eq!(unpinned.revision, None);
+    assert_eq!(unpinned.gguf_architecture, None);
     assert_eq!(
         super::hub::parse_info(br#"{"id":"a/b"}"#, 4).err(),
         Some(HubError::Malformed)
@@ -1888,6 +1886,7 @@ fn exl3_branches_list_one_variant_per_bitrate_with_its_commit() {
         metadata: "unavailable",
         metadata_error: None,
         files_truncated: None,
+        architecture: None,
         variants: None,
     };
     apply_info(

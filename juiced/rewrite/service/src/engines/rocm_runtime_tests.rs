@@ -154,7 +154,11 @@ fn other_rocm_targets_keep_the_bundled_nightly_and_sd_rocm_stays_gfx1150_only() 
         resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap_err(),
         Unresolved::NoMatchingGpu
     );
-    for build in catalog::builds().filter(|build| build.runtime.is_some()) {
+    for build in catalog::builds().filter(|build| {
+        build
+            .runtime
+            .is_some_and(|runtime| runtime.name == "therock")
+    }) {
         assert_eq!(build.gpu_target, Some("gfx1150"), "{}", build.asset);
     }
 }

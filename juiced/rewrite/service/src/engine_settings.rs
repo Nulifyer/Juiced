@@ -665,6 +665,69 @@ const MISTRALRS: &[Setting] = &[
     },
 ];
 
+const STRATA: &[Setting] = &[
+    Setting {
+        key: "context_tokens",
+        group: "context",
+        label: "Context",
+        help: "The longest prompt plus reply one request may use. The engine reserves its KV cache for the whole context at start.",
+        flag: "--max-context",
+        kind: Kind::Count {
+            min: 256,
+            max: 262_144,
+        },
+        advanced: false,
+    },
+    Setting {
+        key: "parallel_slots",
+        group: "context",
+        label: "Parallel requests",
+        help: "Requests decoded together, each in a slot with its own KV cache in VRAM. Empty decodes one request at a time.",
+        flag: "--batch",
+        kind: Kind::Count { min: 2, max: 8 },
+        advanced: false,
+    },
+    Setting {
+        key: "kv_cache_type",
+        group: "kv_cache",
+        label: "KV cache precision",
+        help: "Lower precision leaves more VRAM for experts and may lower quality. Empty keeps FP32.",
+        flag: "--kv",
+        kind: Kind::Choice(&["fp32", "fp16", "fp8", "fp4"]),
+        advanced: false,
+    },
+    Setting {
+        key: "prefix_cache_count",
+        group: "prompt_cache",
+        label: "Prompt checkpoints",
+        help: "Conversation checkpoints kept between requests, about 118 MB of RAM each, so a follow-up turn is not read from the start. 0 turns them off.",
+        flag: "--prompt-cache",
+        kind: Kind::Count { min: 0, max: 64 },
+        advanced: false,
+    },
+    Setting {
+        key: "conversation_cache_mib",
+        group: "prompt_cache",
+        label: "Parked conversations",
+        help: "MiB of RAM for conversations another request displaced, so switching back does not read them again. Empty sizes it from free RAM; 0 turns it off.",
+        flag: "--conversation-cache-mib",
+        kind: Kind::Count {
+            min: 0,
+            max: 65_536,
+        },
+        advanced: true,
+    },
+    Setting {
+        key: "mtp_drafts",
+        group: "decoding",
+        label: "MTP drafts",
+        help: "Tokens the model's MTP layer drafts per step for verification. Empty starts without the MTP layer.",
+        flag: "--mtp",
+        kind: Kind::Count { min: 1, max: 8 },
+        advanced: true,
+    },
+];
+
 /// The settings an engine adapter manages through its launch arguments.
 pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
@@ -677,6 +740,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
         Provider::MistralRs => MISTRALRS,
         Provider::ExLlamaV3 => EXLLAMAV3,
         Provider::Sglang => SGLANG,
+        Provider::Strata => STRATA,
         _ => &[],
     }
 }

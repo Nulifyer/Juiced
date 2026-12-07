@@ -24,6 +24,7 @@ pub enum Engine {
     MistralRs,
     ExLlamaV3,
     Sglang,
+    Strata,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
     WhisperCpp,
@@ -106,8 +107,15 @@ impl Engine {
     /// automatic choice stays with the other engine.
     pub fn alternative_to(self) -> Option<Self> {
         match self {
-            Self::MistralRs | Self::IkLlamaCpp => Some(Self::LlamaCpp),
+            Self::MistralRs | Self::IkLlamaCpp | Self::Strata => Some(Self::LlamaCpp),
             Self::Sglang => Some(Self::Vllm),
+            _ => None,
+        }
+    }
+    /// The only GGUF architectures the engine runs, when it does not run every one.
+    pub fn architectures(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Strata => Some(&[super::models::STRATA_ARCHITECTURE]),
             _ => None,
         }
     }
@@ -128,6 +136,7 @@ impl Engine {
             "kind": if environment { "environment" } else { "binary" },
             "backends": backends,
             "alternative_to": self.alternative_to().map(Self::name),
+            "architectures": self.architectures(),
         })
     }
 }
@@ -388,6 +397,8 @@ impl Environment {
 #[derive(Debug, Serialize)]
 pub struct Runtime {
     pub name: &'static str,
+    /// The vendor host, or the GitHub release download host when `path` is a release path.
+    pub host: RuntimeHost,
     pub version: &'static str,
     pub gpu_target: &'static str,
     pub path: &'static str,
@@ -398,6 +409,13 @@ pub struct Runtime {
     pub directory: &'static str,
     #[serde(skip)]
     pub members: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeHost {
+    Vendor,
+    Github,
 }
 
 impl Runtime {
@@ -585,6 +603,7 @@ const THEROCK_MEMBERS: &[&str] = &[
 /// computed from the downloaded tarball.
 pub const THEROCK_GFX1150: Runtime = Runtime {
     name: "therock",
+    host: RuntimeHost::Vendor,
     version: "10.1.0",
     gpu_target: "gfx1150",
     path: "rocm/core/tarball",

@@ -68,6 +68,14 @@ impl ReleaseEndpoints {
         }
     }
 
+    /// Where a build's companion runtime archive downloads from.
+    pub fn runtime_url(&self, runtime: &catalog::Runtime) -> String {
+        runtime.download_url(match runtime.host {
+            catalog::RuntimeHost::Vendor => &self.runtimes,
+            catalog::RuntimeHost::Github => &self.downloads,
+        })
+    }
+
     /// Where a build's archive downloads from: its GitHub release, or the vendor host for an
     /// environment published outside GitHub.
     pub fn archive_url(&self, build: &Build) -> String {

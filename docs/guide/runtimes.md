@@ -64,6 +64,7 @@ own packages, so it updates with Juiced releases.
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
 | ik_llama.cpp | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | An x86_64 CPU with AVX2; NVIDIA sm_75 or newer |
 | mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
+| Strata | CUDA | Qwen3.6-35B-A3B GGUFs, chosen in place of llama.cpp | NVIDIA sm_75 or newer, driver 580.65 or newer |
 | ExLlamaV3 | CUDA, ROCm | EXL3-quantized checkpoint folders | NVIDIA sm_75 or newer; Radeon gfx1150, gfx1151 |
 | FastFlowLM | NPU | FLM checkpoints | XDNA2 NPU |
 | ONNX Runtime | CPU | Exported encoder classifiers | Any x86_64 or arm64 CPU |
@@ -217,6 +218,29 @@ object of `POST /v1/juiced/library/pull`. mistral.rs loads one GGUF file, so
 split GGUFs stay on llama.cpp.
 
 Use [published variants](variants.md) when another format or quant is needed.
+
+## Run Qwen3.6-35B-A3B on Strata
+
+Strata runs one model family, Qwen3.6-35B-A3B and fine-tunes of it such as
+Ornith-1.5-35B-A3B, from GGUF files that carry the MTP layer. It keeps the
+experts that do not fit in VRAM in RAM and uses the MTP layer to draft tokens.
+The 4-bit file is about 23 GB, so plan for that much RAM beside the GPU. Juiced
+never picks Strata on its own, and Discover hides it for GGUFs of other
+architectures. Adding another GGUF on Strata is refused.
+
+1. In **Models → Discover**, search for `Qwen3.6-35B-A3B-MTP-GGUF` and select a
+   quant, or pick a `.gguf` file from the server.
+2. Under **Engine**, select **Strata**.
+3. Select **Download** or **Install**. Juiced offers to install Strata when it is
+   missing.
+
+Strata installs from two GitHub release assets: its CUDA engine package and its
+Control bundle, which carries its own Python and the server that drives the
+engine. The first load reads the whole file; on an RTX 5080 with 32 GB of RAM,
+Qwen3.6-35B-A3B UD-Q4_K_XL loaded in about 2 minutes and decoded at about
+100 tokens per second. A request that sets no temperature runs greedy, so the
+MTP drafts can be used. From a script, send `"engine": "strata"` to
+`POST /v1/juiced/models/add`.
 
 ## Run an EXL3 model on ExLlamaV3
 

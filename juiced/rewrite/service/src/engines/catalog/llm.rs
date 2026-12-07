@@ -1,7 +1,7 @@
 use super::{
     ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
-    PythonRelease, PythonUpstream, SourceTree, SupportRow, THEROCK_GFX1150, arm64, image, linux,
-    with_environment, with_runtime,
+    PythonRelease, PythonUpstream, Runtime, RuntimeHost, SourceTree, SupportRow, THEROCK_GFX1150,
+    arm64, image, linux, with_environment, with_runtime,
 };
 use crate::config::Provider;
 
@@ -23,6 +23,39 @@ const ORT: &str = "lemonade-sdk/ort-server";
 const ORT_TAG: &str = "0.4.0";
 const MISTRALRS: &str = "EricLBuehler/mistral.rs";
 const MISTRALRS_TAG: &str = "v0.9.5";
+const STRATA: &str = "Niko1221/Strata";
+/// Strata publishes each component on the release that first built it, so the engine package
+/// and the Control bundle come from different releases.
+const STRATA_ENGINE_TAG: &str = "v0.2.25";
+/// Strata's Control bundle: its own CPython, the HTTP server that drives the engine over
+/// stdin and stdout, and the tokenizer tool. Only what serving needs is kept.
+static STRATA_CONTROL: Runtime = Runtime {
+    name: "strata-control",
+    host: RuntimeHost::Github,
+    version: "0.1.75.2",
+    gpu_target: "any",
+    path: "Niko1221/Strata/releases/download/v0.2.28",
+    asset: "strata-control-0.1.75.2-linux-x86_64.tar.gz",
+    archive_bytes: 96533474,
+    sha256: "f642c09664d6fc4fb8cfea597d933537c5cfc0626ac410881b36f1399ae4998b",
+    format: ArchiveFormat::TarGz,
+    directory: "control",
+    members: &[
+        "BUNDLE.json",
+        "COMMIT",
+        "VERSION",
+        "data/",
+        "python/bin/python3",
+        "python/lib/",
+        "serve/",
+        "setup.py",
+        "strata.py",
+        "strata_cli/",
+        "strata_control/",
+        "third_party/",
+        "tools/",
+    ],
+};
 const IK_LLAMA: &str = "ikawrakow/ik_llama.cpp";
 const IK_CPU: (&str, &str) = (
     "cpu-server-5325",
@@ -499,6 +532,24 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         ),
     },
     EngineInfo {
+        engine: Engine::Strata,
+        name: "strata",
+        aliases: &[],
+        recipe: "strata",
+        provider: Provider::Strata,
+        entrypoint: "python3.12",
+        accepts_experimental: true,
+        licenses: &["MIT", "PSF-2.0"],
+        display: "Strata",
+        purpose: "Chat from Qwen3.6-35B-A3B GGUF files with experts spilled to RAM, on NVIDIA GPUs",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/Niko1221/Strata",
+        note: Some(
+            "Runs only qwen35moe GGUFs that carry the MTP layer, such as Unsloth's Qwen3.6-35B-A3B-MTP-GGUF. Keeps a copy of every expert in RAM when they do not all fit in VRAM. Needs NVIDIA driver 580.65 or newer.",
+        ),
+    },
+    EngineInfo {
         engine: Engine::OnnxRuntime,
         name: "onnxruntime",
         aliases: &["ort-server", "onnx-runtime"],
@@ -567,6 +618,14 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "native",
         os: &["linux"],
         device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "strata",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_86, sm_89, sm_120)",
     },
     SupportRow {
         recipe: "mistralrs",
@@ -814,6 +873,23 @@ pub(super) const BUILDS: &[Build] = &[
         "sm_120",
         825680799,
         "e3f586d701e641ff3c61fd1efb4059e3bb2bdf7af108976f7a88354b883d7aa6"
+    ),
+    // The engine package holds the `strata` binary and its CUDA 13 runtime libraries; the
+    // Control bundle extracts beside it as `control/`.
+    with_runtime(
+        linux(
+            Engine::Strata,
+            "cuda",
+            None,
+            (STRATA, STRATA_ENGINE_TAG),
+            (
+                "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz",
+                612551028,
+                "cb26b74a4e62b0f820e600e3dad0d30d33bb69f8de0f2ad3916f9c882cee41a2",
+            ),
+            ArchiveFormat::TarGz,
+        ),
+        &STRATA_CONTROL,
     ),
     linux(
         Engine::OnnxRuntime,

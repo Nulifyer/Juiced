@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 20);
+    assert_eq!(Engine::all().count(), 21);
 }
 
 #[test]
@@ -434,6 +434,41 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(ds4["execution_profile"]["adapter"], "ds4");
     assert_eq!(ds4["resident_bytes"], (81u64 << 30) / 5);
     assert!(crate::runtime_arguments::validate(crate::config::Provider::Ds4, &args).is_ok());
+}
+
+#[test]
+fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
+    let rtx = report(&rtx_host());
+    let build = resolve(Engine::Strata, "cuda", &rtx).unwrap();
+    assert_eq!(
+        build.asset,
+        "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
+    );
+    let control = build.runtime.unwrap();
+    assert_eq!(control.directory, "control");
+    assert_eq!(control.host, catalog::RuntimeHost::Github);
+    let releases = crate::engines::ReleaseEndpoints {
+        downloads: crate::engines::GITHUB.into(),
+        api: crate::engines::GITHUB_API.into(),
+        runtimes: catalog::THEROCK_HOST.into(),
+        vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
+        pypi: crate::engines::PYPI.into(),
+        registry: crate::engines::REGISTRY.into(),
+        pinned_digests: true,
+    };
+    assert_eq!(
+        releases.runtime_url(control),
+        "https://github.com/Niko1221/Strata/releases/download/v0.2.28/strata-control-0.1.75.2-linux-x86_64.tar.gz"
+    );
+    assert!(control.keeps(std::path::Path::new("serve/server.py")));
+    assert!(control.keeps(std::path::Path::new("python/bin/python3.12")));
+    assert!(!control.keeps(std::path::Path::new("python/share/terminfo/x/xterm")));
+    assert_eq!(Engine::Strata.alternative_to(), Some(Engine::LlamaCpp));
+    let strix = report(&strix_host(true));
+    assert_eq!(
+        variant(&inventory(&strix), "strata", "cuda").state,
+        Availability::Unavailable
+    );
 }
 
 #[test]

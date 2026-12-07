@@ -284,6 +284,8 @@ pub enum Provider {
     ExLlamaV3,
     #[serde(rename = "sglang")]
     Sglang,
+    #[serde(rename = "strata")]
+    Strata,
     #[serde(rename = "onnxruntime")]
     OnnxRuntime,
     #[serde(rename = "acestep")]
@@ -316,6 +318,7 @@ impl Provider {
             Self::MistralRs => Some("mistral-rs"),
             Self::ExLlamaV3 => Some("exllamav3"),
             Self::Sglang => Some("sglang"),
+            Self::Strata => Some("strata"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
             Self::ThinkSound => Some("thinksound-cpp"),
@@ -340,6 +343,7 @@ impl Provider {
             "mistral-rs" => Some(Self::MistralRs),
             "exllamav3" => Some(Self::ExLlamaV3),
             "sglang" => Some(Self::Sglang),
+            "strata" => Some(Self::Strata),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
             "thinksound-cpp" => Some(Self::ThinkSound),
@@ -373,6 +377,7 @@ impl Provider {
             | Self::MistralRs
             | Self::ExLlamaV3
             | Self::Sglang
+            | Self::Strata
             | Self::OnnxRuntime => &[],
         }
     }
@@ -399,6 +404,7 @@ impl Provider {
             | Self::MistralRs
             | Self::ExLlamaV3
             | Self::Sglang
+            | Self::Strata
             | Self::OnnxRuntime
             | Self::AceStep
             | Self::ThinkSound
@@ -408,10 +414,12 @@ impl Provider {
         }
     }
     /// How long one readiness probe may take. SGLang's `/health` answers only after a
-    /// one-token test generation, which takes about a second.
+    /// one-token test generation, which takes about a second; Strata's Python server can
+    /// answer slowly while the engine loads.
     pub fn readiness_timeout(self) -> std::time::Duration {
         match self {
             Self::Sglang => std::time::Duration::from_secs(10),
+            Self::Strata => std::time::Duration::from_secs(2),
             _ => std::time::Duration::from_millis(250),
         }
     }
