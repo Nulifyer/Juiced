@@ -1,8 +1,8 @@
 use super::{ArchiveFormat, Build, Engine, EngineInfo, THEROCK_GFX1150, linux, with_runtime};
 use crate::config::Provider;
 
-const WHISPER: &str = "lemonade-sdk/whisper.cpp-rocm";
-const WHISPER_TAG: &str = "v1.8.4";
+const WHISPER: &str = "Nulifyer/whisper.cpp-builds";
+const WHISPER_TAG: &str = "v1.9.6";
 const SD: &str = "lemonade-sdk/stable-diffusion.cpp";
 const SD_TAG: &str = "master-1202-711e3f3";
 const KOKOROS: &str = "lemonade-sdk/Kokoros";
@@ -27,7 +27,7 @@ macro_rules! whisper_rocm {
             Some($target),
             (WHISPER, WHISPER_TAG),
             (
-                concat!("whisper-v1.8.4-linux-rocm-", $target, ".tar.gz"),
+                concat!("whisper-v1.9.6-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -261,9 +261,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (WHISPER, WHISPER_TAG),
         (
-            "whisper-v1.8.4-linux-cpu-x86_64.tar.gz",
-            4365860,
-            "88df3f571d58871cd3f43e4a028df5dfe1463b24f8fd7df5dc4b7a2fb068ea0d",
+            "whisper-v1.9.6-linux-cpu-x86_64.tar.gz",
+            8263792,
+            "046e8777975e5c0681761104e0b573f25603653236007bb62b517694c77c2c6c",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -273,31 +273,31 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (WHISPER, WHISPER_TAG),
         (
-            "whisper-v1.8.4-linux-vulkan-x86_64.tar.gz",
-            43770408,
-            "55d0bdf9be7092ed8148b27d26353f5755446381eb9e1e5b6b00d5c761d813b1",
+            "whisper-v1.9.6-linux-vulkan-x86_64.tar.gz",
+            18759043,
+            "cbe31798a57266a7710dab386108f4a580b4ccd227c784a95b04d3fcc01b0fc9",
         ),
         ArchiveFormat::TarGz,
     ),
     whisper_rocm!(
         "gfx110X",
-        242211592,
-        "16a57d2a735ef795e91764b7531f68ce3b9a2cd83d83fbe0bf33a72d842627ef"
+        198287980,
+        "b3c847e3271c3e086963304e3e2750dd5fa086fc7aa7beb8015469d95e7d329a"
     ),
     whisper_rocm!(
         "gfx1150",
-        163015148,
-        "6fc0c151031bcbcf41469a531d585da8c63a6e782c33276404131f73da67a13a"
+        134612845,
+        "f7b8d12f233c27e7ced77036872256b513ca8e9a6ba6ba60a7fcafc1aff75960"
     ),
     whisper_rocm!(
         "gfx1151",
-        165015634,
-        "efe7690aa11557309df727b9a4663c1e5e9910f26f6755b9226fcdaa92657e74"
+        137486796,
+        "825d1cbfb0589405a77bfd54a74eefefe07ad24ee6a161013abab7d6aebc616d"
     ),
     whisper_rocm!(
         "gfx120X",
-        551429010,
-        "9d136701ceff188a6727ec7e80b005d77a464e1bc7dc4c2ea2815bebe3788290"
+        529695775,
+        "e2f479d195206749bd6cdd0e4e3e66da82d7dc7ff19d7a2f4ba3bc4e072d399f"
     ),
     linux(
         Engine::StableDiffusionCpp,

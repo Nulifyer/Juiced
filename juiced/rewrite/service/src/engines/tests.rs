@@ -44,7 +44,7 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_ggml_cpu_vulkan_builds() {
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "cpu", &host).unwrap().asset,
-        "whisper-v1.8.4-linux-cpu-x86_64.tar.gz"
+        "whisper-v1.9.6-linux-cpu-x86_64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "metal", &host).unwrap_err(),
@@ -65,7 +65,7 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,
-        "whisper-v1.8.4-linux-rocm-gfx1150.tar.gz"
+        "whisper-v1.9.6-linux-rocm-gfx1150.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "cuda", &host).unwrap_err(),

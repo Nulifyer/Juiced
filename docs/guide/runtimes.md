@@ -35,7 +35,11 @@ version.
 FUTO publishes transcribe.cpp as source only. The
 [futo-transcribe](https://github.com/Nulifyer/futo-transcribe) repository builds
 each new FUTO commit within a day and publishes it as a GitHub release, so FUTO
-transcribe updates the same way. Strata is the exception: a newer Strata build
+transcribe updates the same way.
+[whisper.cpp-builds](https://github.com/Nulifyer/whisper.cpp-builds) does the
+same for whisper.cpp, whose project publishes no Linux GPU builds: each new
+whisper.cpp release is built for CPU, Vulkan and ROCm within a day. Strata is
+the exception: a newer Strata build
 arrives only with a Juiced release.
 
 1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
@@ -256,7 +260,7 @@ the ExLlamaV3 engine. It installs as a Python environment: about 9 GB on NVIDIA
 and 7 GB on Radeon gfx1150 or gfx1151. Its ROCm port is new upstream, so
 expect rough edges on Radeon.
 
-1. In **Models → Discover**, set **Engine** to **ExLlamaV3 (EXL3)** and search for
+1. In **Models → Discover**, set **Any engine** to **ExLlamaV3** and search for
    a model, such as `Qwen3 exl3`.
 2. Pick a bitrate. Some publishers keep each bitrate on its own branch, such as
    `4.0bpw` or `6.0bpw`. Discover lists each branch as its own choice.

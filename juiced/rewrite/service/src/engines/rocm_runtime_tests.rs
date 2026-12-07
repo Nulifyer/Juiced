@@ -123,7 +123,7 @@ fn gfx1150_resolves_upstream_rocm_with_the_therock_runtime() {
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "vulkan", &host).unwrap().asset,
-        "whisper-v1.8.4-linux-vulkan-x86_64.tar.gz"
+        "whisper-v1.9.6-linux-vulkan-x86_64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::Kokoros, "cpu", &host).unwrap().tag,

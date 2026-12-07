@@ -172,7 +172,7 @@ podman run -d --name juiced -p 8080:8080 -v juiced-data:/data \
 
 - gfx1150 (Radeon 890M) gets the same ROCm builds as native Juiced v0.9.2: llama.cpp `b11580` and sd.cpp `master-1202-711e3f3` from the `lemonade-sdk` TheRock 10.1 releases. Those archives link against ROCm without shipping it. The installer also downloads AMD's TheRock 10.1.0 gfx1150 runtime tarball (`therock-dist-linux-gfx1150-10.1.0.tar.gz`, 1.97 GB, from `stable.repo.amd.com`) and checks its pinned SHA-256. It keeps about 670 MB of it inside the package under `rocm/`: HIP, hipBLAS, hipBLASLt, rocBLAS, rocSOLVER, comgr with LLVM, TheRock's own `libdrm`/`libnuma`/`libelf` copies, and the gfx1150 kernel archives. Each package carries its own copy, so llama.cpp and sd.cpp ROCm use about 2.1 and 1.8 GB on disk.
 - Other targets use the `lemonade-sdk/llamacpp-rocm` `b1400` builds, which bundle their ROCm runtime (gfx103X, gfx110X, gfx1151, gfx120X, gfx908, gfx90a). sd.cpp ROCm is catalogued for gfx1150 only.
-- whisper.cpp ROCm builds from `lemonade-sdk/whisper.cpp-rocm` bundle their own ROCm 7.12 runtime (gfx110X, gfx1150, gfx1151, gfx120X).
+- whisper.cpp ROCm builds from `Nulifyer/whisper.cpp-builds` bundle their own ROCm 10.2.0 runtime (gfx110X, gfx1150, gfx1151, gfx120X).
 
 On AMD GPUs, llama.cpp recommends ROCm. sd.cpp and whisper.cpp recommend Vulkan, matching native's backend order. A backend an adopted model names, such as `llamacpp_backend: rocm` or `sd-cpp_backend: vulkan`, still wins. When the recommended backend has no build for the detected target, for example gfx1152 or gfx942, automatic registration uses the best remaining backend that has one, usually Vulkan, and its `reason` names the skipped backend.
 

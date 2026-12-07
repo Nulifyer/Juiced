@@ -30,9 +30,9 @@ const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
 const IK_CPU_TAG: &str = "cpu-server-5325";
 const IK_NEWER_TAG: &str = "cpu-server-5400";
 const REGISTRY_TOKEN: &str = "fixture-registry-token";
-const WHISPER_REPOSITORY: &str = "lemonade-sdk/whisper.cpp-rocm";
-const WHISPER_TAG: &str = "v1.8.4";
-const WHISPER_ASSET: &str = "whisper-v1.8.4-linux-cpu-x86_64.tar.gz";
+const WHISPER_REPOSITORY: &str = "Nulifyer/whisper.cpp-builds";
+const WHISPER_TAG: &str = "v1.9.6";
+const WHISPER_ASSET: &str = "whisper-v1.9.6-linux-cpu-x86_64.tar.gz";
 
 struct Release {
     published_sha256: String,
@@ -404,7 +404,7 @@ async fn engine_server_from(
 ) -> EngineServer {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
     let llama = release_archive_with("llama-b13035", &worker, extra);
-    let whisper = release_archive("whisper-v1.8.4-linux-cpu-x86_64", b"not published");
+    let whisper = release_archive("whisper-v1.9.6-linux-cpu-x86_64", b"not published");
     let newer = release_archive_with("llama-b13100", &worker, extra);
     let mut releases = BTreeMap::new();
     releases.insert(
