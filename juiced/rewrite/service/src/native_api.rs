@@ -494,12 +494,7 @@ async fn plan(manager: &Manager, body: &PullBody) -> Result<Plan, ApiError> {
     } else if let Some(entry) = builtin(name) {
         manager.refresh_library_host().await;
         library
-            .select_checkpoint(
-                &entry.repo,
-                None,
-                entry.file.as_deref().or(entry.quant.as_deref()),
-                None,
-            )
+            .select_checkpoint(&entry.repo, None, entry.file.as_deref(), None)
             .await?
     } else if let Some(entry) = crate::library::native::registry_checkpoint(name) {
         let selection = library
@@ -1250,12 +1245,9 @@ pub(crate) async fn native_registry_search(
             crate::library::SearchQuery {
                 q: Some(text.clone()),
                 hub: Some(true),
-                task: None,
                 limit: Some(limit),
-                cursor: None,
                 engine: query.format.is_some().then(|| "llama.cpp".to_owned()),
-                repo: None,
-                source: None,
+                ..Default::default()
             },
         )
         .await?;

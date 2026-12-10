@@ -256,23 +256,51 @@ after a restart.
 
 ## Search and download models
 
-`GET /v1/juiced/library/search` searches the catalog, files on this machine and
-Hugging Face. Query parameters: `q` (at most 128 bytes), `task` (`chat`,
-`embeddings`, `transcription`, `tts`, `image`, `audio-generation`, `3d`,
-`classify`), `engine`, `limit` (1-20, default 10), `cursor` and `hub=false`
-(skip Hugging Face). Without `engine`, the first page lists GGUF repositories and
-original checkpoints; later pages follow the GGUF listing. `engine=vllm`,
-`onnxruntime` or `thenoise` lists only checkpoints for that engine; any other engine
-lists GGUF files. An unknown engine returns 400 `invalid_library_query`.
-`repo=owner/name` looks up that one repository instead of searching, with the
-quants on this machine attached. It can't be combined with `q` or `cursor`. A
-repository Hugging Face doesn't have returns no Hugging Face result, and the
-Hugging Face status stays `ok`.
-`source=catalog` lists only Juiced's recommended catalog, in catalog order: no
-Hugging Face listing and no other files on this machine. Each entry's quants and
-sizes are still read from its Hugging Face repository. Combine it with `task` and
-`limit`; it can't be combined with `repo` or `cursor`. The console builds its
-suggested models from it.
+`GET /v1/juiced/library/search` lists Hugging Face repositories Juiced can run,
+with files on this machine attached. Query parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Words to match, at most 128 bytes. Without `q` the list is what is trending. |
+| `task` | `chat`, `embeddings`, `transcription`, `tts`, `image`, `audio-generation`, `3d` or `classify` |
+| `engine` | `vllm`, `onnxruntime` or `thenoise` list original checkpoints for that engine; any other engine lists GGUF repositories. An unknown engine returns 400 `invalid_library_query`. |
+| `sort` | `trending`, `downloads`, `likes`, `updated`, `created` or `match`. The default is `match` with `q` and `trending` without; `match` without `q` is `trending`. |
+| `size` | Parameter count: `small` (up to 4B), `medium` (4B-14B), `large` (14B-40B) or `huge` (over 40B) |
+| `fit_bytes` | Keep repositories whose estimated size plus 15% fits this many bytes; repositories without an estimate are left out |
+| `limit` | 1-20, default 10 |
+| `cursor` | `page.next_cursor` from the previous page |
+| `hub=false` | Answer from cached Hugging Face pages and local files only |
+
+Without `engine`, Juiced lists GGUF repositories, or speech models for
+`task=transcription` and ONNX classifiers for `task=classify`. Hugging Face
+applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
+`fit_bytes` itself, following the Hugging Face cursor for up to three pages to
+fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
+`partial` is true when Juiced stopped at three pages with fewer than `limit`
+matches, and `next_cursor` continues from there. A filled page can hold more than
+`limit` entries, because Hugging Face pages are not split. `match` re-ranks each
+page by how well the repository name matches `q` (exact, prefix, word, then
+substring), keeping Hugging Face's download order within a rank. Files on this
+machine are listed with `q`, or when Hugging Face can't be reached.
+
+A listed repository has `metadata: "listing"`. Hugging Face lists its file names
+but not their sizes or digests, so its quants have `bytes: null` and
+`pullable: false`. Juiced classifies its `task` from the pipeline tag, tags and
+GGUF header fields (a GGUF with a context length and no tag is `chat`), and adds
+`parameters`, `architecture`, `context_length`, `trending_score`,
+`last_modified`, `created_at`, `base_models` and an `estimate`:
+`{"bytes": 4278750000, "label": "Q4_K_M", "basis": "parameters"}`. `basis` is
+`files` when the smallest complete variant's sizes are known, and `parameters`
+when the estimate is the parameter count times the bits per weight of the
+smallest listed quant. Estimates undercount split and multi-file repositories.
+A listing reads no GGUF headers, so it marks no `default` quant and can't tell
+whether a lone file fills a split's missing part: the split is listed with
+`complete: false` until the repository is opened with `repo=`.
+
+`repo=owner/name` looks up that one repository instead of searching, with exact
+sizes, digests and the quants on this machine attached. It can't be combined with
+`q` or `cursor`. A repository Hugging Face doesn't have returns no Hugging Face
+result, and the Hugging Face status stays `ok`.
 
 Each result has `repo`, `license`, `gated`, `downloads` and `quants`. A checkpoint
 quant looks like this:
@@ -285,8 +313,8 @@ quant looks like this:
  "local": {"present": false, "set": null, "storage": null}}
 ```
 
-`kind` is `quant` (GGUF), `bundle` (a catalog model with companions) or
-`checkpoint`; `format` is `transformers`, `onnx-classifier` or
+`kind` is `quant` (GGUF), `bundle` (a known file set with companions, whose
+`native_id` names the model it adds) or `checkpoint`; `format` is `transformers`, `onnx-classifier` or
 `thenoise-diffusion`. `member` is the file name inside the downloaded folder.
 `sha256` is null for small files Hugging Face keeps outside LFS until Juiced has
 downloaded them. `sources.huggingface.authenticated` reports whether the server
@@ -352,7 +380,7 @@ Every pull ends as a model. `then` chooses its loading policy and name:
 
 `policy` is required in `then`; `id` and `engine` are optional. The default name
 is the file name without its extension, the repository name for a checkpoint, or
-the catalog name (`TRELLIS-3D-Q4`, `kokoro-v1`) for a catalog bundle. Pass
+the bundle's `native_id` (`TRELLIS-3D-Q4`, `kokoro-v1`). Pass
 `"engine": "thenoise"` for split diffusion checkpoints that sd.cpp could also
 read. The intent is journaled with the pull, so it survives a page reload and a
 restart. When the engine Juiced picks is not installed, the service installs that

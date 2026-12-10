@@ -9,7 +9,7 @@ const result = (page: Page) => page.getByRole("list", { name: "Search results" }
 function library(request: APIRequestContext) {
   const service = api(request);
   async function sha() {
-    const search = await service.json<any>("/v1/juiced/library/search?q=tiny-chat&limit=12");
+    const search = await service.json<any>(`/v1/juiced/library/search?repo=${encodeURIComponent(repo)}`);
     return search.data.find((model: any) => model.repo === repo).quants.find((quant: any) => quant.file === file).sha256 as string;
   }
   async function engines() { return service.json<any>("/v1/juiced/engines"); }
@@ -131,7 +131,7 @@ test("a download started without a policy becomes a Disabled model, and Remove d
   const artifact = await fixture.sha();
   await fixture.cleanup(artifact);
   await fixture.installEngine();
-  const search = await fixture.service.json<any>("/v1/juiced/library/search?q=tiny-chat&limit=12");
+  const search = await fixture.service.json<any>(`/v1/juiced/library/search?repo=${encodeURIComponent(repo)}`);
   await fixture.service.post("/v1/juiced/library/pull", { repo, file, expected_generation: search.artifact_generation });
   try {
     await expect.poll(async () => (await fixture.service.model(added))?.policy, { timeout: 90000, message: "the service registers the file by itself" }).toBe("disabled");

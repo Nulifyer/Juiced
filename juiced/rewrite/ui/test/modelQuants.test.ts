@@ -15,11 +15,13 @@ test("quants that share a label stay separate and take the part of the file name
   expect(patches.quants.map((quant) => quantNames(patches.quants).get(quant))).toEqual(["patch-all-0", "patch-all-1", "patch-all-2"]);
 });
 
-test("featured quants are the ones on disk, downloading or recommended, else the first four", () => {
+test("featured quants are the ones on disk, downloading or the default, else the first four", () => {
   const model = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("UD-Q4_K_M", "b.gguf", 4), remote("UD-Q2_K_XL", "c.gguf", 2), remote("Q8_0", "d.gguf", 8), remote("Q6_K", "e.gguf", 6)]);
-  expect(featured(model.quants).map((quant) => quant.label)).toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q8_0"]);
-  const recommended = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q8_0", "d.gguf", 8, { recommended: true })]);
-  expect(featured(recommended.quants).map((quant) => quant.label)).toEqual(["Q8_0"]);
+  expect(featured(model.quants).map((quant) => quant.label), "no quant name is preferred").toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q8_0"]);
+  const stored = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q8_0", "d.gguf", 8, { local: { present: true } })]);
+  expect(featured(stored.quants).map((quant) => quant.label)).toEqual(["Q8_0"]);
+  const picked = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q6_K", "e.gguf", 6, { default: { fits: true } })]);
+  expect(featured(picked.quants).map((quant) => quant.label), "the service's host-rule default").toEqual(["Q6_K"]);
 });
 
 test("a model lists files on disk and a few downloads in one list ordered by size", () => {

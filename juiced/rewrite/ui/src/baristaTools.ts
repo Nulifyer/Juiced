@@ -198,7 +198,7 @@ const reads: Record<string, (args: Record<string, unknown>) => string> = {
   juiced_storage: () => "Checked storage",
   juiced_cache: (args) => args.model ? `Checked cache for ${quoted(args.model)}` : "Checked cache",
   juiced_connections: () => "Checked connections",
-  juiced_search_models: (args) => args.query ? `Searched for "${quoted(args.query)}"` : "Checked recommended models",
+  juiced_search_models: (args) => args.query ? `Searched for "${quoted(args.query)}"` : "Browsed trending models",
   juiced_inspect_repo: (args) => `Inspected ${quoted(args.repo)}`,
   juiced_fit: (args) => `Estimated fit for ${quoted(args.model ?? `${quoted(args.repo)}${args.quant ? ` ${quoted(args.quant)}` : ""}`)}${args.context_tokens ? ` at ${quoted(args.context_tokens)} tokens` : ""}`,
   juiced_list_local_files: () => "Checked local files",

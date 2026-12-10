@@ -5,7 +5,7 @@ import { Button } from "./ui";
 export type QuantTone = "good" | "warning" | "bad" | "quiet";
 export type QuantItem = {
   key: string; label: string; note?: string | null; bytes: number | null; state: string; title?: string;
-  fit?: { tone: QuantTone; label: string }; current?: boolean; suggested?: boolean; progress?: number | null;
+  fit?: { tone: QuantTone; label: string }; current?: boolean; progress?: number | null;
   action?: { label: string; name: string; run: () => void };
   secondary?: { label: string; name: string; run: () => void };
 };
@@ -27,7 +27,7 @@ export function policyWord(policy: string | null | undefined, models = 1): strin
 
 function Cells({ item }: { item: QuantItem }) {
   return <>
-    <span className="quant-name"><strong>{item.fit && <span className={`status-dot ${item.fit.tone}`} title={item.fit.label} />}{item.label}{item.suggested && <span className="quant-star" aria-label="Suggested">★</span>}</strong>{item.note && <span className="muted break-word">{item.note}</span>}</span>
+    <span className="quant-name"><strong>{item.fit && <span className={`status-dot ${item.fit.tone}`} title={item.fit.label} />}{item.label}</strong>{item.note && <span className="muted break-word">{item.note}</span>}</span>
     <span className="quant-state muted">{item.state}</span>
     <span className="muted numeric">{item.bytes === null ? "" : bytes(item.bytes)}</span>
   </>;

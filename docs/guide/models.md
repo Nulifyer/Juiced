@@ -5,46 +5,54 @@ with the loading policy you want.
 
 ## Find and download a model
 
-1. Open **Models → Discover**. It opens on up to six models suggested for this
-   machine. **Download** on a row fetches the quant shown and adds the model as
-   **On demand**. See [suggested models](#suggested-models).
-2. For anything else, search by name, for example `qwen3`, `llama` or `whisper`,
-   or set a filter beside the search box. Search text or any filter replaces the
-   suggestions with results from Juiced's catalog, Hugging Face and this
-   machine. Filters combine, and **Clear filters** resets them. With no search
-   text and no filter, the suggestions return.
+1. Open **Models → Discover**. It opens on the GGUF models trending on Hugging
+   Face right now. Juiced does not keep a list of suggested models.
+2. Search by name, for example `qwen3`, `llama` or `whisper`, or set a filter
+   beside the search box. Filters combine, and **Clear filters** resets them.
 
    | Filter | Choices |
    |---|---|
    | **Any type** | What the model does, such as **Chat** or **Speech to text** |
    | **Any engine** | The engine that runs it, such as llama.cpp, vLLM or FastFlowLM |
    | **Any hardware** | **Fits GPU**, **Fits memory** (GPU or system memory) or **NPU** |
-   | **Any size** | The size of a quant, from **Under 2 GiB** to **Over 24 GiB** |
-   | **Best match** | The order of search results: **Most downloads** or **Smallest first** |
+   | **Any size** | The parameter count, from **Under 4B parameters** to **Over 40B** |
+   | **Trending** | The order: **Trending**, **Most downloads**, **Most liked**, **Recently updated** or **Newest**. With search text, **Best match** is the default |
 
-   With a hardware or size filter, each result offers a quant that matches.
-   Results load 12 repositories at a time. When there are more, the count reads
-   **First 12 models** and **Show more** loads the next page. Hardware and size
-   are checked against the loaded pages only, so the count then reads, for
-   example, **3 of the first 24 models match**. **Search more** appears when no
-   loaded model matches yet.
-3. Each result is one row: the model, one quant with its size and a fit dot, and
-   one action. The quant is the one on disk if there is one, then the
-   recommended one, then a common quant that fits this machine. **Recommended**
-   marks a model from Juiced's catalog. **Download** fetches that quant and adds
-   the model as **On demand**. A row marked **✓ On disk** offers **Open model**
-   or **View** instead. **View** also replaces **Download** for a quant that is
-   too big for this machine, gated or not downloadable. Select the model's name
-   or **N quants** to open the detail panel with every quant.
+   Hugging Face applies the search text, size and order. Juiced applies the type
+   and hardware filters to each page Hugging Face returns and reads up to three
+   pages to fill one. Results load 12 repositories at a time; when there are
+   more, the count reads **First 12 models** and **Show more** loads the next
+   page. When Juiced stops reading before it found 12, the count reads, for
+   example, **3 matches so far**, and **Show more** searches on. **Search more**
+   appears when nothing matched yet. **Clear filters** keeps the order.
+3. Each result is one row: the repository, one quant with its size and a fit dot,
+   and one action. Hugging Face lists file names without sizes, so a row first
+   shows an estimate, such as **≈ 4.0 GiB est.**, worked out from the
+   parameter count and the smallest quant. Hover it to see how it was estimated.
+   Such a row offers **View**. Once you open a model, its row shows exact sizes.
+   The quant shown is the one on disk if there is one. Once the model is open, it
+   is the quant Juiced picks for this machine: the highest precision up to 8-bit
+   that fits. **Download** fetches that quant and adds the model as
+   **On demand**. A row marked **✓ On disk** offers **Open model** or **View**
+   instead. **View** also replaces **Download** for a quant that is too big for
+   this machine, gated or not downloadable. Select the model's name or
+   **N quants** to open the detail panel with every quant.
 4. In the detail panel, compare the quants. Each row shows a fit dot, the quant,
-   its state on this machine and its size. A quant on disk is a model, so its
+   its state on this machine and its size. The quant Juiced picks for this
+   machine is marked **Default**. Some repositories publish a model in two parts
+   whose second part is a shared n-gram table; opening the model reads the files
+   to pair each quant with its table. A quant on disk is a model, so its
    state is that model's loading policy. An unfinished split download shows the
    parts on disk. **This machine** spells out the fit, such as
    **Fits in GPU memory** or **Runs on the CPU**. A quant on disk offers
-   **Open model** and **Remove** instead of **Download**.
+   **Open model** and **Remove** instead of **Download**. **Remove** deletes the
+   model that uses it and the files nothing else uses, after one confirmation.
+   When a quant is on disk but could not become a model, **Remove** deletes its
+   files.
 5. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.
    **On demand** is the default.
 6. Select **Download**. Progress shows in the panel and under **Downloads**.
+   **Cancel download** stops it and deletes what it fetched.
    When the download finishes, the model is under **Installed** with that
    policy. For a
    split download that stopped part way, the button reads **Finish download**
@@ -58,23 +66,8 @@ A quant is a published weight format such as `Q4_K_M` or `Q6_K`. Smaller quants
 use less storage and memory, with some loss of precision. Juiced downloads
 published quants. It does not convert or quantize weights.
 
-If Hugging Face cannot be reached, Discover shows recommended and downloaded
-models only, and no suggestions, because model sizes are unknown.
-
-### Suggested models
-
-The suggestions come from Juiced's catalog and are chosen for this machine. For
-each type, Juiced takes the largest recommended quant that fits a share of the
-GPU memory, or of system memory when there is no GPU:
-
-| Suggestion | Share of memory |
-|---|---|
-| First chat model | Half, at the largest quant up to 8 bits that fits it |
-| Second chat model, embeddings, speech to text, text to speech, images | An eighth, at most 4 GiB |
-
-A quant fits when its file size plus 15% is within the share. Models with a quant
-already on disk or downloading are left out, as are gated models. The list is
-chosen when Discover opens and does not reorder while a model downloads.
+If Hugging Face cannot be reached, or Juiced runs offline, Discover lists only
+the models already downloaded.
 
 ## A download is a model
 
@@ -103,12 +96,11 @@ See [choose loading policies](loading-policy.md) and
 
 ## Add an NPU model
 
-On a machine with an AMD XDNA 2 NPU and FastFlowLM installed, Discover lists
-FastFlowLM's chat models as results, marked **FastFlowLM · Chat · NPU**. Each
-result is a model family. Its row offers one size, such as `4b`, and **N sizes**
-opens the rest.
-Pick **NPU** in **Any hardware** or **FastFlowLM (NPU)** in **Any engine** to see
-only those.
+On a machine with an AMD XDNA 2 NPU and FastFlowLM installed, a search also
+lists FastFlowLM's chat models, marked **FastFlowLM · Chat · NPU**. Each result
+is a model family. Its row offers one size, such as `4b`, and **N sizes** opens
+the rest. Pick **NPU** in **Any hardware** or **FastFlowLM (NPU)** in
+**Any engine** to list only those.
 
 1. Select **Download** on a result to fetch the size shown as **On demand**, or
    select the model's name to open the detail panel and pick another size.
@@ -130,9 +122,9 @@ Some engines run a model's original folder instead of a GGUF file:
 | Exported ONNX classifier (`model.onnx`, `tokenizer.json`, `config.json`) | ONNX Runtime | The graph and its external data, tokenizer, vocabulary and config |
 | Split diffusion files (`diffusion_models/`, `vae/`, `text_encoders/`) | TheNoise | One diffusion model with its VAE and text encoder |
 
-1. Open **Models → Discover** and search, for example `Qwen3-0.6B`. Pick an engine
-   in **Any engine** to see only what it runs. The **Classify** type lists text
-   classifiers.
+1. Open **Models → Discover** and pick **vLLM**, **ONNX Runtime** or **TheNoise**
+   in **Any engine**; without one, Discover lists GGUF repositories. Then search,
+   for example `Qwen3-0.6B`. The **Classify** type lists text classifiers.
 2. A checkpoint's row reads, for example, **Checkpoint · vLLM**. Select the
    model's name to see every file, the total size, the license and the engine. READMEs, images and
    other formats are skipped.

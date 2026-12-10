@@ -261,28 +261,6 @@ pub fn split_part(path: &str) -> Option<(&str, u32, u32)> {
     Some((&path[..prefix], index, total))
 }
 
-pub fn stem(path: &str) -> String {
-    let mut name = basename(path);
-    if let Some((prefix, _, _)) = split_part(name) {
-        name = prefix;
-    } else if let Some(dot) = name.rfind('.') {
-        let extension = &name[dot..];
-        if extension.eq_ignore_ascii_case(".gguf") || extension.eq_ignore_ascii_case(".bin") {
-            name = &name[..dot];
-        }
-    }
-    let upper = name.to_ascii_uppercase();
-    if let Some(label) = quant_label(name)
-        && upper.ends_with(&label)
-    {
-        let cut = name.len() - label.len();
-        if cut > 0 && SEPARATORS.contains(&name.as_bytes()[cut - 1]) {
-            return name[..cut - 1].to_ascii_lowercase();
-        }
-    }
-    name.to_ascii_lowercase()
-}
-
 pub(super) fn label_for(path: &str) -> Option<String> {
     quant_label(basename(path)).or_else(|| quant_label(path))
 }

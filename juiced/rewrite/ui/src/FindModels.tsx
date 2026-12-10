@@ -5,7 +5,7 @@ import { gpuMemory, parseSystemInfo } from "./hardware";
 import { AddModel, type AddTarget } from "./AddModel";
 import { UrlDownload } from "./UrlDownload";
 import { parseArtifactInventory } from "./management";
-import { engineNames, featured, filterResults, fitLabel, flmJob, flmResults, isSearch, mergePages, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, rowQuant, searchEngines, searchPath, sizeBuckets, sorts, suggest, suggestedTasks, suggestionPath, tasks, type FitFilter, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
+import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngines, searchPath, sizeBuckets, sorts, tasks, type FitFilter, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
 import { Badge, Button, Empty, HelpTip, Icon, Menu } from "./ui";
 import { LocalProgress, ProjectorChoice, ServerFolder, localTarget, useLocalFile } from "./LocalFiles";
 import { splitPart } from "./localFilesData";
@@ -26,8 +26,18 @@ function modelId(file: string): string {
   return (splitPart(name)?.prefix ?? name.replace(/\.(gguf|bin|safetensors|onnx)$/, "")).trim();
 }
 /** The name a downloaded quant is added under. */
-const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" && model.nativeId ? model.nativeId : modelId(quant.file);
-type Row = { model: LibraryModel; quants: Quant[]; quant: Quant | undefined };
+const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" && quant.nativeId ? quant.nativeId : modelId(quant.file);
+type Row = { model: LibraryModel; quant: Quant | undefined };
+const repoKey = (repo: string) => repo.toLowerCase();
+/**
+ * The quant a row offers. A listed repository has no sizes yet, so it offers what is on disk or
+ * downloading, then the quant its size estimate names.
+ */
+function offered(model: LibraryModel, machine: Machine, local: LocalInventory | null | undefined): Quant | undefined {
+  if (!model.listing) return rowQuant(model.quants, machine);
+  return model.quants.find((quant) => quant.present) ?? model.quants.find((quant) => progress(quant) !== null) ?? model.quants.find((quant) => diskQuant(local, model.repo, quant))
+    ?? model.quants.find((quant) => quant.label === model.estimate?.label) ?? model.quants[0];
+}
 /** A repository to open on arrival, with one of its quants when `file` or `label` is set. */
 export type DiscoverTarget = { repo: string; file?: string; label?: string };
 
@@ -66,10 +76,9 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const [engine, setEngine] = useState<string | null>(null);
   const [fitFilter, setFitFilter] = useState<FitFilter | null>(null);
   const [size, setSize] = useState<SizeBucket | null>(null);
-  const [sort, setSort] = useState<Sort>("match");
+  const [sort, setSort] = useState<Sort | null>(null);
   const [searched, setSearched] = useState<SearchResult | null>(null);
-  const [catalog, setCatalog] = useState<SearchResult | null>(null);
-  const [picks, setPicks] = useState<{ id: string; quant: string }[]>([]);
+  const [details, setDetails] = useState<Record<string, { model: LibraryModel; generation: number }>>({});
   const [moreBusy, setMoreBusy] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -108,17 +117,21 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const addedHere = useRef(new Set<string>());
   const installedHere = useRef(new Set<string>());
   const npuOnly = engine === npu || fitFilter === "npu";
-  const active = isSearch({ query, task, engine, fit: fitFilter, size });
-  const result = active ? searched : catalog;
+  const gpu = info.data?.gpus.reduce((best, item) => Math.max(best, gpuMemory(item) ?? 0), 0) || null;
+  const ram = info.data?.memory?.total_bytes ?? null;
+  const machine = useMemo<Machine>(() => ({ gpu, ram }), [gpu, ram]);
+  const machineKnown = info.data !== null || info.error !== "";
+  const fitBytes = fitBudget(fitFilter, machine);
+  const result = searched;
   const request = useRef<AbortController | null>(null);
   const lastKey = useRef("");
   const cursors = useRef<string[]>([]);
-  const pagePath = (cursor?: string) => searchPath({ query, task, engine }, cursor);
+  const pagePath = (cursor?: string) => searchPath({ query, task, engine, sort, size, fitBytes }, cursor);
   useEffect(() => {
-    const key = `${query.trim()}\u0000${task ?? ""}\u0000${engine ?? ""}\u0000${npuOnly}\u0000${active}`;
+    const key = `${query.trim()}\u0000${task ?? ""}\u0000${engine ?? ""}\u0000${effectiveSort(sort, query)}\u0000${size ?? ""}\u0000${fitBytes ?? ""}\u0000${npuOnly}`;
     const refreshOnly = key === lastKey.current;
     lastKey.current = key;
-    if (npuOnly || !active) { request.current?.abort(); request.current = null; setLoading(false); setHubPending(false); if (!active) setSearched(null); return; }
+    if (npuOnly) { request.current?.abort(); request.current = null; setLoading(false); setHubPending(false); return; }
     if (refreshOnly && request.current) return;
     if (!refreshOnly) cursors.current = [];
     const timer = setTimeout(async () => {
@@ -128,17 +141,19 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       if (!refreshOnly) { setLoading(true); setHubPending(true); }
       const pages = cursors.current;
       let full = false;
+      // Cached hub pages and files on disk answer at once while the hub is asked.
       const fast = refreshOnly ? Promise.resolve() : client.request(`${pagePath()}&hub=false`, undefined, controller.signal).then((value) => {
-        if (!full && !controller.signal.aborted) { setSearched(parseSearch(value)); setLoading(false); }
+        const page = parseSearch(value);
+        if (!full && !controller.signal.aborted && page.models.length) { setSearched(page); setLoading(false); }
       }).catch(() => undefined);
       try {
         const next = mergePages(await Promise.all([undefined, ...pages].map((cursor) => client.request(pagePath(cursor), undefined, controller.signal).then(parseSearch))))!;
         full = true;
         // A page added while this refresh ran would be dropped, so the refresh runs again with it.
         if (cursors.current !== pages) setTick((value) => value + 1);
-        else if (!controller.signal.aborted) { setSearched(next); setError(""); open(next); }
+        else if (!controller.signal.aborted) { setSearched(next); setError(""); }
       } catch (failure) {
-        if (request.current === controller) setError(controller.signal.aborted ? "Hugging Face didn't answer in 45 seconds. Recommended and downloaded models are still listed." : plainError(failure, "Search failed."));
+        if (request.current === controller) setError(controller.signal.aborted ? "Hugging Face didn't answer in 45 seconds. Downloaded models are still listed." : plainError(failure, "Search failed."));
       } finally {
         clearTimeout(limit);
         await fast;
@@ -146,7 +161,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       }
     }, refreshOnly ? 0 : 300);
     return () => clearTimeout(timer);
-  }, [client, query, task, engine, npuOnly, active, tick]);
+  }, [client, query, task, engine, sort, size, fitBytes, npuOnly, tick]);
   async function showMore() {
     const cursor = searched?.next, key = lastKey.current;
     if (!cursor || moreBusy) return;
@@ -158,17 +173,9 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       setSearched((current) => current && mergePages([current, page]));
     } catch (failure) { setError(plainError(failure, "More models couldn't be loaded.")); } finally { setMoreBusy(false); }
   }
-  useEffect(() => {
-    if (active) return;
-    const controller = new AbortController();
-    void Promise.all(suggestedTasks.map((type) => client.request(suggestionPath(type), undefined, controller.signal).then(parseSearch)))
-      .then((pages) => { if (!controller.signal.aborted) { setCatalog(mergePages(pages)); setError(""); } })
-      .catch((failure) => { if (!controller.signal.aborted) setError(plainError(failure, "Suggestions couldn't be loaded.")); });
-    return () => controller.abort();
-  }, [client, active, tick]);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 4000); return () => clearTimeout(timer); }, [notice]);
-  const downloading = result?.models.some((model) => model.quants.some((quant) => progress(quant) !== null)) ?? false;
+  const downloading = [...(result?.models ?? []), ...Object.values(details).map((detail) => detail.model)].some((model) => model.quants.some((quant) => progress(quant) !== null));
   useEffect(() => {
     if (!downloading) return;
     const timer = setInterval(() => setTick((value) => value + 1), 2000);
@@ -176,37 +183,47 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   }, [downloading]);
   const choose = (next: { id: string; repo: string; quant: string } | null) => { if (next) local.clear(); setSelected(next); };
   const pick = (item: LibraryModel, entry: Quant | undefined) => { if (entry) choose({ id: item.id, repo: item.repo, quant: quantKey(entry) }); };
-  function open(found: SearchResult) {
+  // A repository asked for on arrival opens from its own details, wherever search ranks it.
+  useEffect(() => {
     const target = wanted.current;
-    const listed = target ? found.models.filter((entry) => entry.repo.toLowerCase() === target.repo.toLowerCase()) : [];
-    // Several catalog models share one repository; the one that lists the wanted file is opened.
-    const item = listed.find((entry) => entry.quants.some((quant) => quant.file === target?.file)) ?? listed[0];
-    if (!target || !item) return;
-    wanted.current = undefined;
-    pick(item, item.quants.find((entry) => entry.file === target.file) ?? (target.label ? item.quants.find((entry) => entry.label === target.label) : undefined) ?? item.quants.find((entry) => entry.recommended) ?? featured(item.quants)[0]);
-  }
-  const gpu = info.data?.gpus.reduce((best, item) => Math.max(best, gpuMemory(item) ?? 0), 0) || null;
-  const ram = info.data?.memory?.total_bytes ?? null;
-  const machine = useMemo<Machine>(() => ({ gpu, ram }), [gpu, ram]);
-  const machineKnown = info.data !== null || info.error !== "";
-  // The suggestions are chosen once, so a row neither moves nor leaves while its model downloads.
-  const chosen = useMemo(() => picks.length || !catalog || !machineKnown ? picks : suggest(catalog.models, machine).map((entry) => ({ id: entry.model.id, quant: quantKey(entry.quant) })), [picks, catalog, machineKnown, machine]);
-  useEffect(() => { if (chosen !== picks) setPicks(chosen); }, [chosen, picks]);
-  const npuModels = useMemo(() => active && (engine === null || engine === npu) ? flmResults(flm.data, query, task) : [], [active, flm.data, query, task, engine]);
-  const found = useMemo(() => [...(npuOnly ? [] : result?.models ?? []), ...npuModels], [npuOnly, result, npuModels]);
-  const rows = useMemo<Row[]>(() => active
-    ? filterResults(found, { fit: fitFilter, size, sort }, machine).map((view) => ({ ...view, quant: rowQuant(view.quants, machine) }))
-    : chosen.flatMap((entry) => { const item = catalog?.models.find((known) => known.id === entry.id), offered = item?.quants.find((known) => quantKey(known) === entry.quant); return item && offered ? [{ model: item, quants: item.quants, quant: offered }] : []; }),
-  [active, found, fitFilter, size, sort, machine, chosen, catalog]);
+    if (!target) return;
+    const controller = new AbortController();
+    void client.request(repoPath(target.repo), undefined, controller.signal).then(parseSearch).then((found) => {
+      const item = found.models.find((entry) => repoKey(entry.repo) === repoKey(target.repo));
+      if (!item || controller.signal.aborted) return;
+      wanted.current = undefined;
+      setDetails((current) => ({ ...current, [repoKey(item.repo)]: { model: item, generation: found.generation } }));
+      pick(item, item.quants.find((entry) => entry.file === target.file) ?? (target.label ? item.quants.find((entry) => entry.label === target.label) : undefined) ?? rowQuant(item.quants, machine));
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [client]);
+  const selectedRepo = selected && !selected.id.startsWith("flm:") ? selected.repo : null;
+  // An opened repository is read in full: exact sizes, digests and what is on disk.
+  useEffect(() => {
+    if (!selectedRepo) return;
+    const controller = new AbortController();
+    void client.request(repoPath(selectedRepo), undefined, controller.signal).then(parseSearch).then((found) => {
+      const item = found.models.find((entry) => repoKey(entry.repo) === repoKey(selectedRepo));
+      if (item && !controller.signal.aborted) setDetails((current) => ({ ...current, [repoKey(item.repo)]: { model: item, generation: found.generation } }));
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [client, selectedRepo, tick]);
   const filtering = task !== null || engine !== null || fitFilter !== null || size !== null;
-  const narrowed = fitFilter !== null || size !== null;
+  // NPU models are a local list; they join a text search and are the whole list under the NPU filters.
+  const showNpu = npuOnly || (query.trim() !== "" && engine === null && fitFilter === null);
+  const npuModels = useMemo(() => showNpu ? flmResults(flm.data, query, task, size) : [], [showNpu, flm.data, query, task, size]);
+  const found = useMemo(() => [...(npuOnly ? [] : result?.models ?? []), ...npuModels].map((item) => details[repoKey(item.repo)]?.model ?? item), [npuOnly, result, npuModels, details]);
+  const rows = useMemo<Row[]>(() => found.map((item) => ({ model: item, quant: offered(item, machine, inventory) })), [found, machine, inventory]);
   const clear = () => { setTask(null); setEngine(null); setFitFilter(null); setSize(null); setSelected(null); };
-  const model = local.file ? undefined : found.find((item) => item.id === selected?.id);
+  const model = local.file || !selected ? undefined : details[repoKey(selected.repo)]?.model ?? found.find((item) => item.id === selected.id);
   const quant = model?.quants.find((item) => quantKey(item) === selected?.quant);
+  const generation = result?.generation ?? (model ? details[repoKey(model.repo)]?.generation : undefined) ?? 0;
   const onNpu = model?.source === "flm";
   const job = onNpu && quant && flm.data ? flmJob(flm.data, quant.file) : undefined;
   const pulls = useResource(client, "juiced/library/pulls", parsePulls, 2000, true, !!quant && !onNpu);
-  const pull: PullView | undefined = quant && model ? pulls.data?.find((item) => item.then?.kind === "add" && item.repo.toLowerCase() === model.repo.toLowerCase() && (item.label ?? "Unknown") === quant.label && (!item.files.length || item.files.some((part) => part.file === quant.file))) : undefined;
+  const pullOf = (item: PullView) => !!quant && !!model && repoKey(item.repo) === repoKey(model.repo) && (item.label ?? "Unknown") === quant.label && (!item.files.length || item.files.some((part) => part.file === quant.file));
+  const pull: PullView | undefined = pulls.data?.find((item) => item.then?.kind === "add" && pullOf(item));
+  const running = pulls.data?.find((item) => pullOf(item) && item.state !== "complete" && item.state !== "failed");
   const pendingAdd = pull?.then?.state === "pending" ? pull.then : null;
   const failedAdd = pull?.state === "complete" && pull.then?.state === "failed" ? pull : null;
   // A finished download leaves the list once its model exists, so the model list is read again then.
@@ -229,13 +246,22 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       await flm.reload();
     } catch (failure) { setError(plainError(failure, "The download didn't start.")); }
   }
+  async function removePull(id: string, done: string) {
+    setError("");
+    try {
+      await client.request(`juiced/library/pulls/${encodeURIComponent(id)}`, { action: "remove" });
+      notify(done);
+      setTick((value) => value + 1);
+      await pulls.reload();
+      await onRegistered();
+    } catch (failure) { setError(plainError(failure, "The change didn't apply. Retry.")); }
+  }
   async function download(target: LibraryModel, item: Quant, policy: Policy, then: { id: string; engine?: string }) {
-    if (!result) return;
     setError(""); setNotice("");
     try {
       const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, file: item.file, expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
       // Another download finishing a part moves the generation; starting this one doesn't depend on that, and a repeated pull joins the first.
-      await pull(result.generation).catch(async (failure) => {
+      await pull(generation).catch(async (failure) => {
         if (!(failure instanceof ApiError) || failure.code !== "artifact_revision_conflict") throw failure;
         return pull(parseArtifactInventory(await client.request("juiced/artifacts?section=jobs&limit=1")).generation);
       });
@@ -249,7 +275,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const checkpoint = quant?.kind === "checkpoint";
   const split = !checkpoint && (quant?.parts ?? 1) > 1;
   const target: AddTarget | null = file ? localTarget(file) : null;
-  const targetId = file ? file.id.trim() : checkpoint ? model?.name ?? "" : quant?.kind === "bundle" && model?.nativeId ? model.nativeId : quant ? modelId(quant.file) : "";
+  const targetId = file ? file.id.trim() : model && quant ? pullId(model, quant) : "";
   const gatedNote = model?.gated && !quant?.present ? result?.authenticated ? "Gated. Accept its license on Hugging Face first." : "Gated. Set HF_TOKEN on the server and accept its license on Hugging Face." : "";
   const users = model && quant ? quantUsers(inventory, model.repo, quant) : [];
   const partial = !!quant && !quant.present && quant.parts > 1 && quant.presentFiles > 0;
@@ -265,22 +291,20 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     setStarting(`${item.id}:${quantKey(entry)}`);
     try { await (item.source === "flm" ? pullNpu(entry, "on-demand") : download(item, entry, "on-demand", { id: pullId(item, entry), engine: entry.engine === "thenoise" ? "thenoise" : undefined })); } finally { setStarting(""); }
   }
-  const more = active && !npuOnly && !!searched?.next;
-  const suggesting = !active && !!catalog && machineKnown;
+  const more = !npuOnly && !!result?.next;
   const count = `${rows.length} model${rows.length === 1 ? "" : "s"}`;
-  const hubNote = npuOnly || !result ? null : hubPending ? "Searching Hugging Face…" : result.hub !== "ok" && result.hub !== "skipped" ? result.offline ? "Offline mode. Only recommended and downloaded models are listed." : "Hugging Face is unreachable. Only recommended and downloaded models are listed." : null;
-  const status = active
-    ? [result || npuOnly ? more ? narrowed ? `${rows.length} of the first ${found.length} models match` : `First ${count}` : count : "Searching…", hubNote].filter(Boolean).join(" · ")
-    : suggesting ? hubNote ?? "" : "Finding models for this machine…";
+  const hubNote = npuOnly || !result ? null : hubPending ? "Searching Hugging Face…" : result.hub !== "ok" && result.hub !== "skipped" ? result.offline ? "Offline mode. Only downloaded models are listed." : "Hugging Face is unreachable. Only downloaded models are listed." : null;
+  const status = [!result && !npuOnly ? "Searching…" : more ? result?.partial ? `${rows.length} ${rows.length === 1 ? "match" : "matches"} so far` : `First ${count}` : count, hubNote].filter(Boolean).join(" · ");
+  const hardwareTitle = machineKnown ? undefined : "Reading this machine's memory…";
   return <div className={`find-models ${(model && quant) || file ? "has-detail" : ""}`}>
     <div className="find-head">
       <div className="find-filters" role="search">
-        <input type="search" aria-label="Search models" placeholder="Search models, e.g. qwen3, llama, whisper" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} />
+        <input type="search" aria-label="Search models" placeholder="Search Hugging Face models" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} />
         <select aria-label="Type" data-active={task !== null} value={task ?? ""} onChange={(event) => { setTask(event.target.value || null); setSelected(null); }}><option value="">Any type</option>{tasks.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <select aria-label="Engine" data-active={engine !== null} value={engine ?? ""} onChange={(event) => { setEngine(event.target.value || null); setSelected(null); }}><option value="">Any engine</option>{searchEngines.map(([id, label]) => <option key={id} value={id}>{label}</option>)}{flm.data?.available && <option value={npu}>FastFlowLM (NPU)</option>}</select>
-        <select aria-label="Hardware" data-active={fitFilter !== null} value={fitFilter ?? ""} onChange={(event) => { setFitFilter((event.target.value || null) as FitFilter | null); setSelected(null); }}><option value="">Any hardware</option>{gpu !== null && <option value="gpu">Fits GPU</option>}<option value="memory">Fits memory</option>{flm.data?.available && <option value="npu">NPU</option>}</select>
+        <select aria-label="Hardware" data-active={fitFilter !== null} title={hardwareTitle} value={fitFilter ?? ""} onChange={(event) => { setFitFilter((event.target.value || null) as FitFilter | null); setSelected(null); }}><option value="">Any hardware</option>{gpu !== null && <option value="gpu">Fits GPU</option>}<option value="memory" disabled={ram === null && gpu === null}>Fits memory</option>{flm.data?.available && <option value="npu">NPU</option>}</select>
         <select aria-label="Size" data-active={size !== null} value={size ?? ""} onChange={(event) => { setSize((event.target.value || null) as SizeBucket | null); setSelected(null); }}><option value="">Any size</option>{sizeBuckets.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-        <select aria-label="Sort" data-active={active && sort !== "match"} disabled={!active} title={active ? undefined : "Sorts search results"} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>{sorts.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+        <select aria-label="Sort" data-active={sort !== null && sort !== effectiveSort(null, query)} value={effectiveSort(sort, query)} onChange={(event) => { setSort(event.target.value as Sort); setSelected(null); }}>{sorts.filter(([id]) => id !== "match" || query.trim()).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <Menu label="Add a model file" trigger={<><Icon name="upload" size={14} /> Add file</>}>
           <button role="menuitem" disabled={!online} onClick={() => picker.current?.click()}>Upload from this computer…</button>
           <button role="menuitem" disabled={!online} onClick={() => setFolderOpen(true)}>Pick from the server…</button>
@@ -289,27 +313,28 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         <input ref={picker} type="file" multiple hidden accept=".gguf,.bin,.safetensors,.onnx" aria-label="Model file" onChange={(event) => { const picked = Array.from(event.target.files ?? []); event.target.value = ""; if (picked.length) { setSelected(null); void local.upload(picked); } }} />
       </div>
       <div className="result-line">
-        {suggesting && !hubNote ? <><h2 className="suggested-title">Suggested for this machine</h2><HelpTip label="How suggestions are chosen">For each type, the largest recommended model that fits. The first chat model may use half of the GPU memory, at the largest quant that fits it. A second chat model and one each for embeddings, speech and images may use an eighth, up to 4 GiB. Without a GPU, system memory counts. Models already on disk are left out.</HelpTip></> : <p className="searching muted" role="status">{status}</p>}
+        <p className="searching muted" role="status">{status}</p>
         {filtering && <button className="link-button" onClick={clear}>Clear filters</button>}
       </div>
       {urlOpen && <UrlDownload client={client} onClose={() => setUrlOpen(false)} onStarted={() => { setUrlOpen(false); notify("Download started. Follow it under Downloads."); onDownloads(); }} />}
       {folderOpen && <ServerFolder client={client} onClose={() => setFolderOpen(false)} onPick={(entry, mode) => { setFolderOpen(false); setSelected(null); void local.pick(entry, mode); }} />}
       {error && <div className="action-row"><p className="inline-error" role="alert">{error}</p><Button onClick={() => setTick((value) => value + 1)}>Retry</Button></div>}
-      {active && flm.data?.available && flm.data.listError && (engine === null || engine === npu) && <p className="inline-error" role="alert">FastFlowLM couldn't list its models.</p>}
+      {showNpu && flm.data?.available && flm.data.listError && (engine === null || engine === npu) && <p className="inline-error" role="alert">FastFlowLM couldn't list its models.</p>}
       {npuOnly && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
     </div>
     <div className="find-main">
-      {(active ? !npuOnly && !result : !suggesting) ? null : rows.length === 0 ? active
-        ? more && narrowed ? <Empty title={`No match in the first ${found.length} models`}>More models may match. <button className="link-button" disabled={moreBusy} onClick={() => void showMore()}>{moreBusy ? "Searching…" : "Search more"}</button></Empty>
-          : <Empty title="No models found">{filtering ? "No model matches every filter." : "Try a shorter search."}</Empty>
-        : <Empty title="No suggestions">{catalog?.models.some((item) => item.quants.length > 0) ? "Every recommended model that fits this machine is already on it. Search for more." : "Model sizes are unknown without Hugging Face. Search lists recommended and downloaded models."}</Empty>
-      : <ul className={`model-results ${loading ? "stale" : ""}`} aria-label={active ? "Search results" : "Suggested models"} aria-busy={loading}>
+      {!npuOnly && !result ? null : rows.length === 0
+        ? more ? <Empty title="No match yet">Hugging Face has more models to check. <button className="link-button" disabled={moreBusy} onClick={() => void showMore()}>{moreBusy ? "Searching…" : "Search more"}</button></Empty>
+          : <Empty title="No models found">{filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
+      : <ul className={`model-results ${loading ? "stale" : ""}`} aria-label="Search results" aria-busy={loading}>
         {rows.map(({ model: item, quant: entry }) => {
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];
           const percent = entry ? progress(entry) : null;
-          const where = entry ? quantFit(entry.bytes, entry.engine, machine) : "unknown";
+          const estimate = entry && entry.bytes === null && item.estimate ? item.estimate : null;
+          const where = entry ? quantFit(entry.bytes ?? estimate?.bytes ?? null, entry.engine, machine) : "unknown";
           const [fitText, fitTone] = fitLabel(where, entry?.engine, machine);
-          const have = entry?.present ? entry : item.quants.find((known) => known.present);
+          const stored = (known: Quant) => known.present || !!diskQuant(inventory, item.repo, known);
+          const have = entry && stored(entry) ? entry : item.quants.find(stored);
           const label = (known: Quant) => known.label === "Unknown" && known.file ? baseName(known.file) : known.label;
           const state = entry ? hubQuantState(entry, users, registered) : "";
           const direct = !!entry && !entry.present && entry.presentFiles === 0 && entry.pullable && !(item.gated && !result?.authenticated) && where !== "none";
@@ -317,7 +342,6 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           return <li key={`${item.source}:${item.id}`} className={`model-result ${item.id === selected?.id ? "selected" : ""}`}>
             <div className="result-name">
               <button className="result-open" disabled={!entry} onClick={() => pick(item, entry)}><strong className="break-word">{item.name}</strong></button>
-              {active && item.source === "catalog" && <Badge tone="good">Recommended</Badge>}
               {have && <Badge tone="good">{have === entry ? "✓ On disk" : `✓ ${label(have)} on disk`}</Badge>}
             </div>
             <div className="result-facts">
@@ -325,7 +349,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
               {entry ? <span className="result-quant" title={entry.kind === "checkpoint" ? `${entry.files.length} files for ${engineNames[entry.engine ?? ""] ?? entry.engine}` : entry.file}>
                 <span className={`status-dot ${fitTone}`} role="img" aria-label={fitText} title={fitText} />
                 <span className="result-label">{label(entry)}{entry.kind === "checkpoint" && entry.engine && <span className="muted"> · {engineNames[entry.engine] ?? entry.engine}</span>}</span>
-                <span className="muted numeric">{entry.bytes === null ? "" : bytes(entry.bytes)}</span>
+                <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.bytes !== null ? bytes(entry.bytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
                 {state && percent === null && <span className="muted">{state}</span>}
               </span> : <span className="muted result-quant">No downloadable files</span>}
               {item.quants.length > 1 ? <button className="link-button result-count" onClick={() => pick(item, entry)}>{item.quants.length} {item.source === "flm" ? "sizes" : "quants"}</button> : <span className="result-count" />}
@@ -365,7 +389,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         <p className="field-help">{[model.publisher, model.license, model.gated ? "Gated" : null].filter(Boolean).join(" · ")}</p>
         <QuantList listRef={quantList} label={onNpu ? "Sizes" : "Quants"} selected={quantKey(quant)} onSelect={(key) => pick(model, model.quants.find((entry) => quantKey(entry) === key))} items={[...model.quants].sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0)).map((entry): QuantItem => {
           const [label, tone] = fit(entry.bytes, machine, entry.engine);
-          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, bytes: entry.bytes, title: entry.file, suggested: entry.recommended, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
+          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, note: entry.isDefault ? "Default" : null, bytes: entry.bytes, title: entry.file, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
         })} />
         <dl className="facts">
           <div><dt>This machine</dt><dd><Badge tone={fit(quant.bytes, machine, quant.engine)[1]}>{fit(quant.bytes, machine, quant.engine)[0]}</Badge></dd></div>
@@ -378,6 +402,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         {checkpoint && <div className="checkpoint-files"><span className="field-label">Files <HelpTip label="Checkpoint files">The weights, config and tokenizer files the engine reads as one folder. READMEs, images and other formats are skipped.</HelpTip></span><ul aria-label="Checkpoint files">{quant.files.map((part) => <li key={part.file}><span className="break-word">{part.member ?? part.file}</span><span className="numeric muted">{bytes(part.bytes)}</span></li>)}</ul></div>}
         {onNpu && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
         {progress(quant) !== null && <><progress aria-label="Download progress" max={100} value={progress(quant)!} /><p className="field-help">{quantWords.downloading(progress(quant)!)}{thenPolicy ? ` · then installed as ${policyNames[thenPolicy as Policy] ?? thenPolicy}` : ""}</p></>}
+        {!onNpu && running && progress(quant) !== null && <div className="action-row"><Button disabled={!online} onClick={() => void removePull(running.id, `Cancelled the download of ${model.name} ${quant.label}.`)}>Cancel download</Button></div>}
         {settling && <p className="muted" role="status">Installing…</p>}
         {onNpu ? npuDone ? <div className="added"><p className="inline-success" role="status">Installed {npuDone}.</p><div className="action-row"><Button variant="primary" onClick={() => onOpenModel(npuDone)}>Open model</Button></div></div>
           : !settling && progress(quant) === null && <>
@@ -389,8 +414,8 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
                 onRegistered={async () => { addedHere.current.add(quant.file); await flm.reload(); await onRegistered(); }}
                 download={ready ? undefined : { disabled: false, start: (policy) => pullNpu(quant, policy) }} />}
           </>
-          : !pendingAdd && (users.length > 0 ? <div className="action-row wrap on-disk-actions"><Button variant="primary" onClick={() => onOpenModel(users[0]!)}>Open model</Button>{users.length === 1 && <RemoveModel client={client} model={users[0]!} online={online} label="Remove" onRemoved={onRegistered} />}</div>
-            : quant.present ? failedAdd ? <div className="action-row wrap"><p className="inline-warning">{thenFailure(failedAdd.then!) ?? "The model wasn't installed."}</p><Button variant="primary" disabled={!online} onClick={() => void retryInstall(failedAdd.id)}>Retry</Button></div>
+          : !pendingAdd && (users.length > 0 ? <div className="action-row wrap on-disk-actions"><Button variant="primary" onClick={() => onOpenModel(users[0]!)}>Open model</Button>{users.map((id) => <RemoveModel key={id} client={client} model={id} online={online} label={users.length === 1 ? "Remove" : `Remove ${id}`} onRemoved={async () => { setTick((value) => value + 1); await onRegistered(); }} />)}</div>
+            : quant.present ? failedAdd ? <div className="action-row wrap"><p className="inline-warning">{thenFailure(failedAdd.then!) ?? "The model wasn't installed."}</p><Button variant="primary" disabled={!online} onClick={() => void retryInstall(failedAdd.id)}>Retry</Button><Button variant="danger" disabled={!online} onClick={() => void removePull(failedAdd.id, `Removed ${model.name} ${quant.label}.`)}>Remove</Button></div>
               : onDisk?.install && onDisk.install.state !== "pending" ? <p className="inline-warning">On disk, but not a model yet. {onDisk.install.message}</p>
               : <p className="muted" role="status">Installing…</p>
             : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy) => download(model, quant, policy, { id: targetId, engine: quant.engine === "thenoise" ? "thenoise" : undefined }) } : undefined} />)}

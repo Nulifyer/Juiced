@@ -1,0 +1,550 @@
+{
+  "schema_version": 1,
+  "repos": [
+    {
+      "repo": "mikkoph/kokoro-onnx",
+      "sets": [
+        {
+          "name": "kokoro-v1",
+          "primary": "kokoro-v1.0.onnx",
+          "companions": [
+            {
+              "file": "voices-v1.0.bin",
+              "role": "voice"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "mudler/parakeet-cpp-gguf",
+      "engine": "parakeet.cpp"
+    },
+    {
+      "repo": "moonshine-ai/moonshine-streaming",
+      "engine": "moonshine",
+      "sets": [
+        {
+          "name": "Moonshine-Tiny-Streaming",
+          "primary": "onnx/tiny/encoder.ort",
+          "companions": [
+            {
+              "file": "onnx/tiny/adapter.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/tiny/cross_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/tiny/decoder.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/tiny/decoder_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/tiny/frontend.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/tiny/ten-vad.onnx",
+              "role": "processor"
+            },
+            {
+              "file": "onnx/tiny/streaming_config.json",
+              "role": "configuration",
+              "sha256": "74fe5ddebd63b17caf59e8a3b18c17547ff7bce1642050edbb1c3962674f8950"
+            },
+            {
+              "file": "onnx/tiny/tokenizer.json",
+              "role": "tokenizer",
+              "sha256": "b68b995a58b3373db6c4f46864a9db50cd1333d086150ffa2c1096581ede9c10"
+            }
+          ]
+        },
+        {
+          "name": "Moonshine-Small-Streaming",
+          "primary": "onnx/small/encoder.ort",
+          "companions": [
+            {
+              "file": "onnx/small/adapter.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/small/cross_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/small/decoder.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/small/decoder_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/small/frontend.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/small/ten-vad.onnx",
+              "role": "processor"
+            },
+            {
+              "file": "onnx/small/streaming_config.json",
+              "role": "configuration",
+              "sha256": "26f02b6afb22d60871a5efd85c3d38e569cc0ddb6c5eb6e93d3260152ae8a47a"
+            },
+            {
+              "file": "onnx/small/tokenizer.json",
+              "role": "tokenizer",
+              "sha256": "b68b995a58b3373db6c4f46864a9db50cd1333d086150ffa2c1096581ede9c10"
+            }
+          ]
+        },
+        {
+          "name": "Moonshine-Medium-Streaming",
+          "primary": "onnx/medium/encoder.ort",
+          "companions": [
+            {
+              "file": "onnx/medium/adapter.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/medium/cross_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/medium/decoder.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/medium/decoder_kv.ort",
+              "role": "decoder"
+            },
+            {
+              "file": "onnx/medium/frontend.ort",
+              "role": "encoder"
+            },
+            {
+              "file": "onnx/medium/ten-vad.onnx",
+              "role": "processor"
+            },
+            {
+              "file": "onnx/medium/streaming_config.json",
+              "role": "configuration",
+              "sha256": "28e83b7a28e91472692a035e0dae3116422ae43aeb2bef5ed822c44ce89b88af"
+            },
+            {
+              "file": "onnx/medium/tokenizer.json",
+              "role": "tokenizer",
+              "sha256": "b68b995a58b3373db6c4f46864a9db50cd1333d086150ffa2c1096581ede9c10"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "Serveurperso/ACE-Step-1.5-GGUF",
+      "engine": "acestep.cpp",
+      "sets": [
+        {
+          "name": "ACE-Step-Music",
+          "primary": "acestep-v15-xl-sft-Q8_0.gguf",
+          "companions": [
+            {
+              "file": "acestep-5Hz-lm-4B-Q8_0.gguf",
+              "role": "draft-model"
+            },
+            {
+              "file": "Qwen3-Embedding-0.6B-BF16.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "vae-BF16.gguf",
+              "role": "vae"
+            }
+          ]
+        },
+        {
+          "name": "ACE-Step-Turbo",
+          "primary": "acestep-v15-turbo-Q4_K_M.gguf",
+          "companions": [
+            {
+              "file": "acestep-5Hz-lm-0.6B-Q8_0.gguf",
+              "role": "draft-model"
+            },
+            {
+              "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "vae-BF16.gguf",
+              "role": "vae"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/thinksound-gguf",
+      "engine": "thinksound.cpp",
+      "sets": [
+        {
+          "name": "ThinkSound-SFX",
+          "primary": "dit-bf16.gguf",
+          "companions": [
+            {
+              "file": "t5-bf16.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "metaclip-text-f32.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "vae-f32.gguf",
+              "role": "vae"
+            },
+            {
+              "file": "t5-tokenizer.gguf",
+              "role": "tokenizer"
+            },
+            {
+              "file": "clip-tokenizer.gguf",
+              "role": "tokenizer"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/moss-soundeffect-gguf",
+      "engine": "openmoss",
+      "sets": [
+        {
+          "name": "MOSS-SoundEffect",
+          "primary": "moss-soundeffect-2.0.gguf",
+          "companions": [
+            {
+              "file": "moss-soundeffect-2.0.extras.gguf",
+              "role": "external-tensor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/moss-tts-gguf",
+      "engine": "openmoss",
+      "sets": [
+        {
+          "name": "OpenMOSS-TTS",
+          "primary": "moss-tts-1.5-q8_0.gguf",
+          "companions": [
+            {
+              "file": "moss-tts-1.5-q8_0.extras.gguf",
+              "role": "external-tensor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/moss-tts-local-gguf",
+      "engine": "openmoss",
+      "sets": [
+        {
+          "name": "MOSS-TTS-Local",
+          "primary": "moss-tts-local-1.5-q8_0.gguf",
+          "companions": [
+            {
+              "file": "moss-tts-local-1.5-q8_0.extras.gguf",
+              "role": "external-tensor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/moss-voicegen-gguf",
+      "engine": "openmoss",
+      "sets": [
+        {
+          "name": "MOSS-VoiceGen",
+          "primary": "moss-voicegen.gguf",
+          "companions": [
+            {
+              "file": "moss-voicegen.extras.gguf",
+              "role": "external-tensor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ilintar/trellis2-gguf",
+      "engine": "trellis.cpp",
+      "sets": [
+        {
+          "name": "TRELLIS-3D",
+          "primary": "ss_flow.gguf",
+          "companions": [
+            {
+              "file": "dinov3.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "ss_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "shape_flow_512.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "shape_flow_1024.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "shape_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "tex_flow_512.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "tex_flow_1024.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "tex_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "birefnet.gguf",
+              "role": "processor"
+            }
+          ]
+        },
+        {
+          "name": "TRELLIS-3D-Q4",
+          "primary": "q4/ss_flow.gguf",
+          "companions": [
+            {
+              "file": "q4/dinov3.gguf",
+              "role": "encoder"
+            },
+            {
+              "file": "q4/ss_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "q4/shape_flow_512.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "q4/shape_flow_1024.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "q4/shape_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "q4/tex_flow_512.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "q4/tex_flow_1024.gguf",
+              "role": "denoiser"
+            },
+            {
+              "file": "q4/tex_dec.gguf",
+              "role": "decoder"
+            },
+            {
+              "file": "q4/birefnet.gguf",
+              "role": "processor"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "aliases": [
+    {
+      "name": "Qwen3-0.6B-GGUF",
+      "repo": "unsloth/Qwen3-0.6B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-1.7B-GGUF",
+      "repo": "unsloth/Qwen3-1.7B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-4B-Instruct-2507-GGUF",
+      "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-8B-GGUF",
+      "repo": "unsloth/Qwen3-8B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-14B-GGUF",
+      "repo": "unsloth/Qwen3-14B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-30B-A3B-Instruct-2507-GGUF",
+      "repo": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-Coder-30B-A3B-Instruct-GGUF",
+      "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3.5-4B-GGUF",
+      "repo": "unsloth/Qwen3.5-4B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3.5-9B-GGUF",
+      "repo": "unsloth/Qwen3.5-9B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Gemma-3-4b-it-GGUF",
+      "repo": "ggml-org/gemma-3-4b-it-GGUF",
+      "file": null
+    },
+    {
+      "name": "Gemma-4-E4B-it-GGUF",
+      "repo": "unsloth/gemma-4-E4B-it-GGUF",
+      "file": null
+    },
+    {
+      "name": "Gemma-4-12B-it-GGUF",
+      "repo": "unsloth/gemma-4-12b-it-GGUF",
+      "file": null
+    },
+    {
+      "name": "Phi-4-mini-instruct-GGUF",
+      "repo": "unsloth/Phi-4-mini-instruct-GGUF",
+      "file": null
+    },
+    {
+      "name": "Llama-3.2-1B-Instruct-GGUF",
+      "repo": "unsloth/Llama-3.2-1B-Instruct-GGUF",
+      "file": null
+    },
+    {
+      "name": "Llama-3.2-3B-Instruct-GGUF",
+      "repo": "unsloth/Llama-3.2-3B-Instruct-GGUF",
+      "file": null
+    },
+    {
+      "name": "SmolLM3-3B-GGUF",
+      "repo": "unsloth/SmolLM3-3B-128K-GGUF",
+      "file": null
+    },
+    {
+      "name": "LFM2.5-1.2B-Instruct-GGUF",
+      "repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+      "file": null
+    },
+    {
+      "name": "granite-4.0-h-tiny-GGUF",
+      "repo": "unsloth/granite-4.0-h-tiny-GGUF",
+      "file": null
+    },
+    {
+      "name": "gpt-oss-20b-mxfp4-GGUF",
+      "repo": "ggml-org/gpt-oss-20b-GGUF",
+      "file": null
+    },
+    {
+      "name": "gpt-oss-120b-mxfp-GGUF",
+      "repo": "ggml-org/gpt-oss-120b-GGUF",
+      "file": null
+    },
+    {
+      "name": "nomic-embed-text-v1-GGUF",
+      "repo": "nomic-ai/nomic-embed-text-v1-GGUF",
+      "file": null
+    },
+    {
+      "name": "nomic-embed-text-v2-moe-GGUF",
+      "repo": "nomic-ai/nomic-embed-text-v2-moe-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-Embedding-0.6B-GGUF",
+      "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-Embedding-4B-GGUF",
+      "repo": "Qwen/Qwen3-Embedding-4B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Qwen3-Embedding-8B-GGUF",
+      "repo": "Qwen/Qwen3-Embedding-8B-GGUF",
+      "file": null
+    },
+    {
+      "name": "Whisper-Tiny",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-tiny.bin"
+    },
+    {
+      "name": "Whisper-Base",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-base.bin"
+    },
+    {
+      "name": "Whisper-Small",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-small.bin"
+    },
+    {
+      "name": "Whisper-Medium",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-medium.bin"
+    },
+    {
+      "name": "Whisper-Large-v3",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-large-v3.bin"
+    },
+    {
+      "name": "Whisper-Large-v3-Turbo",
+      "repo": "ggerganov/whisper.cpp",
+      "file": "ggml-large-v3-turbo.bin"
+    },
+    {
+      "name": "SD-Turbo-GGUF",
+      "repo": "Green-Sky/SD-Turbo-GGUF",
+      "file": null
+    },
+    {
+      "name": "SD-1.5",
+      "repo": "second-state/stable-diffusion-v1-5-GGUF",
+      "file": null
+    },
+    {
+      "name": "parakeet-cpp-gguf-redux-packed",
+      "repo": "mudler/parakeet-cpp-gguf",
+      "file": "redux-packed.gguf"
+    }
+  ]
+}

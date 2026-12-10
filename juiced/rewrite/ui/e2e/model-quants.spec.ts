@@ -71,13 +71,16 @@ test.describe("Model quants", () => {
       const section = inspector.getByRole("region", { name: "Quants", exact: true });
       const quants = section.getByRole("list", { name: "Quants of Qwen3-0.6B-GGUF" });
       await expect(quants.getByRole("listitem").filter({ hasText: "This model" })).toContainText("Q8_0");
-      await expect(quants.getByRole("button", { name: /^Get / })).toHaveCount(6);
-      await expect(section.getByRole("button", { name: "+4 more in Discover" })).toBeVisible();
+      // No quant name is preferred: the one offered is the service's host-rule default.
+      await expect(quants.getByRole("button", { name: /^Get / })).toHaveCount(1);
+      await expect(section.getByRole("button", { name: "+9 more in Discover" })).toBeVisible();
       await expect(section.getByText("Checking Hugging Face…")).toHaveCount(0);
       await noHorizontalOverflow(page, "Model quants with downloads");
-      await quants.getByRole("button", { name: "Get Q4_K_M" }).click();
+      const get = quants.getByRole("button", { name: /^Get / });
+      const label = (await get.getAttribute("aria-label"))!.replace(/^Get /, "");
+      await get.click();
       const detail = page.getByRole("complementary", { name: "Model detail" });
-      await expect(detail.getByRole("listbox", { name: "Quants", exact: true }).getByRole("option", { selected: true })).toContainText("Q4_K_M");
+      await expect(detail.getByRole("listbox", { name: "Quants", exact: true }).getByRole("option", { selected: true })).toContainText(`${label}Default`);
       await expect(detail.getByRole("listbox", { name: "Quants", exact: true }).getByRole("option", { name: /Q8_0/ }), "Discover names the policy of the model that runs a quant").toContainText("Disabled");
       await expect(detail.getByRole("radiogroup", { name: "Loading policy" })).toBeVisible();
       await expect(detail.getByRole("button", { name: "Download" })).toBeEnabled();

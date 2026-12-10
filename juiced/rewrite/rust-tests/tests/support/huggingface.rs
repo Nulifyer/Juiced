@@ -132,9 +132,46 @@ async fn serve(
         authorization,
     });
     if path == "/api/models" {
+        let parameters: Vec<(String, String)> = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(name, value)| {
+                (
+                    name.replace("%5B%5D", "[]"),
+                    value
+                        .replace('+', " ")
+                        .replace("%20", " ")
+                        .to_ascii_lowercase(),
+                )
+            })
+            .collect();
+        let value = |name: &str| {
+            parameters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        let words: Vec<&str> = value("search")
+            .map(|text| text.split_whitespace().collect())
+            .unwrap_or_default();
         let items: Vec<Value> = repos
-            .keys()
-            .map(|repo| json!({"id": repo, "downloads": 41, "likes": 2, "pipeline_tag": "text-generation"}))
+            .iter()
+            .map(|(repo, files)| {
+                let has = |extension: &str| files.iter().any(|file| file.path.ends_with(extension));
+                let tags: Vec<&str> = [("gguf", ".gguf"), ("onnx", ".onnx"), ("safetensors", ".safetensors")]
+                    .into_iter()
+                    .filter(|(_, extension)| has(extension))
+                    .map(|(tag, _)| tag)
+                    .collect();
+                let siblings: Vec<Value> = files.iter().map(|file| json!({"rfilename": file.path})).collect();
+                json!({"id": repo, "sha": REVISION, "downloads": 41, "likes": 2, "pipeline_tag": "text-generation", "tags": tags, "siblings": siblings})
+            })
+            .filter(|item| {
+                let id = item["id"].as_str().unwrap().to_ascii_lowercase();
+                words.iter().all(|word| id.contains(word))
+                    && value("filter").is_none_or(|filter| item["tags"].as_array().unwrap().iter().any(|tag| tag == filter))
+                    && value("pipeline_tag").is_none_or(|pipeline| pipeline == "text-generation")
+            })
             .collect();
         let body = serde_json::to_vec(&items).unwrap();
         return respond(

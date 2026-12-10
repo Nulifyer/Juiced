@@ -1,8 +1,9 @@
-mod catalog;
 pub(crate) mod checkpoint;
 mod durable;
 mod follow_up;
 mod hub;
+mod layouts;
+mod listing;
 mod local;
 pub(crate) mod native;
 mod quant;
@@ -17,6 +18,7 @@ pub use follow_up::{
     AddWhenDone, FollowUp, Outcome as FollowUpOutcome, OutcomeState as FollowUpState,
 };
 pub use hub::{HubLimits, Token};
+pub use listing::{Size as SearchSize, Sort as SearchSort};
 pub use local::{
     Hub as LocalHub, LocalFile as LocalInventoryFile, LocalInventory, Registered, ScanInputs,
     Storage as LocalStorage, remove_cache_file, writable,
@@ -45,6 +47,8 @@ use std::{
 };
 
 const DEFAULT_LIMIT: usize = 10;
+/// Upstream pages one search reads at most while its filters drop rows.
+const FILL_PAGES: usize = 3;
 const QUERY_BYTES: usize = 128;
 const QUERY_TERMS: usize = 8;
 const MAXIMUM_PULLS: usize = 64;
@@ -132,12 +136,6 @@ impl Task {
             _ => None,
         }
     }
-    fn accepts(self, pipeline: Option<&str>) -> bool {
-        match pipeline.and_then(Self::from_pipeline) {
-            Some(task) => task == self,
-            None => self == Self::Chat && pipeline.is_none(),
-        }
-    }
 }
 
 fn name_part(value: &str) -> bool {
@@ -215,10 +213,11 @@ fn hub_api_error(error: HubError) -> ApiError {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchQuery {
     pub q: Option<String>,
+    /// `false` answers from cached hub pages and local files only.
     pub hub: Option<bool>,
     pub task: Option<Task>,
     pub limit: Option<usize>,
@@ -231,16 +230,16 @@ pub struct SearchQuery {
     /// found even when search ranks it low.
     #[serde(default)]
     pub repo: Option<String>,
-    /// Lists one source only. The catalog needs no hub listing, so it answers from the
-    /// repository details alone.
+    /// Hub order; `match` re-ranks each page by how well the name matches `q`. Defaults to
+    /// `match` with text and `trending` without.
     #[serde(default)]
-    pub source: Option<SearchSource>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum SearchSource {
-    Catalog,
+    pub sort: Option<listing::Sort>,
+    /// Parameter-count class, applied by the hub.
+    #[serde(default)]
+    pub size: Option<listing::Size>,
+    /// Keeps repositories whose smallest variant, plus 15% for context, fits this many bytes.
+    #[serde(default)]
+    pub fit_bytes: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,10 +258,8 @@ struct Entry {
     id: String,
     repo: String,
     name: String,
-    family: Option<String>,
     task: Option<Task>,
     source: &'static str,
-    catalog: Option<&'static catalog::CatalogModel>,
     summary: Option<RepoSummary>,
     revision: Option<String>,
     metadata: &'static str,
@@ -270,6 +267,7 @@ struct Entry {
     files_truncated: Option<bool>,
     variants: Option<Vec<quant::Variant>>,
     parameters: Option<u64>,
+    estimate: Option<listing::Estimate>,
 }
 
 struct LocalFile {
@@ -332,22 +330,16 @@ struct PullRecord {
 }
 
 impl PullRecord {
-    /// A checkpoint is named after its repository and a catalog bundle by its native name;
-    /// a bundle's first file (`ss_flow.gguf`) says nothing about the model.
+    /// A checkpoint is named after its repository and a known file set by its native name;
+    /// a set's first file (`ss_flow.gguf`) says nothing about the model.
     fn suggested_id(&self) -> Option<String> {
         if self.checkpoint.is_some() {
             return Some(suggested_id(&self.repo));
         }
         let primary = self.parts.first()?.file.as_str();
-        catalog::catalog()
-            .models
-            .iter()
-            .find(|model| {
-                model.repo == self.repo
-                    && !model.companions.is_empty()
-                    && model.recommended_file.as_deref() == Some(primary)
-            })
-            .map(|model| model.native_id.clone())
+        layouts::known()
+            .set_for(&self.repo, primary)
+            .map(|set| set.name.clone())
     }
 
     fn state(&self) -> (&'static str, Option<&'static str>) {
@@ -1157,6 +1149,64 @@ impl Library {
             .collect()
     }
 
+    /// One listed repository as an entry: exact files when its details are cached, otherwise
+    /// the file names the listing reported.
+    /// A listing row. Its variants come from file names alone unless the repository was opened
+    /// recently; a listing reads no headers.
+    fn listed_entry(
+        &self,
+        store: Option<&ArtifactStore>,
+        repo: &RepoSummary,
+        stream: hub::Stream,
+    ) -> Entry {
+        let task = match stream {
+            hub::Stream::Gguf => listing::classify(repo),
+            _ => repo.pipeline_tag.as_deref().and_then(Task::from_pipeline),
+        };
+        let mut entry = Entry {
+            id: repo.id.clone(),
+            repo: repo.id.clone(),
+            name: repo
+                .id
+                .split_once('/')
+                .map_or(repo.id.as_str(), |(_, name)| name)
+                .to_owned(),
+            task,
+            source: "huggingface",
+            summary: Some(repo.clone()),
+            revision: repo.revision.clone(),
+            metadata: "unavailable",
+            metadata_error: None,
+            files_truncated: None,
+            variants: None,
+            parameters: repo.parameters,
+            estimate: None,
+        };
+        if let Some(info) = self.hub.cached_info(&repo.id) {
+            let headers = self.cached_headers(store, &info.files);
+            apply_info(&mut entry, Some(&Ok(info)), &headers);
+        } else if let Some(names) = &repo.siblings {
+            let files: Vec<quant::FileMeta> = names
+                .iter()
+                .map(|path| quant::FileMeta {
+                    path: path.clone(),
+                    bytes: None,
+                    sha256: None,
+                    blob: None,
+                })
+                .collect();
+            entry.metadata = "listing";
+            entry.files_truncated = Some(names.len() >= self.hub.limits.maximum_files);
+            entry.variants = Some(grouped(
+                &repo.id,
+                &files,
+                Some(repo.pipeline_tag.as_deref()),
+                &resolve::Headers::new(),
+            ));
+        }
+        entry
+    }
+
     pub async fn search(
         &self,
         store: Option<Arc<ArtifactStore>>,
@@ -1183,6 +1233,9 @@ impl Library {
         {
             return Err(invalid("Use the next_cursor value from a previous page."));
         }
+        if query.fit_bytes == Some(0) {
+            return Err(invalid("Use a fit_bytes budget above zero."));
+        }
         let engine = match query.engine.as_deref() {
             None => None,
             Some(name) => Some(crate::engines::catalog::Engine::parse(name).ok_or_else(|| {
@@ -1199,12 +1252,11 @@ impl Library {
             }
             Some(repo) => Some(repo.to_owned()),
         };
-        let catalog_only = query.source == Some(SearchSource::Catalog);
-        if catalog_only && (exact.is_some() || query.cursor.is_some()) {
-            return Err(invalid(
-                "The catalog is one page. Use source=catalog without repo or cursor.",
-            ));
-        }
+        let sort = match query.sort {
+            Some(listing::Sort::Match) | None if !text.is_empty() => listing::Sort::Match,
+            Some(listing::Sort::Match) | None => listing::Sort::Trending,
+            Some(sort) => sort,
+        };
         let wanted_kind = engine.and_then(checkpoint::Kind::for_engine);
         let task = query.task;
         let first_page = query.cursor.is_none();
@@ -1213,218 +1265,137 @@ impl Library {
             .take(QUERY_TERMS)
             .map(str::to_ascii_lowercase)
             .collect();
-        let catalog_matches: Vec<&'static catalog::CatalogModel> = if first_page {
-            catalog::catalog()
-                .models
-                .iter()
-                .filter(|model| match &exact {
-                    Some(repo) => model.repo.eq_ignore_ascii_case(repo),
-                    None => model.matches(&terms, task),
-                })
-                .filter(|model| match engine {
-                    None => true,
-                    Some(engine) => model
-                        .engine
-                        .map_or(wanted_kind.is_none(), |known| known == engine),
-                })
-                .take(limit)
-                .collect()
-        } else {
-            Vec::new()
+        let stream = match (wanted_kind, task) {
+            (Some(kind), _) => hub::Stream::Checkpoint(Some(kind.hub_filter())),
+            (None, Some(Task::Transcription)) => hub::Stream::Pipeline,
+            (None, Some(Task::Classify)) => hub::Stream::Checkpoint(Some("onnx")),
+            (None, _) => hub::Stream::Gguf,
         };
+        let checkpoints = matches!(stream, hub::Stream::Checkpoint(_));
+        // Filters the hub can't apply drop rows, so more pages are read to fill this one.
+        let fills = checkpoints
+            || query.fit_bytes.is_some()
+            || (stream == hub::Stream::Gguf && task.is_some());
         let blocked = self.hub.blocked();
         let skip_hub = query.hub == Some(false);
         let mut hub_error = blocked;
         let mut cached = None;
-        // Without an engine, page one also searches original checkpoints; later pages and the
-        // next cursor follow the GGUF listing.
-        let streams: Vec<(hub::Stream, usize)> = match wanted_kind {
-            _ if exact.is_some() || catalog_only => Vec::new(),
-            Some(kind) => vec![(hub::Stream::Checkpoint(Some(kind.hub_filter())), limit)],
-            None if engine.is_some() || !first_page => vec![(hub::Stream::Gguf, limit)],
-            None => vec![
-                (hub::Stream::Gguf, limit),
-                (
-                    hub::Stream::Checkpoint((task == Some(Task::Classify)).then_some("onnx")),
-                    limit.min(CHECKPOINT_SEARCH),
-                ),
-            ],
-        };
-        let mut pages = Vec::new();
-        if blocked.is_none() && !skip_hub {
-            let searched = futures_util::future::join_all(streams.iter().map(|(stream, size)| {
-                let task = match stream {
-                    hub::Stream::Checkpoint(_) if task != Some(Task::Classify) => None,
-                    _ => task,
+        let mut skipped = None;
+        let mut pages_read = 0;
+        let mut next_cursor = None;
+        let mut found: Vec<Entry> = Vec::new();
+        if exact.is_none() && blocked.is_none() {
+            let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
+            let mut cursor = query.cursor.clone();
+            loop {
+                let listing = hub::Listing {
+                    query: &text,
+                    task,
+                    sort,
+                    size: query.size,
+                    limit,
+                    cursor: cursor.as_deref(),
+                    stream,
                 };
-                self.hub
-                    .search(&text, task, *size, query.cursor.as_deref(), *stream)
-            }))
-            .await;
-            for ((stream, _), result) in streams.iter().zip(searched) {
-                match result {
-                    Ok((page, hit)) => {
-                        cached = Some(cached.unwrap_or(true) && hit);
-                        pages.push((*stream, page));
+                let page = if skip_hub {
+                    match self.hub.cached_search(&listing) {
+                        Some(page) => page,
+                        None => break,
                     }
-                    Err(error) => {
-                        hub_error = hub_error.or(Some(error));
+                } else {
+                    match tokio::time::timeout_at(deadline, self.hub.search(&listing)).await {
+                        Ok(Ok((page, hit))) => {
+                            cached = Some(cached.unwrap_or(true) && hit);
+                            page
+                        }
+                        Ok(Err(error)) => {
+                            hub_error = (pages_read == 0).then_some(error);
+                            break;
+                        }
+                        Err(_) => {
+                            hub_error = (pages_read == 0).then_some(HubError::Timeout);
+                            break;
+                        }
                     }
-                }
-            }
-            if !pages.is_empty() {
-                hub_error = None;
-            }
-        }
-        let catalog_repos: BTreeSet<&str> = catalog_matches
-            .iter()
-            .map(|model| model.repo.as_str())
-            .collect();
-        let mut hub_repos: Vec<(&RepoSummary, bool)> = Vec::new();
-        for (stream, page) in &pages {
-            let checkpoints = matches!(stream, hub::Stream::Checkpoint(_));
-            for repo in &page.repos {
-                if catalog_repos.contains(repo.id.as_str())
-                    || hub_repos.iter().any(|(known, _)| known.id == repo.id)
-                {
-                    continue;
-                }
-                if checkpoints {
-                    if repo.formats.is_some_and(|formats| {
-                        formats.gguf || !(formats.safetensors || formats.onnx)
-                    }) {
+                };
+                pages_read += 1;
+                *skipped.get_or_insert(0) += page.skipped;
+                for repo in &page.repos {
+                    if found.iter().any(|known| known.repo == repo.id) {
                         continue;
                     }
-                } else if task.is_some_and(|task| !task.accepts(repo.pipeline_tag.as_deref())) {
-                    continue;
+                    if checkpoints
+                        && repo.formats.is_some_and(|formats| {
+                            formats.gguf || !(formats.safetensors || formats.onnx)
+                        })
+                    {
+                        continue;
+                    }
+                    let mut entry = self.listed_entry(store.as_deref(), repo, stream);
+                    if !checkpoints && task.is_some_and(|task| entry.task != Some(task)) {
+                        continue;
+                    }
+                    if let Some(variants) = &mut entry.variants {
+                        variants.retain(|variant| {
+                            let kind = variant.checkpoint;
+                            (!checkpoints || kind.is_some())
+                                && wanted_kind.is_none_or(|wanted| kind == Some(wanted))
+                                && kind.is_none_or(|kind| {
+                                    task.is_none_or(|task| kind_task(kind) == task)
+                                })
+                        });
+                        if variants.is_empty() {
+                            continue;
+                        }
+                    } else if checkpoints {
+                        continue;
+                    }
+                    entry.estimate = listing::estimate(
+                        entry.parameters,
+                        entry.variants.as_deref().unwrap_or_default(),
+                    );
+                    if let Some(budget) = query.fit_bytes
+                        && entry.estimate.as_ref().is_none_or(|estimate| {
+                            estimate.bytes.saturating_add(estimate.bytes * 3 / 20) > budget
+                        })
+                    {
+                        continue;
+                    }
+                    found.push(entry);
                 }
-                hub_repos.push((repo, checkpoints));
+                next_cursor = page.next_cursor.clone();
+                if !fills
+                    || found.len() >= limit
+                    || next_cursor.is_none()
+                    || pages_read == FILL_PAGES
+                {
+                    break;
+                }
+                cursor = next_cursor.clone();
+            }
+            if pages_read > 0 && !skip_hub {
+                hub_error = None;
+            }
+            if pages_read == 0 && skip_hub {
+                next_cursor = None;
             }
         }
-        let mut wanted: Vec<String> = catalog_repos
-            .iter()
-            .map(|repo| (*repo).to_owned())
-            .collect();
-        wanted.extend(hub_repos.iter().map(|(repo, _)| repo.id.clone()));
-        let direct = exact.as_deref().filter(|repo| {
-            !catalog_repos
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(repo))
-        });
-        wanted.extend(direct.map(str::to_owned));
-        let infos = if skip_hub {
-            wanted
-                .into_iter()
-                .filter_map(|repo| {
-                    let info = self.hub.cached_info(&repo)?;
-                    Some((repo, Ok(info)))
-                })
-                .collect()
-        } else if blocked.is_none() {
-            self.infos(wanted).await
-        } else {
-            BTreeMap::new()
-        };
-        let mut headers: BTreeMap<String, resolve::Headers> = BTreeMap::new();
-        for (repo, info) in &infos {
-            let Ok(info) = info else {
-                continue;
-            };
-            let opened = exact
-                .as_deref()
-                .is_some_and(|wanted| wanted.eq_ignore_ascii_case(repo))
-                && !skip_hub;
-            let read = if opened {
-                self.opened_headers(store.as_ref(), info).await
+        if sort == listing::Sort::Match {
+            found.sort_by_key(|entry| listing::name_rank(&entry.repo, &text));
+        }
+        if let Some(repo) = exact.as_deref() {
+            let infos = if skip_hub {
+                self.hub
+                    .cached_info(repo)
+                    .map(|info| BTreeMap::from([(repo.to_owned(), Ok(info))]))
+                    .unwrap_or_default()
+            } else if blocked.is_none() {
+                self.infos(vec![repo.to_owned()]).await
             } else {
-                self.cached_headers(store.as_deref(), &info.files)
+                BTreeMap::new()
             };
-            headers.insert(repo.clone(), read);
-        }
-        let no_headers = resolve::Headers::new();
-        let headers_for = |repo: &str| headers.get(repo).unwrap_or(&no_headers);
-        let summaries: BTreeMap<&str, &RepoSummary> = pages
-            .iter()
-            .flat_map(|(_, page)| page.repos.iter())
-            .map(|repo| (repo.id.as_str(), repo))
-            .collect();
-        let mut entries = Vec::new();
-        for model in &catalog_matches {
-            let info = infos.get(&model.repo);
-            let mut entry = Entry {
-                id: model.id.clone(),
-                repo: model.repo.clone(),
-                name: model.name.clone(),
-                family: model.family.clone(),
-                task: Some(model.task),
-                source: "catalog",
-                catalog: Some(model),
-                summary: summaries
-                    .get(model.repo.as_str())
-                    .map(|summary| (*summary).clone()),
-                revision: None,
-                metadata: "unavailable",
-                metadata_error: blocked.map(HubError::code),
-                files_truncated: None,
-                variants: None,
-                parameters: None,
-            };
-            apply_info(
-                &mut entry,
-                info,
-                |path| model.includes(path),
-                Some(model),
-                headers_for(&model.repo),
-            );
-            entries.push(entry);
-        }
-        let mut found = Vec::new();
-        for (repo, checkpoints) in hub_repos {
-            let mut entry = Entry {
-                id: repo.id.clone(),
-                repo: repo.id.clone(),
-                name: repo
-                    .id
-                    .split_once('/')
-                    .map_or(repo.id.as_str(), |(_, name)| name)
-                    .to_owned(),
-                family: None,
-                task: repo.pipeline_tag.as_deref().and_then(Task::from_pipeline),
-                source: "huggingface",
-                catalog: None,
-                summary: Some(repo.clone()),
-                revision: None,
-                metadata: "unavailable",
-                metadata_error: None,
-                files_truncated: None,
-                variants: None,
-                parameters: None,
-            };
-            apply_info(
-                &mut entry,
-                infos.get(&repo.id),
-                |_| true,
-                None,
-                headers_for(&repo.id),
-            );
-            if let Some(variants) = &mut entry.variants {
-                variants.retain(|variant| {
-                    let kind = variant.checkpoint;
-                    (!checkpoints || kind.is_some())
-                        && wanted_kind.is_none_or(|wanted| kind == Some(wanted))
-                        && kind.is_none_or(|kind| task.is_none_or(|task| kind_task(kind) == task))
-                });
-                if variants.is_empty() {
-                    continue;
-                }
-            } else if checkpoints {
-                continue;
-            }
-            found.push(entry);
-        }
-        if let Some(repo) = direct {
             match infos.get(repo) {
-                Some(Ok(_)) => {
+                Some(Ok(info)) => {
                     let mut entry = Entry {
                         id: repo.to_owned(),
                         repo: repo.to_owned(),
@@ -1432,10 +1403,8 @@ impl Library {
                             .split_once('/')
                             .map_or(repo, |(_, name)| name)
                             .to_owned(),
-                        family: None,
-                        task: None,
+                        task: listing::classify(&info.summary),
                         source: "huggingface",
-                        catalog: None,
                         summary: None,
                         revision: None,
                         metadata: "unavailable",
@@ -1443,13 +1412,17 @@ impl Library {
                         files_truncated: None,
                         variants: None,
                         parameters: None,
+                        estimate: None,
                     };
-                    apply_info(
-                        &mut entry,
-                        infos.get(repo),
-                        |_| true,
-                        None,
-                        headers_for(repo),
+                    let headers = if skip_hub {
+                        self.cached_headers(store.as_deref(), &info.files)
+                    } else {
+                        self.opened_headers(store.as_ref(), info).await
+                    };
+                    apply_info(&mut entry, infos.get(repo), &headers);
+                    entry.estimate = listing::estimate(
+                        entry.parameters,
+                        entry.variants.as_deref().unwrap_or_default(),
                     );
                     found.push(entry);
                 }
@@ -1460,10 +1433,7 @@ impl Library {
                 _ => {}
             }
         }
-        found.sort_by_key(|entry| {
-            std::cmp::Reverse(entry.summary.as_ref().and_then(|summary| summary.downloads))
-        });
-        entries.extend(found);
+        let mut entries = found;
         let learned = store
             .as_ref()
             .map(|store| self.learned_digests(store))
@@ -1491,7 +1461,12 @@ impl Library {
             if let Some(repo) = &exact {
                 local.retain(|file| file.repo.eq_ignore_ascii_case(repo));
             }
-            let leftovers = if catalog_only { 0 } else { limit };
+            // Without text the listing is the catalog's front page, not the files on disk.
+            let leftovers = if text.is_empty() && hub_error.is_none() {
+                0
+            } else {
+                limit
+            };
             attach_local(&mut entries, local, &terms, task, leftovers);
         }
         let cache = self.cache_presence();
@@ -1526,21 +1501,23 @@ impl Library {
             Some(HubError::SourcePolicy | HubError::Unconfigured) => "blocked",
             Some(_) => "unavailable",
         };
-        let next_cursor = pages.first().and_then(|(_, page)| page.next_cursor.clone());
+        let partial = fills && entries.len() < limit && next_cursor.is_some();
         Ok(json!({
             "schema_version": 1,
             "query": text,
             "task": task,
             "engine": engine.map(crate::engines::catalog::Engine::name),
+            "sort": sort,
+            "size": query.size,
+            "fit_bytes": query.fit_bytes,
             "offline": self.policy == SourcePolicy::Offline,
             "source_policy": self.policy,
             "artifact_generation": store.as_ref().map(|store| store.generation()),
             "sources": {
-                "catalog": {"status": "ok", "count": catalog_matches.len()},
                 "huggingface": {
                     "status": hub_status, "error": hub_error.map(HubError::code),
                     "cached": cached,
-                    "skipped": pages.first().map(|(_, page)| page.skipped),
+                    "skipped": skipped,
                     "authenticated": self.hub.token().is_some(),
                 },
                 "local": {"status": if store.is_some() { "ok" } else { "unavailable" }},
@@ -1549,6 +1526,8 @@ impl Library {
             "page": {
                 "limit": limit,
                 "next_cursor": next_cursor,
+                "pages_read": pages_read,
+                "partial": partial,
             },
             "contains_credentials": false,
         }))
@@ -1672,11 +1651,10 @@ impl Library {
         })?;
         let headers = self.opened_headers(Some(&store), &info).await;
         let mut variants = resolve::variants(&info.files, &headers);
-        let bundles: Vec<_> = catalog::catalog()
-            .models
+        let bundles: Vec<_> = layouts::known()
+            .sets(&request.repo)
             .iter()
-            .filter(|model| model.repo == request.repo)
-            .filter_map(|model| model.bundle(&info.files))
+            .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
         variants.extend(checkpoint::variants(
@@ -1964,8 +1942,6 @@ impl Library {
         }
     }
 }
-
-const CHECKPOINT_SEARCH: usize = 6;
 
 /// The console task a checkpoint kind serves.
 fn kind_task(kind: checkpoint::Kind) -> Task {
@@ -2445,45 +2421,54 @@ fn member_names(files: &[quant::FileMeta]) -> Vec<String> {
     names
 }
 
+/// Variants of a repository's files: its known file sets first, then single and split
+/// files, then checkpoint folders when `pipeline` is given.
 fn grouped(
+    repo: &str,
     files: &[quant::FileMeta],
-    model: Option<&catalog::CatalogModel>,
+    pipeline: Option<Option<&str>>,
     headers: &resolve::Headers,
 ) -> Vec<quant::Variant> {
-    match model.and_then(|model| model.bundle(files)) {
-        Some(bundle) => vec![bundle],
-        None => resolve::variants(files, headers),
+    let mut variants: Vec<quant::Variant> = layouts::known()
+        .sets(repo)
+        .iter()
+        .filter_map(|set| set.bundle(files))
+        .collect();
+    let sets = variants.len();
+    variants.extend(resolve::variants(files, headers));
+    if let Some(pipeline) = pipeline {
+        variants.extend(checkpoint::variants(files, pipeline));
     }
+    let primaries: Vec<String> = variants[..sets]
+        .iter()
+        .map(|set| set.primary.clone())
+        .collect();
+    let mut index = 0;
+    variants.retain(|variant| {
+        index += 1;
+        index <= sets || !primaries.contains(&variant.primary)
+    });
+    variants
 }
 
 fn apply_info(
     entry: &mut Entry,
     info: Option<&Result<Arc<RepoInfo>, HubError>>,
-    include: impl Fn(&str) -> bool,
-    model: Option<&catalog::CatalogModel>,
     headers: &resolve::Headers,
 ) {
     match info {
         Some(Ok(info)) => {
-            let files: Vec<quant::FileMeta> = info
-                .files
-                .iter()
-                .filter(|file| include(&file.path))
-                .cloned()
-                .collect();
             entry.revision = info.revision.clone();
             entry.metadata = "huggingface";
             entry.metadata_error = None;
             entry.files_truncated = Some(info.files_truncated);
-            entry.parameters = info.parameters;
-            let mut variants = grouped(&files, model, headers);
-            if model.is_none() {
-                variants.extend(checkpoint::variants(
-                    &files,
-                    info.summary.pipeline_tag.as_deref(),
-                ));
-            }
-            entry.variants = Some(variants);
+            entry.parameters = info.parameters.or(entry.parameters);
+            entry.variants = Some(grouped(
+                &entry.repo,
+                &info.files,
+                Some(info.summary.pipeline_tag.as_deref()),
+                headers,
+            ));
             if entry.summary.is_none() {
                 entry.summary = Some(info.summary.clone());
             } else if let Some(summary) = &mut entry.summary {
@@ -2507,27 +2492,32 @@ fn attach_local(
     for file in local {
         let mut attached = false;
         for entry in entries.iter_mut().filter(|entry| entry.repo == file.repo) {
-            if entry
-                .catalog
-                .is_some_and(|model| !model.includes(&file.file.path))
-            {
-                continue;
-            }
             attached = true;
             if entry.metadata == "huggingface" {
                 continue;
             }
-            entry.metadata = "local";
+            // A listing names files without sizes; the copy on disk supplies them.
+            if entry.metadata != "listing" {
+                entry.metadata = "local";
+            }
             entry.revision.get_or_insert_with(|| file.revision.clone());
             let variants = entry.variants.get_or_insert_with(Vec::new);
             let mut files: Vec<quant::FileMeta> = variants
                 .drain(..)
-                .flat_map(|variant| variant.files)
+                .flat_map(|variant| {
+                    let tables = variant.table.into_iter().flat_map(|slot| slot.candidates);
+                    variant
+                        .files
+                        .into_iter()
+                        .chain(variant.projectors)
+                        .chain(tables)
+                })
                 .collect();
-            if !files.iter().any(|known| known.path == file.file.path) {
-                files.push(file.file.clone());
-            }
-            *variants = grouped(&files, entry.catalog, &resolve::Headers::new());
+            files.retain(|known| known.path != file.file.path);
+            files.push(file.file.clone());
+            files.sort_by(|left, right| left.path.cmp(&right.path));
+            files.dedup_by(|left, right| left.path == right.path);
+            *variants = grouped(&entry.repo, &files, None, &resolve::Headers::new());
         }
         if !attached {
             leftovers.entry(file.repo.clone()).or_default().push(file);
@@ -2545,7 +2535,7 @@ fn attach_local(
             continue;
         }
         let metas: Vec<quant::FileMeta> = files.iter().map(|file| file.file.clone()).collect();
-        let variants = resolve::variants(&metas, &resolve::Headers::new());
+        let variants = grouped(&repo, &metas, None, &resolve::Headers::new());
         if variants.is_empty() {
             continue;
         }
@@ -2556,15 +2546,14 @@ fn attach_local(
                 .map_or(repo.as_str(), |(_, name)| name)
                 .to_owned(),
             repo: repo.clone(),
-            family: None,
             task: None,
             source: "local",
-            catalog: None,
             summary: None,
             revision: files.first().map(|file| file.revision.clone()),
             metadata: "local",
             metadata_error: None,
             files_truncated: None,
+            estimate: listing::estimate(None, &variants),
             variants: Some(variants),
             parameters: None,
         });
@@ -2581,7 +2570,10 @@ fn entry_json(
 ) -> Value {
     let summary = entry.summary.as_ref();
     let variants = entry.variants.as_ref().map(|variants| {
-        let preferred = resolve::default_variant(variants, host, entry.parameters);
+        // A listing has names without sizes, so no host rule can pick among them yet.
+        let preferred = (entry.metadata != "listing")
+            .then(|| resolve::default_variant(variants, host, entry.parameters))
+            .flatten();
         variants
             .iter()
             .enumerate()
@@ -2599,19 +2591,24 @@ fn entry_json(
         "repo": entry.repo,
         "name": entry.name,
         "publisher": entry.repo.split('/').next(),
-        "family": entry.family,
         "task": entry.task,
         "source": entry.source,
-        "catalog_id": entry.catalog.map(|model| model.id.as_str()),
-        "native_id": entry.catalog.map(|model| model.native_id.as_str()),
-        "engine": entry.catalog.and_then(|model| model.engine),
-        "recommended_quant": entry.catalog.and_then(|model| model.recommended_quant.as_deref()),
-        "recommended_file": entry.catalog.and_then(|model| model.recommended_file.as_deref()),
-        "license": entry.catalog.and_then(|model| model.license.clone()).or_else(|| summary.and_then(|summary| summary.license.clone())),
+        "engine": layouts::known().engine(&entry.repo).map(crate::engines::catalog::Engine::name),
+        "license": summary.and_then(|summary| summary.license.clone()),
         "downloads": summary.and_then(|summary| summary.downloads),
         "likes": summary.and_then(|summary| summary.likes),
+        "trending_score": summary.and_then(|summary| summary.trending_score),
+        "last_modified": summary.and_then(|summary| summary.last_modified.as_deref()),
+        "created_at": summary.and_then(|summary| summary.created_at.as_deref()),
         "gated": summary.and_then(|summary| summary.gated),
         "pipeline_tag": summary.and_then(|summary| summary.pipeline_tag.as_deref()),
+        "parameters": summary.and_then(|summary| summary.parameters),
+        "architecture": summary.and_then(|summary| summary.architecture.as_deref()),
+        "context_length": summary.and_then(|summary| summary.context_length),
+        "base_models": summary.map(|summary| &summary.base_models),
+        "estimate": entry.estimate.as_ref().map(|estimate| json!({
+            "bytes": estimate.bytes, "label": estimate.label, "basis": estimate.basis,
+        })),
         "revision": entry.revision,
         "metadata": entry.metadata,
         "metadata_error": entry.metadata_error,
@@ -2725,15 +2722,18 @@ fn variant_json(
         "engine": variant
             .checkpoint
             .map(|kind| kind.engine())
-            .or(entry.catalog.and_then(|model| model.engine))
+            .or(layouts::known().engine(&entry.repo))
             .map(crate::engines::catalog::Engine::name),
+        "native_id": (!variant.roles.is_empty())
+            .then(|| layouts::known().set_for(&entry.repo, &variant.primary))
+            .flatten()
+            .map(|set| set.name.as_str()),
         "file": variant.primary,
         "parts": variant.parts,
         "complete": variant.complete,
         "bytes": variant.bytes(),
         "sha256": (variant.files.len() == 1 || !variant.roles.is_empty()).then(|| variant.files[0].sha256.clone()).flatten(),
         "files": files,
-        "recommended": entry.catalog.is_some_and(|model| model.recommends(variant.label.as_deref(), &variant.primary)),
         "pullable": pullable && entry.metadata == "huggingface" && variant.verifiable(),
         "unsupported": variant.unsupported,
         "mtp": variant.mtp,

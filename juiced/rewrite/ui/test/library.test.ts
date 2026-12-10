@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { filterResults, fitLabel, flmJob, flmResults, isSearch, mergePages, npuEngine, parseFlm, parseSearch, progress, quantFit, quantMatches, rowQuant, searchPath, suggest, suggestedTasks, suggestionPath, type LibraryModel, type ResultFilters, type Search } from "../src/libraryData";
+import { effectiveSort, fitBudget, fitLabel, flmJob, flmResults, mergePages, npuEngine, parseFlm, parseSearch, progress, quantFit, rowQuant, searchPath, sorts, type Search } from "../src/libraryData";
 
 test("checkpoint variants keep their engine, member files and hub credential state", () => {
   const result = parseSearch({
@@ -30,7 +30,6 @@ const flm = parseFlm({
 });
 const GiB = 1024 ** 3;
 const quant = (label: string, gib: number | null, engine: string | null = null) => ({ ...parseSearch({ data: [{ repo: "a/b", quants: [{ label, file: `${label}.gguf`, bytes: gib === null ? null : gib * GiB, engine }] }] }).models[0]!.quants[0]! });
-const model = (repo: string, downloads: number | null, quants: ReturnType<typeof quant>[]): LibraryModel => ({ ...parseSearch({ data: [{ repo, downloads }] }).models[0]!, quants });
 
 test("FastFlowLM chat checkpoints become one result per family with a quant per size", () => {
   const results = flmResults(flm, "", null);
@@ -52,6 +51,10 @@ test("FastFlowLM results follow the search text and the type, and need an availa
   expect(flmResults(flm, "nothing-like-this", null)).toEqual([]);
   expect(flmResults({ ...flm, available: false }, "", null)).toEqual([]);
   expect(flmResults(null, "", null)).toEqual([]);
+  const sized = (size: "small" | "medium" | "huge") => flmResults(flm, "", null, size).map((item) => [item.name, item.quants.map((entry) => entry.label)]);
+  expect(sized("small"), "size tags are parameter counts").toEqual([["gemma3", ["1b"]]]);
+  expect(sized("medium")).toEqual([["gemma3", ["4b"]], ["qwen3", ["8b"]]]);
+  expect(sized("huge")).toEqual([]);
 });
 
 test("a quant's fit names where it runs on this machine", () => {
@@ -71,120 +74,70 @@ test("a quant's fit names where it runs on this machine", () => {
   expect(fitLabel("npu", npuEngine, machine)).toEqual(["Runs on the NPU", "good"]);
 });
 
-test("hardware and size filters combine per quant and drop models with no match", () => {
-  const machine = { gpu: 8 * GiB, ram: 32 * GiB };
-  const models = [
-    model("a/big", 500, [quant("Q4", 6), quant("Q8", 12), quant("F16", 30)]),
-    model("a/small", 9000, [quant("Q4", 0.5), quant("Q8", 1)]),
-    model("a/unknown", null, [quant("Q4", null)]),
-    ...flmResults(flm, "qwen", null),
-  ];
-  const run = (filters: Partial<ResultFilters>) => filterResults(models, { fit: null, size: null, sort: "match", ...filters }, machine).map((view) => [view.model.repo, view.quants.map((entry) => entry.label)]);
-  expect(run({}).map(([repo]) => repo), "no filter keeps the service's order and every quant").toEqual(["a/big", "a/small", "a/unknown", "flm:qwen3"]);
-  expect(run({ fit: "gpu" })).toEqual([["a/big", ["Q4"]], ["a/small", ["Q4", "Q8"]]]);
-  expect(run({ fit: "memory" }), "fits memory includes what fits the GPU, not the NPU").toEqual([["a/big", ["Q4", "Q8"]], ["a/small", ["Q4", "Q8"]]]);
-  expect(run({ fit: "npu" })).toEqual([["flm:qwen3", ["8b"]]]);
-  expect(run({ size: "small" })).toEqual([["a/small", ["Q4", "Q8"]]]);
-  expect(run({ size: "medium" })).toEqual([["a/big", ["Q4"]], ["flm:qwen3", ["8b"]]]);
-  expect(run({ size: "large", fit: "memory" })).toEqual([["a/big", ["Q8"]]]);
-  expect(run({ size: "huge", fit: "gpu" })).toEqual([]);
-  expect(quantMatches(models[0]!.quants[2]!, { fit: null, size: "huge" }, machine)).toBe(true);
+test("a listed repository keeps its estimate and is marked as a listing until it is opened", () => {
+  const result = parseSearch({ page: { limit: 12, next_cursor: "c1", pages_read: 3, partial: true }, data: [
+    { repo: "a/listed", metadata: "listing", parameters: 8e9, estimate: { bytes: 4.9e9, label: "Q4_K_M", basis: "parameters" }, quants: [{ label: "Q4_K_M", file: "m-Q4_K_M.gguf", bytes: null, native_id: null }] },
+    { repo: "a/known", metadata: "huggingface", estimate: { bytes: 1e9, label: "Q8_0", basis: "files" }, quants: [{ label: "Kokoro", kind: "bundle", file: "kokoro.gguf", bytes: 1e9, native_id: "kokoro-v1", default: { fits: true } }] },
+    { repo: "a/none", estimate: { label: "Q4_K_M" } },
+  ] });
+  expect([result.next, result.partial]).toEqual(["c1", true]);
+  expect(result.models.map((item) => [item.listing, item.estimate])).toEqual([
+    [true, { bytes: 4.9e9, label: "Q4_K_M", basis: "parameters" }],
+    [false, { bytes: 1e9, label: "Q8_0", basis: "files" }],
+    [false, null],
+  ]);
+  expect(result.models[1]!.quants[0]!.nativeId, "a known bundle names the model it adds").toBe("kokoro-v1");
+  expect(result.models.map((item) => item.quants.map((entry) => entry.isDefault)), "only the service marks a default").toEqual([[false], [true], []]);
 });
 
-test("results sort by downloads or by their smallest matching quant", () => {
-  const machine = { gpu: 8 * GiB, ram: 32 * GiB };
-  const models = [model("a/big", 500, [quant("Q4", 6), quant("Q8", 12)]), model("a/small", 9000, [quant("Q4", 0.5)]), model("a/unknown", null, [quant("Q4", null)]), model("a/mid", 500, [quant("Q4", 3), quant("Q8", 9)])];
-  const order = (sort: ResultFilters["sort"], size: ResultFilters["size"] = null) => filterResults(models, { fit: null, size, sort }, machine).map((view) => view.model.repo);
-  expect(order("downloads"), "ties keep the service's order and unknown counts go last").toEqual(["a/small", "a/big", "a/mid", "a/unknown"]);
-  expect(order("size")).toEqual(["a/small", "a/mid", "a/big", "a/unknown"]);
-  expect(order("size", "large"), "size compares only the quants that pass the filters").toEqual(["a/mid", "a/big"]);
-});
-
-const catalogModel = (id: string, task: string, gib: number | null, extra: Record<string, unknown> = {}, local: Record<string, unknown> = {}) => parseSearch({ data: [{ id, repo: `catalog/${id}`, name: id, task, source: "catalog", ...extra, quants: [
-  { label: "Q2_K", file: `${id}-Q2_K.gguf`, bytes: gib === null ? null : gib * GiB / 2, pullable: true },
-  { label: "Q4_K_M", file: `${id}-Q4_K_M.gguf`, bytes: gib === null ? null : gib * GiB, recommended: true, pullable: true, local },
-] }] }).models[0]!;
-const picks = (models: LibraryModel[], machine: { gpu: number | null; ram: number | null }) => suggest(models, machine).map((entry) => `${entry.model.id} ${entry.quant.label}`);
-
-test("suggestions take the largest recommended quant of each type that fits a share of this machine", () => {
-  const models = [
-    catalogModel("chat-1", "chat", 1), catalogModel("chat-2.5", "chat", 2.5), catalogModel("chat-5", "chat", 5), catalogModel("chat-9", "chat", 9), catalogModel("chat-17", "chat", 17), catalogModel("chat-60", "chat", 60),
-    catalogModel("embed-0.6", "embeddings", 0.6), catalogModel("embed-8", "embeddings", 8),
-    catalogModel("whisper-1.5", "transcription", 1.5), catalogModel("whisper-3", "transcription", 3),
-    catalogModel("kokoro", "tts", 0.3), catalogModel("sd-turbo", "image", 1.9),
-    catalogModel("music", "audio-generation", 1), catalogModel("trellis", "3d", 1),
-  ];
-  expect(picks(models, { gpu: 24 * GiB, ram: 64 * GiB }), "half of 24 GiB for the first chat model, an eighth for the rest").toEqual(["chat-9 Q4_K_M", "chat-2.5 Q4_K_M", "embed-0.6 Q4_K_M", "whisper-1.5 Q4_K_M", "kokoro Q4_K_M", "sd-turbo Q4_K_M"]);
-  expect(picks(models, { gpu: 88 * GiB, ram: 107 * GiB }), "the eighth stops at 4 GiB however large the machine").toEqual(["chat-17 Q4_K_M", "chat-2.5 Q4_K_M", "embed-0.6 Q4_K_M", "whisper-3 Q4_K_M", "kokoro Q4_K_M", "sd-turbo Q4_K_M"]);
-  expect(picks(models, { gpu: 8 * GiB, ram: 16 * GiB }), "a small GPU gets no image model: none fits an eighth of it").toEqual(["chat-2.5 Q4_K_M", "embed-0.6 Q4_K_M", "kokoro Q4_K_M"]);
-  expect(picks(models, { gpu: null, ram: 32 * GiB }), "without a GPU, system memory counts").toEqual(["chat-9 Q4_K_M", "chat-2.5 Q4_K_M", "embed-0.6 Q4_K_M", "whisper-3 Q4_K_M", "kokoro Q4_K_M", "sd-turbo Q4_K_M"]);
-  expect(picks(models, { gpu: null, ram: null }), "an unknown machine gets only small models").toEqual(["chat-2.5 Q4_K_M", "chat-1 Q4_K_M", "embed-0.6 Q4_K_M", "whisper-3 Q4_K_M", "kokoro Q4_K_M", "sd-turbo Q4_K_M"]);
-  expect(suggest(models, { gpu: 24 * GiB, ram: 64 * GiB }).map((entry) => entry.model.task), "chat first, then the Type filter's order; audio and 3D are not suggested").toEqual(["chat", "chat", ...suggestedTasks.slice(1)]);
-});
-
-test("the first chat suggestion takes the largest quant up to 8 bits that fits its half of the machine", () => {
-  const quant = (label: string, gib: number, extra: Record<string, unknown> = {}) => ({ label, file: `coder-${label}.gguf`, bytes: gib * GiB, pullable: true, ...extra });
-  const coder = parseSearch({ data: [{ id: "coder", repo: "catalog/coder", name: "coder", task: "chat", source: "catalog", quants: [
-    quant("Q4_K_M", 17.3, { recommended: true }), quant("Q6_K", 23.4), quant("Q8_0", 30.3), quant("UD-Q8_K_XL", 33.5), quant("BF16", 56.9), quant("Q5_K_M", 20.2, { pullable: false }),
-  ] }] }).models[0]!;
-  const small = catalogModel("chat-2.5", "chat", 2.5);
-  expect(picks([coder, small], { gpu: 88 * GiB, ram: 107 * GiB }), "44 GiB share: the 8-bit quant fits, the unquantized export is never taken").toEqual(["coder UD-Q8_K_XL", "chat-2.5 Q4_K_M"]);
-  expect(picks([coder, small], { gpu: 64 * GiB, ram: 64 * GiB }), "32 GiB share: 8 bits is too big, 6 bits fits").toEqual(["coder Q6_K", "chat-2.5 Q4_K_M"]);
-  expect(picks([coder, small], { gpu: 48 * GiB, ram: 64 * GiB }), "24 GiB share: only the recommended quant fits").toEqual(["coder Q4_K_M", "chat-2.5 Q4_K_M"]);
-  expect(picks([coder, small], { gpu: null, ram: null }), "an unknown machine keeps the recommended quant").toEqual(["chat-2.5 Q4_K_M"]);
-  expect(picks([coder], { gpu: 88 * GiB, ram: 107 * GiB }), "a model is suggested once, not again at its smaller quant").toEqual(["coder UD-Q8_K_XL"]);
-});
-
-test("suggestions leave out what is on disk, downloading, gated, of unknown size or not from the catalog", () => {
-  const machine = { gpu: 24 * GiB, ram: 64 * GiB };
-  const downloading = catalogModel("chat-8", "chat", 8);
-  downloading.quants[0]!.jobs = [{ id: "job", state: "downloading", downloaded_bytes: 1, expected_bytes: 10 }];
-  const unpullable = catalogModel("chat-7", "chat", 7);
-  unpullable.quants[1]!.pullable = false;
-  const models = [
-    catalogModel("chat-9", "chat", 9, {}, { present: true }), catalogModel("chat-8.5", "chat", 8.5, {}, { present_files: 1 }), downloading, unpullable,
-    catalogModel("chat-6", "chat", 6, { gated: true }), catalogModel("chat-5", "chat", null), { ...catalogModel("chat-4", "chat", 4), source: "huggingface" as const },
-    catalogModel("chat-3", "chat", 3), catalogModel("chat-2", "chat", 2),
-  ];
-  expect(picks(models, machine)).toEqual(["chat-3 Q4_K_M", "chat-2 Q4_K_M"]);
-  expect(picks([catalogModel("big", "chat", 30)], machine), "nothing fits: no suggestion").toEqual([]);
-  expect(picks([{ ...catalogModel("thenoise", "image", 2), quants: catalogModel("thenoise", "image", 2).quants.map((entry) => ({ ...entry, engine: "thenoise" })) }], { gpu: null, ram: 64 * GiB }), "a GPU-only engine is not suggested without a GPU").toEqual([]);
-});
-
-test("a result row offers one quant: on disk, downloading, recommended, then the best fit", () => {
+test("a result row offers one quant: on disk, downloading, the default, then the best fit", () => {
   const machine = { gpu: 8 * GiB, ram: 32 * GiB };
   const offered = (quants: ReturnType<typeof quant>[]) => rowQuant(quants, machine)?.label;
-  expect(offered([quant("Q2_K", 2), quant("Q4_K_M", 4), quant("Q8_0", 6), quant("F16", 12)]), "the common quant when it fits").toBe("Q4_K_M");
-  expect(offered([quant("Q2_K", 2), quant("Q4_K_M", 40), quant("Q8_0", 60)]), "a common quant that does not fit is passed over").toBe("Q2_K");
-  expect(offered([quant("IQ3_M", 3), quant("IQ4_XS", 5), quant("BF16", 50)]), "no common quant: the largest that fits").toBe("IQ4_XS");
+  expect(offered([quant("Q2_K", 2), { ...quant("Q4_K_M", 4), isDefault: true }, quant("Q8_0", 6), quant("F16", 12)]), "the service's default for this host").toBe("Q4_K_M");
+  expect(offered([quant("Q2_K", 2), quant("Q4_K_M", 4), quant("Q8_0", 6), quant("F16", 40)]), "no quant name is preferred: the largest that fits").toBe("Q8_0");
+  expect(offered([quant("IQ3_M", 3), quant("IQ4_XS", 5), quant("BF16", 50)]), "the largest that fits").toBe("IQ4_XS");
   expect(offered([quant("Q8_0", 60), quant("F16", 50)]), "nothing fits: the smallest").toBe("F16");
-  expect(offered([quant("Q4_K_M", 4), { ...quant("Q5_K_M", 5), recommended: true }])).toBe("Q5_K_M");
-  expect(offered([{ ...quant("Q4_K_M", 4), recommended: true }, { ...quant("Q6_K", 6), jobs: [{ id: "j", state: "downloading", downloaded_bytes: 0, expected_bytes: 6 }] }])).toBe("Q6_K");
-  expect(offered([{ ...quant("Q4_K_M", 4), recommended: true }, { ...quant("Q8_0", 6), present: true }]), "what is on disk comes first").toBe("Q8_0");
+  expect(offered([quant("Q4_K_M", 4), { ...quant("Q6_K", 6), jobs: [{ id: "j", state: "downloading", downloaded_bytes: 0, expected_bytes: 6 }] }])).toBe("Q6_K");
+  expect(offered([quant("Q4_K_M", 4), { ...quant("Q8_0", 6), present: true }]), "what is on disk comes first").toBe("Q8_0");
   expect(offered([])).toBeUndefined();
 });
 
-test("a filter with no search text searches the service with that filter instead of narrowing the suggestions", () => {
-  const none: Search = { query: "", task: null, engine: null, fit: null, size: null };
-  expect(isSearch(none)).toBe(false);
-  expect(isSearch({ ...none, query: "  " }), "blank text is no search").toBe(false);
-  for (const filter of [{ task: "embeddings" }, { engine: "vllm" }, { fit: "gpu" as const }, { size: "small" as const }, { query: "qwen" }]) expect(isSearch({ ...none, ...filter }), JSON.stringify(filter)).toBe(true);
-  expect(searchPath({ ...none, task: "embeddings" })).toBe("juiced/library/search?limit=12&task=embeddings");
-  expect(searchPath({ ...none, engine: "onnxruntime", query: " tiny " })).toBe("juiced/library/search?limit=12&q=tiny&engine=onnxruntime");
-  expect(searchPath(none), "hardware and size are applied to the pages of a plain search").toBe("juiced/library/search?limit=12");
-  expect(searchPath({ ...none, task: "chat" }, "abc=="), "the next page keeps the filter").toBe("juiced/library/search?limit=12&task=chat&cursor=abc%3D%3D");
-  expect(searchPath({ ...none, task: "chat" })).not.toContain("source=catalog");
-  expect(suggestedTasks.map(suggestionPath)).toEqual(["chat", "embeddings", "transcription", "tts", "image"].map((task) => `juiced/library/search?source=catalog&task=${task}&limit=20`));
+test("every filter but the NPU and the order go to the service", () => {
+  const none: Search = { query: "", task: null, engine: null, sort: null, size: null, fitBytes: null };
+  expect(searchPath(none), "no text lists what is trending").toBe("juiced/library/search?limit=12&sort=trending");
+  expect(searchPath({ ...none, query: " qwen3 coder " }), "text ranks by best match").toBe("juiced/library/search?limit=12&q=qwen3+coder&sort=match");
+  expect(searchPath({ ...none, task: "embeddings", engine: "onnxruntime", size: "medium", fitBytes: 8.5 * 2 ** 30, sort: "likes" })).toBe("juiced/library/search?limit=12&task=embeddings&engine=onnxruntime&sort=likes&size=medium&fit_bytes=9126805504");
+  expect(searchPath({ ...none, task: "chat" }, "abc=="), "the next page keeps the filter").toBe("juiced/library/search?limit=12&task=chat&sort=trending&cursor=abc%3D%3D");
+  expect(searchPath({ ...none, sort: "match" }), "best match needs text").toContain("sort=trending");
+  expect(searchPath({ ...none, task: "chat" })).not.toContain("source=");
+});
+
+test("the order is the chosen one, or best match with text and trending without", () => {
+  expect(effectiveSort(null, "")).toBe("trending");
+  expect(effectiveSort(null, "qwen")).toBe("match");
+  expect(effectiveSort("match", "  ")).toBe("trending");
+  expect(effectiveSort("downloads", "qwen")).toBe("downloads");
+  expect(sorts.map(([id]) => id)).toEqual(["trending", "downloads", "likes", "updated", "created", "match"]);
+});
+
+test("a hardware filter becomes the memory budget the service filters by", () => {
+  expect(fitBudget("gpu", { gpu: 8 * GiB, ram: 32 * GiB })).toBe(8 * GiB);
+  expect(fitBudget("gpu", { gpu: null, ram: 32 * GiB })).toBeNull();
+  expect(fitBudget("memory", { gpu: 8 * GiB, ram: 32 * GiB }), "memory includes what fits the GPU").toBe(32 * GiB);
+  expect(fitBudget("memory", { gpu: 96 * GiB, ram: 32 * GiB })).toBe(96 * GiB);
+  expect(fitBudget("memory", { gpu: null, ram: null }), "an unknown machine sends no budget").toBeNull();
+  expect(fitBudget("npu", { gpu: 8 * GiB, ram: 32 * GiB }), "NPU models are listed locally").toBeNull();
+  expect(fitBudget(null, { gpu: 8 * GiB, ram: 32 * GiB })).toBeNull();
 });
 
 test("pages of one search merge in order and list a repository once", () => {
   const page = (models: unknown[], next: string | null, generation = 1) => parseSearch({ artifact_generation: generation, data: models, page: { next_cursor: next } });
   const merged = mergePages([
-    page([{ id: "whisper-tiny", repo: "ggerganov/whisper.cpp", source: "catalog" }, { id: "whisper-base", repo: "ggerganov/whisper.cpp", source: "catalog" }, { repo: "a/one" }], "c1", 7),
+    page([{ repo: "ggerganov/whisper.cpp" }, { repo: "a/one" }], "c1", 7),
     page([{ repo: "A/One" }, { repo: "ggerganov/whisper.cpp" }, { repo: "a/two" }], "c2", 9),
-    page([{ repo: "a/three" }], null, 9),
+    parseSearch({ artifact_generation: 9, data: [{ repo: "a/three" }], page: { next_cursor: null, partial: true } }),
   ])!;
-  expect(merged.models.map((item) => item.id)).toEqual(["whisper-tiny", "whisper-base", "a/one", "a/two", "a/three"]);
-  expect([merged.generation, merged.next], "the first page's state and the last page's cursor").toEqual([7, null]);
+  expect(merged.models.map((item) => item.id)).toEqual(["ggerganov/whisper.cpp", "a/one", "a/two", "a/three"]);
+  expect([merged.generation, merged.next, merged.partial], "the first page's state and the last page's cursor").toEqual([7, null, true]);
   expect(mergePages([])).toBeNull();
 });
