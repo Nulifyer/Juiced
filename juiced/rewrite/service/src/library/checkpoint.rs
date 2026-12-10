@@ -371,12 +371,24 @@ fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
 /// when the hub tags the repository for text classification, since Kokoro and other ONNX
 /// exports share the layout.
 pub fn variants(files: &[FileMeta], pipeline: Option<&str>) -> Vec<Variant> {
-    let mut found: Vec<Variant> = transformers(files).into_iter().collect();
+    let mut found: Vec<Variant> = transformers(files)
+        .filter(|_| pipeline.is_none_or(generative))
+        .into_iter()
+        .collect();
     if pipeline == Some("text-classification") {
         found.extend(onnx_classifiers(files));
     }
     found.extend(thenoise(files));
     found
+}
+
+/// Pipeline tags vLLM serves as chat. A Transformers folder tagged for anything else (fill
+/// mask, image or time-series classification) is not a model it generates with.
+fn generative(pipeline: &str) -> bool {
+    matches!(
+        pipeline,
+        "text-generation" | "image-text-to-text" | "text2text-generation"
+    )
 }
 
 /// The member names a pull publishes for this variant's files, in file order.
@@ -404,6 +416,25 @@ mod tests {
             bytes: Some(bytes),
             sha256: lfs.then(|| "a".repeat(64)),
             blob: (!lfs).then(|| "b".repeat(40)),
+        }
+    }
+
+    #[test]
+    fn only_generative_transformers_folders_are_vllm_checkpoints() {
+        let files = [
+            file("config.json", 726, false),
+            file("model.safetensors", 1_000, true),
+            file("tokenizer.json", 100, true),
+        ];
+        for pipeline in [
+            "fill-mask",
+            "image-classification",
+            "time-series-forecasting",
+        ] {
+            assert!(variants(&files, Some(pipeline)).is_empty(), "{pipeline}");
+        }
+        for pipeline in [Some("text-generation"), Some("image-text-to-text"), None] {
+            assert_eq!(variants(&files, pipeline).len(), 1, "{pipeline:?}");
         }
     }
 

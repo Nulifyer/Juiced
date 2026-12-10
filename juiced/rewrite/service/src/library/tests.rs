@@ -130,6 +130,18 @@ fn listed() -> Vec<Value> {
                       "siblings": [{"rfilename": "Kokoro-82M-Q8_0.gguf"}]}));
     items.push(json!({"id": "fixture/Kokoro-Unrunnable-ONNX", "downloads": 30, "pipeline_tag": "text-to-speech", "tags": ["onnx"],
                       "siblings": [{"rfilename": "onnx/model.onnx"}, {"rfilename": "config.json"}]}));
+    let checkpoint = json!([{"rfilename": "config.json"}, {"rfilename": "model.safetensors"}, {"rfilename": "tokenizer.json"}]);
+    for (id, pipeline) in [
+        ("fixture/Wide-Base-Uncased", "fill-mask"),
+        ("fixture/Wide-Base-Vision", "image-classification"),
+        ("fixture/Wide-Base-Forecast", "time-series-forecasting"),
+    ] {
+        items.push(json!({"id": id, "downloads": 60, "pipeline_tag": pipeline, "tags": ["safetensors"], "siblings": checkpoint}));
+    }
+    for index in 1..=5 {
+        items.push(json!({"id": format!("fixture/Wide-Base-Chat-{index}"), "downloads": 50 - index, "pipeline_tag": "text-generation",
+                          "tags": ["safetensors"], "siblings": checkpoint}));
+    }
     items.push(json!({"id": "ggerganov/whisper.cpp", "downloads": 50, "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper"],
                       "siblings": [{"rfilename": "ggml-base.en.bin"}, {"rfilename": "ggml-tiny.bin"}]}));
     items
@@ -3313,5 +3325,41 @@ fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_f
         (guess.basis, guess.bytes),
         ("files", 21_000_000_000),
         "a count far below the known sizes falls back to them"
+    );
+}
+
+#[tokio::test]
+async fn the_all_format_pass_adds_a_few_generative_checkpoints_only() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let wide = library.search(None, query("wide-base")).await.unwrap();
+    let found = ids(&wide);
+    assert!(
+        found
+            .iter()
+            .all(|id| id.starts_with("fixture/Wide-Base-Chat-")),
+        "fill-mask, image and time-series checkpoints are not vLLM chat models: {found:?}"
+    );
+    assert_eq!(found.len(), WIDE_ROWS, "{found:?}");
+    for id in found {
+        assert_eq!(entry(&wide, id)["quants"][0]["engine"], "vllm");
+    }
+    let vllm = library
+        .search(
+            None,
+            SearchQuery {
+                engine: Some("vllm".into()),
+                ..query("wide-base")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!ids(&vllm).is_empty());
+    assert!(
+        ids(&vllm)
+            .iter()
+            .all(|id| id.starts_with("fixture/Wide-Base-Chat-")),
+        "{:?}",
+        ids(&vllm)
     );
 }

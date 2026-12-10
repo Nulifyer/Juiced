@@ -52,6 +52,9 @@ const FILL_PAGES: usize = 3;
 /// Repositories with a known layout or native name that one text search looks up when the
 /// listing missed them.
 const KNOWN_LOOKUPS: usize = 3;
+/// Rows the all-format pass and known layouts together may add to a text search's first
+/// page beyond `limit`; the repository the text names exactly may add one more.
+const WIDE_ROWS: usize = 3;
 const QUERY_BYTES: usize = 128;
 const QUERY_TERMS: usize = 8;
 const MAXIMUM_PULLS: usize = 64;
@@ -1548,11 +1551,15 @@ impl Library {
                     {
                         continue;
                     }
+                    if others.len() >= WIDE_ROWS {
+                        break;
+                    }
                     if let Some(entry) = self.admitted(store.as_deref(), repo, &rows)
                         && entry
                             .variants
                             .as_ref()
                             .is_some_and(|variants| !variants.is_empty())
+                        && (entry.task.is_some() || layouts::known().repo(&entry.repo).is_some())
                     {
                         others.push(entry);
                     }
@@ -1563,20 +1570,27 @@ impl Library {
             found.sort_by_key(|entry| listing::name_rank(&entry.repo, &text));
             others.sort_by_key(|entry| listing::name_rank(&entry.repo, &text));
         }
-        found.append(&mut others);
-        if wide && blocked.is_none() {
-            let typed = valid_repo(&text).then(|| text.clone());
-            let mut named: Vec<String> = layouts::known()
+        // Known layouts the words name come first among the rows beyond `limit`.
+        let mut named: Vec<String> = if wide && blocked.is_none() {
+            layouts::known()
                 .named(&terms)
                 .into_iter()
                 .filter(|repo| {
                     !found
                         .iter()
+                        .chain(&others)
                         .any(|known| known.repo.eq_ignore_ascii_case(repo))
                 })
                 .map(str::to_owned)
-                .collect();
-            named.truncate(KNOWN_LOOKUPS);
+                .collect()
+        } else {
+            Vec::new()
+        };
+        named.truncate(KNOWN_LOOKUPS.min(WIDE_ROWS));
+        others.truncate(WIDE_ROWS - named.len());
+        found.append(&mut others);
+        if wide && blocked.is_none() {
+            let typed = valid_repo(&text).then(|| text.clone());
             let wanted: Vec<String> = typed
                 .iter()
                 .cloned()
