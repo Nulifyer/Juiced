@@ -2952,6 +2952,11 @@ fn a_local_split_missing_its_table_part_is_completed_by_the_table_beside_it() {
     )
     .unwrap();
     std::fs::write(
+        root.join("ngram/Other-ngram-BF16.gguf"),
+        Gguf::ngram_table(1, 2, 5).file(5, 3_000),
+    )
+    .unwrap();
+    std::fs::write(
         root.join("imatrix-qwen4.gguf"),
         Gguf::new(0).text("general.type", "imatrix").file(4, 500),
     )
@@ -2982,7 +2987,8 @@ fn a_local_split_missing_its_table_part_is_completed_by_the_table_beside_it() {
     assert_eq!(quant.bytes, 4_000 + 2_000);
     assert_eq!(
         quant.add,
-        Some(json!({"path": first, "table": root.join("ngram/Qwen4-ngram-BF16.gguf")}))
+        Some(json!({"path": first, "table": root.join("ngram/Qwen4-ngram-BF16.gguf")})),
+        "a larger table of another tensor total is never paired"
     );
     let roles: BTreeMap<&str, &str> = inventory
         .groups

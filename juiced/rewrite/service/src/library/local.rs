@@ -215,6 +215,13 @@ fn header_cache() -> &'static std::sync::Mutex<BTreeMap<HeaderKey, Option<GgufEv
 const HEADER_CACHE: usize = 8192;
 
 /// The role evidence in a local GGUF's header, read once per file size and modification time.
+/// Every metadata key of a local GGUF, read past its tokenizer.
+fn full_local_header(location: &Path) -> Option<GgufEvidence> {
+    let bytes = std::fs::metadata(location).ok()?.len();
+    let mut file = std::fs::File::open(location).ok()?;
+    crate::profiles::read_gguf_evidence(&mut file, bytes, true).ok()
+}
+
 pub(crate) fn local_header(location: &Path) -> Option<GgufEvidence> {
     let metadata = std::fs::metadata(location).ok()?;
     let key = (
@@ -672,12 +679,20 @@ fn finish(draft: Draft, store_in_use: &BTreeSet<String>) -> LocalGroup {
         let primary = ids[0].clone();
         let in_set = sets.iter().any(|(_, members)| members.contains(&primary));
         if let ([part], false) = (missing.as_slice(), in_set) {
+            // Part 1 declares the series' tensor total after its tokenizer, so only a full
+            // header read reaches it.
+            let wanted = files
+                .iter()
+                .find(|file| file.id == primary)
+                .and_then(|file| full_local_header(&file.location))
+                .and_then(|header| header.split_tensors);
             let table = tables
                 .iter()
                 .filter(|table| {
                     local_header(&table.location).is_some_and(|header| {
                         header.split_count == Some(u64::from(total))
                             && header.split_no == Some(u64::from(part - 1))
+                            && wanted.is_none_or(|count| header.split_tensors == Some(count))
                     })
                 })
                 .max_by_key(|table| table.bytes);
