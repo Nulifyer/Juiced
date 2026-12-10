@@ -390,11 +390,15 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                 ),
                 file(
                     "Split-Q4_K_M-00002-of-00003.gguf",
-                    Gguf::part(1, 3, 9, 3).file(2, 30_000),
+                    Gguf::part(1, 3, 9, 3)
+                        .tensor_names(&["blk.1.a", "blk.1.b", "blk.1.c"])
+                        .file(2, 30_000),
                 ),
                 file(
                     "Split-Q4_K_M-00003-of-00003.gguf",
-                    Gguf::part(2, 3, 9, 3).file(3, 20_000),
+                    Gguf::part(2, 3, 9, 3)
+                        .tensor_names(&["blk.2.a", "blk.2.b", "blk.2.c"])
+                        .file(3, 20_000),
                 ),
                 file(
                     "Split-Q8_0-00001-of-00002.gguf",
@@ -403,7 +407,7 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                 file("Split-IQ4_NL.gguf", split(9).file(5, 9_000)),
                 file(
                     "mmproj-Split-F16.gguf",
-                    Gguf::new(4)
+                    Gguf::new(400)
                         .text("general.type", "mmproj")
                         .text("general.architecture", "clip")
                         .file(6, 1_000),
@@ -494,15 +498,15 @@ fn table_repo(first_total: i32) -> Vec<FakeFile> {
         ),
         file(
             "ngram/Table-ngram-BF16.gguf",
-            Gguf::part(1, 2, 4, 1).file(21, 6_000),
+            Gguf::ngram_table(1, 2, 4).file(21, 6_000),
         ),
         file(
             "ngram/Table-ngram-Q8_0.gguf",
-            Gguf::part(1, 2, 4, 1).file(22, 3_000),
+            Gguf::ngram_table(1, 2, 4).file(22, 3_000),
         ),
         file(
             "mmproj-Table-F16.gguf",
-            Gguf::new(4)
+            Gguf::new(400)
                 .text("general.type", "mmproj")
                 .text("general.architecture", "clip")
                 .file(23, 1_500),
@@ -1318,7 +1322,11 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         .unwrap();
     let opened_split = entry(&opened, SPLIT_REPO);
     assert_eq!(opened_split["quants"].as_array().unwrap().len(), 4);
-    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 3);
+    assert_eq!(
+        fixture.fake.header_requests.load(Ordering::Acquire),
+        5,
+        "the projector, two lone files and the series' later parts"
+    );
     assert!(
         fixture
             .fake
@@ -1353,7 +1361,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         4
     );
     // Only Split-F16.gguf, which has no published digest to cache its header under, is read again.
-    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 4);
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 6);
     let missing = library
         .search(
             Some(store.clone()),
@@ -2635,7 +2643,7 @@ async fn a_rate_limited_header_read_pauses_further_reads() {
     fixture.fake.limited.store(true, Ordering::Release);
     let limited = open().await.unwrap();
     let reads = fixture.fake.header_requests.load(Ordering::Acquire);
-    assert!((1..=3).contains(&reads), "{reads}");
+    assert!((1..=4).contains(&reads), "{reads}");
     let split = entry(&limited, SPLIT_REPO);
     assert_eq!(split["metadata_note"], "headers_rate_limited");
     assert!((1..=7).contains(&split["retry_after"].as_u64().unwrap()));
@@ -2886,12 +2894,12 @@ fn a_local_split_missing_its_table_part_is_completed_by_the_table_beside_it() {
     .unwrap();
     std::fs::write(
         root.join("ngram/Qwen4-ngram-BF16.gguf"),
-        Gguf::part(1, 2, 4, 1).file(2, 2_000),
+        Gguf::ngram_table(1, 2, 4).file(2, 2_000),
     )
     .unwrap();
     std::fs::write(
         root.join("ngram/Qwen4-ngram-Q8_0.gguf"),
-        Gguf::part(1, 2, 4, 1).file(3, 1_000),
+        Gguf::ngram_table(1, 2, 4).file(3, 1_000),
     )
     .unwrap();
     std::fs::write(

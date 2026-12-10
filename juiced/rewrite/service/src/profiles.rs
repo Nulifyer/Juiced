@@ -1352,11 +1352,22 @@ pub struct GgufEvidence {
     /// Every metadata entry was read, so a key it lacks is absent from the file.
     #[serde(default)]
     pub complete: bool,
+    /// The tensor names were read too: the file has at most [`NAMED_TENSORS`] tensors.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tensors_named: bool,
+    /// Every tensor is a per-layer embedding table, as in an n-gram table part.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
 }
+
+/// Files with at most this many tensors have their names read with their metadata; a table
+/// part has one, so its whole header ends within a few hundred bytes.
+pub const NAMED_TENSORS: u64 = 16;
 
 /// Reads role evidence from a reader positioned at the file's first byte. Without `full` it
 /// stops at the first `tokenizer.` entry: the tokenizer is most of a large header, and the
-/// role keys (`general.*`, `<arch>.*`) come before it in converted models.
+/// role keys (`general.*`, `<arch>.*`) come before it in converted models. After complete
+/// metadata it reads the names of up to [`NAMED_TENSORS`] tensors.
 pub fn read_gguf_evidence<R: Read + Seek>(
     reader: &mut R,
     file_bytes: u64,
@@ -1425,6 +1436,29 @@ pub fn read_gguf_evidence<R: Read + Seek>(
         }
     }
     evidence.complete = read == entries;
+    if evidence.complete && evidence.tensor_count <= NAMED_TENSORS {
+        let mut names = || -> Result<bool, Error> {
+            let mut table = evidence.tensor_count > 0;
+            for _ in 0..evidence.tensor_count {
+                let name = input.string(1024)?;
+                let dimensions = input.u32()?;
+                if dimensions == 0 || dimensions > 8 {
+                    return Err(Error::new(
+                        "invalid_gguf",
+                        "A GGUF tensor declares an unsupported dimension count.",
+                    ));
+                }
+                input.skip(u64::from(dimensions) * 8 + 12)?;
+                table &= name.starts_with(crate::engines::split::TABLE_TENSOR);
+            }
+            Ok(table)
+        };
+        // The roles stand without tensor names, so a short or odd tensor table leaves them unread.
+        if let Ok(table) = names() {
+            evidence.tensors_named = true;
+            evidence.table = table;
+        }
+    }
     if let Some(architecture) = evidence.architecture.clone() {
         for (prefix, name, value) in scoped {
             if prefix != architecture {

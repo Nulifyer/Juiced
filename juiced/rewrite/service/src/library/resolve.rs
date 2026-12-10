@@ -184,25 +184,36 @@ fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
 }
 
 /// The files whose headers settle what the repository offers: names that say companion,
-/// drafter or importance matrix, and the lone files that may fill a series' missing part. One
+/// drafter or importance matrix, the lone files that may fill a series' missing part, and
+/// the later parts of a series, which may be a table read from disk (last parts first). One
 /// opening reads at most [`MAXIMUM_HEADER_READS`] of them.
 pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
     let incomplete = !missing_series(files).is_empty();
-    files
-        .iter()
-        .filter(|file| !headers.contains_key(&file.path))
-        .filter(|file| {
-            quant::basename(&file.path)
+    let unread = files.iter().filter(|file| {
+        !headers.contains_key(&file.path)
+            && quant::basename(&file.path)
                 .to_ascii_lowercase()
                 .ends_with(".gguf")
-        })
+    });
+    let mut wanted: Vec<FileMeta> = unread
+        .clone()
         .filter(|file| match name_role(&file.path) {
             Role::Projector | Role::MtpSidecar | Role::Drafter | Role::Imatrix => true,
             Role::Model => incomplete,
             _ => false,
         })
         .cloned()
-        .collect()
+        .collect();
+    let mut parts: Vec<(bool, &FileMeta)> = unread
+        .filter(|file| name_role(&file.path) == Role::SplitPart)
+        .filter_map(|file| {
+            let (_, part, parts) = quant::split_part(&file.path)?;
+            (part > 1).then_some((part != parts, file))
+        })
+        .collect();
+    parts.sort_by_key(|(inner, _)| *inner);
+    wanted.extend(parts.into_iter().map(|(_, file)| file.clone()));
+    wanted
 }
 
 /// `name` without `.gguf`, a `-00001-of-00002` part suffix or a byte-split suffix.
@@ -386,7 +397,21 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
                 (None, None) => {}
             }
         }
-        if table.is_none() {
+        let table = table.or_else(|| {
+            present
+                .iter()
+                .filter(|(part, _)| **part > 1)
+                .find(|(_, file)| headers.get(&file.path).is_some_and(|header| header.table))
+                .map(|(part, file)| TableSlot {
+                    part: *part,
+                    parts,
+                    candidates: vec![file.clone()],
+                })
+        });
+        if table
+            .as_ref()
+            .is_none_or(|slot| present.contains_key(&slot.part))
+        {
             names.clear();
         }
         variants.push(Variant {
@@ -535,35 +560,20 @@ fn above_default_bits(variant: &Variant, parameters: Option<u64>) -> bool {
     )
 }
 
-/// The table candidate a host keeps in RAM: the highest precision that fits, else the
-/// smallest.
-pub fn table_for_host(variant: &Variant, ram: Option<u64>) -> Option<&FileMeta> {
-    let candidates = &variant.table.as_ref()?.candidates;
-    candidates
-        .iter()
-        .find(|file| ram.is_none_or(|ram| file.bytes.is_some_and(|bytes| bytes <= ram)))
-        .or(candidates.last())
-}
-
+/// Whether the model files plus a 15% context reserve fit the GPU, or system memory without
+/// one. A table part is read from disk, so it needs neither.
 fn fits(variant: &Variant, host: Host) -> bool {
     let Some(capacity) = host.gpu_bytes.or(host.ram_bytes) else {
         return false;
     };
-    let Some(model) = variant.model_bytes() else {
-        return false;
-    };
-    let table = table_for_host(variant, host.ram_bytes).and_then(|file| file.bytes);
-    model.saturating_add(model * 15 / 100) <= capacity
-        && host
-            .ram_bytes
-            .zip(table)
-            .is_none_or(|(ram, table)| table <= ram)
+    variant
+        .model_bytes()
+        .is_some_and(|model| model.saturating_add(model * 15 / 100) <= capacity)
 }
 
 /// The host rule: the highest-precision variant at or below about 8.5 bits per weight whose
-/// model files plus a 15% context reserve fit the GPU (system memory without one) and whose
-/// table fits system memory; a fitting MTP build of the same quant before the plain one; and
-/// when nothing fits, the smallest.
+/// model files plus a 15% context reserve fit the GPU (system memory without one), and when
+/// nothing fits, the smallest.
 pub fn default_variant(
     variants: &[Variant],
     host: Host,

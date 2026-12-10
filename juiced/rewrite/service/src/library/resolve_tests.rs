@@ -409,22 +409,14 @@ fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
         ram_bytes: Some(32 * GIB),
     };
     assert_eq!(picked(&variants_read, host, parameters), ("IQ3_S", true));
-    let iq3 = find(&variants_read, "IQ3_S");
-    assert_eq!(
-        table_for_host(iq3, host.ram_bytes).map(|file| file.path.as_str()),
-        Some("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf")
-    );
-    assert_eq!(
-        table_for_host(iq3, Some(64 * GIB)).map(|file| file.path.as_str()),
-        Some("ngram/Qwen4-35B-A3B-ngram-BF16.gguf")
-    );
     let small_ram = Host {
         gpu_bytes: Some(24 * GIB),
-        ram_bytes: Some(16 * GIB),
+        ram_bytes: Some(4 * GIB),
     };
     assert_eq!(
         picked(&variants_read, small_ram, parameters),
-        ("IQ2_S", false)
+        ("IQ3_S", true),
+        "the table is read from disk, so system memory doesn't limit it"
     );
 }
 
@@ -514,6 +506,84 @@ fn unsloth_moe_repository_keeps_folders_and_never_offers_drafters() {
     assert_eq!(
         picked(&variants, host(256 * GIB), parameters),
         ("UD-Q4_K_XL", true)
+    );
+}
+
+#[test]
+fn unsloth_qwen4_parts_that_hold_only_the_ngram_table_are_read_from_disk() {
+    let info = unsloth_35b();
+    let none = Headers::new();
+    let wanted = wanted_headers(&info.files, &none);
+    let later: Vec<&str> = paths(&wanted)
+        .into_iter()
+        .filter(|path| !path.contains("-00001-of-"))
+        .filter(|path| quant::split_part(path).is_some())
+        .collect();
+    assert_eq!(
+        later,
+        [
+            "BF16/Qwen4-35B-A3B-BF16-00003-of-00003.gguf",
+            "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+            "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf",
+            "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+            "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf",
+            "BF16/Qwen4-35B-A3B-BF16-00002-of-00003.gguf",
+        ],
+        "last parts first"
+    );
+    let ngram = Gguf::ngram_table(1, 2, 912).evidence(false);
+    assert!(ngram.table && ngram.tensors_named);
+    let mut headers: Headers = later
+        .iter()
+        .filter(|path| path.ends_with("-00002-of-00002.gguf"))
+        .map(|path| (path.to_string(), ngram.clone()))
+        .collect();
+    headers.insert(
+        "BF16/Qwen4-35B-A3B-BF16-00003-of-00003.gguf".into(),
+        Gguf::ngram_table(2, 3, 913).evidence(false),
+    );
+    headers.insert(
+        "BF16/Qwen4-35B-A3B-BF16-00002-of-00003.gguf".into(),
+        Gguf::part(1, 3, 913, 2)
+            .tensor_names(&["blk.20.ffn_up_exps.weight", "output.weight"])
+            .evidence(false),
+    );
+    let variants = variants(&info.files, &headers, true);
+    let iq2 = find(&variants, "UD-IQ2_M");
+    assert!(iq2.complete);
+    assert_eq!(iq2.model_bytes(), Some(15_092_736_096));
+    assert_eq!(iq2.bytes(), Some(15_092_736_096 + 11_520_258_240));
+    let slot = iq2.table.as_ref().unwrap();
+    assert_eq!((slot.part, slot.parts), (2, 2));
+    assert_eq!(
+        paths(&slot.candidates),
+        ["UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf"]
+    );
+    assert!(
+        iq2.names.is_empty(),
+        "the published names already form the series"
+    );
+    let bf16 = find(&variants, "BF16");
+    assert_eq!(bf16.model_bytes(), Some(36_113_704_416 + 35_736_365_888));
+    assert_eq!(bf16.table.as_ref().unwrap().part, 3);
+    for unread in super::variants(&info.files, &none, true) {
+        assert!(unread.table.is_none(), "{:?}", unread.label);
+    }
+    assert!(
+        variants
+            .iter()
+            .all(|variant| !variant.primary.starts_with("MTP/")
+                && !variant.primary.starts_with("engram/")
+                && variant.primary != "imatrix_unsloth.gguf_file")
+    );
+    let host = |gpu: u64| Host {
+        gpu_bytes: Some(gpu),
+        ram_bytes: Some(128 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, host(32 * GIB), info.parameters),
+        ("UD-Q4_K_XL", true),
+        "a 32 GiB GPU holds the 24.7 GB Q4 once its table is left out"
     );
 }
 

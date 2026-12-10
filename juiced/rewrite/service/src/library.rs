@@ -628,7 +628,10 @@ impl Library {
                 evidence
             }
         };
-        (evidence.complete || !full).then_some(evidence)
+        let named = evidence.tensors_named
+            || !evidence.complete
+            || evidence.tensor_count > crate::profiles::NAMED_TENSORS;
+        ((evidence.complete || !full) && named).then_some(evidence)
     }
 
     fn keep_header(
@@ -2233,8 +2236,8 @@ impl Library {
     }
 
     /// The files a pull of `variant` downloads: its table slot filled with the requested
-    /// table file, else the highest precision that fits system memory and disk, and the
-    /// requested projector, else the best-matched one unless `skip_projector`.
+    /// table file, else the highest precision that fits on disk (llama.cpp reads it from
+    /// there), and the requested projector, else the best-matched one unless `skip_projector`.
     fn chosen_companions(
         &self,
         store: &ArtifactStore,
@@ -2252,14 +2255,12 @@ impl Library {
                 .collect();
             let candidate = match named.as_slice() {
                 [] => {
-                    let ram = self.known_host().ram_bytes;
                     let model = variant.model_bytes().unwrap_or(0);
                     slot.candidates
                         .iter()
                         .find(|file| {
                             file.bytes.is_some_and(|bytes| {
-                                ram.is_none_or(|ram| bytes <= ram)
-                                    && store.require_space(model.saturating_add(bytes)).is_ok()
+                                store.require_space(model.saturating_add(bytes)).is_ok()
                             })
                         })
                         .or(slot.candidates.last())
@@ -2939,6 +2940,7 @@ fn variant_json(
         "parts": variant.parts,
         "complete": variant.complete,
         "bytes": variant.bytes(),
+        "model_bytes": variant.model_bytes(),
         "sha256": (variant.files.len() == 1 || !variant.roles.is_empty()).then(|| variant.files[0].sha256.clone()).flatten(),
         "files": files,
         "pullable": pullable && entry.metadata == "huggingface" && variant.verifiable(),
