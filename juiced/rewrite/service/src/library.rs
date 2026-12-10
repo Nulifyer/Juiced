@@ -1556,18 +1556,16 @@ impl Library {
         found.append(&mut others);
         if wide && blocked.is_none() {
             let typed = valid_repo(&text).then(|| text.clone());
-            let mut named: Vec<String> = Vec::new();
-            for (repo, name) in layouts::known().named() {
-                let words = format!("{repo} {name}").to_ascii_lowercase();
-                if terms.iter().all(|term| words.contains(term.as_str()))
-                    && !named.iter().any(|known| known.eq_ignore_ascii_case(repo))
-                    && !found
+            let mut named: Vec<String> = layouts::known()
+                .named(&terms)
+                .into_iter()
+                .filter(|repo| {
+                    !found
                         .iter()
                         .any(|known| known.repo.eq_ignore_ascii_case(repo))
-                {
-                    named.push(repo.to_owned());
-                }
-            }
+                })
+                .map(str::to_owned)
+                .collect();
             named.truncate(KNOWN_LOOKUPS);
             let wanted: Vec<String> = typed
                 .iter()

@@ -214,9 +214,11 @@ impl KnownLayouts {
             })
     }
 
-    /// Every repository with a name search text can match: each known repository with its
-    /// set names, then each alias with its native name.
-    pub fn named(&self) -> impl Iterator<Item = (&str, String)> {
+    /// The repositories whose name, set names or alias names hold every search term at a word
+    /// start. Only layouts a GGUF listing can't stand for are searched: the known repositories
+    /// and the aliases of non-GGUF files. Aliases of GGUF repositories exist for native names
+    /// only, so a search never surfaces them as picks.
+    pub fn named(&self, terms: &[String]) -> Vec<&str> {
         let repos = self.repos.iter().map(|known| {
             let sets: Vec<&str> = known.sets.iter().map(|set| set.name.as_str()).collect();
             (known.repo.as_str(), sets.join(" "))
@@ -224,14 +226,41 @@ impl KnownLayouts {
         let aliases = self
             .aliases
             .iter()
+            .filter(|alias| {
+                alias
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| !file.to_ascii_lowercase().ends_with(".gguf"))
+            })
             .map(|alias| (alias.repo.as_str(), alias.name.clone()));
-        repos.chain(aliases)
+        let mut found: Vec<&str> = Vec::new();
+        for (repo, names) in repos.chain(aliases) {
+            let words = format!("{repo} {names}").to_ascii_lowercase();
+            if !terms.is_empty()
+                && terms.iter().all(|term| starts_a_word(&words, term))
+                && !found.iter().any(|known| known.eq_ignore_ascii_case(repo))
+            {
+                found.push(repo);
+            }
+        }
+        found
     }
 
     /// The set a pull of `primary` from `repo` publishes, for the name it suggests.
     pub fn set_for(&self, repo: &str, primary: &str) -> Option<&FileSet> {
         self.sets(repo).iter().find(|set| set.primary == primary)
     }
+}
+
+/// Whether `term`, at least three characters long, begins at a word start in `words`.
+fn starts_a_word(words: &str, term: &str) -> bool {
+    term.len() >= 3
+        && words.match_indices(term).any(|(index, _)| {
+            words[..index]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !before.is_ascii_alphanumeric())
+        })
 }
 
 pub fn known() -> &'static KnownLayouts {

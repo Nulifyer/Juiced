@@ -2201,6 +2201,32 @@ async fn hub_skipped_search_reads_only_the_cache() {
 }
 
 #[test]
+fn a_search_names_only_layouts_a_gguf_listing_cannot_stand_for() {
+    let named = |text: &str| {
+        let terms: Vec<String> = text
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect();
+        layouts::known().named(&terms)
+    };
+    for text in [
+        "qwen3", "it", "q", "en", "gemma", "granite", "embed", "sd-turbo",
+    ] {
+        assert!(
+            named(text).is_empty(),
+            "{text:?} named the curated repositories {:?}",
+            named(text)
+        );
+    }
+    assert_eq!(named("kokoro"), ["mikkoph/kokoro-onnx"]);
+    assert_eq!(named("kokoro-v1"), ["mikkoph/kokoro-onnx"]);
+    assert_eq!(named("moonshine"), ["moonshine-ai/moonshine-streaming"]);
+    assert_eq!(named("whisper"), ["ggerganov/whisper.cpp"]);
+    assert_eq!(named("whisper large"), ["ggerganov/whisper.cpp"]);
+    assert!(named("oonshine").is_empty(), "a term starts a word");
+}
+
+#[test]
 fn known_layouts_pin_engines_and_complete_their_moonshine_sets() {
     let known = super::layouts::known();
     assert_eq!(
