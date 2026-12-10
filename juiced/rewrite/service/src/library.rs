@@ -1587,8 +1587,7 @@ impl Library {
             Vec::new()
         };
         named.truncate(KNOWN_LOOKUPS.min(WIDE_ROWS));
-        others.truncate(WIDE_ROWS - named.len());
-        found.append(&mut others);
+        let mut layout_rows: Vec<Entry> = Vec::new();
         if wide && blocked.is_none() {
             let typed = valid_repo(&text).then(|| text.clone());
             let wanted: Vec<String> = typed
@@ -1623,12 +1622,16 @@ impl Library {
                 );
                 if typed.as_ref() == Some(repo) {
                     found.retain(|known| !known.repo.eq_ignore_ascii_case(&entry.repo));
+                    others.retain(|known| !known.repo.eq_ignore_ascii_case(&entry.repo));
                     found.insert(0, entry);
                 } else if task.is_none_or(|task| entry.task.is_none_or(|own| own == task)) {
-                    found.push(entry);
+                    layout_rows.push(entry);
                 }
             }
         }
+        others.truncate(WIDE_ROWS - layout_rows.len());
+        found.append(&mut others);
+        found.append(&mut layout_rows);
         if let Some(repo) = exact.as_deref() {
             let infos = if skip_hub {
                 self.hub
