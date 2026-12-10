@@ -572,8 +572,8 @@ fn fits(variant: &Variant, host: Host) -> bool {
 }
 
 /// The host rule: the highest-precision variant at or below about 8.5 bits per weight whose
-/// model files plus a 15% context reserve fit the GPU (system memory without one), and when
-/// nothing fits, the smallest.
+/// model files plus a 15% context reserve fit the GPU (system memory without one), the plain
+/// build of its quant before an MTP build, and when nothing fits, the smallest.
 pub fn default_variant(
     variants: &[Variant],
     host: Host,
@@ -601,11 +601,12 @@ pub fn default_variant(
                 .then(right.primary.cmp(&left.primary))
         });
     if let Some((index, variant)) = chosen {
+        // Until engines report MTP support, an MTP build stays listed but not the default.
         let token = quant::label_for(&variant.primary);
-        let sibling = (variant.mtp != Some(true))
+        let sibling = (variant.mtp == Some(true))
             .then(|| {
                 eligible.iter().find(|(_, other)| {
-                    other.mtp == Some(true)
+                    other.mtp != Some(true)
                         && quant::label_for(&other.primary) == token
                         && fits(other, host)
                 })

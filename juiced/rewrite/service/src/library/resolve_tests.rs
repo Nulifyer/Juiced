@@ -272,7 +272,8 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
     };
     assert_eq!(
         picked(&variants, host(16 * GIB), parameters),
-        ("IQ3_S-mtp", true)
+        ("IQ3_S", true),
+        "the plain build until engines report MTP support"
     );
     assert_eq!(
         picked(&variants, host(13_700_000_000), parameters),
@@ -280,7 +281,7 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
     );
     assert_eq!(
         picked(&variants, host(12 * GIB), parameters),
-        ("IQ3_XXS-mtp", true)
+        ("IQ3_XXS", true)
     );
     assert_eq!(
         picked(&variants, host(4 * GIB), parameters),
@@ -294,10 +295,7 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
         gpu_bytes: None,
         ram_bytes: Some(12 * GIB),
     };
-    assert_eq!(
-        picked(&variants, ram_only, parameters),
-        ("IQ3_XXS-mtp", true)
-    );
+    assert_eq!(picked(&variants, ram_only, parameters), ("IQ3_XXS", true));
 }
 
 #[test]
