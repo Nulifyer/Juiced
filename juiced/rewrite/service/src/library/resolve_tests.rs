@@ -1,0 +1,685 @@
+use super::*;
+use crate::library::hub::{RepoInfo, parse_info};
+use crate::library::test_gguf::Gguf;
+
+const GIB: u64 = 1 << 30;
+
+fn repo(body: &[u8]) -> RepoInfo {
+    parse_info(body, 256).unwrap()
+}
+
+fn ista_27b() -> RepoInfo {
+    repo(include_bytes!(
+        "fixtures/ISTA-DASLab_Qwen3.8-27B-GSQ-RCO-GGUF.json"
+    ))
+}
+
+fn ista_35b() -> RepoInfo {
+    repo(include_bytes!(
+        "fixtures/ISTA-DASLab_Qwen4-35B-A3B-GSQ-RCO-GGUF.json"
+    ))
+}
+
+fn unsloth_35b() -> RepoInfo {
+    repo(include_bytes!("fixtures/unsloth_Qwen4-35B-A3B-GGUF.json"))
+}
+
+fn unsloth_27b() -> RepoInfo {
+    repo(include_bytes!("fixtures/unsloth_Qwen3.8-27B-GGUF.json"))
+}
+
+fn bartowski() -> RepoInfo {
+    repo(include_bytes!("fixtures/bartowski_Qwen3.8-27B-GGUF.json"))
+}
+
+fn mradermacher() -> RepoInfo {
+    repo(include_bytes!(
+        "fixtures/mradermacher_Qwen3-235B-A22B-i1-GGUF.json"
+    ))
+}
+
+fn file(path: &str, bytes: u64) -> FileMeta {
+    FileMeta {
+        path: path.to_owned(),
+        bytes: Some(bytes),
+        sha256: Some(format!("{:0>64}", bytes % 1_000_000)),
+        blob: None,
+    }
+}
+
+fn paths(files: &[FileMeta]) -> Vec<&str> {
+    files.iter().map(|file| file.path.as_str()).collect()
+}
+
+fn labels(variants: &[Variant]) -> Vec<&str> {
+    variants
+        .iter()
+        .map(|variant| variant.label.as_deref().unwrap_or(""))
+        .collect()
+}
+
+fn find<'a>(variants: &'a [Variant], label: &str) -> &'a Variant {
+    variants
+        .iter()
+        .find(|variant| variant.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no variant {label} in {:?}", labels(variants)))
+}
+
+fn projector() -> Gguf {
+    Gguf::new(400)
+        .text("general.type", "mmproj")
+        .text("general.architecture", "clip")
+}
+
+fn imatrix() -> Gguf {
+    Gguf::new(0).text("general.type", "imatrix")
+}
+
+/// Part 1 of an ISTA Qwen4-35B-A3B build: its split keys sit after the tokenizer.
+fn qwen4_first_part() -> Gguf {
+    Gguf::model("qwen4exp", Some("Qwen4-35B-A3B"), 911)
+        .u32("qwen4exp.nextn_predict_layers", 1)
+        .u32("qwen4exp.ple.embedding_length", 256)
+        .tokens(64)
+        .split(0, 2, 912)
+}
+
+fn table() -> Gguf {
+    Gguf::part(1, 2, 912, 1)
+}
+
+fn picked(variants: &[Variant], host: Host, parameters: Option<u64>) -> (&str, bool) {
+    let pick = default_variant(variants, host, parameters).expect("a default variant");
+    (
+        variants[pick.index].label.as_deref().unwrap_or(""),
+        pick.fits,
+    )
+}
+
+#[test]
+fn role_reads_stop_at_the_tokenizer_and_full_reads_reach_the_split_keys() {
+    let header = qwen4_first_part();
+    let role = header.evidence(false);
+    assert_eq!(role.architecture.as_deref(), Some("qwen4exp"));
+    assert_eq!(role.basename.as_deref(), Some("Qwen4-35B-A3B"));
+    assert_eq!(role.context_length, Some(262_144));
+    assert_eq!(role.nextn_predict_layers, Some(1));
+    assert!(role.per_layer_table);
+    assert_eq!((role.split_no, role.split_tensors), (None, None));
+    assert!(!role.complete);
+
+    let full = header.evidence(true);
+    assert_eq!(full.split_no, Some(0));
+    assert_eq!(full.split_count, Some(2));
+    assert_eq!(full.split_tensors, Some(912));
+    assert_eq!(full.tensor_count, 911);
+    assert!(full.complete);
+
+    let table = table().evidence(false);
+    assert_eq!(table.architecture, None);
+    assert_eq!(
+        (table.split_no, table.split_count, table.split_tensors),
+        (Some(1), Some(2), Some(912))
+    );
+    assert_eq!(table.tensor_count, 1);
+    assert!(table.complete);
+
+    let truncated = qwen4_first_part().header();
+    let error =
+        crate::profiles::read_gguf_evidence(&mut std::io::Cursor::new(&truncated[..40]), 40, false);
+    assert!(error.is_err());
+}
+
+#[test]
+fn names_alone_classify_companions_drafters_and_byte_splits() {
+    for (path, role) in [
+        ("Model-Q4_K_M.gguf", Role::Model),
+        ("ggml-base.en-q5_0.bin", Role::Model),
+        ("Model-Q4_K_M-00002-of-00003.gguf", Role::SplitPart),
+        ("imatrix-qwen3.8-27b.gguf", Role::Imatrix),
+        ("Qwen3.8-27B-imatrix.gguf", Role::Imatrix),
+        ("mmproj-F16.gguf", Role::Projector),
+        ("MTP/mtp-Qwen3.8-27B-Q4_0.gguf", Role::MtpSidecar),
+        ("mtp-Model.gguf", Role::MtpSidecar),
+        ("Model-mtp-UD-Q4_K_XL.gguf", Role::MtpSidecar),
+        ("MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf", Role::Drafter),
+        ("eagle3-Model.gguf", Role::Drafter),
+        ("dflash.gguf", Role::Drafter),
+        ("Model.i1-Q4_K_M.gguf.part2of3", Role::ByteSplit),
+        ("mtp-patch/mtp-patch-20261207.bin", Role::Other),
+        (
+            "tensor-allocation/Model-IQ3_S.rco-allocation.txt",
+            Role::Other,
+        ),
+        ("Model-IQ3_S-mtp.gguf", Role::Model),
+    ] {
+        assert_eq!(name_role(path), role, "{path}");
+    }
+    assert_eq!(
+        byte_split("dir/Model.i1-Q4_K_M.gguf.part2of3"),
+        Some(("Model.i1-Q4_K_M", 2, 3))
+    );
+    for path in [
+        "Model.gguf.part0of3",
+        "Model.gguf.part4of3",
+        "Model.gguf.part1of1",
+        "Model.gguf.partAof3",
+        "Model.gguf.part1of",
+    ] {
+        assert_eq!(byte_split(path), None, "{path}");
+    }
+    assert_eq!(Role::MtpSidecar.name(), "drafter");
+    assert_eq!(Role::TablePart.name(), "table");
+}
+
+#[test]
+fn a_header_outranks_the_file_name() {
+    let llama = Gguf::model("llama", Some("Model"), 10).evidence(false);
+    assert_eq!(
+        role("model.gguf", Some(&imatrix().evidence(false))),
+        Role::Imatrix
+    );
+    assert_eq!(
+        role("vision.gguf", Some(&projector().evidence(false))),
+        Role::Projector
+    );
+    let clip = Gguf::new(5)
+        .text("general.architecture", "clip")
+        .evidence(false);
+    assert_eq!(role("vision.gguf", Some(&clip)), Role::Projector);
+    let adapter = Gguf::new(5)
+        .text("general.type", "adapter")
+        .text("general.architecture", "llama")
+        .evidence(false);
+    assert_eq!(role("Model-Q4_K_M.gguf", Some(&adapter)), Role::Adapter);
+    let dflash = Gguf::new(5)
+        .text("general.architecture", "dflash")
+        .evidence(false);
+    assert_eq!(role("draft.gguf", Some(&dflash)), Role::Drafter);
+    assert_eq!(role("mmproj-looking.gguf", Some(&llama)), Role::Model);
+    assert_eq!(role("mtp-Model.gguf", Some(&llama)), Role::MtpSidecar);
+    assert_eq!(
+        role("ngram/table-BF16.gguf", Some(&table().evidence(false))),
+        Role::TablePart
+    );
+    assert_eq!(
+        role("Model-00002-of-00002.gguf", Some(&table().evidence(false))),
+        Role::SplitPart
+    );
+    assert_eq!(role("model.gguf.part1of2", Some(&llama)), Role::ByteSplit);
+}
+
+#[test]
+fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
+    let info = ista_27b();
+    assert_eq!(info.parameters, Some(26_895_998_464));
+    let none = Headers::new();
+    assert_eq!(
+        paths(&wanted_headers(&info.files, &none)),
+        ["imatrix-qwen3.8-27b.gguf", "mmproj-Qwen3.8-27B-BF16.gguf"]
+    );
+    let headers = Headers::from([
+        (
+            "imatrix-qwen3.8-27b.gguf".to_owned(),
+            imatrix().evidence(false),
+        ),
+        (
+            "mmproj-Qwen3.8-27B-BF16.gguf".to_owned(),
+            projector().evidence(false),
+        ),
+    ]);
+    assert!(wanted_headers(&info.files, &headers).is_empty());
+    let roles = roles(&info.files, &headers);
+    let role_of = |path: &str| {
+        roles[info
+            .files
+            .iter()
+            .position(|file| file.path == path)
+            .unwrap()]
+    };
+    assert_eq!(role_of("imatrix-qwen3.8-27b.gguf"), Role::Imatrix);
+    assert_eq!(role_of("mmproj-Qwen3.8-27B-BF16.gguf"), Role::Projector);
+
+    let variants = variants(&info.files, &headers);
+    assert_eq!(
+        labels(&variants),
+        [
+            "IQ2_S-mtp",
+            "IQ2_S",
+            "IQ2_XS-mtp",
+            "IQ2_XS",
+            "IQ3_S-mtp",
+            "IQ3_S",
+            "IQ3_XXS-mtp",
+            "IQ3_XXS"
+        ]
+    );
+    for variant in &variants {
+        assert!(variant.complete && variant.table.is_none() && variant.unsupported.is_none());
+        let label = variant.label.as_deref().unwrap();
+        assert_eq!(
+            variant.mtp,
+            label.ends_with("-mtp").then_some(true),
+            "{label}"
+        );
+        assert_eq!(paths(&variant.projectors), ["mmproj-Qwen3.8-27B-BF16.gguf"]);
+    }
+
+    let parameters = info.parameters;
+    let host = |gpu: u64| Host {
+        gpu_bytes: Some(gpu),
+        ram_bytes: Some(64 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, host(16 * GIB), parameters),
+        ("IQ3_S-mtp", true)
+    );
+    assert_eq!(
+        picked(&variants, host(13_700_000_000), parameters),
+        ("IQ3_S", true)
+    );
+    assert_eq!(
+        picked(&variants, host(12 * GIB), parameters),
+        ("IQ3_XXS-mtp", true)
+    );
+    assert_eq!(
+        picked(&variants, host(4 * GIB), parameters),
+        ("IQ2_XS", false)
+    );
+    assert_eq!(
+        picked(&variants, Host::default(), parameters),
+        ("IQ2_XS", false)
+    );
+    let ram_only = Host {
+        gpu_bytes: None,
+        ram_bytes: Some(12 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, ram_only, parameters),
+        ("IQ3_XXS-mtp", true)
+    );
+}
+
+#[test]
+fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
+    let info = ista_35b();
+    let none = Headers::new();
+    let roles_without = roles(&info.files, &none);
+    for (file, role) in info.files.iter().zip(&roles_without) {
+        if file.path.starts_with("ngram/") {
+            assert_eq!(*role, Role::Pending, "{}", file.path);
+        }
+    }
+    let unread = variants(&info.files, &none);
+    assert_eq!(labels(&unread), ["IQ2_S", "IQ3_S", "IQ3_XXS", "Q2_K_XL"]);
+    assert!(
+        unread
+            .iter()
+            .all(|variant| !variant.complete && variant.table.is_none())
+    );
+    assert_eq!(
+        paths(&wanted_headers(&info.files, &none)),
+        [
+            "mmproj-Qwen4-35B-A3B-BF16.gguf",
+            "ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
+            "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+        ]
+    );
+    assert!(
+        info.files
+            .iter()
+            .all(|file| !file.path.ends_with(".txt") && file.path != "README.md")
+    );
+
+    let mut headers = Headers::from([
+        (
+            "mmproj-Qwen4-35B-A3B-BF16.gguf".to_owned(),
+            projector().evidence(false),
+        ),
+        (
+            "ngram/Qwen4-35B-A3B-ngram-BF16.gguf".to_owned(),
+            table().evidence(false),
+        ),
+        (
+            "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf".to_owned(),
+            table().evidence(false),
+        ),
+    ]);
+    let variants_read = variants(&info.files, &headers);
+    assert_eq!(
+        labels(&variants_read),
+        ["IQ2_S", "IQ3_S", "IQ3_XXS", "Q2_K_XL"]
+    );
+    for variant in &variants_read {
+        assert!(variant.complete, "{:?}", variant.label);
+        let slot = variant.table.as_ref().unwrap();
+        assert_eq!((slot.part, slot.parts), (2, 2));
+        assert_eq!(
+            paths(&slot.candidates),
+            [
+                "ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
+                "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+            ]
+        );
+        assert_eq!(variant.files[1].path, "ngram/Qwen4-35B-A3B-ngram-BF16.gguf");
+        let prefix = variant.primary.trim_end_matches("-00001-of-00002.gguf");
+        assert_eq!(
+            variant.names,
+            [
+                variant.primary.clone(),
+                format!("{prefix}-00002-of-00002.gguf")
+            ]
+        );
+        assert_eq!(variant.model_bytes(), variant.files[0].bytes);
+        assert_eq!(
+            paths(&variant.projectors),
+            ["mmproj-Qwen4-35B-A3B-BF16.gguf"]
+        );
+    }
+    let iq3 = find(&variants_read, "IQ3_S");
+    let q8 = with_table(iq3, "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf").unwrap();
+    assert_eq!(q8.files[1].path, "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf");
+    assert_eq!(q8.names, iq3.names);
+    assert!(with_table(iq3, "mmproj-Qwen4-35B-A3B-BF16.gguf").is_none());
+
+    headers.insert(
+        "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf".to_owned(),
+        qwen4_first_part().evidence(true),
+    );
+    let full = variants(&info.files, &headers);
+    let iq3 = find(&full, "IQ3_S");
+    assert!(iq3.complete && iq3.table.is_some());
+    assert_eq!(iq3.mtp, Some(true));
+
+    headers.insert(
+        "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf".to_owned(),
+        Gguf::model("qwen4exp", None, 899)
+            .tokens(1)
+            .split(0, 2, 900)
+            .evidence(true),
+    );
+    let mismatched = variants(&info.files, &headers);
+    let iq3 = find(&mismatched, "IQ3_S");
+    assert!(!iq3.complete && iq3.table.is_none());
+    assert!(find(&mismatched, "IQ2_S").complete);
+
+    let parameters = info.parameters;
+    let host = Host {
+        gpu_bytes: Some(24 * GIB),
+        ram_bytes: Some(32 * GIB),
+    };
+    assert_eq!(picked(&variants_read, host, parameters), ("IQ3_S", true));
+    let iq3 = find(&variants_read, "IQ3_S");
+    assert_eq!(
+        table_for_host(iq3, host.ram_bytes).map(|file| file.path.as_str()),
+        Some("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf")
+    );
+    assert_eq!(
+        table_for_host(iq3, Some(64 * GIB)).map(|file| file.path.as_str()),
+        Some("ngram/Qwen4-35B-A3B-ngram-BF16.gguf")
+    );
+    let small_ram = Host {
+        gpu_bytes: Some(24 * GIB),
+        ram_bytes: Some(16 * GIB),
+    };
+    assert_eq!(
+        picked(&variants_read, small_ram, parameters),
+        ("IQ2_S", false)
+    );
+}
+
+#[test]
+fn a_table_that_disagrees_with_its_siblings_fills_nothing() {
+    let files = vec![
+        file("Model-Q4_K_M-00001-of-00002.gguf", 100),
+        file("tables/table-BF16.gguf", 50),
+        file("tables/table-Q8_0.gguf", 25),
+    ];
+    let headers = Headers::from([
+        (
+            "tables/table-BF16.gguf".to_owned(),
+            Gguf::part(1, 2, 912, 1).evidence(false),
+        ),
+        (
+            "tables/table-Q8_0.gguf".to_owned(),
+            Gguf::part(1, 2, 912, 2).evidence(false),
+        ),
+    ]);
+    let variants = variants(&files, &headers);
+    assert_eq!(variants.len(), 1);
+    assert!(!variants[0].complete && variants[0].table.is_none());
+
+    let wrong_slot = Headers::from([(
+        "tables/table-BF16.gguf".to_owned(),
+        Gguf::part(1, 3, 912, 1).evidence(false),
+    )]);
+    let variants = super::variants(&files[..2], &wrong_slot);
+    assert!(variants.iter().all(|variant| variant.table.is_none()));
+
+    let two_missing = vec![
+        file("Model-Q4_K_M-00001-of-00003.gguf", 100),
+        file("tables/table-BF16.gguf", 50),
+    ];
+    let headers = Headers::from([(
+        "tables/table-BF16.gguf".to_owned(),
+        Gguf::part(1, 3, 912, 1).evidence(false),
+    )]);
+    let variants = super::variants(&two_missing, &headers);
+    assert!(!variants[0].complete && variants[0].table.is_none());
+}
+
+#[test]
+fn unsloth_moe_repository_keeps_folders_and_never_offers_drafters() {
+    let info = unsloth_35b();
+    let none = Headers::new();
+    let variants = variants(&info.files, &none);
+    assert_eq!(
+        labels(&variants),
+        ["BF16", "Q8_0", "UD-IQ2_M", "UD-Q4_K_XL", "UD-Q8_K_XL"]
+    );
+    assert!(variants.iter().all(|variant| variant.complete));
+    assert!(
+        variants
+            .iter()
+            .all(|variant| !variant.primary.starts_with("MTP/"))
+    );
+    let roles = roles(&info.files, &none);
+    for (file, role) in info.files.iter().zip(&roles) {
+        if let Some(name) = file.path.strip_prefix("MTP/") {
+            let expected = if name.starts_with("dflash-") {
+                Role::Drafter
+            } else {
+                Role::MtpSidecar
+            };
+            assert_eq!(*role, expected, "{}", file.path);
+        }
+    }
+    assert_eq!(
+        paths(&find(&variants, "UD-Q4_K_XL").projectors),
+        ["mmproj-BF16.gguf", "mmproj-F16.gguf", "mmproj-F32.gguf"]
+    );
+    let parameters = info.parameters;
+    let host = |gpu: u64| Host {
+        gpu_bytes: Some(gpu),
+        ram_bytes: Some(128 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, host(32 * GIB), parameters),
+        ("UD-IQ2_M", true)
+    );
+    assert_eq!(
+        picked(&variants, host(48 * GIB), parameters),
+        ("UD-Q4_K_XL", true)
+    );
+    assert_eq!(
+        picked(&variants, host(256 * GIB), parameters),
+        ("UD-Q4_K_XL", true)
+    );
+}
+
+#[test]
+fn projectors_pair_deepest_first_then_sixteen_bit() {
+    let info = unsloth_27b();
+    let mut files = info.files.clone();
+    files.push(file("BF16/mmproj-F32.gguf", 2_000));
+    files.push(file("BF16/mmproj-Q8_0.gguf", 500));
+    files.push(file("other/mmproj-F16.gguf", 1_000));
+    let none = Headers::new();
+    let variants = variants(&files, &none);
+    assert_eq!(
+        paths(&find(&variants, "BF16").projectors),
+        [
+            "BF16/mmproj-F32.gguf",
+            "BF16/mmproj-Q8_0.gguf",
+            "mmproj-BF16.gguf",
+            "mmproj-F16.gguf"
+        ]
+    );
+    assert_eq!(
+        paths(&find(&variants, "Q4_0").projectors),
+        ["mmproj-BF16.gguf", "mmproj-F16.gguf"]
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|variant| !variant.primary.contains("mtp"))
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|variant| variant.primary != "imatrix_unsloth.gguf")
+    );
+
+    let headers = Headers::from([
+        (
+            "Qwen3.8-27B-Q4_0.gguf".to_owned(),
+            Gguf::model("qwen3", Some("Qwen3.8-27B"), 10).evidence(false),
+        ),
+        (
+            "mmproj-F16.gguf".to_owned(),
+            projector()
+                .text("general.basename", "Other-Model")
+                .evidence(false),
+        ),
+    ]);
+    let variants = super::variants(&files, &headers);
+    assert_eq!(
+        paths(&find(&variants, "Q4_0").projectors),
+        ["mmproj-BF16.gguf"]
+    );
+}
+
+#[test]
+fn bartowski_repository_defaults_up_to_eight_bits() {
+    let info = bartowski();
+    let headers = Headers::from([
+        (
+            "Qwen3.8-27B-imatrix.gguf".to_owned(),
+            imatrix().evidence(false),
+        ),
+        (
+            "mmproj-Qwen3.8-27B-bf16.gguf".to_owned(),
+            projector().evidence(false),
+        ),
+        (
+            "mmproj-Qwen3.8-27B-f16.gguf".to_owned(),
+            projector().evidence(false),
+        ),
+    ]);
+    let variants = variants(&info.files, &headers);
+    assert_eq!(variants.len(), 28);
+    assert!(
+        variants
+            .iter()
+            .all(|variant| !variant.primary.contains("imatrix"))
+    );
+    let bf16 = find(&variants, "BF16");
+    assert_eq!(bf16.parts, 2);
+    assert!(bf16.complete);
+    let parameters = info.parameters;
+    let host = |gpu: u64| Host {
+        gpu_bytes: Some(gpu),
+        ram_bytes: Some(128 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, host(96 * GIB), parameters),
+        ("Q8_0", true)
+    );
+    assert_eq!(
+        picked(&variants, host(24 * GIB), parameters),
+        ("Q5_K_L", true)
+    );
+    assert_eq!(
+        picked(&variants, host(16 * GIB), parameters),
+        ("IQ3_M", true)
+    );
+    assert_eq!(picked(&variants, host(96 * GIB), None), ("Q8_0", true));
+}
+
+#[test]
+fn byte_splits_are_listed_but_never_runnable() {
+    let info = mradermacher();
+    assert!(info.files.iter().all(|file| file.path != "imatrix.dat"));
+    let none = Headers::new();
+    assert!(wanted_headers(&info.files, &none).is_empty());
+    let variants = variants(&info.files, &none);
+    assert_eq!(labels(&variants), ["IQ2_M", "Q4_K_M", "Q6_K"]);
+    for variant in &variants {
+        assert_eq!(variant.unsupported, Some("needs_joining"));
+        assert!(!variant.complete);
+    }
+    assert_eq!(find(&variants, "Q4_K_M").parts, 3);
+    assert_eq!(find(&variants, "Q4_K_M").files.len(), 3);
+    assert_eq!(
+        default_variant(
+            &variants,
+            Host {
+                gpu_bytes: Some(512 * GIB),
+                ram_bytes: Some(512 * GIB)
+            },
+            info.parameters
+        ),
+        None
+    );
+}
+
+#[test]
+fn shared_labels_fall_back_to_the_file_name_then_its_folder() {
+    let files = vec![
+        file("a/Model-Q4_K_M.gguf", 10),
+        file("b/Model-Q4_K_M.gguf", 11),
+        file("Model-Q4_K_M.gguf", 12),
+        file("Other-Q4_K_M.gguf", 13),
+        file("Model-Q8_0.gguf", 14),
+    ];
+    let variants = variants(&files, &Headers::new());
+    assert_eq!(
+        labels(&variants),
+        [
+            "Model-Q4_K_M",
+            "Q8_0",
+            "Other-Q4_K_M",
+            "a/Model-Q4_K_M",
+            "b/Model-Q4_K_M"
+        ]
+    );
+}
+
+#[test]
+fn a_lone_model_beside_an_incomplete_series_waits_for_its_header() {
+    let files = vec![
+        file("Model-Q4_K_M-00001-of-00002.gguf", 100),
+        file("Model-IQ4_NL.gguf", 90),
+    ];
+    let none = Headers::new();
+    assert_eq!(roles(&files, &none), [Role::SplitPart, Role::Pending]);
+    assert_eq!(paths(&wanted_headers(&files, &none)), ["Model-IQ4_NL.gguf"]);
+    let headers = Headers::from([(
+        "Model-IQ4_NL.gguf".to_owned(),
+        Gguf::model("llama", None, 10).evidence(false),
+    )]);
+    assert_eq!(roles(&files, &headers), [Role::SplitPart, Role::Model]);
+    let complete = vec![file("Model-IQ4_NL.gguf", 90)];
+    assert_eq!(roles(&complete, &none), [Role::Model]);
+    assert!(wanted_headers(&complete, &none).is_empty());
+}

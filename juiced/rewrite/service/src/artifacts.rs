@@ -39,6 +39,10 @@ use std::{
 };
 use tokio::sync::Notify;
 
+const HEADER_DIRECTORY: &str = "gguf-headers";
+const HEADER_RECORD_BYTES: u64 = 64 * 1024;
+/// Header records kept; past this, new reads are not kept.
+const HEADER_RECORDS: usize = 8192;
 const MANIFEST: &str = "artifacts.json";
 const RUN: u8 = 0;
 const PAUSE: u8 = 1;
@@ -691,6 +695,43 @@ impl ArtifactStore {
 
     pub fn root(&self) -> &Path {
         self.lease.root()
+    }
+
+    /// A GGUF header read earlier for the stored or remote file with this SHA-256.
+    pub fn remembered_header(&self, sha256: &str) -> Option<crate::profiles::GgufEvidence> {
+        artifact_id(sha256).ok()?;
+        let path = self
+            .root()
+            .join(HEADER_DIRECTORY)
+            .join(format!("{sha256}.json"));
+        let file = fs::File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut file.take(HEADER_RECORD_BYTES + 1))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > HEADER_RECORD_BYTES {
+            return None;
+        }
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Keeps a header read for later repository openings. Best effort: a full or unwritable
+    /// directory keeps nothing.
+    pub fn remember_header(&self, sha256: &str, evidence: &crate::profiles::GgufEvidence) {
+        if artifact_id(sha256).is_err() || self.source_policy() == SourcePolicy::Offline {
+            return;
+        }
+        let directory = self.root().join(HEADER_DIRECTORY);
+        if fs::create_dir_all(&directory).is_err()
+            || fs::read_dir(&directory).map_or(true, |entries| entries.count() >= HEADER_RECORDS)
+        {
+            return;
+        }
+        let _ = self.scope.write_json(
+            &self.lease,
+            Path::new(HEADER_DIRECTORY).join(format!("{sha256}.json")),
+            evidence,
+        );
     }
 
     /// Free space every new or resumed transfer must leave on the store's volume.

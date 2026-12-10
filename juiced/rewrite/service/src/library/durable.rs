@@ -78,6 +78,8 @@ fn code(value: &str) -> &'static str {
         "insufficient_storage",
         "artifact_io",
         "artifact_persistence",
+        "library_split_unreadable",
+        "library_split_mismatch",
     ];
     KNOWN
         .iter()

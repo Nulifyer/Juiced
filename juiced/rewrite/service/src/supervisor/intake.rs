@@ -55,6 +55,8 @@ pub(super) struct Linked {
     pub format: models::ModelFormat,
     /// Every part of a split GGUF in order, the first included; empty for one file.
     pub parts: Vec<Part>,
+    /// A separate table file filling the one part the series lacks, passed with `--ple`.
+    pub table: Option<Part>,
 }
 
 pub(super) struct Part {
@@ -129,6 +131,7 @@ fn split_group(
     roots: &[PathBuf],
     directory: &Path,
     name: &str,
+    filled: Option<u32>,
 ) -> Result<Option<(Vec<Part>, File)>, ApiError> {
     let Some((prefix, _, parts)) = split::parse(name) else {
         return Ok(None);
@@ -139,6 +142,9 @@ fn split_group(
     let mut group = Vec::with_capacity(parts as usize);
     let mut first = None;
     for part in 1..=parts {
+        if filled == Some(part) {
+            continue;
+        }
         let name = split::name(prefix, part, parts);
         let path = directory.join(&name);
         let canonical = match fs::canonicalize(&path) {
@@ -326,7 +332,42 @@ fn open_regular(path: &Path) -> Result<(File, u64), ApiError> {
     Ok((file, metadata.len()))
 }
 
-fn inspect_file(roots: &[PathBuf], raw: &str) -> Result<(Linked, File), ApiError> {
+/// A table file for a split model's missing part: no architecture of its own, and a header
+/// naming the part it fills.
+fn table_part(roots: &[PathBuf], raw: &str) -> Result<(Part, u32, u32), ApiError> {
+    let path = canonical_within(roots, raw)?;
+    let (mut file, bytes) = open_regular(&path)?;
+    let invalid = || {
+        failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "table_invalid",
+            "The table must be a GGUF part with no architecture whose header names the part it fills.",
+        )
+    };
+    let header =
+        crate::profiles::read_gguf_evidence(&mut file, bytes, false).map_err(|_| invalid())?;
+    match (header.architecture, header.split_no, header.split_count) {
+        (None, Some(number), Some(count)) if number > 0 && number < count => {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or_else(invalid)?;
+            Ok((
+                Part { name, path, bytes },
+                u32::try_from(number + 1).map_err(|_| invalid())?,
+                u32::try_from(count).map_err(|_| invalid())?,
+            ))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn inspect_file(
+    roots: &[PathBuf],
+    raw: &str,
+    table: Option<&str>,
+) -> Result<(Linked, File), ApiError> {
+    let table = table.map(|table| table_part(roots, table)).transpose()?;
     let requested = requested_path(raw)?;
     let mut path = canonical_within(roots, raw)?;
     // Checkpoint directories and split GGUF parts register by a path beside their siblings.
@@ -364,22 +405,34 @@ fn inspect_file(roots: &[PathBuf], raw: &str) -> Result<(Linked, File), ApiError
         .map(|name| name.to_string_lossy().into_owned())
         .ok_or_else(not_file)?;
     let directory = registered.parent().ok_or_else(not_file)?;
-    let (mut file, mut bytes, path, name, parts) = match split_group(roots, directory, &name)? {
-        Some((parts, file)) => (
-            file,
-            parts.iter().map(|part| part.bytes).sum(),
-            parts[0].path.clone(),
-            parts[0].name.clone(),
-            parts,
-        ),
-        None => {
-            let (mut file, bytes) = open_regular(&path)?;
-            if let Ok(Some(_)) = split::declared_parts(&mut file) {
-                return Err(companion_sets::name_invalid());
-            }
-            (file, bytes, registered, name, Vec::new())
+    let filled = match (&table, split::parse(&name)) {
+        (Some((_, part, count)), Some((_, _, parts))) if *count == parts => Some(*part),
+        (Some(_), _) => {
+            return Err(failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "table_mismatch",
+                "The table's header names a part this split model doesn't have.",
+            ));
         }
+        (None, _) => None,
     };
+    let (mut file, mut bytes, path, name, parts) =
+        match split_group(roots, directory, &name, filled)? {
+            Some((parts, file)) => (
+                file,
+                parts.iter().map(|part| part.bytes).sum(),
+                parts[0].path.clone(),
+                parts[0].name.clone(),
+                parts,
+            ),
+            None => {
+                let (mut file, bytes) = open_regular(&path)?;
+                if let Ok(Some(_)) = split::declared_parts(&mut file) {
+                    return Err(companion_sets::name_invalid());
+                }
+                (file, bytes, registered, name, Vec::new())
+            }
+        };
     file.seek(SeekFrom::Start(0)).map_err(|_| not_file())?;
     let (format, detected) = models::detect(&path).map_err(super::engines::format_error)?;
     if !parts.is_empty() && models::is_projector(&format) {
@@ -399,6 +452,7 @@ fn inspect_file(roots: &[PathBuf], raw: &str) -> Result<(Linked, File), ApiError
             bytes,
             format,
             parts,
+            table: table.map(|(part, _, _)| part),
         },
         file,
     ))
@@ -766,22 +820,36 @@ impl Manager {
         Ok(roots)
     }
 
-    pub(super) async fn linked_import(&self, raw: &str) -> Result<Linked, ApiError> {
+    pub(super) async fn linked_import(
+        &self,
+        raw: &str,
+        table: Option<&str>,
+    ) -> Result<Linked, ApiError> {
         let roots = self.import_roots_required().await?;
         let raw = raw.to_owned();
-        tokio::task::spawn_blocking(move || inspect_file(&roots, &raw).map(|(linked, _)| linked))
-            .await
-            .map_err(|_| interrupted())?
+        let table = table.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            inspect_file(&roots, &raw, table.as_deref()).map(|(linked, _)| linked)
+        })
+        .await
+        .map_err(|_| interrupted())?
     }
 
     /// Reads a file the local scan listed; those lie under the import roots or Juiced's own
     /// data folder.
-    pub(super) async fn scanned_import(&self, raw: &str) -> Result<Linked, ApiError> {
+    pub(super) async fn scanned_import(
+        &self,
+        raw: &str,
+        table: Option<&str>,
+    ) -> Result<Linked, ApiError> {
         let roots = self.scan_roots().await;
         let raw = raw.to_owned();
-        tokio::task::spawn_blocking(move || inspect_file(&roots, &raw).map(|(linked, _)| linked))
-            .await
-            .map_err(|_| interrupted())?
+        let table = table.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            inspect_file(&roots, &raw, table.as_deref()).map(|(linked, _)| linked)
+        })
+        .await
+        .map_err(|_| interrupted())?
     }
 
     pub async fn import_path(
@@ -798,7 +866,7 @@ impl Manager {
         let raw = request.path.clone();
         let mode = request.mode;
         let (linked, job, projectors) = tokio::task::spawn_blocking(move || {
-            let (linked, file) = inspect_file(&roots, &raw)?;
+            let (linked, file) = inspect_file(&roots, &raw, None)?;
             let projectors = match (linked.role(), &linked.format, linked.path.parent()) {
                 ("model", models::ModelFormat::Gguf { .. }, Some(directory)) => {
                     projector_candidates(&roots, directory)

@@ -164,7 +164,8 @@ impl Catalog {
                     if quant::quant_label(label).as_deref() == Some(label)
                         && model.companions.is_empty() => {}
                 (None, Some(file))
-                    if ((quant::is_model_file(file) && !file.contains('/'))
+                    if ((super::resolve::name_role(file) == super::resolve::Role::Model
+                        && !file.contains('/'))
                         || (!model.companions.is_empty()
                             && bundle_primary(file)
                             && super::valid_file(file)))

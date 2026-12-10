@@ -12,6 +12,8 @@ pub struct Selection {
     pub label: Option<String>,
     /// The engine a checkpoint registers on when the format alone does not pick it.
     pub engine: Option<String>,
+    /// Projectors the variant can run with, which a native `mmproj` may name.
+    pub projectors: Vec<String>,
 }
 
 /// Built-in registry entry for a native model name.
@@ -88,32 +90,39 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         })
 }
 
-fn rank(label: Option<&str>) -> usize {
-    const PREFERRED: [&str; 4] = ["Q4_K_M", "UD-Q4_K_XL", "Q8_0", "Q4_0"];
-    label
-        .and_then(|label| {
-            PREFERRED
-                .iter()
-                .position(|known| known.eq_ignore_ascii_case(label))
-        })
-        .unwrap_or(PREFERRED.len())
-}
-
-fn matches(variant: &quant::Variant, wanted: &str) -> bool {
-    variant
-        .label
-        .as_deref()
-        .is_some_and(|label| label.eq_ignore_ascii_case(wanted))
-        || variant.files.iter().any(|file| {
+/// The full label first (`IQ3_S` is not `IQ3_S-mtp`), then a file path or name, then the
+/// quantization token alone when exactly one variant carries it.
+fn find_variant<'a>(variants: &'a [quant::Variant], wanted: &str) -> Option<&'a quant::Variant> {
+    let label = |variant: &quant::Variant| {
+        variant
+            .label
+            .as_deref()
+            .is_some_and(|label| label.eq_ignore_ascii_case(wanted))
+    };
+    let file = |variant: &quant::Variant| {
+        variant.files.iter().any(|file| {
             file.path.eq_ignore_ascii_case(wanted)
                 || quant::basename(&file.path).eq_ignore_ascii_case(wanted)
         })
-}
-
-fn mmproj(path: &str) -> bool {
-    quant::basename(path)
-        .to_ascii_lowercase()
-        .starts_with("mmproj")
+    };
+    if let Some(found) = variants
+        .iter()
+        .find(|variant| label(variant))
+        .or_else(|| variants.iter().find(|variant| file(variant)))
+    {
+        return Some(found);
+    }
+    let token: Vec<&quant::Variant> = variants
+        .iter()
+        .filter(|variant| {
+            quant::label_for(&variant.primary)
+                .is_some_and(|token| token.eq_ignore_ascii_case(wanted))
+        })
+        .collect();
+    match token.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 impl Library {
@@ -132,8 +141,8 @@ impl Library {
             .info(repo, None, false)
             .await
             .map_err(hub_api_error)?;
-        let mut variants = quant::group(&info.files);
-        variants.retain(|variant| !mmproj(&variant.primary));
+        let headers = self.opened_headers(None, &info).await;
+        let mut variants = resolve::variants(&info.files, &headers);
         variants.extend(checkpoint::variants(
             &info.files,
             info.summary.pipeline_tag.as_deref(),
@@ -156,19 +165,19 @@ impl Library {
         recommended: Option<&str>,
         engine: Option<crate::engines::catalog::Engine>,
     ) -> Result<Selection, ApiError> {
-        let (_, mut variants) = self.repo_variants(repo).await?;
+        let (info, mut variants) = self.repo_variants(repo).await?;
         let kind = engine.and_then(checkpoint::Kind::for_engine);
         variants.retain(|variant| variant.checkpoint == kind);
+        let parameters = info.parameters;
         let chosen = match variant.or(recommended) {
             Some(wanted) if kind.is_some() => variants.iter().find(|variant| {
-                matches(variant, wanted) || variant.primary.eq_ignore_ascii_case(wanted)
+                find_variant(std::slice::from_ref(variant), wanted).is_some()
+                    || variant.primary.eq_ignore_ascii_case(wanted)
             }),
             None if kind.is_some() => variants.iter().find(|variant| variant.complete),
-            Some(wanted) => variants.iter().find(|variant| matches(variant, wanted)),
-            None => variants
-                .iter()
-                .filter(|variant| variant.complete)
-                .min_by_key(|variant| rank(variant.label.as_deref())),
+            Some(wanted) => find_variant(&variants, wanted),
+            None => resolve::default_variant(&variants, self.known_host(), parameters)
+                .map(|pick| &variants[pick.index]),
         }
         .ok_or_else(|| {
             library_error(
@@ -185,6 +194,11 @@ impl Library {
             engine: chosen
                 .checkpoint
                 .map(|kind| kind.engine().name().to_owned()),
+            projectors: chosen
+                .projectors
+                .iter()
+                .map(|file| file.path.clone())
+                .collect(),
         })
     }
 
@@ -193,7 +207,9 @@ impl Library {
         let (info, variants) = self.repo_variants(repo).await?;
         let mut ranked: Vec<&quant::Variant> = variants
             .iter()
-            .filter(|variant| variant.complete && variant.roles.is_empty())
+            .filter(|variant| {
+                variant.complete && variant.roles.is_empty() && variant.checkpoint.is_none()
+            })
             .collect();
         let checkpoints: Vec<&quant::Variant> = variants
             .iter()
@@ -211,17 +227,27 @@ impl Library {
             }
             _ => "llamacpp",
         };
+        let preferred = resolve::default_variant(
+            &ranked
+                .iter()
+                .map(|variant| (*variant).clone())
+                .collect::<Vec<_>>(),
+            self.known_host(),
+            info.parameters,
+        )
+        .map(|pick| ranked[pick.index].primary.clone());
         ranked.sort_by(|left, right| {
-            rank(left.label.as_deref())
-                .cmp(&rank(right.label.as_deref()))
-                .then_with(|| left.label.cmp(&right.label))
+            (Some(&right.primary) == preferred.as_ref())
+                .cmp(&(Some(&left.primary) == preferred.as_ref()))
+                .then_with(|| left.model_bytes().cmp(&right.model_bytes()))
                 .then_with(|| left.primary.cmp(&right.primary))
         });
-        let mmproj_files: Vec<&str> = info
-            .files
+        let mmproj_files: Vec<&str> = variants
             .iter()
-            .filter(|file| mmproj(&file.path) && quant::is_listed_file(&file.path))
+            .flat_map(|variant| &variant.projectors)
             .map(|file| quant::basename(&file.path))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect();
         let lower = repo.to_ascii_lowercase();
         let mut labels = Vec::new();

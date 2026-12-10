@@ -11,7 +11,13 @@ use std::{
 pub const DEFAULT_BASE: &str = "https://huggingface.co";
 pub const BASE_VARIABLE: &str = "JUICED_HUGGINGFACE_URL";
 pub const TOKEN_VARIABLE: &str = "HF_TOKEN";
+const TOKEN_PATH_VARIABLE: &str = "HF_TOKEN_PATH";
+const HOME_VARIABLE: &str = "HF_HOME";
 const CURSOR_BYTES: usize = 1024;
+const TOKEN_FILE_BYTES: u64 = 4096;
+/// How long header reads pause after a 429 that names no reset time.
+const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(60);
+const FULL_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug)]
 pub struct HubLimits {
@@ -44,13 +50,42 @@ impl Default for HubLimits {
     }
 }
 
-pub struct Token(String);
+pub struct Token(pub(super) String);
 impl std::fmt::Debug for Token {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("Token(<redacted>)")
     }
 }
 impl Token {
+    /// The token Hugging Face's own tools use: `HF_TOKEN`, then the file `HF_TOKEN_PATH`
+    /// names, then `$HF_HOME/token` (`HF_HOME` defaulting to `~/.cache/huggingface`).
+    pub fn from_environment() -> Option<Self> {
+        Self::from_variables(|name| std::env::var(name).ok())
+    }
+    pub(super) fn from_variables(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let variable = |name: &str| lookup(name).filter(|value| !value.is_empty());
+        if let Some(token) = variable(TOKEN_VARIABLE) {
+            return Self::new(token.trim().to_owned());
+        }
+        let path = variable(TOKEN_PATH_VARIABLE)
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                variable(HOME_VARIABLE).map(|home| std::path::Path::new(&home).join("token"))
+            })
+            .or_else(|| {
+                let cache = variable("XDG_CACHE_HOME")
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        variable("HOME").map(|home| std::path::Path::new(&home).join(".cache"))
+                    })?;
+                Some(cache.join("huggingface").join("token"))
+            })?;
+        let file = std::fs::File::open(path).ok()?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(file, TOKEN_FILE_BYTES), &mut text)
+            .ok()?;
+        Self::new(text.trim().to_owned())
+    }
     pub fn new(value: String) -> Option<Self> {
         (!value.is_empty()
             && value.len() <= 512
@@ -134,6 +169,8 @@ pub struct SearchPage {
 pub struct RepoInfo {
     pub id: String,
     pub revision: Option<String>,
+    /// The parameter count the hub read from the repository's GGUF files.
+    pub parameters: Option<u64>,
     pub files: Vec<quant::FileMeta>,
     pub files_truncated: bool,
     pub summary: RepoSummary,
@@ -222,6 +259,7 @@ pub struct Hub {
     pub limits: HubLimits,
     searches: TtlCache<SearchPage>,
     infos: TtlCache<RepoInfo>,
+    paused_until: Mutex<Option<Instant>>,
 }
 
 pub fn parse_base(value: &str) -> Option<Url> {
@@ -252,6 +290,7 @@ impl Hub {
             limits,
             searches,
             infos,
+            paused_until: Mutex::new(None),
         }
     }
 
@@ -507,8 +546,175 @@ impl Hub {
             .map_err(|_| HubError::Timeout)?
     }
 
+    /// Reads one GGUF header with an open-ended ranged GET, stopping the transfer as soon as
+    /// the parser has what it needs. A 429 pauses every header read until the hub's reset
+    /// time; a mirror that ignores Range still streams from the first byte.
+    pub async fn read_header(
+        &self,
+        repo: &str,
+        revision: &str,
+        file: &quant::FileMeta,
+        full: bool,
+    ) -> Result<crate::profiles::GgufEvidence, HubError> {
+        if self
+            .paused_until
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return Err(HubError::RateLimited);
+        }
+        let prefix = self.base_prefix().ok_or(HubError::Unconfigured)?;
+        let mut url = Url::parse(&self.resolve_url(repo, revision, &file.path)?)
+            .map_err(|_| HubError::Malformed)?;
+        let file_bytes = file.bytes.unwrap_or(u64::MAX);
+        let work = async {
+            for _ in 0..=5 {
+                let client = crate::artifacts::policy_client(&url, self.policy)
+                    .await
+                    .map_err(HubError::from_artifact)?;
+                let mut request = client
+                    .get(url.clone())
+                    .header(header::RANGE, "bytes=0-")
+                    .header(header::ACCEPT_ENCODING, "identity")
+                    .header(header::USER_AGENT, "juiced-library/1");
+                if let Some(token) = &self.token
+                    && url.as_str().starts_with(&format!("{prefix}/"))
+                {
+                    request = request.bearer_auth(&token.0);
+                }
+                let mut response = request.send().await.map_err(|_| HubError::Unreachable)?;
+                if response.status().is_redirection() {
+                    let location = response
+                        .headers()
+                        .get(header::LOCATION)
+                        .and_then(|value| value.to_str().ok())
+                        .ok_or(HubError::Malformed)?;
+                    let next = url.join(location).map_err(|_| HubError::Malformed)?;
+                    url = crate::artifacts::policy_url(next.as_str(), self.policy)
+                        .map_err(HubError::from_artifact)?;
+                    continue;
+                }
+                match response.status() {
+                    StatusCode::OK | StatusCode::PARTIAL_CONTENT => {}
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                        return Err(HubError::NotFound);
+                    }
+                    StatusCode::TOO_MANY_REQUESTS => {
+                        let pause = rate_limit_pause(response.headers());
+                        *self
+                            .paused_until
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) =
+                            Some(Instant::now() + pause);
+                        return Err(HubError::RateLimited);
+                    }
+                    _ => return Err(HubError::Status),
+                }
+                let (sender, receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+                let parser = tokio::task::spawn_blocking(move || {
+                    let mut reader = StreamReader {
+                        receiver,
+                        chunk: Vec::new(),
+                        offset: 0,
+                    };
+                    crate::profiles::read_gguf_evidence(&mut reader, file_bytes, full)
+                });
+                while let Ok(Some(chunk)) = response.chunk().await {
+                    if sender.send(chunk.to_vec()).await.is_err() {
+                        break;
+                    }
+                }
+                drop(sender);
+                drop(response);
+                return parser
+                    .await
+                    .map_err(|_| HubError::Unreachable)?
+                    .map_err(|_| HubError::Malformed);
+            }
+            Err(HubError::Malformed)
+        };
+        let deadline = if full {
+            FULL_HEADER_TIMEOUT
+        } else {
+            self.limits.request_timeout * 3
+        };
+        tokio::time::timeout(deadline, work)
+            .await
+            .map_err(|_| HubError::Timeout)?
+    }
+
     pub fn token(&self) -> Option<&str> {
         self.token.as_ref().map(|token| token.0.as_str())
+    }
+}
+
+/// The wait a 429 asks for: the `t=` of the `RateLimit` header, else `Retry-After`.
+pub(super) fn rate_limit_pause(headers: &header::HeaderMap) -> Duration {
+    let field = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    field("ratelimit")
+        .and_then(|value| {
+            value.split(';').find_map(|parameter| {
+                parameter
+                    .trim()
+                    .strip_prefix("t=")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .or_else(|| field("retry-after")?.trim().parse::<u64>().ok())
+        .map_or(RATE_LIMIT_PAUSE, |seconds| {
+            Duration::from_secs(seconds.clamp(1, 3600))
+        })
+}
+
+/// A forward-only reader over a streamed body, so the blocking GGUF parser can pull exactly
+/// the bytes it needs; dropping it ends the transfer.
+struct StreamReader {
+    receiver: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    chunk: Vec<u8>,
+    offset: usize,
+}
+
+impl std::io::Read for StreamReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        while self.offset == self.chunk.len() {
+            match self.receiver.blocking_recv() {
+                Some(chunk) => {
+                    self.chunk = chunk;
+                    self.offset = 0;
+                }
+                None => return Ok(0),
+            }
+        }
+        let count = buffer.len().min(self.chunk.len() - self.offset);
+        buffer[..count].copy_from_slice(&self.chunk[self.offset..self.offset + count]);
+        self.offset += count;
+        Ok(count)
+    }
+}
+
+impl std::io::Seek for StreamReader {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        let std::io::SeekFrom::Current(skip) = position else {
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        };
+        let skip = u64::try_from(skip)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::Unsupported))?;
+        let skipped = std::io::copy(
+            &mut std::io::Read::take(&mut *self, skip),
+            &mut std::io::sink(),
+        )?;
+        if skipped < skip {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        }
+        Ok(0)
     }
 }
 
@@ -676,6 +882,7 @@ pub fn parse_info(body: &[u8], maximum_files: usize) -> Result<RepoInfo, HubErro
             .as_str()
             .filter(|revision| valid_revision(revision))
             .map(str::to_owned),
+        parameters: count(&value["gguf"]["total"]).filter(|total| *total > 0),
         files,
         files_truncated,
         summary,

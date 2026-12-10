@@ -50,6 +50,21 @@ fn bytes(seed: u8, length: usize) -> Vec<u8> {
         .collect()
 }
 
+/// A split GGUF part whose header carries the split keys Juiced checks before publishing,
+/// padded to `length`.
+fn split_bytes(seed: u8, length: usize, part: u32, parts: u32) -> Vec<u8> {
+    use super::gguf::Entry::*;
+    let mut entries = Vec::new();
+    if part == 1 {
+        entries.push(("general.architecture", Text("llama")));
+    }
+    entries.extend([("split.no", U32(part - 1)), ("split.count", U32(parts))]);
+    let mut header = super::gguf::build(&entries);
+    let padding = bytes(seed, length);
+    header.extend(&padding[header.len().min(length)..]);
+    header
+}
+
 async fn respond(socket: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
@@ -187,8 +202,14 @@ impl Hub {
             (
                 "fixture/Shard-GGUF".to_owned(),
                 vec![
-                    file("Shard-Q4_K_M-00001-of-00002.gguf", 5, 30_000),
-                    file("Shard-Q4_K_M-00002-of-00002.gguf", 6, 20_000),
+                    HubFile {
+                        path: "Shard-Q4_K_M-00001-of-00002.gguf".to_owned(),
+                        bytes: split_bytes(5, 30_000, 1, 2),
+                    },
+                    HubFile {
+                        path: "Shard-Q4_K_M-00002-of-00002.gguf".to_owned(),
+                        bytes: split_bytes(6, 20_000, 2, 2),
+                    },
                 ],
             ),
         ]))

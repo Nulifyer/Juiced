@@ -181,6 +181,10 @@ pub struct ModelAdd {
     /// A llama.cpp vision projector: an artifact for stored models, a path for linked ones.
     #[serde(default)]
     pub projector: Option<String>,
+    /// A linked split model's table file for its missing part, passed to llama.cpp with
+    /// `--ple`; a stored set holds the table as a part instead.
+    #[serde(default)]
+    pub table: Option<String>,
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
@@ -201,6 +205,7 @@ pub struct ModelAdd {
 }
 
 const UNIQUE_SUFFIXES: std::ops::RangeInclusive<u32> = 2..=9;
+const TABLE_MEMBER: &str = "ple";
 /// GGUF architectures that only feed another model, so they are never a model of their own.
 const COMPANION_ARCHITECTURES: &[&str] = &["t5encoder", "clip"];
 
@@ -717,10 +722,11 @@ impl Manager {
             model_file,
             companions,
         ) = if let Some(path) = request.path.as_deref() {
+            let table = request.table.as_deref();
             let linked = if request.automatic {
-                self.scanned_import(path).await?
+                self.scanned_import(path, table).await?
             } else {
-                self.linked_import(path).await?
+                self.linked_import(path, table).await?
             };
             if models::is_projector(&linked.format) {
                 return Err(super::companion_sets::projector_needs_model().into());
@@ -733,9 +739,16 @@ impl Manager {
                     path: part.path.clone(),
                 });
             }
+            if let Some(table) = &linked.table {
+                in_place.push(crate::config::CompanionFile {
+                    name: TABLE_MEMBER.into(),
+                    role: crate::artifacts::ArtifactRole::ExternalTensor,
+                    path: table.path.clone(),
+                });
+            }
             let mut projector_bytes = 0;
             if let Some(raw) = request.projector.as_deref() {
-                let projector = self.linked_import(raw).await?;
+                let projector = self.linked_import(raw, None).await?;
                 if !models::is_projector(&projector.format) {
                     return Err(super::companion_sets::projector_invalid().into());
                 }
@@ -758,7 +771,9 @@ impl Manager {
                 None,
                 Some(linked.name),
                 linked.format,
-                linked.bytes,
+                linked
+                    .bytes
+                    .saturating_add(linked.table.as_ref().map_or(0, |table| table.bytes)),
                 projector_bytes,
                 linked.path,
                 companions,

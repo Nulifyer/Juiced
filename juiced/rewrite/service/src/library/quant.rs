@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
-
 const SEPARATORS: &[u8] = b"-._/";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FileMeta {
     pub path: String,
     pub bytes: Option<u64>,
@@ -11,7 +9,7 @@ pub struct FileMeta {
     pub blob: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Variant {
     pub label: Option<String>,
     pub primary: String,
@@ -23,9 +21,42 @@ pub struct Variant {
     /// Artifact-set member names when they differ from the repository basenames.
     pub names: Vec<String>,
     pub checkpoint: Option<super::checkpoint::Kind>,
+    /// A missing part of the name series that a separate table file fills; its chosen file is
+    /// in `files`.
+    pub table: Option<TableSlot>,
+    /// Vision projectors this variant can run with, best match first; none are in `files`.
+    pub projectors: Vec<FileMeta>,
+    /// Why the variant can't be downloaded and run as published.
+    pub unsupported: Option<&'static str>,
+    /// Whether the model carries an MTP head; `None` until a header or name says.
+    pub mtp: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TableSlot {
+    /// The 1-based part of the series the table fills.
+    pub part: u32,
+    pub parts: u32,
+    /// Files of one tensor set at different precisions, highest precision first.
+    pub candidates: Vec<FileMeta>,
 }
 
 impl Variant {
+    /// Bytes of the files the model's layers load from: the series parts, not a table part
+    /// or a projector.
+    pub fn model_bytes(&self) -> Option<u64> {
+        let table = self.table_file().map(|file| file.path.as_str());
+        self.files
+            .iter()
+            .filter(|file| Some(file.path.as_str()) != table)
+            .try_fold(0u64, |total, file| total.checked_add(file.bytes?))
+    }
+    pub fn table_file(&self) -> Option<&FileMeta> {
+        let table = self.table.as_ref()?;
+        self.files
+            .iter()
+            .find(|file| table.candidates.iter().any(|known| known.path == file.path))
+    }
     pub fn bytes(&self) -> Option<u64> {
         self.files
             .iter()
@@ -46,10 +77,13 @@ impl Variant {
     }
 }
 
-/// Files a catalog companion bundle may name; grouping still offers only model files.
+/// Files a listing keeps: weights the resolver classifies and the companions a catalog bundle
+/// may name.
 pub fn is_listed_file(path: &str) -> bool {
     let name = basename(path).to_ascii_lowercase();
-    is_model_file(path)
+    name.ends_with(".gguf")
+        || (name.starts_with("ggml-") && name.ends_with(".bin"))
+        || super::resolve::byte_split(path).is_some()
         || name.ends_with(".onnx")
         || name.ends_with(".ort")
         || name.ends_with(".safetensors")
@@ -86,8 +120,7 @@ pub fn bundle(
         parts: 1,
         complete,
         roles,
-        names: Vec::new(),
-        checkpoint: None,
+        ..Variant::default()
     })
 }
 
@@ -96,6 +129,11 @@ pub fn basename(path: &str) -> &str {
 }
 
 pub fn quant_label(name: &str) -> Option<String> {
+    quant_span(name).map(|(start, end)| name[start..end].to_ascii_uppercase())
+}
+
+/// The byte range of the first quantization token in `name`.
+pub fn quant_span(name: &str) -> Option<(usize, usize)> {
     let upper = name.to_ascii_uppercase();
     let bytes = upper.as_bytes();
     for start in 0..bytes.len() {
@@ -104,7 +142,7 @@ pub fn quant_label(name: &str) -> Option<String> {
         }
         for end in candidates(bytes, start) {
             if end == bytes.len() || SEPARATORS.contains(&bytes[end]) {
-                return Some(upper[start..end].to_owned());
+                return Some((start, end));
             }
         }
     }
@@ -223,18 +261,6 @@ pub fn split_part(path: &str) -> Option<(&str, u32, u32)> {
     Some((&path[..prefix], index, total))
 }
 
-pub fn is_model_file(path: &str) -> bool {
-    let name = basename(path).to_ascii_lowercase();
-    if name.ends_with(".gguf") {
-        return !name.contains("mmproj")
-            && !name.starts_with("mtp-")
-            && !name.contains("-mtp-ud-")
-            && !name.starts_with("dflash-")
-            && name != "dflash.gguf";
-    }
-    name.starts_with("ggml-") && name.ends_with(".bin")
-}
-
 pub fn stem(path: &str) -> String {
     let mut name = basename(path);
     if let Some((prefix, _, _)) = split_part(name) {
@@ -257,48 +283,6 @@ pub fn stem(path: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-fn label_for(path: &str) -> Option<String> {
+pub(super) fn label_for(path: &str) -> Option<String> {
     quant_label(basename(path)).or_else(|| quant_label(path))
-}
-
-pub fn group(files: &[FileMeta]) -> Vec<Variant> {
-    let mut splits: BTreeMap<(String, u32), BTreeMap<u32, FileMeta>> = BTreeMap::new();
-    let mut variants = Vec::new();
-    for file in files.iter().filter(|file| is_model_file(&file.path)) {
-        if let Some((prefix, index, total)) = split_part(&file.path) {
-            splits
-                .entry((prefix.to_owned(), total))
-                .or_default()
-                .entry(index)
-                .or_insert_with(|| file.clone());
-        } else {
-            variants.push(Variant {
-                label: label_for(&file.path),
-                primary: file.path.clone(),
-                files: vec![file.clone()],
-                parts: 1,
-                complete: true,
-                roles: Vec::new(),
-                names: Vec::new(),
-                checkpoint: None,
-            });
-        }
-    }
-    for ((_, total), parts) in splits {
-        let complete = parts.len() == total as usize && parts.keys().copied().eq(1..=total);
-        let files: Vec<FileMeta> = parts.into_values().collect();
-        let primary = files[0].path.clone();
-        variants.push(Variant {
-            label: label_for(&primary),
-            primary,
-            files,
-            parts: total,
-            complete,
-            roles: Vec::new(),
-            names: Vec::new(),
-            checkpoint: None,
-        });
-    }
-    variants.sort_by(|left, right| left.primary.cmp(&right.primary));
-    variants
 }
