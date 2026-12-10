@@ -48,7 +48,7 @@ pub use intake::{ImportListQuery, ImportPathRequest, UploadQuery};
 mod local_library;
 mod model_updates;
 pub use local_library::LocalDelete;
-pub use model_removal::ModelRemoval;
+pub use model_removal::{ModelRemoval, RemovalPreview, RemovalRequest};
 pub use storage::Reclaim;
 mod fit;
 pub use fit::FitQuery;
@@ -3788,6 +3788,19 @@ impl Manager {
         policy: Policy,
         expected_revision: u64,
     ) -> Result<ModelView, ApiError> {
+        self.change_policy(id, policy, expected_revision, false)
+            .await
+    }
+
+    /// With `removing`, a disable stops new requests without waiting for running ones or a
+    /// start in progress, and leaves the unload to the removal.
+    async fn change_policy(
+        self: &Arc<Self>,
+        id: &str,
+        policy: Policy,
+        expected_revision: u64,
+        removing: bool,
+    ) -> Result<ModelView, ApiError> {
         let worker = self.worker(id)?;
         if policy == Policy::Disabled {
             self.flush_sessions(&worker).await;
@@ -3802,8 +3815,9 @@ impl Manager {
             ));
         }
         let stop_after = policy == Policy::Disabled
+            && !removing
             && (state.running.is_some() || self.processes.snapshot(id).is_some());
-        if policy == Policy::Disabled && worker.active.load(Ordering::Acquire) > 0 {
+        if policy == Policy::Disabled && !removing && worker.active.load(Ordering::Acquire) > 0 {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 "worker_busy",
@@ -3811,6 +3825,7 @@ impl Manager {
             ));
         }
         if policy == Policy::Disabled
+            && !removing
             && worker.preparing.load(Ordering::Acquire)
             && !worker.startup_waiting.load(Ordering::Acquire)
         {

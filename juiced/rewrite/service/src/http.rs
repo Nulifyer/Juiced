@@ -278,6 +278,7 @@ define_routes! {
     (post, "/juiced/engines/install", engine_install, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
     (get, "/juiced/models/removal", model_removal_plan, "operator"),
+    (post, "/juiced/models/removal", model_removal_plans, "operator"),
     (post, "/juiced/models/remove", model_remove, "operator"),
     (get, "/models/{model}/artifacts", model_artifacts, "operator"),
     (post, "/models/{model}/artifacts", model_artifacts_set, "operator"),
@@ -737,20 +738,37 @@ async fn model_removal_plan(
     let plan = state.manager.removal_plan(&query.model).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(plan)))
 }
+async fn model_removal_plans(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::RemovalPreview>,
+) -> Result<impl IntoResponse, ApiError> {
+    let plan = state.manager.removal_plans(request).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(plan)))
+}
 async fn model_remove(
     State(state): State<AppState>,
-    ApiJson(request): ApiJson<crate::supervisor::ModelRemoval>,
+    ApiJson(request): ApiJson<crate::supervisor::RemovalRequest>,
 ) -> Result<Json<Value>, ApiError> {
     // A client disconnect must not interrupt a removal between its check and its effect.
-    tokio::spawn(async move { state.manager.remove_model(request).await.map(Json) })
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "removal_interrupted",
-                "Removing the model was interrupted. Refresh the list before retrying.",
-            )
-        })?
+    tokio::spawn(async move {
+        match request {
+            crate::supervisor::RemovalRequest::One(request) => {
+                state.manager.remove_model(request).await
+            }
+            crate::supervisor::RemovalRequest::Many(request) => {
+                state.manager.remove_many(request).await
+            }
+        }
+        .map(Json)
+    })
+    .await
+    .map_err(|_| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "removal_interrupted",
+            "Removing the model was interrupted. Refresh the list before retrying.",
+        )
+    })?
 }
 async fn library_local_delete(
     State(state): State<AppState>,
