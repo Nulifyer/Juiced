@@ -635,6 +635,7 @@ async fn library_search(
 ) -> Result<impl IntoResponse, ApiError> {
     let store = state.manager.artifacts().ok();
     let _ = state.manager.local_library(false).await;
+    state.manager.refresh_library_host().await;
     let result = state.manager.library().search(store, query).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }

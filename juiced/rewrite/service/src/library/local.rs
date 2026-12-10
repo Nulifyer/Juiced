@@ -1,5 +1,8 @@
-use super::quant;
-use crate::artifacts::{ArtifactRole, StoreListing};
+use super::{quant, resolve};
+use crate::{
+    artifacts::{ArtifactRole, StoreListing},
+    profiles::GgufEvidence,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -174,6 +177,7 @@ const WEIGHT_SUFFIXES: &[&str] = &[
 fn listed(path: &str) -> bool {
     let name = quant::basename(path).to_ascii_lowercase();
     WEIGHT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || resolve::byte_split(path).is_some()
         || name.starts_with("voices")
         || matches!(
             name.as_str(),
@@ -198,6 +202,60 @@ fn role_name(role: ArtifactRole) -> &'static str {
         | ArtifactRole::Decoder
         | ArtifactRole::Denoiser => "model",
     }
+}
+
+type HeaderKey = (PathBuf, u64, Option<std::time::SystemTime>);
+
+fn header_cache() -> &'static std::sync::Mutex<BTreeMap<HeaderKey, Option<GgufEvidence>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<BTreeMap<HeaderKey, Option<GgufEvidence>>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+const HEADER_CACHE: usize = 8192;
+
+/// The role evidence in a local GGUF's header, read once per file size and modification time.
+pub(crate) fn local_header(location: &Path) -> Option<GgufEvidence> {
+    let metadata = std::fs::metadata(location).ok()?;
+    let key = (
+        location.to_owned(),
+        metadata.len(),
+        metadata.modified().ok(),
+    );
+    if let Some(known) = header_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+    {
+        return known.clone();
+    }
+    let read = std::fs::File::open(location).ok().and_then(|mut file| {
+        crate::profiles::read_gguf_evidence(&mut file, metadata.len(), false).ok()
+    });
+    let mut cache = header_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= HEADER_CACHE {
+        cache.clear();
+    }
+    cache.insert(key, read.clone());
+    read
+}
+
+/// A GGUF's role from its header, its name and place otherwise; `None` for other files.
+fn gguf_role(path: &str, location: &Path) -> Option<&'static str> {
+    let lower = quant::basename(path).to_ascii_lowercase();
+    if resolve::byte_split(path).is_some() {
+        return Some(resolve::Role::ByteSplit.name());
+    }
+    if !lower.ends_with(".gguf") {
+        return None;
+    }
+    Some(resolve::role(path, local_header(location).as_ref()).name())
+}
+
+fn role_at(path: &str, location: &Path) -> &'static str {
+    gguf_role(path, location).unwrap_or_else(|| role_of(path))
 }
 
 fn role_of(path: &str) -> &'static str {
@@ -374,7 +432,7 @@ fn scan_hub(hub: &Hub, roots: &[PathBuf], drafts: &mut Drafts) {
                 let file = LocalFile {
                     id: location.to_string_lossy().into_owned(),
                     quant: label_for(&relative),
-                    role: role_of(&relative),
+                    role: role_at(&relative, &root.join(&relative)),
                     name: name.clone(),
                     path: relative,
                     bytes,
@@ -450,7 +508,12 @@ fn scan_store(store: &StoreListing, read_only: bool, parse: &ResolveUrl<'_>, dra
         let local = LocalFile {
             id: format!("artifact:{}", file.id),
             quant: label_for(&path),
-            role: member.map_or_else(|| role_of(&path), |(_, role, _)| role_name(*role)),
+            role: match (gguf_role(&path, &file.path), member) {
+                (Some("table"), _) => "table",
+                (_, Some((_, role, _))) => role_name(*role),
+                (Some(role), None) => role,
+                (None, None) => role_of(&path),
+            },
             name: name.clone(),
             path,
             bytes: file.bytes,
@@ -532,7 +595,7 @@ fn scan_registrations(registrations: &[Registered], drafts: &mut Drafts) {
             let file = LocalFile {
                 id: path.to_string_lossy().into_owned(),
                 quant: label_for(&name),
-                role: role_of(&name),
+                role: role_at(&name, path),
                 path: name.clone(),
                 name,
                 bytes: metadata.len(),
@@ -597,11 +660,33 @@ fn finish(draft: Draft, store_in_use: &BTreeSet<String>) -> LocalGroup {
                 .insert(index, meta.path.clone());
         }
     }
+    let tables: Vec<&LocalFile> = files.iter().filter(|file| file.role == "table").collect();
+    let mut filled: BTreeMap<String, String> = BTreeMap::new();
     for ((_, total), parts) in splits {
-        let complete = parts.len() == total as usize && parts.keys().copied().eq(1..=total);
-        let ids: Vec<String> = parts.into_values().collect();
+        let missing: Vec<u32> = (1..=total)
+            .filter(|part| !parts.contains_key(part))
+            .collect();
+        let mut complete = missing.is_empty();
+        let mut ids: Vec<String> = parts.into_values().collect();
         grouped.extend(ids.iter().cloned());
         let primary = ids[0].clone();
+        let in_set = sets.iter().any(|(_, members)| members.contains(&primary));
+        if let ([part], false) = (missing.as_slice(), in_set) {
+            let table = tables
+                .iter()
+                .filter(|table| {
+                    local_header(&table.location).is_some_and(|header| {
+                        header.split_count == Some(u64::from(total))
+                            && header.split_no == Some(u64::from(part - 1))
+                    })
+                })
+                .max_by_key(|table| table.bytes);
+            if let Some(table) = table {
+                ids.push(table.id.clone());
+                filled.insert(primary.clone(), table.id.clone());
+                complete = true;
+            }
+        }
         variants.push((label_for(&path_of(&primary)), primary, ids, total, complete));
     }
     for meta in &metas {
@@ -636,7 +721,18 @@ fn finish(draft: Draft, store_in_use: &BTreeSet<String>) -> LocalGroup {
                 .iter()
                 .filter_map(|id| file_by_id.get(id.as_str()).copied())
                 .collect();
+            // A stored set holds the table under the missing part's name.
+            let complete = complete
+                || set.is_some()
+                    && members
+                        .iter()
+                        .filter(|file| matches!(file.role, "model" | "shard" | "table"))
+                        .count()
+                        == parts as usize;
             let first = file_by_id[primary.as_str()];
+            let table = filled
+                .get(&primary)
+                .and_then(|id| file_by_id.get(id.as_str()));
             let used_by: BTreeSet<String> = members
                 .iter()
                 .flat_map(|file| file.used_by.iter().cloned())
@@ -650,6 +746,8 @@ fn finish(draft: Draft, store_in_use: &BTreeSet<String>) -> LocalGroup {
                     .artifact
                     .as_ref()
                     .map(|artifact| json!({"artifact": artifact}))
+            } else if let Some(table) = table {
+                Some(json!({"path": first.location, "table": table.location}))
             } else if parts == 1 || first.storage != Storage::ArtifactStore {
                 Some(json!({"path": first.location}))
             } else {

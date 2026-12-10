@@ -1,0 +1,624 @@
+//! One role for every GGUF file in a repository or folder, from its header when one was read
+//! and from its name and place otherwise, and the variants those roles make.
+
+use super::quant::{self, FileMeta, TableSlot, Variant};
+use crate::profiles::GgufEvidence;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Headers read so far, by repository-relative path.
+pub type Headers = BTreeMap<String, GgufEvidence>;
+
+/// Header reads one repository opening may ask for.
+pub const MAXIMUM_HEADER_READS: usize = 32;
+/// Weights above this many bits per weight are unquantized exports, not a default.
+const DEFAULT_MAXIMUM_BITS: f64 = 8.5;
+/// File bytes also hold the header and tensors kept at 16 or 32 bits, so an 8.5-bit Q8_0
+/// measures up to about 9.4 bits per weight while a 16-bit export never measures under 15.
+const MEASURED_SLACK_BITS: f64 = 1.0;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Model,
+    SplitPart,
+    Projector,
+    MtpSidecar,
+    Drafter,
+    Imatrix,
+    Adapter,
+    TablePart,
+    ByteSplit,
+    /// Could be a model or a part that fills another model's series; only its header tells.
+    Pending,
+    Other,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::SplitPart => "shard",
+            Self::Projector => "projector",
+            Self::MtpSidecar | Self::Drafter => "drafter",
+            Self::Imatrix => "imatrix",
+            Self::Adapter => "adapter",
+            Self::TablePart => "table",
+            Self::ByteSplit => "byte_split",
+            Self::Pending => "pending",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// `(stem, part, parts)` of a raw byte split such as `model.Q4_K_M.gguf.part1of3`, which must
+/// be joined before any engine can read it.
+pub fn byte_split(path: &str) -> Option<(&str, u32, u32)> {
+    let name = quant::basename(path);
+    let lower = name.to_ascii_lowercase();
+    let marker = lower.rfind(".gguf.part")?;
+    let (part, parts) = lower[marker + 10..].split_once("of")?;
+    let digits = |text: &str| {
+        !text.is_empty() && text.len() <= 3 && text.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if !digits(part) || !digits(parts) {
+        return None;
+    }
+    let (part, parts): (u32, u32) = (part.parse().ok()?, parts.parse().ok()?);
+    (part >= 1 && part <= parts && parts > 1).then(|| (&name[..marker], part, parts))
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    path.split('/')
+        .rev()
+        .skip(1)
+        .any(|segment| segment.eq_ignore_ascii_case(folder))
+}
+
+/// The role a file's name and place give it.
+pub fn name_role(path: &str) -> Role {
+    if byte_split(path).is_some() {
+        return Role::ByteSplit;
+    }
+    let name = quant::basename(path).to_ascii_lowercase();
+    if !name.ends_with(".gguf") {
+        return if name.starts_with("ggml-") && name.ends_with(".bin") {
+            Role::Model
+        } else {
+            Role::Other
+        };
+    }
+    if name.contains("imatrix") {
+        Role::Imatrix
+    } else if name.contains("mmproj") {
+        Role::Projector
+    } else if ["dflash-", "dspark-", "eagle3-"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || name == "dflash.gguf"
+    {
+        Role::Drafter
+    } else if name.starts_with("mtp-") || name.contains("-mtp-ud-") || in_folder(path, "mtp") {
+        Role::MtpSidecar
+    } else if quant::split_part(path).is_some() {
+        Role::SplitPart
+    } else {
+        Role::Model
+    }
+}
+
+/// The role of one file: what its header says when it was read, its name otherwise.
+pub fn role(path: &str, header: Option<&GgufEvidence>) -> Role {
+    let named = name_role(path);
+    let Some(header) = header else {
+        return named;
+    };
+    if matches!(named, Role::ByteSplit | Role::Other) {
+        return named;
+    }
+    match header.general_type.as_deref() {
+        Some("imatrix") => return Role::Imatrix,
+        Some("adapter") => return Role::Adapter,
+        Some("mmproj") => return Role::Projector,
+        _ => {}
+    }
+    match header.architecture.as_deref() {
+        Some("clip") => Role::Projector,
+        Some("dflash") => Role::Drafter,
+        None if header.split_no.is_some_and(|part| part > 0) => {
+            if quant::split_part(path).is_some() {
+                Role::SplitPart
+            } else {
+                Role::TablePart
+            }
+        }
+        // Image GGUFs often declare no architecture; the image path decides what runs them.
+        None => named,
+        Some(_) if matches!(named, Role::MtpSidecar | Role::Drafter) => named,
+        Some(_) if quant::split_part(path).is_some() => Role::SplitPart,
+        Some(_) => Role::Model,
+    }
+}
+
+/// Every file's role. A lone model-named GGUF in a repository with a name series missing
+/// parts may be the table that fills it, so without its header it is pending.
+pub fn roles(files: &[FileMeta], headers: &Headers) -> Vec<Role> {
+    let incomplete = !missing_series(files).is_empty();
+    files
+        .iter()
+        .map(|file| {
+            let header = headers.get(&file.path);
+            match role(&file.path, header) {
+                Role::Model
+                    if header.is_none()
+                        && incomplete
+                        && quant::basename(&file.path)
+                            .to_ascii_lowercase()
+                            .ends_with(".gguf") =>
+                {
+                    Role::Pending
+                }
+                other => other,
+            }
+        })
+        .collect()
+}
+
+/// Name series (prefix, parts) that lack at least one part.
+fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
+    let mut series: BTreeMap<(String, u32), BTreeSet<u32>> = BTreeMap::new();
+    for file in files {
+        if let Some((prefix, part, parts)) = quant::split_part(&file.path) {
+            series
+                .entry((prefix.to_owned(), parts))
+                .or_default()
+                .insert(part);
+        }
+    }
+    series
+        .into_iter()
+        .filter(|((_, parts), present)| present.len() < *parts as usize)
+        .map(|(key, _)| key)
+        .collect()
+}
+
+/// The files whose headers settle what the repository offers: names that say companion,
+/// drafter or importance matrix, and the lone files that may fill a series' missing part.
+pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
+    let incomplete = !missing_series(files).is_empty();
+    files
+        .iter()
+        .filter(|file| !headers.contains_key(&file.path))
+        .filter(|file| {
+            quant::basename(&file.path)
+                .to_ascii_lowercase()
+                .ends_with(".gguf")
+        })
+        .filter(|file| match name_role(&file.path) {
+            Role::Projector | Role::MtpSidecar | Role::Drafter | Role::Imatrix => true,
+            Role::Model => incomplete,
+            _ => false,
+        })
+        .take(MAXIMUM_HEADER_READS)
+        .cloned()
+        .collect()
+}
+
+/// `name` without `.gguf`, a `-00001-of-00002` part suffix or a byte-split suffix.
+fn series_stem(name: &str) -> &str {
+    if let Some((stem, _, _)) = byte_split(name) {
+        return stem;
+    }
+    if let Some((prefix, _, _)) = quant::split_part(name) {
+        return prefix;
+    }
+    let dot = name.rfind('.').unwrap_or(name.len());
+    match &name[dot..] {
+        extension
+            if extension.eq_ignore_ascii_case(".gguf")
+                || extension.eq_ignore_ascii_case(".bin") =>
+        {
+            &name[..dot]
+        }
+        _ => name,
+    }
+}
+
+/// The quantization token and every name token after it: `IQ3_S`, `IQ3_S-mtp`.
+pub fn label(path: &str) -> Option<String> {
+    let stem = series_stem(quant::basename(path));
+    match quant::quant_span(stem) {
+        Some((start, end)) => Some(format!(
+            "{}{}",
+            stem[start..end].to_ascii_uppercase(),
+            &stem[end..]
+        )),
+        None => quant::label_for(path),
+    }
+}
+
+/// The precision order of a quant label among a table's or projector's alternatives.
+fn precision_rank(label: Option<&str>) -> u8 {
+    match label.map(str::to_ascii_uppercase).as_deref() {
+        Some("BF16") | Some("F16") => 0,
+        Some("F32") => 1,
+        _ => 2,
+    }
+}
+
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+/// llama.cpp's `-hf` pairing: a projector in the model's folder or one of its ancestors,
+/// deepest first, then 16-bit before other precisions.
+fn projectors_for(primary: &str, projectors: &[&FileMeta], headers: &Headers) -> Vec<FileMeta> {
+    let folder = directory(primary);
+    let basename = headers
+        .get(primary)
+        .and_then(|header| header.basename.as_deref());
+    let mut matched: Vec<(usize, u8, &FileMeta)> = projectors
+        .iter()
+        .filter_map(|projector| {
+            let owner = directory(&projector.path);
+            let ancestor = owner.is_empty()
+                || folder == owner
+                || folder
+                    .strip_prefix(owner)
+                    .is_some_and(|rest| rest.starts_with('/'));
+            let other_model = basename
+                .zip(
+                    headers
+                        .get(&projector.path)
+                        .and_then(|header| header.basename.as_deref()),
+                )
+                .is_some_and(|(model, companion)| !model.eq_ignore_ascii_case(companion));
+            (ancestor && !other_model).then(|| {
+                let depth = if owner.is_empty() {
+                    0
+                } else {
+                    owner.split('/').count()
+                };
+                let label = quant::label_for(&projector.path);
+                (depth, precision_rank(label.as_deref()), *projector)
+            })
+        })
+        .collect();
+    matched.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then(left.1.cmp(&right.1))
+            .then(left.2.path.cmp(&right.2.path))
+    });
+    matched
+        .into_iter()
+        .map(|(_, _, file)| file.clone())
+        .collect()
+}
+
+fn mtp(path: &str, header: Option<&GgufEvidence>) -> Option<bool> {
+    if let Some(layers) = header.and_then(|header| header.nextn_predict_layers) {
+        return Some(layers > 0);
+    }
+    let stem = series_stem(quant::basename(path)).to_ascii_lowercase();
+    (stem.ends_with("-mtp") || stem.ends_with(".mtp")).then_some(true)
+}
+
+/// The variants `files` offer: one per model file or complete name series, a series missing a
+/// part when table files fill it, and byte splits that can't run.
+pub fn variants(files: &[FileMeta], headers: &Headers) -> Vec<Variant> {
+    let roles = roles(files, headers);
+    let projectors: Vec<&FileMeta> = files
+        .iter()
+        .zip(&roles)
+        .filter(|(_, role)| **role == Role::Projector)
+        .map(|(file, _)| file)
+        .collect();
+    let tables: Vec<&FileMeta> = files
+        .iter()
+        .zip(&roles)
+        .filter(|(_, role)| **role == Role::TablePart)
+        .map(|(file, _)| file)
+        .collect();
+    let mut series: BTreeMap<(String, u32), BTreeMap<u32, FileMeta>> = BTreeMap::new();
+    let mut byte_splits: BTreeMap<String, BTreeMap<u32, (u32, FileMeta)>> = BTreeMap::new();
+    let mut variants = Vec::new();
+    for (file, role) in files.iter().zip(&roles) {
+        match role {
+            Role::Model => variants.push(Variant {
+                primary: file.path.clone(),
+                files: vec![file.clone()],
+                parts: 1,
+                complete: true,
+                ..Variant::default()
+            }),
+            Role::SplitPart => {
+                if let Some((prefix, part, parts)) = quant::split_part(&file.path) {
+                    series
+                        .entry((prefix.to_owned(), parts))
+                        .or_default()
+                        .entry(part)
+                        .or_insert_with(|| file.clone());
+                }
+            }
+            Role::ByteSplit => {
+                if let Some((stem, part, parts)) = byte_split(&file.path) {
+                    let key = format!(
+                        "{}{stem}",
+                        &file.path[..file.path.len() - quant::basename(&file.path).len()]
+                    );
+                    byte_splits
+                        .entry(key)
+                        .or_default()
+                        .insert(part, (parts, file.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    for ((_, parts), present) in series {
+        let missing: Vec<u32> = (1..=parts)
+            .filter(|part| !present.contains_key(part))
+            .collect();
+        let Some(first) = present.get(&1).cloned() else {
+            continue;
+        };
+        let table = match missing.as_slice() {
+            [part] => table_slot(&first, *part, parts, &tables, headers),
+            _ => None,
+        };
+        let prefix = quant::split_part(quant::basename(&first.path))
+            .map_or("model", |(prefix, _, _)| prefix);
+        let mut files: Vec<FileMeta> = Vec::with_capacity(parts as usize);
+        let mut names = Vec::with_capacity(parts as usize);
+        for part in 1..=parts {
+            match (present.get(&part), &table) {
+                (Some(file), _) => {
+                    files.push(file.clone());
+                    names.push(quant::basename(&file.path).to_owned());
+                }
+                (None, Some(slot)) => {
+                    files.push(slot.candidates[0].clone());
+                    names.push(crate::engines::split::name(prefix, part, parts));
+                }
+                (None, None) => {}
+            }
+        }
+        if table.is_none() {
+            names.clear();
+        }
+        variants.push(Variant {
+            primary: first.path.clone(),
+            complete: files.len() == parts as usize,
+            files,
+            parts,
+            names,
+            table,
+            ..Variant::default()
+        });
+    }
+    for (_, parts) in byte_splits {
+        let Some((total, first)) = parts.get(&1).cloned() else {
+            continue;
+        };
+        variants.push(Variant {
+            primary: first.path.clone(),
+            files: parts.into_values().map(|(_, file)| file).collect(),
+            parts: total,
+            complete: false,
+            unsupported: Some("needs_joining"),
+            ..Variant::default()
+        });
+    }
+    for variant in &mut variants {
+        let header = headers.get(&variant.primary);
+        variant.label = label(&variant.primary);
+        variant.mtp = mtp(&variant.primary, header);
+        variant.projectors = projectors_for(&variant.primary, &projectors, headers);
+    }
+    distinct_labels(&mut variants);
+    variants.sort_by(|left, right| left.primary.cmp(&right.primary));
+    variants
+}
+
+/// Table files whose headers say they are part `part` of `parts` with no architecture of
+/// their own, all one tensor set at different precisions.
+fn table_slot(
+    first: &FileMeta,
+    part: u32,
+    parts: u32,
+    tables: &[&FileMeta],
+    headers: &Headers,
+) -> Option<TableSlot> {
+    let wanted = headers
+        .get(&first.path)
+        .and_then(|header| header.split_tensors);
+    let mut candidates: Vec<(&FileMeta, &GgufEvidence)> = tables
+        .iter()
+        .filter_map(|file| Some((*file, headers.get(&file.path)?)))
+        .filter(|(_, header)| {
+            header.split_count == Some(u64::from(parts))
+                && header.split_no == Some(u64::from(part - 1))
+                && header.architecture.is_none()
+                && wanted.is_none_or(|count| header.split_tensors == Some(count))
+        })
+        .collect();
+    let (_, sample) = candidates.first()?;
+    if candidates.iter().any(|(_, header)| {
+        header.split_tensors != sample.split_tensors || header.tensor_count != sample.tensor_count
+    }) {
+        return None;
+    }
+    candidates.sort_by(|left, right| {
+        right
+            .0
+            .bytes
+            .cmp(&left.0.bytes)
+            .then(left.0.path.cmp(&right.0.path))
+    });
+    Some(TableSlot {
+        part,
+        parts,
+        candidates: candidates
+            .into_iter()
+            .map(|(file, _)| file.clone())
+            .collect(),
+    })
+}
+
+/// Variants sharing a label are told apart by their file name, then by their path.
+fn distinct_labels(variants: &mut [Variant]) {
+    let mut seen: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for variant in variants.iter() {
+        *seen.entry(variant.label.clone()).or_default() += 1;
+    }
+    for variant in variants.iter_mut() {
+        if variant.label.is_some() && seen[&variant.label] > 1 {
+            variant.label = Some(series_stem(quant::basename(&variant.primary)).to_owned());
+        }
+    }
+    let mut seen: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for variant in variants.iter() {
+        *seen.entry(variant.label.clone()).or_default() += 1;
+    }
+    for variant in variants.iter_mut() {
+        let directory = directory(&variant.primary);
+        if variant.label.is_some() && seen[&variant.label] > 1 && !directory.is_empty() {
+            variant.label = Some(format!(
+                "{directory}/{}",
+                series_stem(quant::basename(&variant.primary))
+            ));
+        }
+    }
+}
+
+/// A copy of `variant` that fills its table slot with `candidate`.
+pub fn with_table(variant: &Variant, candidate: &str) -> Option<Variant> {
+    let slot = variant.table.as_ref()?;
+    let chosen = slot.candidates.iter().find(|file| file.path == candidate)?;
+    let current = variant.table_file()?.path.clone();
+    let mut copy = variant.clone();
+    for file in &mut copy.files {
+        if file.path == current {
+            *file = chosen.clone();
+        }
+    }
+    Some(copy)
+}
+
+/// Memory the host rule sizes a default against.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Host {
+    pub gpu_bytes: Option<u64>,
+    pub ram_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DefaultPick {
+    pub index: usize,
+    /// Whether the variant fits this host; `false` means nothing did and this is the smallest.
+    pub fits: bool,
+}
+
+/// Bits per weight from the published parameter count, or a 16- and 32-bit export by name.
+fn above_default_bits(variant: &Variant, parameters: Option<u64>) -> bool {
+    if let (Some(parameters), Some(bytes)) =
+        (parameters.filter(|count| *count > 0), variant.model_bytes())
+    {
+        return bytes as f64 * 8.0 / parameters as f64 > DEFAULT_MAXIMUM_BITS + MEASURED_SLACK_BITS;
+    }
+    matches!(
+        quant::label_for(&variant.primary).as_deref(),
+        Some("BF16" | "F16" | "F32")
+    )
+}
+
+/// The table candidate a host keeps in RAM: the highest precision that fits, else the
+/// smallest.
+pub fn table_for_host(variant: &Variant, ram: Option<u64>) -> Option<&FileMeta> {
+    let candidates = &variant.table.as_ref()?.candidates;
+    candidates
+        .iter()
+        .find(|file| ram.is_none_or(|ram| file.bytes.is_some_and(|bytes| bytes <= ram)))
+        .or(candidates.last())
+}
+
+fn fits(variant: &Variant, host: Host) -> bool {
+    let Some(capacity) = host.gpu_bytes.or(host.ram_bytes) else {
+        return false;
+    };
+    let Some(model) = variant.model_bytes() else {
+        return false;
+    };
+    let table = table_for_host(variant, host.ram_bytes).and_then(|file| file.bytes);
+    model.saturating_add(model * 15 / 100) <= capacity
+        && host
+            .ram_bytes
+            .zip(table)
+            .is_none_or(|(ram, table)| table <= ram)
+}
+
+/// The host rule: the highest-precision variant at or below about 8.5 bits per weight whose
+/// model files plus a 15% context reserve fit the GPU (system memory without one) and whose
+/// table fits system memory; a fitting MTP build of the same quant before the plain one; and
+/// when nothing fits, the smallest.
+pub fn default_variant(
+    variants: &[Variant],
+    host: Host,
+    parameters: Option<u64>,
+) -> Option<DefaultPick> {
+    let eligible: Vec<(usize, &Variant)> = variants
+        .iter()
+        .enumerate()
+        .filter(|(_, variant)| {
+            variant.complete
+                && variant.unsupported.is_none()
+                && variant.checkpoint.is_none()
+                && variant.roles.is_empty()
+                && variant.model_bytes().is_some()
+        })
+        .collect();
+    let extras = |variant: &Variant| usize::from(variant.table.is_some());
+    let chosen = eligible
+        .iter()
+        .filter(|(_, variant)| !above_default_bits(variant, parameters) && fits(variant, host))
+        .max_by(|(_, left), (_, right)| {
+            left.model_bytes()
+                .cmp(&right.model_bytes())
+                .then(extras(right).cmp(&extras(left)))
+                .then(right.primary.cmp(&left.primary))
+        });
+    if let Some((index, variant)) = chosen {
+        let token = quant::label_for(&variant.primary);
+        let sibling = (variant.mtp != Some(true))
+            .then(|| {
+                eligible.iter().find(|(_, other)| {
+                    other.mtp == Some(true)
+                        && quant::label_for(&other.primary) == token
+                        && fits(other, host)
+                })
+            })
+            .flatten();
+        return Some(DefaultPick {
+            index: sibling.map_or(*index, |(index, _)| *index),
+            fits: true,
+        });
+    }
+    eligible
+        .iter()
+        .min_by(|(_, left), (_, right)| {
+            left.model_bytes()
+                .cmp(&right.model_bytes())
+                .then(extras(left).cmp(&extras(right)))
+                .then(left.primary.cmp(&right.primary))
+        })
+        .map(|(index, _)| DefaultPick {
+            index: *index,
+            fits: false,
+        })
+}
+
+#[cfg(test)]
+#[path = "resolve_tests.rs"]
+mod tests;

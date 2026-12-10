@@ -1,0 +1,16 @@
+{"id": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "sha": "1111111111111111111111111111111111111111", "tags": ["gguf"], "gguf": {"total": 34660610688}, "siblings": [
+  {"rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf", "size": 13386391840, "lfs": {"sha256": "d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11", "size": 13386391840}},
+  {"rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf", "size": 16613949728, "lfs": {"sha256": "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6", "size": 16613949728}},
+  {"rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "size": 15537914144, "lfs": {"sha256": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033", "size": 15537914144}},
+  {"rfilename": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL-00001-of-00002.gguf", "size": 14462927136, "lfs": {"sha256": "a8b4b6a39d44fb17547b1fecf2882d59cd9b49de3c2c67ac666c2cbccfc28de8", "size": 14462927136}},
+  {"rfilename": "mmproj-Qwen4-35B-A3B-BF16.gguf", "size": 902822048, "lfs": {"sha256": "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a", "size": 902822048}},
+  {"rfilename": "mtp-patch/mtp-patch-20261207.bin", "size": 486792192, "lfs": {"sha256": "05cb20f2a2d2b78535ddf8fdd2a3463feb179c9904f117d1584dd90516bfad7f", "size": 486792192}},
+  {"rfilename": "mtp-patch/mtp-patch-20261207.json", "size": 18053, "blobId": "e8d4f852f51600142e008ad660826b7c955c0b53"},
+  {"rfilename": "mtp-patch/patch_mtp.py", "size": 4534, "blobId": "6ab0bd646e74bc71aaa4ef5730ff0472ae1640d8"},
+  {"rfilename": "ngram/Qwen4-35B-A3B-ngram-BF16.gguf", "size": 40960917696, "lfs": {"sha256": "7acac59cc1bc60d702b85cb99bee81f9912a011b91e6051f836af5d45f70ad49", "size": 40960917696}},
+  {"rfilename": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", "size": 21760487616, "lfs": {"sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e", "size": 21760487616}},
+  {"rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ2_S.rco-allocation.txt", "size": 30314, "blobId": "bd6b515c0598cfccf21da1b93ee12862c567204c"},
+  {"rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_S.rco-allocation.txt", "size": 30196, "blobId": "1b3a52b0290d498f15afb235c3c220affb9afa9d"},
+  {"rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.rco-allocation.txt", "size": 30231, "blobId": "08d28f2318c8257bbd3fd55cfb5375efebdb48ba"},
+  {"rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.rco-allocation.txt", "size": 30278, "blobId": "b8b9868bc21016b7ff11fd396f3df6c1080e335b"}
+]}

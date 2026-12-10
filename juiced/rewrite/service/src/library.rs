@@ -6,6 +6,9 @@ mod hub;
 mod local;
 pub(crate) mod native;
 mod quant;
+pub(crate) mod resolve;
+#[cfg(test)]
+pub(crate) mod test_gguf;
 #[cfg(test)]
 mod tests;
 
@@ -262,6 +265,7 @@ struct Entry {
     metadata_error: Option<&'static str>,
     files_truncated: Option<bool>,
     variants: Option<Vec<quant::Variant>>,
+    parameters: Option<u64>,
 }
 
 struct LocalFile {
@@ -453,7 +457,14 @@ pub struct Library {
     updates: Mutex<(u64, BTreeMap<String, bool>)>,
     following: Mutex<BTreeSet<String>>,
     finished: tokio::sync::Notify,
+    headers: Mutex<BTreeMap<String, Arc<crate::profiles::GgufEvidence>>>,
+    host: Mutex<resolve::Host>,
 }
+
+/// Header reads kept in memory, by file SHA-256.
+const HEADER_CACHE: usize = 4096;
+/// Concurrent header reads for one repository.
+const HEADER_READS: usize = 4;
 
 impl Library {
     pub fn from_environment(policy: SourcePolicy) -> Self {
@@ -461,7 +472,7 @@ impl Library {
             .ok()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| hub::DEFAULT_BASE.to_owned());
-        let token = std::env::var(hub::TOKEN_VARIABLE).ok().and_then(Token::new);
+        let token = Token::from_environment();
         Self::new(
             hub::parse_base(&base),
             token,
@@ -489,7 +500,146 @@ impl Library {
             updates: Mutex::new((0, BTreeMap::new())),
             following: Mutex::new(BTreeSet::new()),
             finished: tokio::sync::Notify::new(),
+            headers: Mutex::new(BTreeMap::new()),
+            host: Mutex::new(resolve::Host::default()),
         }
+    }
+
+    /// Records the memory the host rule sizes default variants against.
+    pub fn note_host(&self, host: resolve::Host) {
+        *self.host.lock().unwrap_or_else(|error| error.into_inner()) = host;
+    }
+
+    fn known_host(&self) -> resolve::Host {
+        *self.host.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Headers already read for `files`, from memory or the artifact store, without network.
+    fn cached_headers(
+        &self,
+        store: Option<&ArtifactStore>,
+        files: &[quant::FileMeta],
+    ) -> resolve::Headers {
+        let mut headers = resolve::Headers::new();
+        for file in files {
+            if let Some(evidence) = self.cached_header(store, file, false) {
+                headers.insert(file.path.clone(), evidence);
+            }
+        }
+        headers
+    }
+
+    fn cached_header(
+        &self,
+        store: Option<&ArtifactStore>,
+        file: &quant::FileMeta,
+        full: bool,
+    ) -> Option<crate::profiles::GgufEvidence> {
+        let digest = file.sha256.as_deref()?;
+        let memory = self
+            .headers
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(digest)
+            .cloned();
+        let evidence = match memory {
+            Some(evidence) => (*evidence).clone(),
+            None => {
+                let evidence = store?.remembered_header(digest)?;
+                self.keep_header(None, digest, &evidence);
+                evidence
+            }
+        };
+        (evidence.complete || !full).then_some(evidence)
+    }
+
+    fn keep_header(
+        &self,
+        store: Option<&ArtifactStore>,
+        digest: &str,
+        evidence: &crate::profiles::GgufEvidence,
+    ) {
+        {
+            let mut headers = self
+                .headers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if headers.len() >= HEADER_CACHE && !headers.contains_key(digest) {
+                headers.pop_first();
+            }
+            headers.insert(digest.to_owned(), Arc::new(evidence.clone()));
+        }
+        if let Some(store) = store {
+            store.remember_header(digest, evidence);
+        }
+    }
+
+    /// Reads the headers of `wanted` files the cache lacks, at most four at a time. Failed
+    /// reads are not kept, so the next opening tries again; their files fall back to their
+    /// names.
+    async fn read_headers(
+        &self,
+        store: Option<&Arc<ArtifactStore>>,
+        repo: &str,
+        revision: &str,
+        wanted: Vec<(quant::FileMeta, bool)>,
+    ) -> resolve::Headers {
+        let mut headers = resolve::Headers::new();
+        let mut missing = Vec::new();
+        for (file, full) in wanted {
+            match self.cached_header(store.map(Arc::as_ref), &file, full) {
+                Some(evidence) => {
+                    headers.insert(file.path.clone(), evidence);
+                }
+                None => missing.push((file, full)),
+            }
+        }
+        if missing.is_empty() || self.hub.blocked().is_some() || !valid_revision(revision) {
+            return headers;
+        }
+        let mut reads = futures_util::stream::iter(missing)
+            .map(|(file, full)| async move {
+                let result = self.hub.read_header(repo, revision, &file, full).await;
+                (file, result)
+            })
+            .buffer_unordered(HEADER_READS);
+        while let Some((file, result)) = reads.next().await {
+            if let Ok(evidence) = result {
+                if let Some(digest) = &file.sha256 {
+                    let store = store.cloned();
+                    let digest = digest.clone();
+                    let kept = evidence.clone();
+                    self.keep_header(None, &digest, &kept);
+                    if let Some(store) = store {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            store.remember_header(&digest, &kept)
+                        })
+                        .await;
+                    }
+                }
+                headers.insert(file.path.clone(), evidence);
+            }
+        }
+        headers
+    }
+
+    /// Opens a repository: reads the headers that settle its files' roles, then resolves its
+    /// variants.
+    async fn opened_headers(
+        &self,
+        store: Option<&Arc<ArtifactStore>>,
+        info: &RepoInfo,
+    ) -> resolve::Headers {
+        let mut headers = self.cached_headers(store.map(Arc::as_ref), &info.files);
+        let Some(revision) = info.revision.as_deref() else {
+            return headers;
+        };
+        let wanted = resolve::wanted_headers(&info.files, &headers)
+            .into_iter()
+            .map(|file| (file, false))
+            .collect();
+        headers.extend(self.read_headers(store, &info.id, revision, wanted).await);
+        headers
     }
 
     /// Resolves each time a download stops running, finished or failed.
@@ -1171,6 +1321,24 @@ impl Library {
         } else {
             BTreeMap::new()
         };
+        let mut headers: BTreeMap<String, resolve::Headers> = BTreeMap::new();
+        for (repo, info) in &infos {
+            let Ok(info) = info else {
+                continue;
+            };
+            let opened = exact
+                .as_deref()
+                .is_some_and(|wanted| wanted.eq_ignore_ascii_case(repo))
+                && !skip_hub;
+            let read = if opened {
+                self.opened_headers(store.as_ref(), info).await
+            } else {
+                self.cached_headers(store.as_deref(), &info.files)
+            };
+            headers.insert(repo.clone(), read);
+        }
+        let no_headers = resolve::Headers::new();
+        let headers_for = |repo: &str| headers.get(repo).unwrap_or(&no_headers);
         let summaries: BTreeMap<&str, &RepoSummary> = pages
             .iter()
             .flat_map(|(_, page)| page.repos.iter())
@@ -1195,8 +1363,15 @@ impl Library {
                 metadata_error: blocked.map(HubError::code),
                 files_truncated: None,
                 variants: None,
+                parameters: None,
             };
-            apply_info(&mut entry, info, |path| model.includes(path), Some(model));
+            apply_info(
+                &mut entry,
+                info,
+                |path| model.includes(path),
+                Some(model),
+                headers_for(&model.repo),
+            );
             entries.push(entry);
         }
         let mut found = Vec::new();
@@ -1219,8 +1394,15 @@ impl Library {
                 metadata_error: None,
                 files_truncated: None,
                 variants: None,
+                parameters: None,
             };
-            apply_info(&mut entry, infos.get(&repo.id), |_| true, None);
+            apply_info(
+                &mut entry,
+                infos.get(&repo.id),
+                |_| true,
+                None,
+                headers_for(&repo.id),
+            );
             if let Some(variants) = &mut entry.variants {
                 variants.retain(|variant| {
                     let kind = variant.checkpoint;
@@ -1256,8 +1438,15 @@ impl Library {
                         metadata_error: None,
                         files_truncated: None,
                         variants: None,
+                        parameters: None,
                     };
-                    apply_info(&mut entry, infos.get(repo), |_| true, None);
+                    apply_info(
+                        &mut entry,
+                        infos.get(repo),
+                        |_| true,
+                        None,
+                        headers_for(repo),
+                    );
                     found.push(entry);
                 }
                 // A repository that doesn't exist is an answer, not a hub failure.
@@ -1312,6 +1501,7 @@ impl Library {
             .as_ref()
             .and_then(|store| store.presence(&digests).ok());
         let pullable = store.is_some() && blocked.is_none();
+        let host = self.known_host();
         let data: Vec<Value> = entries
             .iter()
             .map(|entry| {
@@ -1321,6 +1511,7 @@ impl Library {
                     cache.as_ref(),
                     pullable,
                     store.as_deref(),
+                    host,
                 )
             })
             .collect();
@@ -1475,7 +1666,8 @@ impl Library {
                 "The hub did not report the commit for this repository.",
             )
         })?;
-        let mut variants = quant::group(&info.files);
+        let headers = self.opened_headers(Some(&store), &info).await;
+        let mut variants = resolve::variants(&info.files, &headers);
         let bundles: Vec<_> = catalog::catalog()
             .models
             .iter()
@@ -1487,34 +1679,63 @@ impl Library {
             &info.files,
             info.summary.pipeline_tag.as_deref(),
         ));
-        let listed = |file: &String| {
-            variants
+        let accepts = |variant: &quant::Variant, file: &String| {
+            variant
+                .files
                 .iter()
-                .any(|variant| variant.files.iter().any(|known| &known.path == file))
+                .chain(variant.projectors.iter())
+                .chain(variant.table.iter().flat_map(|slot| &slot.candidates))
+                .any(|known| &known.path == file)
         };
-        if !requested.iter().all(listed) {
+        if !requested
+            .iter()
+            .all(|file| variants.iter().any(|variant| accepts(variant, file)))
+        {
             return Err(library_error(
                 StatusCode::NOT_FOUND,
                 "library_file_not_found",
                 "The selected model file is not in this repository revision.",
             ));
         }
-        // A file may sit in several variants (a checkpoint's config.json, a bundle's GGUF);
-        // the variant named by its primary file wins, then the first that holds them all.
+        // A file may sit in several variants (a checkpoint's config.json, a bundle's GGUF, a
+        // table or projector several quants share); the variant named by its primary file
+        // wins, then the first that holds them all.
+        let owns = |variant: &quant::Variant, file: &String| {
+            let table = variant.table_file().map(|known| &known.path);
+            variant
+                .files
+                .iter()
+                .any(|known| &known.path == file && Some(&known.path) != table)
+        };
         let holding: Vec<&quant::Variant> = variants
             .iter()
-            .filter(|variant| {
-                requested
-                    .iter()
-                    .all(|file| variant.files.iter().any(|known| &known.path == file))
-            })
+            .filter(|variant| requested.iter().all(|file| accepts(variant, file)))
+            .filter(|variant| requested.iter().any(|file| owns(variant, file)))
             .collect();
+        if holding.is_empty()
+            && requested
+                .iter()
+                .all(|file| !variants.iter().any(|variant| owns(variant, file)))
+        {
+            return Err(library_error(
+                StatusCode::NOT_FOUND,
+                "library_file_not_found",
+                "Select a model file. A projector or table downloads with the model it belongs to.",
+            ));
+        }
         let variant = holding
             .iter()
             .find(|variant| requested.contains(&variant.primary))
             .or(holding.first())
             .copied()
             .ok_or_else(|| invalid("Select files from exactly one quantization variant."))?;
+        if variant.unsupported.is_some() {
+            return Err(library_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "library_needs_joining",
+                "This model is published as raw byte pieces (.gguf.partNofM) that must be joined into one file before any engine can read it. Juiced can't join them.",
+            ));
+        }
         if !variant.complete {
             return Err(library_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1522,6 +1743,7 @@ impl Library {
                 "The hub does not list every part of this split model.",
             ));
         }
+        let variant = self.chosen_companions(&store, variant, &requested)?;
         if !variant.verifiable() {
             return Err(library_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1533,7 +1755,14 @@ impl Library {
         self.resolve_small_files(&store, &request.repo, &revision, &mut variant)
             .await?;
         let variant = &variant;
-        let key = format!("{}@{revision}:{}", request.repo, variant.primary);
+        let mut key = format!("{}@{revision}:{}", request.repo, variant.primary);
+        let projector = (variant.roles.last() == Some(&ArtifactRole::Projector))
+            .then(|| variant.files.last())
+            .flatten();
+        for companion in variant.table_file().into_iter().chain(projector) {
+            key.push('+');
+            key.push_str(&companion.path);
+        }
         if let Some(existing) = self.find_pull(&key) {
             let mut record = existing.lock().unwrap_or_else(|error| error.into_inner());
             if record.follow_up.is_none()
@@ -1715,7 +1944,10 @@ impl Library {
                     .flatten()
             };
             if let Some(specification) = publish {
-                let state = publish_set(&store, specification).await;
+                let state = match verify_parts(&store, &specification).await {
+                    Ok(()) => publish_set(&store, specification).await,
+                    Err(code) => SetState::Failed(code),
+                };
                 let mut record = record.lock().unwrap_or_else(|error| error.into_inner());
                 if let Some(set) = &mut record.set {
                     set.state = state;
@@ -1822,6 +2054,93 @@ impl Library {
             .into_iter()
             .find(|(_, digest)| digest == artifact)
             .map(|((repo, _, _), _)| suggested_id(&repo))
+    }
+
+    /// The files a pull of `variant` downloads: its table slot filled with the requested
+    /// table file, else the highest precision that fits system memory and disk, and at most
+    /// one requested projector.
+    fn chosen_companions(
+        &self,
+        store: &ArtifactStore,
+        variant: &quant::Variant,
+        requested: &[String],
+    ) -> Result<quant::Variant, ApiError> {
+        let invalid =
+            |message: &str| library_error(StatusCode::BAD_REQUEST, "invalid_library_pull", message);
+        let mut chosen = variant.clone();
+        if let Some(slot) = &variant.table {
+            let named: Vec<&String> = requested
+                .iter()
+                .filter(|file| slot.candidates.iter().any(|known| &known.path == *file))
+                .collect();
+            let candidate = match named.as_slice() {
+                [] => {
+                    let ram = self.known_host().ram_bytes;
+                    let model = variant.model_bytes().unwrap_or(0);
+                    slot.candidates
+                        .iter()
+                        .find(|file| {
+                            file.bytes.is_some_and(|bytes| {
+                                ram.is_none_or(|ram| bytes <= ram)
+                                    && store.require_space(model.saturating_add(bytes)).is_ok()
+                            })
+                        })
+                        .or(slot.candidates.last())
+                        .map(|file| file.path.clone())
+                        .unwrap_or_default()
+                }
+                [one] => (*one).clone(),
+                _ => return Err(invalid("Select one table file for this model.")),
+            };
+            chosen = resolve::with_table(variant, &candidate)
+                .ok_or_else(|| invalid("Select one table file for this model."))?;
+            if chosen
+                .names
+                .iter()
+                .any(|name| !crate::runtime_arguments::valid_member_name(name))
+            {
+                chosen.names = (1..=chosen.parts)
+                    .map(|part| crate::engines::split::name("model", part, chosen.parts))
+                    .collect();
+            }
+        }
+        let projectors: Vec<&quant::FileMeta> = variant
+            .projectors
+            .iter()
+            .filter(|file| requested.contains(&file.path))
+            .collect();
+        match projectors.as_slice() {
+            [] => {}
+            [projector] => {
+                if chosen.names.len() != chosen.files.len() {
+                    chosen.names = member_names(&chosen.files);
+                }
+                if chosen.roles.len() != chosen.files.len() {
+                    chosen.roles = (0..chosen.files.len())
+                        .map(|index| {
+                            if index == 0 {
+                                ArtifactRole::Model
+                            } else {
+                                ArtifactRole::WeightShard
+                            }
+                        })
+                        .collect();
+                }
+                let name = quant::basename(&projector.path);
+                let name = if crate::runtime_arguments::valid_member_name(name)
+                    && !chosen.names.iter().any(|known| known == name)
+                {
+                    name.to_owned()
+                } else {
+                    "mmproj.gguf".to_owned()
+                };
+                chosen.files.push((*projector).clone());
+                chosen.roles.push(ArtifactRole::Projector);
+                chosen.names.push(name);
+            }
+            _ => return Err(invalid("Select at most one projector for this model.")),
+        }
+        Ok(chosen)
     }
 
     /// Learns the SHA-256 of each small file the hub keeps outside LFS by fetching it once and
@@ -2031,6 +2350,52 @@ fn observe(store: &ArtifactStore, id: &str, reused: bool, digest: &str) -> Optio
     }
 }
 
+/// Checks each downloaded part of a split set against the first part's header, so a table
+/// file that belongs to another build fails the pull instead of the launch.
+async fn verify_parts(
+    store: &Arc<ArtifactStore>,
+    specification: &ArtifactSetSpec,
+) -> Result<(), &'static str> {
+    let store = store.clone();
+    let specification = specification.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some((_, _, parts)) = crate::engines::split::parse(&specification.primary) else {
+            return Ok(());
+        };
+        let read = |artifact: &str, full: bool| {
+            let path = store.stored_path(artifact)?;
+            let mut file = std::fs::File::open(path).ok()?;
+            let bytes = file.metadata().ok()?.len();
+            crate::profiles::read_gguf_evidence(&mut file, bytes, full).ok()
+        };
+        let mut expected = None;
+        for member in &specification.members {
+            let Some((_, part, count)) = crate::engines::split::parse(&member.name) else {
+                continue;
+            };
+            if count != parts {
+                continue;
+            }
+            let Some(evidence) = read(&member.artifact, part == 1) else {
+                return Err("library_split_unreadable");
+            };
+            if part == 1 {
+                expected = evidence.split_tensors;
+                continue;
+            }
+            let fits = evidence.split_no == Some(u64::from(part - 1))
+                && evidence.split_count == Some(u64::from(parts))
+                && expected.is_none_or(|count| evidence.split_tensors == Some(count));
+            if !fits {
+                return Err("library_split_mismatch");
+            }
+        }
+        Ok(())
+    })
+    .await
+    .unwrap_or(Err("artifact_operation_interrupted"))
+}
+
 async fn publish_set(store: &Arc<ArtifactStore>, specification: ArtifactSetSpec) -> SetState {
     let store = store.clone();
     tokio::task::spawn_blocking(move || {
@@ -2079,10 +2444,11 @@ fn member_names(files: &[quant::FileMeta]) -> Vec<String> {
 fn grouped(
     files: &[quant::FileMeta],
     model: Option<&catalog::CatalogModel>,
+    headers: &resolve::Headers,
 ) -> Vec<quant::Variant> {
     match model.and_then(|model| model.bundle(files)) {
         Some(bundle) => vec![bundle],
-        None => quant::group(files),
+        None => resolve::variants(files, headers),
     }
 }
 
@@ -2091,6 +2457,7 @@ fn apply_info(
     info: Option<&Result<Arc<RepoInfo>, HubError>>,
     include: impl Fn(&str) -> bool,
     model: Option<&catalog::CatalogModel>,
+    headers: &resolve::Headers,
 ) {
     match info {
         Some(Ok(info)) => {
@@ -2104,7 +2471,8 @@ fn apply_info(
             entry.metadata = "huggingface";
             entry.metadata_error = None;
             entry.files_truncated = Some(info.files_truncated);
-            let mut variants = grouped(&files, model);
+            entry.parameters = info.parameters;
+            let mut variants = grouped(&files, model, headers);
             if model.is_none() {
                 variants.extend(checkpoint::variants(
                     &files,
@@ -2155,7 +2523,7 @@ fn attach_local(
             if !files.iter().any(|known| known.path == file.file.path) {
                 files.push(file.file.clone());
             }
-            *variants = grouped(&files, entry.catalog);
+            *variants = grouped(&files, entry.catalog, &resolve::Headers::new());
         }
         if !attached {
             leftovers.entry(file.repo.clone()).or_default().push(file);
@@ -2173,7 +2541,7 @@ fn attach_local(
             continue;
         }
         let metas: Vec<quant::FileMeta> = files.iter().map(|file| file.file.clone()).collect();
-        let variants = quant::group(&metas);
+        let variants = resolve::variants(&metas, &resolve::Headers::new());
         if variants.is_empty() {
             continue;
         }
@@ -2194,6 +2562,7 @@ fn attach_local(
             metadata_error: None,
             files_truncated: None,
             variants: Some(variants),
+            parameters: None,
         });
     }
 }
@@ -2204,12 +2573,21 @@ fn entry_json(
     cache: Option<&CachePresence>,
     pullable: bool,
     store: Option<&ArtifactStore>,
+    host: resolve::Host,
 ) -> Value {
     let summary = entry.summary.as_ref();
     let variants = entry.variants.as_ref().map(|variants| {
+        let preferred = resolve::default_variant(variants, host, entry.parameters);
         variants
             .iter()
-            .map(|variant| variant_json(entry, variant, presence, cache, pullable, store))
+            .enumerate()
+            .map(|(index, variant)| {
+                let mut row = variant_json(entry, variant, presence, cache, pullable, store);
+                if let Some(pick) = preferred.filter(|pick| pick.index == index) {
+                    row["default"] = json!({"fits": pick.fits});
+                }
+                row
+            })
             .collect::<Vec<_>>()
     });
     json!({
@@ -2353,6 +2731,20 @@ fn variant_json(
         "files": files,
         "recommended": entry.catalog.is_some_and(|model| model.recommends(variant.label.as_deref(), &variant.primary)),
         "pullable": pullable && entry.metadata == "huggingface" && variant.verifiable(),
+        "unsupported": variant.unsupported,
+        "mtp": variant.mtp,
+        "table": variant.table.as_ref().map(|slot| json!({
+            "part": slot.part, "parts": slot.parts,
+            "file": variant.table_file().map(|file| file.path.as_str()),
+            "candidates": slot.candidates.iter().map(|file| json!({
+                "file": file.path, "bytes": file.bytes, "sha256": file.sha256,
+                "label": quant::label_for(&file.path),
+            })).collect::<Vec<_>>(),
+        })),
+        "projectors": variant.projectors.iter().map(|file| json!({
+            "file": file.path, "bytes": file.bytes, "sha256": file.sha256,
+            "label": quant::label_for(&file.path),
+        })).collect::<Vec<_>>(),
         "local": local,
         "jobs": jobs,
     })

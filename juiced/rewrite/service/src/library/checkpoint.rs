@@ -141,6 +141,7 @@ fn variant(
         roles: rows.iter().map(|(_, _, role)| *role).collect(),
         names: rows.into_iter().map(|(_, name, _)| name).collect(),
         checkpoint: Some(kind),
+        ..Variant::default()
     })
 }
 

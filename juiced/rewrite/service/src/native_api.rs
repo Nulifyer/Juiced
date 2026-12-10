@@ -441,7 +441,8 @@ async fn plan(manager: &Manager, body: &PullBody) -> Result<Plan, ApiError> {
                 "Use a Hugging Face checkpoint like owner/repo or owner/repo:Q4_K_M.",
             )
         })?;
-        let selection = library
+        manager.refresh_library_host().await;
+        let mut selection = library
             .select_checkpoint(&repo, variant.as_deref(), None, Some(engine))
             .await?;
         registry().remember(
@@ -462,6 +463,18 @@ async fn plan(manager: &Manager, body: &PullBody) -> Result<Plan, ApiError> {
                     .map(|(_, value)| value.clone())
             }))
             .collect::<Vec<_>>();
+        for extra in &extras {
+            let file = extra.rsplit(':').next().unwrap_or(extra);
+            if let Some(projector) = selection
+                .projectors
+                .iter()
+                .find(|known| known.as_str() == file || known.ends_with(&format!("/{file}")))
+                && !selection.files.contains(projector)
+            {
+                let projector = projector.clone();
+                selection.files.push(projector);
+            }
+        }
         if let Some(extra) = extras.iter().find(|extra| {
             let file = extra.rsplit(':').next().unwrap_or(extra);
             !selection
@@ -479,6 +492,7 @@ async fn plan(manager: &Manager, body: &PullBody) -> Result<Plan, ApiError> {
         }
         selection
     } else if let Some(entry) = builtin(name) {
+        manager.refresh_library_host().await;
         library
             .select_checkpoint(
                 &entry.repo,
@@ -642,6 +656,7 @@ pub(crate) async fn register_download(
         artifact_set: request.artifact_set.clone(),
         parts: request.parts.clone(),
         projector: request.projector.clone(),
+        table: request.table.clone(),
         id: request.id.clone(),
         policy: request.policy,
         backend,
@@ -915,6 +930,7 @@ pub(crate) async fn recover(manager: Arc<Manager>) {
             bytes: saved["selection"]["bytes"].as_u64(),
             label: text(&saved["selection"]["label"]),
             engine: text(&saved["selection"]["engine"]),
+            projectors: Vec::new(),
         };
         let pull = text(&saved["pull"]);
         let status = saved_status(saved["status"].as_str().unwrap_or_default());
@@ -1301,6 +1317,7 @@ pub(crate) async fn native_pull_variants(
             "The checkpoint must be a Hugging Face repository like owner/repo.",
         )
     })?;
+    state.manager.refresh_library_host().await;
     state
         .manager
         .library()

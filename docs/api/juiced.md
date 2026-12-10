@@ -290,7 +290,28 @@ quant looks like this:
 `thenoise-diffusion`. `member` is the file name inside the downloaded folder.
 `sha256` is null for small files Hugging Face keeps outside LFS until Juiced has
 downloaded them. `sources.huggingface.authenticated` reports whether the server
-has an `HF_TOKEN` for gated repositories.
+has a Hugging Face token for gated repositories: `HF_TOKEN`, the file
+`HF_TOKEN_PATH` names, or `$HF_HOME/token`.
+
+A GGUF quant may also have:
+
+- `default: {"fits": true}` on the one quant Juiced would pick for this machine:
+  the highest precision up to 8.5 bits per weight whose files plus 15% fit GPU
+  memory (RAM without a GPU), preferring an MTP build. `fits` is false when
+  nothing fits and the smallest was picked.
+- `mtp: true` when the build carries multi-token prediction layers.
+- `projectors`: vision projectors that apply to it, best first. Add one to
+  `files` to download it with the quant.
+- `table: {part, parts, file, candidates}` when one split part is missing and
+  the repository holds n-gram tables that match it. `candidates` lists them with
+  `file`, `bytes`, `sha256` and `label`; name one in `files` to choose it, or
+  Juiced takes the highest precision that fits RAM.
+- `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
+  can't be pulled; a pull returns 422 `library_needs_joining`.
+
+Opening one repository (`repo=`) reads the GGUF headers of small or ambiguous
+files to tell models from projectors, drafters, importance matrices and n-gram
+tables.
 
 `POST /v1/juiced/library/pull` downloads one variant:
 
@@ -398,14 +419,16 @@ example `engine_not_installed` or `model_exceeds_memory_budget`) or `unusable`
  "freed_bytes": 484220320,
  "deletes": [{"name": "Qwen3-0.6B-Q4_K_M.gguf", "bytes": 484220320, "location": "/data/…"}],
  "keeps": [{"name": "mmproj-F16.gguf", "bytes": 811000000, "reason": "shared",
-            "used_by": ["Qwen3-0.6B-vision"], "location": "/data/…"}]}
+            "used_by": ["Qwen3-0.6B-vision"], "location": "/data/…", "role": "projector"}]}
 ```
 
 `POST /v1/juiced/models/remove` with `{"model": "ID", "expected_revision": 9}`
 sets the model to Disabled if needed, removes it and deletes the files only it
 uses. It returns `{model, removed, freed_bytes, deleted, kept, sessions_forgotten}`.
 
-- A file another model uses stays (`reason: "shared"`).
+- A file another model uses stays (`reason: "shared"`). `role` says what it is
+  (`projector`, `table`, `shard`, `model`), so a shared vision projector or
+  n-gram table is named.
 - A file linked from a folder outside Juiced's storage and Hugging Face caches
   stays where it is (`reason: "linked"`).
 - Nothing changes, and the reply is 409 with the reason, when the model is loaded

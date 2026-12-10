@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const SPLIT_REPO: &str = "fixture/Split-GGUF";
 const SINGLE_REPO: &str = "fixture/Tiny-GGUF";
+const TABLE_REPO: &str = "fixture/Table-GGUF";
+const MISMATCH_REPO: &str = "fixture/Mismatch-GGUF";
 
 struct FakeFile {
     path: &'static str,
@@ -28,6 +30,9 @@ struct Fake {
     search_requests: AtomicUsize,
     info_requests: AtomicUsize,
     download_requests: AtomicUsize,
+    header_requests: AtomicUsize,
+    header_authorization: Mutex<Vec<String>>,
+    limited: std::sync::atomic::AtomicBool,
     mode: AtomicU8,
     held: std::sync::atomic::AtomicBool,
     release: tokio::sync::Notify,
@@ -52,10 +57,14 @@ impl Drop for Fixture {
     }
 }
 
-fn content(seed: u8, length: usize) -> Vec<u8> {
-    (0..length)
-        .map(|index| (index % 241) as u8 ^ seed)
-        .collect()
+fn fake_bytes(repo: &str, path: &str) -> Vec<u8> {
+    repos()
+        .remove(repo)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.path == path)
+        .unwrap()
+        .bytes
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -163,16 +172,37 @@ async fn resolve(
     headers: HeaderMap,
     Path((owner, name, revision, file)): Path<(String, String, String, String)>,
 ) -> Response {
-    record(&fake, &headers, false);
-    fake.download_requests.fetch_add(1, Ordering::AcqRel);
-    loop {
-        let released = fake.release.notified();
-        tokio::pin!(released);
-        released.as_mut().enable();
-        if !fake.held.load(Ordering::Acquire) {
-            break;
+    let header_read = headers
+        .get(header::USER_AGENT)
+        .is_some_and(|agent| agent == "juiced-library/1");
+    if header_read {
+        fake.header_requests.fetch_add(1, Ordering::AcqRel);
+        fake.header_authorization.lock().unwrap().push(
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("")
+                .to_owned(),
+        );
+        if fake.limited.load(Ordering::Acquire) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [("ratelimit", "\"api\";r=0;t=7")],
+            )
+                .into_response();
         }
-        released.await;
+    } else {
+        record(&fake, &headers, false);
+        fake.download_requests.fetch_add(1, Ordering::AcqRel);
+        loop {
+            let released = fake.release.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if !fake.held.load(Ordering::Acquire) {
+                break;
+            }
+            released.await;
+        }
     }
     if revision != REVISION {
         return StatusCode::NOT_FOUND.into_response();
@@ -186,6 +216,18 @@ async fn resolve(
         return StatusCode::NOT_FOUND.into_response();
     };
     let etag = format!("\"{}\"", digest(&found.bytes));
+    if header_read {
+        let length = found.bytes.len();
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            [(
+                header::CONTENT_RANGE,
+                format!("bytes 0-{}/{length}", length - 1),
+            )],
+            found.bytes.clone(),
+        )
+            .into_response();
+    }
     if fake
         .mode
         .compare_exchange(DROP_ONCE, NORMAL, Ordering::AcqRel, Ordering::Acquire)
@@ -215,34 +257,105 @@ async fn resolve(
 }
 
 fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
-    let file = |path, seed, length| FakeFile {
+    use super::test_gguf::Gguf;
+    let file = |path, bytes| FakeFile {
         path,
-        bytes: content(seed, length),
+        bytes,
         lfs: true,
     };
+    let model = |architecture: &str, basename: &str, tensors: u64| {
+        Gguf::model(architecture, Some(basename), tensors).tokens(4)
+    };
+    let split = |tensors| model("llama", "Split", tensors);
     BTreeMap::from([
         (
             SPLIT_REPO,
             vec![
-                file("Split-Q4_K_M-00001-of-00003.gguf", 1, 40_000),
-                file("Split-Q4_K_M-00002-of-00003.gguf", 2, 30_000),
-                file("Split-Q4_K_M-00003-of-00003.gguf", 3, 20_000),
-                file("Split-Q8_0-00001-of-00002.gguf", 4, 10_000),
-                file("Split-IQ4_NL.gguf", 5, 9_000),
-                file("mmproj-Split-F16.gguf", 6, 1_000),
+                file(
+                    "Split-Q4_K_M-00001-of-00003.gguf",
+                    split(3).split(0, 3, 9).file(1, 40_000),
+                ),
+                file(
+                    "Split-Q4_K_M-00002-of-00003.gguf",
+                    Gguf::part(1, 3, 9, 3).file(2, 30_000),
+                ),
+                file(
+                    "Split-Q4_K_M-00003-of-00003.gguf",
+                    Gguf::part(2, 3, 9, 3).file(3, 20_000),
+                ),
+                file(
+                    "Split-Q8_0-00001-of-00002.gguf",
+                    split(3).split(0, 2, 6).file(4, 10_000),
+                ),
+                file("Split-IQ4_NL.gguf", split(9).file(5, 9_000)),
+                file(
+                    "mmproj-Split-F16.gguf",
+                    Gguf::new(4)
+                        .text("general.type", "mmproj")
+                        .text("general.architecture", "clip")
+                        .file(6, 1_000),
+                ),
                 FakeFile {
                     path: "Split-F16.gguf",
-                    bytes: content(7, 500),
+                    bytes: split(9).file(7, 500),
                     lfs: false,
                 },
             ],
         ),
-        (SINGLE_REPO, vec![file("Tiny-Q4_K_M.gguf", 8, 50_000)]),
+        (
+            SINGLE_REPO,
+            vec![file(
+                "Tiny-Q4_K_M.gguf",
+                model("qwen3", "Tiny", 3).file(8, 50_000),
+            )],
+        ),
         (
             "fixture/Embed-GGUF",
-            vec![file("Embed-Q8_0.gguf", 9, 2_000)],
+            vec![file(
+                "Embed-Q8_0.gguf",
+                model("bert", "Embed", 3).file(9, 2_000),
+            )],
         ),
+        (TABLE_REPO, table_repo(4)),
+        (MISMATCH_REPO, table_repo(5)),
     ])
+}
+
+/// An ISTA-style repository: a first part whose second part is one of two n-gram tables, and a
+/// projector. `first_total` is the tensor total part 1 declares; the tables declare 4.
+fn table_repo(first_total: i32) -> Vec<FakeFile> {
+    use super::test_gguf::Gguf;
+    let file = |path, bytes| FakeFile {
+        path,
+        bytes,
+        lfs: true,
+    };
+    vec![
+        file(
+            "Table-Q4_K_M-00001-of-00002.gguf",
+            Gguf::model("qwen4exp", Some("Table"), 3)
+                .u32("qwen4exp.nextn_predict_layers", 1)
+                .u32("qwen4exp.ple.embedding_length", 64)
+                .tokens(4)
+                .split(0, 2, first_total)
+                .file(20, 12_000),
+        ),
+        file(
+            "ngram/Table-ngram-BF16.gguf",
+            Gguf::part(1, 2, 4, 1).file(21, 6_000),
+        ),
+        file(
+            "ngram/Table-ngram-Q8_0.gguf",
+            Gguf::part(1, 2, 4, 1).file(22, 3_000),
+        ),
+        file(
+            "mmproj-Table-F16.gguf",
+            Gguf::new(4)
+                .text("general.type", "mmproj")
+                .text("general.architecture", "clip")
+                .file(23, 1_500),
+        ),
+    ]
 }
 
 async fn fixture() -> Fixture {
@@ -251,6 +364,9 @@ async fn fixture() -> Fixture {
         search_requests: AtomicUsize::new(0),
         info_requests: AtomicUsize::new(0),
         download_requests: AtomicUsize::new(0),
+        header_requests: AtomicUsize::new(0),
+        header_authorization: Mutex::new(Vec::new()),
+        limited: std::sync::atomic::AtomicBool::new(false),
         mode: AtomicU8::new(NORMAL),
         held: std::sync::atomic::AtomicBool::new(false),
         release: tokio::sync::Notify::new(),
@@ -389,16 +505,23 @@ fn split_parts_group_into_ordered_complete_variants_and_skip_companions() {
         sha256: Some("a".repeat(64)),
         blob: None,
     };
-    let variants = super::quant::group(&[
-        file("Q4_K_M/Model-Q4_K_M-00002-of-00003.gguf", Some(2)),
-        file("Q4_K_M/Model-Q4_K_M-00001-of-00003.gguf", Some(1)),
-        file("Q4_K_M/Model-Q4_K_M-00003-of-00003.gguf", Some(3)),
-        file("Model-Q8_0-00001-of-00002.gguf", Some(5)),
-        file("Model-IQ4_NL.gguf", None),
-        file("mmproj-Model-F16.gguf", Some(1)),
-        file("mtp-Model.gguf", Some(1)),
-        file("README.md", Some(1)),
-    ]);
+    let headers = super::resolve::Headers::from([(
+        "Model-IQ4_NL.gguf".to_owned(),
+        super::test_gguf::Gguf::model("llama", None, 1).evidence(false),
+    )]);
+    let variants = super::resolve::variants(
+        &[
+            file("Q4_K_M/Model-Q4_K_M-00002-of-00003.gguf", Some(2)),
+            file("Q4_K_M/Model-Q4_K_M-00001-of-00003.gguf", Some(1)),
+            file("Q4_K_M/Model-Q4_K_M-00003-of-00003.gguf", Some(3)),
+            file("Model-Q8_0-00001-of-00002.gguf", Some(5)),
+            file("Model-IQ4_NL.gguf", None),
+            file("mmproj-Model-F16.gguf", Some(1)),
+            file("mtp-Model.gguf", Some(1)),
+            file("README.md", Some(1)),
+        ],
+        &headers,
+    );
     assert_eq!(variants.len(), 3);
     let split = variants.iter().find(|variant| variant.parts == 3).unwrap();
     assert_eq!(split.primary, "Q4_K_M/Model-Q4_K_M-00001-of-00003.gguf");
@@ -589,7 +712,10 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
     assert_eq!(split["license"], "mit");
     assert_eq!(split["revision"], REVISION);
     assert_eq!(split["files_truncated"], false);
-    assert_eq!(split["quants"].as_array().unwrap().len(), 4);
+    // Beside an incomplete split, a lone file may be the table that fills it; a listing
+    // reads no headers, so those files wait until the repository is opened.
+    assert_eq!(split["quants"].as_array().unwrap().len(), 2);
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 0);
     let three = quant(split, "Split-Q4_K_M-00001-of-00003.gguf");
     assert_eq!(three["label"], "Q4_K_M");
     assert_eq!(three["parts"], 3);
@@ -597,15 +723,63 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
     assert_eq!(three["sha256"], Value::Null);
     assert_eq!(three["pullable"], true);
     assert_eq!(three["local"]["present"], false);
-    assert_eq!(three["files"][1]["sha256"], digest(&content(2, 30_000)));
+    assert_eq!(
+        three["files"][1]["sha256"],
+        digest(&fake_bytes(SPLIT_REPO, "Split-Q4_K_M-00002-of-00003.gguf"))
+    );
     let partial = quant(split, "Split-Q8_0-00001-of-00002.gguf");
     assert_eq!(
         (partial["complete"].clone(), partial["pullable"].clone()),
         (json!(false), json!(false))
     );
-    let unverifiable = quant(split, "Split-F16.gguf");
+    let opened = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some(SPLIT_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let opened_split = entry(&opened, SPLIT_REPO);
+    assert_eq!(opened_split["quants"].as_array().unwrap().len(), 4);
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 3);
+    assert!(
+        fixture
+            .fake
+            .header_authorization
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|authorization| authorization == "Bearer hub-secret-token")
+    );
+    let unverifiable = quant(opened_split, "Split-F16.gguf");
     assert_eq!(unverifiable["sha256"], Value::Null);
     assert_eq!(unverifiable["pullable"], false);
+    assert_eq!(
+        quant(opened_split, "Split-IQ4_NL.gguf")["projectors"][0]["file"],
+        "mmproj-Split-F16.gguf"
+    );
+    let reopened = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some(SPLIT_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        entry(&reopened, SPLIT_REPO)["quants"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    // Only Split-F16.gguf, which has no published digest to cache its header under, is read again.
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 4);
     let single = entry(&result, SINGLE_REPO);
     assert_eq!(single["downloads"], Value::Null);
     assert_eq!(single["gated"], true);
@@ -857,7 +1031,10 @@ async fn offline_policy_serves_catalog_and_local_files_without_network() {
     let tiny = quant(local, "Tiny-Q4_K_M.gguf");
     assert_eq!(tiny["local"]["present"], true);
     assert_eq!(tiny["pullable"], false);
-    assert_eq!(tiny["sha256"], digest(&content(8, 50_000)));
+    assert_eq!(
+        tiny["sha256"],
+        digest(&fake_bytes(SINGLE_REPO, "Tiny-Q4_K_M.gguf"))
+    );
     let catalog = offline
         .search(Some(store.clone()), query("whisper tiny"))
         .await
@@ -1075,7 +1252,7 @@ async fn active_downloads_are_marked_and_reused_by_later_pulls() {
                     "{}{SINGLE_REPO}/resolve/{REVISION}/Tiny-Q4_K_M.gguf",
                     fixture.base
                 ),
-                expected_sha256: digest(&content(8, 50_000)),
+                expected_sha256: digest(&fake_bytes(SINGLE_REPO, "Tiny-Q4_K_M.gguf")),
                 expected_bytes: Some(50_000),
                 maximum_bytes: 50_000,
             },
@@ -1154,7 +1331,7 @@ async fn a_new_pull_picks_up_the_bytes_of_a_download_whose_connection_dropped() 
                     "{}{SINGLE_REPO}/resolve/{REVISION}/Tiny-Q4_K_M.gguf",
                     fixture.base
                 ),
-                expected_sha256: digest(&content(8, 50_000)),
+                expected_sha256: digest(&fake_bytes(SINGLE_REPO, "Tiny-Q4_K_M.gguf")),
                 expected_bytes: Some(50_000),
                 maximum_bytes: 50_000,
             },
@@ -1188,7 +1365,7 @@ async fn resuming_a_failed_pull_continues_its_dropped_part_and_its_follow_up() {
             "{}{SINGLE_REPO}/resolve/{REVISION}/Tiny-Q4_K_M.gguf",
             fixture.base
         ),
-        expected_sha256: digest(&content(8, 50_000)),
+        expected_sha256: digest(&fake_bytes(SINGLE_REPO, "Tiny-Q4_K_M.gguf")),
         expected_bytes: Some(50_000),
         maximum_bytes: 50_000,
     };
@@ -1828,4 +2005,299 @@ async fn removing_a_download_cancels_it_and_deletes_only_its_own_files() {
     let freed = library.remove_pull(store.clone(), &id).await.unwrap();
     assert!(freed["freed_bytes"].as_u64().unwrap() > 0, "{freed}");
     assert!(store.presence(&digests).unwrap().artifacts.is_empty());
+}
+
+#[test]
+fn the_hub_token_comes_from_the_variable_then_the_token_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let named = directory.path().join("named-token");
+    std::fs::write(&named, "hf_from_path\n").unwrap();
+    let home = directory.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("token"), "hf_from_home").unwrap();
+    let cache = directory.path().join("cache");
+    std::fs::create_dir_all(cache.join("huggingface")).unwrap();
+    std::fs::write(cache.join("huggingface").join("token"), "hf_from_cache").unwrap();
+    let token = |pairs: &[(&str, &std::path::Path)], variable: Option<&str>| {
+        let pairs: BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(name, path)| ((*name).to_owned(), path.display().to_string()))
+            .chain(variable.map(|value| ("HF_TOKEN".to_owned(), value.to_owned())))
+            .collect();
+        Token::from_variables(|name| pairs.get(name).cloned()).map(|token| token.0)
+    };
+    let all: &[(&str, &std::path::Path)] = &[
+        ("HF_TOKEN_PATH", &named),
+        ("HF_HOME", &home),
+        ("XDG_CACHE_HOME", &cache),
+    ];
+    assert_eq!(
+        token(all, Some("hf_variable")).as_deref(),
+        Some("hf_variable")
+    );
+    assert_eq!(token(all, Some("")).as_deref(), Some("hf_from_path"));
+    assert_eq!(token(&all[1..], None).as_deref(), Some("hf_from_home"));
+    assert_eq!(token(&all[2..], None).as_deref(), Some("hf_from_cache"));
+    let missing = directory.path().join("absent");
+    assert_eq!(token(&[("HF_TOKEN_PATH", &missing)], None), None);
+    std::fs::write(&named, "not a token").unwrap();
+    assert_eq!(token(&all[..1], None), None);
+}
+
+#[test]
+fn rate_limit_pauses_follow_the_ratelimit_reset() {
+    let headers = |pairs: &[(&str, &str)]| {
+        let mut map = reqwest::header::HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(
+                reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
+        map
+    };
+    let pause = |pairs: &[(&str, &str)]| super::hub::rate_limit_pause(&headers(pairs));
+    assert_eq!(
+        pause(&[("ratelimit", "\"api\";r=0;t=42")]),
+        Duration::from_secs(42)
+    );
+    assert_eq!(
+        pause(&[("ratelimit", "\"resolvers\";r=0;t=0"), ("retry-after", "9")]),
+        Duration::from_secs(1)
+    );
+    assert_eq!(pause(&[("retry-after", "9")]), Duration::from_secs(9));
+    assert_eq!(
+        pause(&[("ratelimit", "\"api\";t=99999")]),
+        Duration::from_secs(3600)
+    );
+    assert_eq!(pause(&[]), Duration::from_secs(60));
+}
+
+#[tokio::test]
+async fn a_rate_limited_header_read_pauses_further_reads() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let open = || {
+        library.search(
+            None,
+            SearchQuery {
+                repo: Some(SPLIT_REPO.into()),
+                ..query("")
+            },
+        )
+    };
+    fixture.fake.limited.store(true, Ordering::Release);
+    let limited = open().await.unwrap();
+    let reads = fixture.fake.header_requests.load(Ordering::Acquire);
+    assert!((1..=3).contains(&reads), "{reads}");
+    assert_eq!(
+        entry(&limited, SPLIT_REPO)["quants"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    fixture.fake.limited.store(false, Ordering::Release);
+    open().await.unwrap();
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), reads);
+}
+
+#[tokio::test]
+async fn a_table_slot_pull_publishes_the_table_as_the_missing_part() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let opened = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some(TABLE_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let quants = entry(&opened, TABLE_REPO)["quants"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(quants.len(), 1, "{quants:?}");
+    let variant = &quants[0];
+    assert_eq!(variant["complete"], true);
+    assert_eq!(variant["pullable"], true);
+    assert_eq!(variant["table"]["part"], 2);
+    assert_eq!(variant["table"]["file"], "ngram/Table-ngram-BF16.gguf");
+    let candidates: Vec<&str> = variant["table"]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|candidate| candidate["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        candidates,
+        ["ngram/Table-ngram-BF16.gguf", "ngram/Table-ngram-Q8_0.gguf"]
+    );
+    assert_eq!(variant["projectors"][0]["file"], "mmproj-Table-F16.gguf");
+    let pull = |files: Vec<&str>| PullRequest {
+        repo: TABLE_REPO.into(),
+        file: None,
+        files: Some(files.into_iter().map(str::to_owned).collect()),
+        revision: None,
+        expected_generation: store.generation(),
+        then: None,
+    };
+    let error = library
+        .pull(store.clone(), pull(vec!["ngram/Table-ngram-Q8_0.gguf"]))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "library_file_not_found");
+    let error = library
+        .pull(
+            store.clone(),
+            pull(vec![
+                "Table-Q4_K_M-00001-of-00002.gguf",
+                "ngram/Table-ngram-Q8_0.gguf",
+                "ngram/Table-ngram-BF16.gguf",
+            ]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_library_pull");
+    let started = library
+        .pull(
+            store.clone(),
+            pull(vec![
+                "Table-Q4_K_M-00001-of-00002.gguf",
+                "ngram/Table-ngram-Q8_0.gguf",
+                "mmproj-Table-F16.gguf",
+            ]),
+        )
+        .await
+        .unwrap();
+    let id = started["pull"].as_str().unwrap().to_owned();
+    let set = started["set"].as_str().unwrap().to_owned();
+    let finished = wait_for_pull(&library, &id).await;
+    assert_eq!(finished["state"], "complete", "{finished}");
+    let published = store.artifact_set(&set).unwrap();
+    let members: Vec<_> = published
+        .specification
+        .members
+        .iter()
+        .map(|member| (member.name.as_str(), member.role))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            ("Table-Q4_K_M-00001-of-00002.gguf", ArtifactRole::Model),
+            (
+                "Table-Q4_K_M-00002-of-00002.gguf",
+                ArtifactRole::WeightShard
+            ),
+            ("mmproj-Table-F16.gguf", ArtifactRole::Projector),
+        ]
+    );
+    let table = &published.specification.members[1];
+    assert_eq!(
+        std::fs::read(store.stored_path(&table.artifact).unwrap()).unwrap(),
+        fake_bytes(TABLE_REPO, "ngram/Table-ngram-Q8_0.gguf")
+    );
+}
+
+#[tokio::test]
+async fn a_table_whose_tensor_total_disagrees_with_part_one_is_not_published() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let started = library
+        .pull(
+            store.clone(),
+            PullRequest {
+                repo: MISMATCH_REPO.into(),
+                file: Some("Table-Q4_K_M-00001-of-00002.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: store.generation(),
+                then: None,
+            },
+        )
+        .await
+        .unwrap();
+    let id = started["pull"].as_str().unwrap().to_owned();
+    let finished = wait_for_pull(&library, &id).await;
+    assert_eq!(finished["state"], "failed", "{finished}");
+    assert_eq!(finished["set_error"], "library_split_mismatch");
+}
+
+#[test]
+fn a_local_split_missing_its_table_part_is_completed_by_the_table_beside_it() {
+    use super::test_gguf::Gguf;
+    let directory = tempfile::tempdir().unwrap();
+    let hub = directory.path().join("hub");
+    let root = hub
+        .join("models--org--Qwen4-GGUF")
+        .join("snapshots")
+        .join(REVISION);
+    std::fs::create_dir_all(root.join("ngram")).unwrap();
+    let first = root.join("Qwen4-IQ3_S-00001-of-00002.gguf");
+    std::fs::write(
+        &first,
+        Gguf::model("qwen4exp", Some("Qwen4"), 3)
+            .tokens(4)
+            .split(0, 2, 4)
+            .file(1, 4_000),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("ngram/Qwen4-ngram-BF16.gguf"),
+        Gguf::part(1, 2, 4, 1).file(2, 2_000),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("ngram/Qwen4-ngram-Q8_0.gguf"),
+        Gguf::part(1, 2, 4, 1).file(3, 1_000),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("imatrix-qwen4.gguf"),
+        Gguf::new(0).text("general.type", "imatrix").file(4, 500),
+    )
+    .unwrap();
+    let inventory = local::scan(
+        &local::ScanInputs {
+            hubs: vec![local::Hub {
+                path: hub.clone(),
+                owned: true,
+                read_only: false,
+            }],
+            roots: vec![directory.path().to_owned()],
+            store: None,
+            store_read_only: false,
+            registrations: Vec::new(),
+        },
+        &|_: &str| None,
+    );
+    let quants: Vec<&local::LocalQuant> = inventory
+        .groups
+        .iter()
+        .flat_map(|group| &group.quants)
+        .collect();
+    assert_eq!(quants.len(), 1, "{quants:?}");
+    let quant = quants[0];
+    assert!(quant.complete);
+    assert_eq!(quant.parts, 2);
+    assert_eq!(quant.bytes, 4_000 + 2_000);
+    assert_eq!(
+        quant.add,
+        Some(json!({"path": first, "table": root.join("ngram/Qwen4-ngram-BF16.gguf")}))
+    );
+    let roles: BTreeMap<&str, &str> = inventory
+        .groups
+        .iter()
+        .flat_map(|group| &group.files)
+        .map(|file| (file.path.as_str(), file.role))
+        .collect();
+    assert_eq!(roles.get("ngram/Qwen4-ngram-Q8_0.gguf"), Some(&"table"));
+    assert_eq!(roles.get("imatrix-qwen4.gguf"), Some(&"imatrix"));
 }

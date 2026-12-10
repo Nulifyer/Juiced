@@ -1,0 +1,12 @@
+{"id": "mradermacher/Qwen3-235B-A22B-i1-GGUF", "sha": "1111111111111111111111111111111111111111", "tags": ["gguf"], "gguf": {"total": 235093634560}, "siblings": [
+  {"rfilename": "Qwen3-235B-A22B.i1-IQ2_M.gguf.part1of2", "size": 38654705664, "lfs": {"sha256": "fcf0265ffaf34c159d76b5edc55cbdf346c89683d3d27a793c0c975fe779dea6", "size": 38654705664}},
+  {"rfilename": "Qwen3-235B-A22B.i1-IQ2_M.gguf.part2of2", "size": 38497200480, "lfs": {"sha256": "b895cdaf96e626fd73bd9a245101a6e03943c82192dd1b5f0fd7e219d8d01e0f", "size": 38497200480}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q4_K_M.gguf.part1of3", "size": 48318382080, "lfs": {"sha256": "9e8385f7ef0ed1ffa4bb621dc46825e21b54bb86d5f72a8259da5bb4c25a157a", "size": 48318382080}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q4_K_M.gguf.part2of3", "size": 48318382080, "lfs": {"sha256": "4893453448dd301fa18195a5a181fb46007716cd432a30004fc1431c69151e74", "size": 48318382080}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q4_K_M.gguf.part3of3", "size": 45517310304, "lfs": {"sha256": "991ca51ad32dcca3e97e19d3ce6b268695c70d94ca555a4ef100b60983a5f606", "size": 45517310304}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q6_K.gguf.part1of4", "size": 48318382080, "lfs": {"sha256": "5ad51ba2a48f20d808b6ad5f5b09906181abc25993666a8d0a4b4283dd4f1df0", "size": 48318382080}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q6_K.gguf.part2of4", "size": 48318382080, "lfs": {"sha256": "7a6a415f7e00c314eabc45c7bfc40dd08d158a41c63bea521131a46a1041ef03", "size": 48318382080}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q6_K.gguf.part3of4", "size": 48318382080, "lfs": {"sha256": "a9e1129f0d298539fdc18e48a8da1f5ddccc248a2ec93bde384604f89daa518b", "size": 48318382080}},
+  {"rfilename": "Qwen3-235B-A22B.i1-Q6_K.gguf.part4of4", "size": 48060348768, "lfs": {"sha256": "958ba22b7a100647dddda5e961d6fde52029cae11ba690da15e4dbe00eed3884", "size": 48060348768}},
+  {"rfilename": "imatrix.dat", "size": 477456599, "lfs": {"sha256": "4adbec9a80c7a7ee06fadd9e8f953f60b01cd8b7824ac46e3c3eaa2f1455535d", "size": 477456599}}
+]}

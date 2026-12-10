@@ -420,6 +420,33 @@ fn defaults_add_metrics_cache_mtp_and_architecture_samplers_without_overriding()
 }
 
 #[test]
+fn a_per_layer_table_stays_in_system_memory_unless_the_launch_places_it() {
+    let shape = ModelShape {
+        per_layer_table: true,
+        ..dense_llama()
+    };
+    let defaults = LlamaDefaults::for_model(&shape, Some("llama"), 1);
+    let mut args: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
+    defaults.apply(&mut args);
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--override-tensor", "per_layer_token_embd=CPU"])
+    );
+    let mut placed: Vec<String> = ["--model", "{model}", "-ot", "per_layer_token_embd=CUDA0"]
+        .map(str::to_owned)
+        .into();
+    defaults.apply(&mut placed);
+    assert!(
+        !placed
+            .iter()
+            .any(|argument| argument == "--override-tensor")
+    );
+    let mut plain: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
+    LlamaDefaults::for_model(&dense_llama(), Some("llama"), 1).apply(&mut plain);
+    assert!(!plain.iter().any(|argument| argument == "--override-tensor"));
+}
+
+#[test]
 #[ignore = "requires JUICED_TEST_GGUF_DIR with GGUF headers; prints the estimate per file"]
 fn real_gguf_headers_estimate() {
     let directory = std::env::var_os("JUICED_TEST_GGUF_DIR").expect("JUICED_TEST_GGUF_DIR");

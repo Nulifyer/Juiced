@@ -360,10 +360,6 @@ fn quant_row(quant: &Value, host: &Host) -> Value {
     row
 }
 
-const COMMON: &[&str] = &[
-    "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0", "F16", "BF16", "MXFP4", "IQ4_NL", "Q4_0",
-];
-
 fn featured(quants: &[Value], max_bytes: Option<u64>) -> Vec<Value> {
     let small_enough = |quant: &&Value| {
         max_bytes.is_none_or(|maximum| quant["bytes"].as_u64().is_none_or(|bytes| bytes <= maximum))
@@ -374,9 +370,7 @@ fn featured(quants: &[Value], max_bytes: Option<u64>) -> Vec<Value> {
         .filter(|quant| {
             quant["recommended"] == true
                 || quant["local"]["present"] == true
-                || quant["label"]
-                    .as_str()
-                    .is_some_and(|label| COMMON.contains(&label.to_uppercase().as_str()))
+                || quant["default"].is_object()
         })
         .cloned()
         .collect();

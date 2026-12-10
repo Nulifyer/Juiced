@@ -915,8 +915,15 @@ pub fn companion_arguments(
             for companion in companions {
                 match companion.role {
                     ArtifactRole::WeightShard => {}
-                    ArtifactRole::Projector if arguments.is_empty() => {
+                    ArtifactRole::Projector
+                        if !arguments.iter().any(|argument| argument == "--mmproj") =>
+                    {
                         arguments.extend(["--mmproj".into(), placeholder(&companion.name)]);
+                    }
+                    ArtifactRole::ExternalTensor
+                        if !arguments.iter().any(|argument| argument == "--ple") =>
+                    {
+                        arguments.extend(["--ple".into(), placeholder(&companion.name)]);
                     }
                     _ => return Err(CompanionError::Unsupported),
                 }

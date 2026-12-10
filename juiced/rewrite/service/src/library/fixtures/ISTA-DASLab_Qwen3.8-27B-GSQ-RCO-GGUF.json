@@ -1,0 +1,20 @@
+{"id": "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF", "sha": "1111111111111111111111111111111111111111", "tags": ["gguf"], "gguf": {"total": 26895998464}, "siblings": [
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ2_S-mtp.gguf", "size": 9607981120, "lfs": {"sha256": "e6406238a5cc0043775cd1963b6f9e5b8707400276e38d9fde742304906b1330", "size": 9607981120}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ2_S.gguf", "size": 9259510912, "lfs": {"sha256": "16c9802111aa9ef3acde465188d6d601f8db128ee3d828ad983a5caca4135ecb", "size": 9259510912}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ2_XS-mtp.gguf", "size": 8771311680, "lfs": {"sha256": "f3369f8d36968ab7dd12f5ff11452680aef9371aa19c9922d22ccd5e58c2d9c8", "size": 8771311680}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ2_XS.gguf", "size": 8422841472, "lfs": {"sha256": "f0ae5006da0ce6225935339e4e989369f94de95d2263cf969519f8420c9ae02c", "size": 8422841472}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf", "size": 12120016960, "lfs": {"sha256": "58fd826723939933dc86f45b7fe04545cbc2de1c70f6fe2cdd3858c87a98c12f", "size": 12120016960}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf", "size": 11771546784, "lfs": {"sha256": "64b53b64c7aa39f20a7e54bd80582fe595b1d745624ee8a72e92508c0326d810", "size": 11771546784}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.gguf", "size": 10442827840, "lfs": {"sha256": "63f29a2189a6b4cc31f81e093d3856ad293a5583114439f41ae1ed7af4093262", "size": 10442827840}},
+  {"rfilename": "Qwen3.8-27B-GSQ-RCO-IQ3_XXS.gguf", "size": 10094357632, "lfs": {"sha256": "fdfcb6a29b11188956dfbfd904223588a6c1b77eb250c3e8a36e1bd269df91f7", "size": 10094357632}},
+  {"rfilename": "imatrix-qwen3.8-27b.gguf", "size": 13642624, "lfs": {"sha256": "350684ef7a94026f7e69b533d1554387c0be505abe0674721726fe207fcf964e", "size": 13642624}},
+  {"rfilename": "mmproj-Qwen3.8-27B-BF16.gguf", "size": 931146528, "lfs": {"sha256": "13cb7bebccbd04afc8f4090cb949ecf8937cdf7377c5799b1a0c594e7c0d3e16", "size": 931146528}},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ2_S-mtp.rco-allocation.txt", "size": 26247, "blobId": "ca46abeb4f4a4aaa0f38cbc690c575f6b56d8ac2"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ2_S.rco-allocation.txt", "size": 25659, "blobId": "d6e5231547ad8cf8148e54e0207cff240c43a7ab"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ2_XS-mtp.rco-allocation.txt", "size": 26179, "blobId": "5c23f224309a73d1f6cb3583471848a4fae79629"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ2_XS.rco-allocation.txt", "size": 25591, "blobId": "3ea38849566fbd5d3eada8bd11fb65f9b290b097"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.rco-allocation.txt", "size": 26164, "blobId": "0734b820049593c13d07dbb83fa69bd77d4b7745"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ3_S.rco-allocation.txt", "size": 25576, "blobId": "4b3b90fea32c4354b70a6552ff9b4abaabab8cde"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.rco-allocation.txt", "size": 26203, "blobId": "dd06a681cb203256be94463a922f9faa1086f804"},
+  {"rfilename": "tensor-allocation/Qwen3.8-27B-GSQ-RCO-IQ3_XXS.rco-allocation.txt", "size": 25615, "blobId": "7b5fc4b859991b9ce92b23c6efcafc082c03f7d8"}
+]}
