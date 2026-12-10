@@ -24,6 +24,7 @@ const BROKEN_REPO: &str = "fixture/Broken-GGUF";
 const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
 const ADAPTER_REPO: &str = "fixture/Qwen4-35B-A3B-Uncensored-GGUF";
+const TEXT_ONLY: &[&str] = &[ADAPTER_REPO, "fixture/umt5-xxl-encoder-gguf"];
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 100;
 
@@ -143,6 +144,8 @@ fn listed() -> Vec<Value> {
         items.push(json!({"id": format!("fixture/Wide-Base-Chat-{index}"), "downloads": 50 - index, "pipeline_tag": "text-generation",
                           "tags": ["safetensors"], "siblings": checkpoint}));
     }
+    items.push(json!({"id": "fixture/umt5-xxl-encoder-gguf", "downloads": 20, "tags": ["gguf"], "gguf": gguf(5_000_000_000, Some(512), "t5encoder"),
+                      "siblings": [{"rfilename": "umt5-xxl-encoder-Q8_0.gguf"}]}));
     items.push(json!({"id": ADAPTER_REPO, "downloads": 40, "pipeline_tag": "image-text-to-text", "tags": ["gguf"],
                       "gguf": gguf(26_817_024, None, "qwen4exp"),
                       "siblings": [{"rfilename": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf"}, {"rfilename": "Qwen4-35B-A3B-Uncensored-Q8_0.gguf"},
@@ -207,8 +210,8 @@ async fn search(
         .into_iter()
         .filter(|item| {
             let id = item["id"].as_str().unwrap().to_ascii_lowercase();
-            // Only a text search lists the adapter repository, so other listings stay as tested.
-            (!words.is_empty() || item["id"] != ADAPTER_REPO)
+            // Only a text search lists these repositories, so other listings stay as tested.
+            (!words.is_empty() || !TEXT_ONLY.contains(&item["id"].as_str().unwrap()))
                 && words.iter().all(|word| id.contains(word.as_str()))
                 && (low..high).contains(&parameters(item))
                 && query.get("filter").is_none_or(|filter| {
@@ -1046,6 +1049,22 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
     let mut tagged = row(SINGLE_REPO).clone();
     tagged.pipeline_tag = Some("image-to-video".into());
     assert_eq!(classify(&tagged), None, "a tag Juiced doesn't run decides");
+    for (architecture, task) in [
+        ("t5encoder", None),
+        ("deberta", None),
+        ("clip", None),
+        ("bert", Some(Task::Embeddings)),
+        ("nomic-bert", Some(Task::Embeddings)),
+        ("jina-bert-v2", Some(Task::Embeddings)),
+    ] {
+        let mut encoder = row(SINGLE_REPO).clone();
+        encoder.architecture = Some(architecture.into());
+        assert_eq!(
+            classify(&encoder),
+            task,
+            "{architecture} declares a context length but is no chat model"
+        );
+    }
     let split = row(SPLIT_REPO);
     assert_eq!(split.parameters, Some(8_000_000_000));
     assert_eq!(split.context_length, Some(4096));
@@ -3581,4 +3600,25 @@ async fn an_adapter_is_never_a_build_its_default_or_its_size() {
             .all(|variant| !variant["primary_file"].as_str().unwrap().contains("LoRA")),
         "{native}"
     );
+}
+
+#[tokio::test]
+async fn a_gguf_encoder_is_listed_with_no_task_and_no_engine() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let found = library.search(None, query("umt5")).await.unwrap();
+    let encoder = entry(&found, "fixture/umt5-xxl-encoder-gguf");
+    assert_eq!(encoder["task"], Value::Null);
+    assert_eq!(encoder["quants"][0]["unsupported"], "no_engine");
+    let chat = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Chat),
+                ..query("umt5")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(ids(&chat).is_empty(), "{:?}", ids(&chat));
 }

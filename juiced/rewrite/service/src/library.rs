@@ -299,9 +299,16 @@ struct Entry {
 const NO_ENGINE: &str = "no_engine";
 
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
-/// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine.
-fn mark_engineless(repo: &str, task: Option<Task>, variants: &mut [quant::Variant]) {
-    if task != Some(Task::Tts) || layouts::known().repo(repo).is_some() {
+/// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine, nor does a GGUF
+/// encoder no engine serves.
+fn mark_engineless(
+    repo: &str,
+    task: Option<Task>,
+    summary: Option<&RepoSummary>,
+    variants: &mut [quant::Variant],
+) {
+    let speech = task == Some(Task::Tts) && layouts::known().repo(repo).is_none();
+    if !speech && !summary.is_some_and(listing::unserved_encoder) {
         return;
     }
     for variant in variants {
@@ -1673,7 +1680,7 @@ impl Library {
         let mut entries = found;
         for entry in &mut entries {
             if let Some(variants) = &mut entry.variants {
-                mark_engineless(&entry.repo, entry.task, variants);
+                mark_engineless(&entry.repo, entry.task, entry.summary.as_ref(), variants);
             }
         }
         let learned = store
@@ -1910,6 +1917,7 @@ impl Library {
         mark_engineless(
             &request.repo,
             listing::classify(&info.summary),
+            Some(&info.summary),
             &mut variants,
         );
         let accepts = |variant: &quant::Variant, file: &String| {

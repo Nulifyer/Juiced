@@ -52,8 +52,42 @@ impl Size {
 /// Architectures of GGUF image models, which carry no context length.
 const IMAGE_ARCHITECTURES: &[&str] = &["flux", "sd1", "sdxl", "sd3", "qwen_image", "z_image"];
 
+/// GGUF architectures llama.cpp serves as embedding models.
+const EMBEDDING_ARCHITECTURES: &[&str] = &[
+    "bert",
+    "nomic-bert",
+    "nomic-bert-moe",
+    "jina-bert-v2",
+    "jina-bert-v3",
+    "modern-bert",
+    "neo-bert",
+];
+
+/// Encoder-only GGUF architectures no Juiced engine serves, though they declare a context
+/// length: text encoders for image models, token classifiers and vision towers.
+const ENCODER_ARCHITECTURES: &[&str] = &[
+    "t5encoder",
+    "deberta",
+    "deberta-v2",
+    "roberta",
+    "xlm-roberta",
+    "distilbert",
+    "electra",
+    "clip",
+    "siglip",
+];
+
+/// Whether a repository's GGUF architecture is an encoder no Juiced engine serves.
+pub fn unserved_encoder(summary: &RepoSummary) -> bool {
+    summary.architecture.as_deref().is_some_and(|architecture| {
+        ENCODER_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+    })
+}
+
 /// The task of a listed repository. The pipeline tag decides when it names one Juiced runs;
-/// an untagged GGUF with a context length is a language model, so chat.
+/// an untagged GGUF of an embedding architecture is an embedding model, an encoder Juiced
+/// doesn't serve has no task, and any other with a context length is a language model, so
+/// chat.
 pub fn classify(summary: &RepoSummary) -> Option<Task> {
     if let Some(task) = summary
         .pipeline_tag
@@ -62,8 +96,13 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
     {
         return Some(task);
     }
-    if summary.pipeline_tag.is_some() {
+    if summary.pipeline_tag.is_some() || unserved_encoder(summary) {
         return None;
+    }
+    if summary.architecture.as_deref().is_some_and(|architecture| {
+        EMBEDDING_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+    }) {
+        return Some(Task::Embeddings);
     }
     let tagged = |name: &str| summary.tags.iter().any(|tag| tag == name);
     if tagged("sentence-transformers") || tagged("feature-extraction") {
