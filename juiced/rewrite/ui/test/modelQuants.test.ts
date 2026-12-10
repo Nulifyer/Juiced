@@ -15,9 +15,11 @@ test("quants that share a label stay separate and take the part of the file name
   expect(patches.quants.map((quant) => quantNames(patches.quants).get(quant))).toEqual(["patch-all-0", "patch-all-1", "patch-all-2"]);
 });
 
-test("featured quants include the common sizes under a UD- prefix", () => {
-  const model = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("UD-Q4_K_M", "b.gguf", 4), remote("UD-Q2_K_XL", "c.gguf", 2), remote("Q8_0", "d.gguf", 8)]);
-  expect(featured(model.quants).map((quant) => quant.label)).toEqual(["UD-Q4_K_M", "Q8_0"]);
+test("featured quants are the ones on disk, downloading or recommended, else the first four", () => {
+  const model = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("UD-Q4_K_M", "b.gguf", 4), remote("UD-Q2_K_XL", "c.gguf", 2), remote("Q8_0", "d.gguf", 8), remote("Q6_K", "e.gguf", 6)]);
+  expect(featured(model.quants).map((quant) => quant.label)).toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q8_0"]);
+  const recommended = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q8_0", "d.gguf", 8, { recommended: true })]);
+  expect(featured(recommended.quants).map((quant) => quant.label)).toEqual(["Q8_0"]);
 });
 
 test("a model lists files on disk and a few downloads in one list ordered by size", () => {
@@ -34,10 +36,10 @@ test("a model lists files on disk and a few downloads in one list ordered by siz
     remote("BF16", "Demo-BF16.gguf", 160), remote("IQ2_M", "Demo-IQ2_M.gguf", 20), remote("Q3_K_S", "Demo-Q3_K_S.gguf", 30, { pullable: false }),
   ]);
   const { rows, more } = quantRows({ id: "demo-q6" }, [{ id: "demo-q4", policy: "hot" }, { id: "demo-q4-hybrid", policy: "disabled" }], group, model);
-  expect(rows.map((row) => [row.label, row.kind])).toEqual([["Q4_K_M", "added"], ["Q4_K_M", "added"], ["Q5_K_M", "remote"], ["Q6_K", "current"], ["Q8_0", "pending"], ["BF16", "remote"]]);
+  expect(rows.map((row) => [row.label, row.kind])).toEqual([["Q4_K_M", "added"], ["Q4_K_M", "added"], ["Q5_K_M", "remote"], ["Q6_K", "current"], ["Q8_0", "pending"]]);
   expect(rows.filter((row) => row.kind === "added").map((row) => [row.model, row.policy, row.shared])).toEqual([["demo-q4", "hot", true], ["demo-q4-hybrid", "disabled", true]]);
   expect(rows.find((row) => row.label === "Q5_K_M")).toMatchObject({ progress: 50, file: "Demo-Q5_K_M.gguf" });
-  expect(more).toBe(2);
+  expect(more).toBe(3);
   expect(quantRows({ id: "demo-q6" }, [], group, null)).toMatchObject({ more: 0, rows: [{ kind: "added" }, { kind: "added" }, { kind: "current" }, { kind: "pending" }] });
 });
 

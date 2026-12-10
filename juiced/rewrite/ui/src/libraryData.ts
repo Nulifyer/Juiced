@@ -52,10 +52,9 @@ export function progress(quant: Quant): number | null {
   return quant.bytes ? Math.min(100, done / quant.bytes * 100) : 0;
 }
 
-const common = ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0", "F16", "BF16", "MXFP4"];
 /** The few quants a result card or a model's quant list shows before the rest. */
 export function featured(quants: Quant[]): Quant[] {
-  const picked = quants.filter((quant) => quant.recommended || quant.present || quant.jobs.length > 0 || quant.kind === "checkpoint" || common.includes(quant.label.toUpperCase().replace(/^UD-/, "")));
+  const picked = quants.filter((quant) => quant.recommended || quant.present || quant.jobs.length > 0 || quant.kind === "checkpoint");
   return (picked.length ? picked : quants.slice(0, 4)).slice(0, 6).sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0));
 }
 
