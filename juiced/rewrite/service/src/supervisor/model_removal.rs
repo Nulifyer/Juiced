@@ -667,6 +667,7 @@ impl Manager {
             );
         }
         if !gone.is_empty() {
+            self.invalidate_storage_view();
             self.register_local_models();
         }
         Ok(removal)

@@ -548,6 +548,13 @@ legend { font-size: .8rem; font-weight: 500; margin-bottom: 8px; }
 .lane-open strong { display: block; font-size: .8rem; font-weight: 500; }
 .lane-open .muted { display: flex; align-items: center; gap: 4px; font-size: .75rem; margin-top: 3px; }
 .has-inspector .model-table .data-head, .has-inspector .model-table .data-row { grid-template-columns: minmax(0, 1fr) 130px 84px; }
+.model-table .disk-meta { display: none; }
+.has-inspector .model-table .disk-meta { display: inline; }
+@media (max-width: 1100px) {
+  .model-table .data-head, .model-table .data-row { grid-template-columns: minmax(0, 2fr) minmax(120px, 1fr) 130px 80px 84px; }
+  .model-table [role="cell"]:nth-child(5), .model-table [role="columnheader"]:nth-child(5) { display: none; }
+  .model-table .disk-meta { display: inline; }
+}
 .has-inspector .model-table [role="cell"]:nth-child(2), .has-inspector .model-table [role="columnheader"]:nth-child(2), .has-inspector .model-table [role="cell"]:nth-child(4), .has-inspector .model-table [role="columnheader"]:nth-child(4), .has-inspector .model-table [role="cell"]:nth-child(5), .has-inspector .model-table [role="columnheader"]:nth-child(5) { display: none; }
 @media (max-width: 860px) {
   .model-table .data-head { display: none; }

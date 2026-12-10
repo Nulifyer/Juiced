@@ -236,6 +236,35 @@ test("removing a linked model keeps the linked file and says so", async ({ page,
   expect(existsSync(fixture.model_file)).toBe(true);
 });
 
+test("a loaded model is unloaded and removed after one confirmation that says so", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.unload-remove-${test.info().project.name}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, command: fixture.command, args: fixture.args });
+  try {
+    await service.policy(id, "on-demand");
+    await service.post("/v1/load", { model: id });
+    expect((await service.model(id))!.loaded).toBe(true);
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Manage").click();
+    await inspector.getByRole("button", { name: "Remove model", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: `Remove ${id}?` });
+    await expect(confirm).toContainText("It is loaded, so Juiced unloads it first.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    expect((await service.model(id))!.loaded, "cancelling changes nothing").toBe(true);
+    await inspector.getByRole("button", { name: "Remove model", exact: true }).click();
+    await confirm.getByRole("button", { name: "Unload and remove" }).click();
+    await expect(toasts(page).getByRole("status")).toContainText(`Removed ${id}.`);
+    await expect(inspector).toHaveCount(0);
+    expect(await service.model(id)).toBeUndefined();
+    expect(existsSync(fixture.model_file)).toBe(true);
+  } finally {
+    await service.remove(id);
+  }
+});
+
 async function drag(source: Locator, target: Locator) {
   // Aiming at the lane's heading keeps the page from scrolling under the pointer when lanes stack and one is long.
   if (!test.info().project.use.hasTouch) return source.dragTo(target, { targetPosition: { x: 40, y: 14 } });

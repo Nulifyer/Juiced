@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
-import { api, closeInspector, expect, largeText, modelsTab, modelsView, navigate, noHorizontalOverflow, open, openModel, test } from "./support";
+import { api, closeInspector, disposableFiles, expect, largeText, modelsTab, modelsView, navigate, noHorizontalOverflow, open, openModel, showAllModels, test, toasts } from "./support";
 
 const result = (page: Page, name: RegExp) => page.getByRole("list", { name: "Search results" }).getByRole("listitem").filter({ has: page.getByText(name) });
 const suggestions = (page: Page) => page.getByRole("list", { name: "Suggested models" });
@@ -551,6 +551,42 @@ test.describe("Installed files", () => {
       expect(existsSync(disposable.file)).toBe(false);
       expect(existsSync(disposable.blob)).toBe(false);
     } finally { await service.remove(id); }
+  });
+  test("selected models are removed together after one confirmation that names the one that stays", async ({ page, request }, info) => {
+    const service = api(request);
+    const fixture = await service.source() as any;
+    const project = info.project.name;
+    const [a, b] = await disposableFiles(fixture.cache_hub, `Bulk-${project}-GGUF`, ["Bulk-Q4_K_M.gguf", "Bulk-Q8_0.gguf"]);
+    const ids = [`e2e.bulk-a-${project}`, `e2e.bulk-b-${project}`], locked = `e2e.bulk-locked-${project}`;
+    await service.register({ id: ids[0], model_file: a!.file, command: fixture.command, args: fixture.args });
+    await service.register({ id: ids[1], model_file: b!.file, command: fixture.command, args: fixture.args });
+    await service.register({ id: locked, model_file: `${fixture.library_root}/huggingface/hub/models--TheDrummer--Skyfall-31B-v4.2-GGUF/snapshots/d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f607/Skyfall-31B-v4.2-IQ4_NL.gguf`, command: fixture.command, args: fixture.args });
+    try {
+      await view(page, "Installed");
+      await showAllModels(page);
+      if (project === "desktop") {
+        const disk = table(page).getByRole("button", { name: "Disk", exact: true });
+        await disk.click();
+        await disk.click();
+        await expect(table(page).getByRole("columnheader", { name: /Disk/ })).toHaveAttribute("aria-sort", "descending");
+        await expect(table(page).getByRole("row").filter({ hasText: ids[0]! }).getByRole("cell").nth(4)).toHaveText("4.0 KiB");
+      }
+      for (const id of [...ids, locked]) await table(page).getByLabel(`Select ${id}`, { exact: true }).check();
+      const bar = page.getByRole("toolbar", { name: "Selected models" });
+      await bar.getByRole("button", { name: "Remove…" }).click();
+      const confirm = page.getByRole("dialog", { name: "Remove 2 models?" });
+      await expect(confirm.getByRole("list", { name: "Models to remove" })).toContainText(ids[0]!);
+      await expect(confirm.getByRole("list", { name: "Models to remove" })).toContainText(ids[1]!);
+      await expect(confirm).toContainText("Deletes 2 files and frees 8.0 KiB. Their settings go too.");
+      await expect(confirm).toContainText(`${locked}: Skyfall-31B-v4.2-IQ4_NL.gguf is in a read-only folder`);
+      await noHorizontalOverflow(page, "Bulk remove confirmation");
+      await confirm.getByRole("button", { name: "Remove 2 models" }).click();
+      await expect(toasts(page).getByRole("status").filter({ hasText: "Removed 2 models and freed 8.0 KiB." })).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+      for (const id of ids) await expect(table(page).getByRole("button", { name: id, exact: true })).toHaveCount(0);
+      expect(await service.model(locked), "the refused model stays").toBeTruthy();
+      expect([existsSync(a!.blob), existsSync(b!.blob)]).toEqual([false, false]);
+    } finally { for (const id of [...ids, locked]) await service.remove(id); }
   });
 });
 

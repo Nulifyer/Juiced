@@ -1,4 +1,5 @@
-import { api, expect, noHorizontalOverflow, open, openModel, test } from "./support";
+import { existsSync } from "node:fs";
+import { api, disposableFiles, expect, noHorizontalOverflow, open, openModel, test, toasts } from "./support";
 
 const snapshots = { "Qwen3-4B-Instruct-2507": "a6f3b0d5c1e2a4b7c9d8e0f1a2b3c4d5e6f70812" };
 
@@ -17,8 +18,8 @@ test.describe("Model quants", () => {
       const inspector = await openModel(page, id);
       const section = inspector.getByRole("region", { name: "Quants", exact: true });
       const quants = section.getByRole("list", { name: "Quants of Qwen3-4B-Instruct-2507-GGUF" });
-      await expect(quants.getByRole("listitem").filter({ hasText: "Q4_K_M" })).toHaveText(/^Q4_K_MDisabled.*GiBOpen$/);
-      await expect(quants.getByRole("listitem").filter({ hasText: "This model" })).toHaveText(/^Q8_0This model.*GiB$/);
+      await expect(quants.getByRole("listitem").filter({ hasText: "Q4_K_M" })).toHaveText(/^Q4_K_MDisabled.*GiBOpenRemove$/);
+      await expect(quants.getByRole("listitem").filter({ hasText: "This model" })).toHaveText(/^Q8_0This model.*GiBRemove$/);
       await expect(quants.getByRole("button", { name: /^Add/ }), "a quant on disk needs no add step").toHaveCount(0);
       await noHorizontalOverflow(page, "Model quants");
       await quants.getByRole("button", { name: `Open ${other}` }).click();
@@ -27,6 +28,34 @@ test.describe("Model quants", () => {
       await opened.getByRole("region", { name: "Quants", exact: true }).getByRole("button", { name: "More quants in Discover" }).click();
       await expect(page.getByRole("searchbox", { name: "Search models" })).toHaveValue("unsloth/Qwen3-4B-Instruct-2507-GGUF");
     } finally { await service.remove(id); }
+  });
+
+  test("another quant on disk is removed from the list after one confirmation", async ({ page, request }, info) => {
+    const service = api(request);
+    const fixture = await service.source() as any;
+    const project = info.project.name;
+    const [small, large] = await disposableFiles(fixture.cache_hub, `Quants-${project}-GGUF`, ["Quants-Q4_K_M.gguf", "Quants-Q8_0.gguf"]);
+    const id = `e2e.quant-keep-${project}`, other = `e2e.quant-drop-${project}`;
+    await service.register({ id, model_file: large!.file, command: fixture.command, args: fixture.args });
+    await service.register({ id: other, model_file: small!.file, command: fixture.command, args: fixture.args });
+    try {
+      await open(page);
+      const inspector = await openModel(page, id);
+      const quants = inspector.getByRole("region", { name: "Quants", exact: true }).getByRole("list", { name: `Quants of Quants-${project}-GGUF` });
+      const row = quants.getByRole("listitem").filter({ hasText: "Q4_K_M" });
+      await expect(row).toContainText("Disabled");
+      await noHorizontalOverflow(page, "Quants with Remove");
+      await row.getByRole("button", { name: `Remove ${other}` }).click();
+      const confirm = page.getByRole("dialog", { name: `Remove ${other}?` });
+      await expect(confirm).toContainText("Deletes 1 file and frees 4.0 KiB. Its settings go too.");
+      await confirm.getByRole("button", { name: "Remove model", exact: true }).click();
+      await expect(toasts(page).getByRole("status")).toContainText(`Removed ${other}. Freed 4.0 KiB.`);
+      await expect(row).toHaveCount(0);
+      await expect(inspector.getByRole("heading", { name: id, level: 2 }), "removing another quant keeps this model open").toBeVisible();
+      expect(await service.model(other)).toBeUndefined();
+      expect(existsSync(small!.blob)).toBe(false);
+      expect(existsSync(large!.blob)).toBe(true);
+    } finally { await service.remove(other); await service.remove(id); }
   });
 
   test("a quant that can be downloaded opens in Discover with the policy choice", async ({ page, request }, info) => {

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { api, expect, navigate, noHorizontalOverflow, open, tab, test, toasts } from "./support";
+import { existsSync } from "node:fs";
+import { api, disposableFiles, expect, navigate, noHorizontalOverflow, open, tab, test, toasts } from "./support";
 
 test("Storage shows volumes and usage, and deletes a v0.9.2 leftover only after a preview", async ({ page, request }) => {
   const root = dirname((await api(request).source()).model_file);
@@ -39,4 +40,32 @@ test("Storage shows volumes and usage, and deletes a v0.9.2 leftover only after 
   await expect(items.getByRole("listitem", { name: "v0.9.2 prompt snapshots" })).toHaveCount(0);
   await expect(items.getByRole("listitem", { name: "v0.9.2 engine builds and caches" })).toBeVisible();
   await expect(page.getByRole("button", { name: /refresh/i })).toHaveCount(0);
+});
+
+test("a model under Models on disk is removed with its files after one confirmation", async ({ page, request }, info) => {
+  const service = api(request);
+  const fixture = await service.source() as any;
+  const [file] = await disposableFiles(fixture.cache_hub, `Storage-${info.project.name}-GGUF`, ["Storage-Q4_K_M.gguf"]);
+  const id = `e2e.storage-remove-${info.project.name}`;
+  await service.register({ id, model_file: file!.file, command: fixture.command, args: fixture.args });
+  try {
+    await open(page);
+    await navigate(page, "Engines & hardware");
+    await tab(page, "Engines & hardware views", "Storage").click();
+    const table = page.getByRole("table", { name: "Models on disk" });
+    const row = table.getByRole("row", { name: id });
+    await expect(row).toContainText("4.0 KiB");
+    await noHorizontalOverflow(page, "Models on disk");
+    await row.getByRole("button", { name: `Remove ${id}` }).click();
+    const confirm = page.getByRole("dialog", { name: `Remove ${id}?` });
+    await expect(confirm).toContainText("Deletes 1 file and frees 4.0 KiB.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toHaveCount(0);
+    expect(await service.model(id)).toBeTruthy();
+    await row.getByRole("button", { name: `Remove ${id}` }).click();
+    await confirm.getByRole("button", { name: "Remove model", exact: true }).click();
+    await expect(toasts(page).getByRole("status")).toContainText(`Removed ${id}. Freed 4.0 KiB.`);
+    await expect(row).toHaveCount(0);
+    expect(existsSync(file!.blob)).toBe(false);
+  } finally { await service.remove(id); }
 });
