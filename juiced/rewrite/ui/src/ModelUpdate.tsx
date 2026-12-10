@@ -13,7 +13,7 @@ const listedUpdate = (id: string) => (value: unknown) => {
 
 /**
  * The Update action for a model with newer upstream files. The service downloads them, then
- * moves the model to them with its settings; the old files stay in Storage as unused.
+ * moves the model to them with its settings and deletes the old files no other model uses.
  * `available` comes from the list's last check; without it the model list is read once.
  */
 export function ModelUpdate({ client, model, online, available, compact, onDone }: { client: Client; model: Model; online: boolean; available?: boolean; compact?: boolean; onDone?: () => void }) {
@@ -27,7 +27,7 @@ export function ModelUpdate({ client, model, online, available, compact, onDone 
   useEffect(() => {
     if (!pull || state !== "done" || finished.current === pull.id) return;
     finished.current = pull.id;
-    if (started) notify(`Updated ${model.id}. Its old files show as unused in Storage.`);
+    if (started) notify(`Updated ${model.id}. Its old files were deleted unless another model uses them.`);
     onDone?.();
     if (available === undefined) void listed.reload();
   }, [pull, state, started, model.id, onDone, available, listed]);
@@ -53,6 +53,6 @@ export function ModelUpdate({ client, model, online, available, compact, onDone 
   const button = <Button disabled={!online || busy} onClick={() => void update()}>Update</Button>;
   return <div className="model-update">
     <div className="action-row">{state === "failed" ? <span className="inline-warning">{pull?.then?.message ?? "The update didn't finish."} The model keeps its old files.</span> : <span className="update-note">Update available</span>}{button}<HelpTip label="Update">Downloads the new files and moves this model to them. Its settings stay.</HelpTip></div>
-    <p className="field-help">{model.loaded ? "It reloads on the new files. " : ""}The old files stay on disk as unused.</p>
+    <p className="field-help">{model.loaded ? "It reloads on the new files. " : ""}Then the old files are deleted, unless another model uses them.</p>
   </div>;
 }

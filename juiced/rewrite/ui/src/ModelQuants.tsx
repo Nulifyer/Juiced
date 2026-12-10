@@ -5,15 +5,17 @@ import type { DiscoverTarget } from "./FindModels";
 import { engineNames, featured, parseSearch, progress, type LibraryModel } from "./libraryData";
 import type { LocalGroup, LocalInventory } from "./localLibraryData";
 import { weightsGroup } from "./LocalModels";
+import { DeleteFiles } from "./DeleteFiles";
 import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
+import { RemoveModel } from "./RemoveModel";
 import { Button, HelpTip } from "./ui";
 import { useResource } from "./useResource";
 
 export type QuantRow =
   | { kind: "current"; key: string; label: string; bytes: number | null }
   | { kind: "added"; key: string; label: string; bytes: number | null; model: string; policy: string | null; shared: boolean }
-  | { kind: "pending"; key: string; label: string; bytes: number | null; failed: string | null }
-  | { kind: "partial"; key: string; label: string; bytes: number | null; have: number; parts: number; file: string | null }
+  | { kind: "pending"; key: string; label: string; bytes: number | null; failed: string | null; files: string[]; size: number }
+  | { kind: "partial"; key: string; label: string; bytes: number | null; have: number; parts: number; file: string | null; files: string[]; size: number }
   | { kind: "remote"; key: string; label: string; bytes: number | null; file: string; progress: number | null };
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
@@ -26,9 +28,9 @@ export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "
     if (!quant.complete && quant.usedBy.length === 0) {
       // A split download that stopped part way is not a model; Discover fetches the missing parts.
       const remote = hub?.quants.find((entry) => entry.label === quant.label && entry.pullable);
-      rows.push({ kind: "partial", key: `disk:${quant.file}`, label: quant.label, bytes: remote?.bytes ?? null, have: quant.files.length, parts: quant.parts, file: remote?.file ?? null });
+      rows.push({ kind: "partial", key: `disk:${quant.file}`, label: quant.label, bytes: remote?.bytes ?? null, have: quant.files.length, parts: quant.parts, file: remote?.file ?? null, files: quant.files, size: quant.bytes });
     } else if (quant.usedBy.includes(model.id)) rows.push({ kind: "current", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes });
-    else if (others.length === 0) rows.push({ kind: "pending", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes, failed: quant.install && quant.install.state !== "pending" ? quant.install.message ?? "It couldn't be installed." : null });
+    else if (others.length === 0) rows.push({ kind: "pending", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes, failed: quant.install && quant.install.state !== "pending" ? quant.install.message ?? "It couldn't be installed." : null, files: quant.files, size: quant.bytes });
     else for (const id of others) rows.push({ kind: "added", key: `disk:${quant.file}:${id}`, label: quant.label, bytes: quant.bytes, model: id, policy: models.find((entry) => entry.id === id)?.policy ?? null, shared: others.length > 1 });
   }
   const onDisk = new Set(group.files.map((file) => file.name));
@@ -42,7 +44,11 @@ export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "
 }
 
 /** The other quants of a model: the ones on this machine and the ones Discover can download. */
-export function ModelQuants({ model, models, inventory, client, online, onOpenModel, onDiscover }: { model: Model; models: Model[]; inventory: LocalInventory | null; client: Client; online: boolean; onOpenModel: (id: string) => void; onDiscover: (target: DiscoverTarget) => void }) {
+type QuantRemoval = { model: string } | { name: string; files: string[]; size: number };
+
+/** Each quant on disk can go from here: a model is removed with one confirmation; files that are not a model yet are deleted. */
+export function ModelQuants({ model, models, inventory, client, online, onOpenModel, onDiscover, onRemoved, onChanged }: { model: Model; models: Model[]; inventory: LocalInventory | null; client: Client; online: boolean; onOpenModel: (id: string) => void; onDiscover: (target: DiscoverTarget) => void; onRemoved?: () => void | Promise<void>; onChanged?: () => void | Promise<void> }) {
+  const [removal, setRemoval] = useState<QuantRemoval | null>(null);
   const group = weightsGroup(model, inventory);
   const repo = group?.repo && group.repo.length <= 128 ? group.repo : null;
   const path = `juiced/library/search?${new URLSearchParams({ repo: repo ?? "", limit: "1" })}`;
@@ -75,7 +81,14 @@ export function ModelQuants({ model, models, inventory, client, online, onOpenMo
         : row.kind === "partial" ? repo && row.file ? { label: "Finish", name: `Finish ${row.label}`, run: () => onDiscover({ repo, file: row.file! }) } : undefined
         : row.kind === "remote" && repo ? { label: row.progress !== null ? "View" : "Get", name: row.progress !== null ? `View ${row.label} in Discover` : `Get ${row.label}`, run: () => onDiscover({ repo, file: row.file }) }
         : undefined,
+      secondary: !online || removal ? undefined
+        : row.kind === "current" ? { label: "Remove", name: `Remove ${model.id}`, run: () => setRemoval({ model: model.id }) }
+        : row.kind === "added" ? { label: "Remove", name: `Remove ${row.model}`, run: () => setRemoval({ model: row.model }) }
+        : (row.kind === "pending" && row.failed) || row.kind === "partial" ? { label: "Delete", name: `Delete ${row.label}`, run: () => setRemoval({ name: row.label, files: row.files, size: row.size }) }
+        : undefined,
     }))} />
+    {removal && "model" in removal && <RemoveModel key={removal.model} auto client={client} model={removal.model} online={online} onCancel={() => setRemoval(null)} onRemoved={async () => { setRemoval(null); await (removal.model === model.id ? onRemoved : onChanged)?.(); }} />}
+    {removal && "files" in removal && <DeleteFiles client={client} name={`${group.name} ${removal.name}`} files={removal.files} size={removal.size} onClose={() => setRemoval(null)} onDeleted={() => onChanged?.()} />}
     {repo && <button className="link-button model-quant-more" onClick={() => onDiscover({ repo })}>{more > 0 ? `+${more} more in Discover` : "More quants in Discover"}</button>}
     {rows.map((row) => row.kind === "pending" && row.failed ? <p key={row.key} className="inline-warning">{row.label} isn't a model yet. {row.failed}</p> : null)}
     {note && <p className="field-help" role="status">{note}</p>}

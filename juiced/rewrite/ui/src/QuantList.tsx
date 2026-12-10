@@ -7,6 +7,7 @@ export type QuantItem = {
   key: string; label: string; note?: string | null; bytes: number | null; state: string; title?: string;
   fit?: { tone: QuantTone; label: string }; current?: boolean; suggested?: boolean; progress?: number | null;
   action?: { label: string; name: string; run: () => void };
+  secondary?: { label: string; name: string; run: () => void };
 };
 
 /** The words every quant list uses for the same state. */
@@ -43,7 +44,7 @@ export function QuantList({ label, items, selected, onSelect, listRef }: { label
   </button>)}</div>;
   return <ul className="quant-rows" aria-label={label}>{items.map((item) => <li key={item.key} className={`quant-row ${item.current ? "current" : ""}`} title={item.title}>
     <Cells item={item} />
-    <span className="quant-action">{item.action && <Button className="row-action" aria-label={item.action.name} onClick={item.action.run}>{item.action.label}</Button>}</span>
+    <span className="quant-action">{item.action && <Button className="row-action" aria-label={item.action.name} onClick={item.action.run}>{item.action.label}</Button>}{item.secondary && <Button variant="ghost" className="row-action" aria-label={item.secondary.name} onClick={item.secondary.run}>{item.secondary.label}</Button>}</span>
     {typeof item.progress === "number" && <span className="quant-progress" style={{ width: `${item.progress}%` }} />}
   </li>)}</ul>;
 }

@@ -4,6 +4,7 @@ import { Meter } from "./charts";
 import { bytes } from "./domain";
 import { kindNames, mergeVolumes, parsePreview, place, parseStorage, reclaimRows, roleNames, type ReclaimPreview, type Reclaimable, type StorageView, type Volume } from "./storageData";
 import { notify } from "./toast";
+import { RemoveModel } from "./RemoveModel";
 import { Badge, Button, Dialog, HelpTip } from "./ui";
 import { useResource } from "./useResource";
 import "./storage.css";
@@ -48,7 +49,7 @@ export function Storage({ client, online }: { client: Client; online: boolean })
         </ul>}
       </section>
     </div>
-    <ModelUsageTable data={data} />
+    <ModelUsageTable data={data} client={client} online={online} onRemoved={() => view.reload()} />
     {preview && <ReclaimDialog preview={preview} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void reclaim(preview)} />}
   </div>;
 }
@@ -90,19 +91,22 @@ function ReclaimRow({ row, checked, disabled, onToggle }: { row: Reclaimable; ch
   </li>;
 }
 
-function ModelUsageTable({ data }: { data: StorageView }) {
+function ModelUsageTable({ data, client, online, onRemoved }: { data: StorageView; client: Client; online: boolean; onRemoved: () => void | Promise<unknown> }) {
+  const [removing, setRemoving] = useState<string | null>(null);
   if (data.models.length === 0) return null;
   return <section className="panel" aria-label="Models on disk">
-    <header className="panel-head"><h2>Models on disk <HelpTip label="Models on disk">Space each model's files take. Removing a model under Models deletes the files only it uses. Shared files stay until every model that uses them is removed; files in read-only library folders are never deleted.</HelpTip></h2></header>
+    <header className="panel-head"><h2>Models on disk <HelpTip label="Models on disk">Space each model's files take. Remove deletes the files only that model uses, after one confirmation; a loaded model is unloaded first. Shared files stay until every model that uses them is removed; files in read-only library folders are never deleted.</HelpTip></h2></header>
     <div className="data-table stacked model-usage" role="table" aria-label="Models on disk">
-      <div className="data-head" role="row"><span role="columnheader">Model</span><span role="columnheader" className="numeric">Size</span><span role="columnheader" className="numeric">Shared</span><span role="columnheader" className="numeric">Removal frees</span></div>
+      <div className="data-head" role="row"><span role="columnheader">Model</span><span role="columnheader" className="numeric">Size</span><span role="columnheader" className="numeric">Shared</span><span role="columnheader" className="numeric">Removal frees</span><span role="columnheader"><span className="sr-only">Action</span></span></div>
       {data.models.map((model) => <div className="data-row" role="row" key={model.model} aria-label={model.model}>
         <span role="rowheader" className="break-word" data-label="Model">{model.model}{model.shared_with.length > 0 && <span className="muted"> · shares files with {model.shared_with.length === 1 ? model.shared_with[0] : <>{model.shared_with.length} models <HelpTip label={`Models sharing files with ${model.model}`}>{model.shared_with.join(", ")}</HelpTip></>}</span>}</span>
         <span role="cell" className="numeric" data-label="Size">{bytes(model.bytes)}</span>
         <span role="cell" className="numeric" data-label="Shared">{model.shared_bytes ? bytes(model.shared_bytes) : "—"}</span>
         <span role="cell" className="numeric" data-label="Removal frees">{model.read_only_bytes === model.bytes && model.bytes > 0 ? "Library" : bytes(model.removal_frees_bytes)}</span>
+        <span role="cell" className="row-end"><Button className="row-action" aria-label={`Remove ${model.model}`} disabled={!online || removing !== null} onClick={() => setRemoving(model.model)}>Remove</Button></span>
       </div>)}
     </div>
+    {removing && <RemoveModel key={removing} auto client={client} model={removing} online={online} onCancel={() => setRemoving(null)} onRemoved={async () => { setRemoving(null); await onRemoved(); }} />}
   </section>;
 }
 
