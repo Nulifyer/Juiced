@@ -550,9 +550,10 @@ impl Library {
             .ok()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| hub::DEFAULT_BASE.to_owned());
-        let token = Token::from_environment();
+        let base = hub::parse_base(&base);
+        let token = Token::from_environment(base.as_ref());
         Self::new(
-            hub::parse_base(&base),
+            base,
             token,
             policy,
             HubLimits::default(),

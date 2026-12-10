@@ -78,14 +78,22 @@ impl std::fmt::Debug for Token {
 }
 impl Token {
     /// The token Hugging Face's own tools use: `HF_TOKEN`, then the file `HF_TOKEN_PATH`
-    /// names, then `$HF_HOME/token` (`HF_HOME` defaulting to `~/.cache/huggingface`).
-    pub fn from_environment() -> Option<Self> {
-        Self::from_variables(|name| std::env::var(name).ok())
+    /// names, then `$HF_HOME/token` (`HF_HOME` defaulting to `~/.cache/huggingface`). The
+    /// files hold a Hugging Face login, so they are read only when `base` is the Hub itself;
+    /// an explicit `HF_TOKEN` goes to any base.
+    pub fn from_environment(base: Option<&Url>) -> Option<Self> {
+        Self::from_variables(|name| std::env::var(name).ok(), base.is_some_and(is_hub))
     }
-    pub(super) fn from_variables(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+    pub(super) fn from_variables(
+        lookup: impl Fn(&str) -> Option<String>,
+        hub: bool,
+    ) -> Option<Self> {
         let variable = |name: &str| lookup(name).filter(|value| !value.is_empty());
         if let Some(token) = variable(TOKEN_VARIABLE) {
             return Self::new(token.trim().to_owned());
+        }
+        if !hub {
+            return None;
         }
         let path = variable(TOKEN_PATH_VARIABLE)
             .map(std::path::PathBuf::from)
@@ -96,7 +104,9 @@ impl Token {
                 let cache = variable("XDG_CACHE_HOME")
                     .map(std::path::PathBuf::from)
                     .or_else(|| {
-                        variable("HOME").map(|home| std::path::Path::new(&home).join(".cache"))
+                        variable("HOME")
+                            .or_else(|| variable("USERPROFILE"))
+                            .map(|home| std::path::Path::new(&home).join(".cache"))
                     })?;
                 Some(cache.join("huggingface").join("token"))
             })?;
@@ -309,6 +319,11 @@ pub struct Hub {
     searches: TtlCache<SearchPage>,
     infos: TtlCache<RepoInfo>,
     paused_until: Mutex<Option<Instant>>,
+}
+
+/// Whether `url` is the Hugging Face Hub rather than a mirror or another endpoint.
+pub fn is_hub(url: &Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("huggingface.co") && url.port().is_none()
 }
 
 pub fn parse_base(value: &str) -> Option<Url> {

@@ -2578,7 +2578,7 @@ fn the_hub_token_comes_from_the_variable_then_the_token_files() {
             .map(|(name, path)| ((*name).to_owned(), path.display().to_string()))
             .chain(variable.map(|value| ("HF_TOKEN".to_owned(), value.to_owned())))
             .collect();
-        Token::from_variables(|name| pairs.get(name).cloned()).map(|token| token.0)
+        Token::from_variables(|name| pairs.get(name).cloned(), true).map(|token| token.0)
     };
     let all: &[(&str, &std::path::Path)] = &[
         ("HF_TOKEN_PATH", &named),
@@ -2594,8 +2594,57 @@ fn the_hub_token_comes_from_the_variable_then_the_token_files() {
     assert_eq!(token(&all[2..], None).as_deref(), Some("hf_from_cache"));
     let missing = directory.path().join("absent");
     assert_eq!(token(&[("HF_TOKEN_PATH", &missing)], None), None);
+    let profile = directory.path().join("profile");
+    std::fs::create_dir_all(profile.join(".cache").join("huggingface")).unwrap();
+    std::fs::write(
+        profile.join(".cache").join("huggingface").join("token"),
+        "hf_from_profile",
+    )
+    .unwrap();
+    assert_eq!(
+        token(&[("USERPROFILE", &profile)], None).as_deref(),
+        Some("hf_from_profile")
+    );
     std::fs::write(&named, "not a token").unwrap();
     assert_eq!(token(&all[..1], None), None);
+}
+
+#[test]
+fn token_files_go_only_to_the_hub_and_an_explicit_token_to_any_base() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("token"), "hf_from_home").unwrap();
+    let lookup = |variable: Option<&'static str>| {
+        let home = home.display().to_string();
+        move |name: &str| match name {
+            "HF_HOME" => Some(home.clone()),
+            "HF_TOKEN" => variable.map(str::to_owned),
+            _ => None,
+        }
+    };
+    let hub = |base: &str| hub::is_hub(&hub::parse_base(base).unwrap());
+    assert!(hub(hub::DEFAULT_BASE) && hub("https://huggingface.co/"));
+    for mirror in [
+        "https://hf-mirror.com",
+        "http://huggingface.co",
+        "https://huggingface.co:8443",
+        "https://huggingface.co.evil.example",
+    ] {
+        assert!(!hub(mirror), "{mirror}");
+    }
+    let read =
+        |variable, at_hub| Token::from_variables(lookup(variable), at_hub).map(|token| token.0);
+    assert_eq!(read(None, true).as_deref(), Some("hf_from_home"));
+    assert_eq!(
+        read(None, false),
+        None,
+        "a mirror never sees the login file"
+    );
+    assert_eq!(
+        read(Some("hf_explicit"), false).as_deref(),
+        Some("hf_explicit")
+    );
 }
 
 #[test]
