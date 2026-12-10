@@ -127,13 +127,39 @@ fn projector_bytes(spec: &ModelSpec, worker: Option<&Worker>) -> u64 {
     companion_bytes(spec, worker, crate::artifacts::ArtifactRole::Projector)
 }
 
-/// The model file plus the other parts of a split model.
+/// The model file plus the other parts of a split model and a per-layer table file.
 fn weight_bytes(spec: &ModelSpec, worker: Option<&Worker>) -> u64 {
-    file_bytes(&spec.model_file).saturating_add(companion_bytes(
-        spec,
-        worker,
-        crate::artifacts::ArtifactRole::WeightShard,
-    ))
+    file_bytes(&spec.model_file)
+        .saturating_add(companion_bytes(
+            spec,
+            worker,
+            crate::artifacts::ArtifactRole::WeightShard,
+        ))
+        .saturating_add(companion_bytes(
+            spec,
+            worker,
+            crate::artifacts::ArtifactRole::ExternalTensor,
+        ))
+}
+
+/// The part of [`weight_bytes`] in per-layer table files: a `--ple` file, or a stored part
+/// holding only the table.
+fn table_bytes(spec: &ModelSpec, worker: Option<&Worker>) -> u64 {
+    let managed = worker
+        .and_then(|worker| worker._artifact.as_ref())
+        .map(|artifact| artifact.companions())
+        .unwrap_or_default();
+    spec.companions
+        .iter()
+        .map(|companion| (companion.role, companion.path.as_path()))
+        .chain(managed.into_iter().map(|(_, role, path)| (role, path)))
+        .filter(|(role, path)| {
+            *role == crate::artifacts::ArtifactRole::ExternalTensor
+                || (*role == crate::artifacts::ArtifactRole::WeightShard
+                    && crate::engines::split::is_table(path))
+        })
+        .map(|(_, path)| file_bytes(path))
+        .fold(0u64, u64::saturating_add)
 }
 
 /// The memory plan a llama.cpp registration launches with: its resolved arguments, context
@@ -180,7 +206,8 @@ pub(super) fn formula_reservation(spec: &ModelSpec, worker: Option<&Worker>) -> 
         model.saturating_add(projector),
         plan.context_tokens,
     );
-    let estimate = models::estimate_with(&format, model, projector, Some(&plan));
+    let table = table_bytes(spec, worker);
+    let estimate = models::estimate_with(&format, model, projector, table, Some(&plan));
     estimate
         .breakdown
         .map(|_| (legacy, estimate.resident_bytes))
@@ -479,16 +506,19 @@ impl Manager {
         let (declared, shape) = read;
         let model_bytes = weight_bytes(spec, Some(&worker));
         let projector = projector_bytes(spec, Some(&worker));
+        let table = table_bytes(spec, Some(&worker));
         let plan = launch_plan(spec, &args, &resolved.applied, &declared);
         let architecture = declared.architecture.as_deref();
         let formula = |plan: &Plan| {
-            memory::llama(&shape, architecture, model_bytes, projector, plan).unwrap_or(Breakdown {
-                weights_bytes: model_bytes,
-                context_bytes: model_bytes / 4,
-                compute_bytes: models::WORKSPACE_ALLOWANCE_BYTES,
-                projector_bytes: projector,
-                ..Breakdown::default()
-            })
+            memory::llama(&shape, architecture, model_bytes, projector, table, plan).unwrap_or(
+                Breakdown {
+                    weights_bytes: model_bytes,
+                    context_bytes: model_bytes / 4,
+                    compute_bytes: models::WORKSPACE_ALLOWANCE_BYTES,
+                    projector_bytes: projector,
+                    ..Breakdown::default()
+                },
+            )
         };
         let estimate = formula(&plan);
         let mut warnings = Vec::new();
@@ -872,6 +902,7 @@ impl Manager {
             Some((declared, shape)) => {
                 let model = weight_bytes(spec, Some(&worker));
                 let projector = projector_bytes(spec, Some(&worker));
+                let table = table_bytes(spec, Some(&worker));
                 let gpu = bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(true);
                 let slots = saved.slots.unwrap_or(1);
                 let share = self.auto_fit_share(id);
@@ -887,6 +918,7 @@ impl Manager {
                             declared.architecture.as_deref(),
                             model,
                             projector,
+                            table,
                             &plan,
                         )
                         .map(|breakdown| breakdown.total())
@@ -1001,6 +1033,7 @@ mod tests {
             &shape,
             declared.architecture.as_deref(),
             file_bytes(&model),
+            0,
             0,
             &plan,
         )

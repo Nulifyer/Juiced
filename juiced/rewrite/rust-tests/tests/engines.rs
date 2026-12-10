@@ -1244,7 +1244,7 @@ fn table_model_part() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn a_linked_split_with_a_separate_table_launches_with_it_in_system_memory() {
+async fn a_linked_split_with_a_separate_table_launches_with_it() {
     let imports = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(imports.path()).unwrap();
     let server = engine_server_with(|config| config["import_roots"] = json!([root])).await;
@@ -1305,8 +1305,9 @@ async fn a_linked_split_with_a_separate_table_launches_with_it_in_system_memory(
     assert_eq!(launched(&server, "--model").as_deref(), first.to_str());
     assert_eq!(launched(&server, "--ple").as_deref(), table.to_str());
     assert_eq!(
-        launched(&server, "--override-tensor").as_deref(),
-        Some("per_layer_token_embd=CPU")
+        launched(&server, "--override-tensor"),
+        None,
+        "llama.cpp places the table itself"
     );
 }
 

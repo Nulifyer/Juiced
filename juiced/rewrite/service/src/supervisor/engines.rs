@@ -718,6 +718,7 @@ impl Manager {
             name,
             format,
             file_bytes,
+            table_bytes,
             projector_bytes,
             model_file,
             companions,
@@ -774,6 +775,7 @@ impl Manager {
                 linked
                     .bytes
                     .saturating_add(linked.table.as_ref().map_or(0, |table| table.bytes)),
+                linked.table.as_ref().map_or(0, |table| table.bytes),
                 projector_bytes,
                 linked.path,
                 companions,
@@ -833,7 +835,7 @@ impl Manager {
             let held_artifact = artifact.clone();
             let held_set = artifact_set.clone();
             let held_name = name.clone();
-            let (format, file_bytes, projector_bytes, model_file, companions) =
+            let (format, file_bytes, table_bytes, projector_bytes, model_file, companions) =
                 tokio::task::spawn_blocking(move || {
                     let lease = store
                         .hold_binding_with(&held_artifact, held_set.as_deref(), true)
@@ -865,6 +867,7 @@ impl Manager {
                         )?;
                     }
                     let mut total = bytes;
+                    let mut table = 0u64;
                     let mut projector = 0u64;
                     let mut companions = Vec::new();
                     for (name, role, path) in lease.companions() {
@@ -878,6 +881,12 @@ impl Manager {
                             projector = projector.saturating_add(size);
                         } else {
                             total = total.saturating_add(size);
+                        }
+                        if role == crate::artifacts::ArtifactRole::ExternalTensor
+                            || (role == crate::artifacts::ArtifactRole::WeightShard
+                                && crate::engines::split::is_table(path))
+                        {
+                            table = table.saturating_add(size);
                         }
                         companions.push(models::Companion {
                             name: name.to_owned(),
@@ -917,7 +926,7 @@ impl Manager {
                         }
                         other => other,
                     };
-                    Ok::<_, ApiError>((format, total, projector, path, companions))
+                    Ok::<_, ApiError>((format, total, table, projector, path, companions))
                 })
                 .await
                 .map_err(|_| interrupted())??;
@@ -927,6 +936,7 @@ impl Manager {
                 name,
                 format,
                 file_bytes,
+                table_bytes,
                 projector_bytes,
                 model_file,
                 companions,
@@ -1088,6 +1098,7 @@ impl Manager {
                     declared.architecture.as_deref(),
                     file_bytes,
                     projector_bytes,
+                    table_bytes,
                     &crate::engines::memory::Plan::new(1, 1, choice.gpu),
                 )
                 .is_some() =>
@@ -1111,13 +1122,20 @@ impl Manager {
                             &format,
                             file_bytes,
                             projector_bytes,
+                            table_bytes,
                             Some(&plan(context)),
                         )
                         .breakdown
                         .map(|breakdown| breakdown.total())
                     },
                 );
-                models::estimate_with(&format, file_bytes, projector_bytes, Some(&plan(context)))
+                models::estimate_with(
+                    &format,
+                    file_bytes,
+                    projector_bytes,
+                    table_bytes,
+                    Some(&plan(context)),
+                )
             }
             _ => models::estimate(
                 &format,

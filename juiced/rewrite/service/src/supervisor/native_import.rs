@@ -645,6 +645,7 @@ impl Manager {
                                         format,
                                         found.bytes,
                                         companion_bytes,
+                                        0,
                                         Some(&plan(context)),
                                     )
                                 };

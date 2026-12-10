@@ -228,9 +228,13 @@ pub struct Breakdown {
     pub projector_bytes: u64,
     pub draft_bytes: u64,
     pub other_bytes: u64,
+    /// A per-layer embedding table file. llama.cpp maps it and reads only the rows each token
+    /// needs, so it takes disk space but no GPU or system memory; not in [`Self::total`].
+    pub table_bytes: u64,
 }
 
 impl Breakdown {
+    /// What the model reserves: everything but its memory-mapped table.
     pub fn total(&self) -> u64 {
         [
             self.weights_bytes,
@@ -400,11 +404,14 @@ fn clamp(value: u128) -> u64 {
 /// The breakdown llama.cpp would allocate for this GGUF and plan, plus what llama-server adds
 /// beyond `llama-fit-params`: projector, MTP draft context, prompt cache and context
 /// checkpoints. `None` when the metadata lacks the attention shape.
+/// `model_bytes` counts every weight file; `table_bytes` is the part of it in per-layer table
+/// files, which llama.cpp keeps memory-mapped on disk.
 pub fn llama(
     shape: &ModelShape,
     architecture: Option<&str>,
     model_bytes: u64,
     projector_bytes: u64,
+    table_bytes: u64,
     plan: &Plan,
 ) -> Option<Breakdown> {
     let layout = layout(shape, architecture)?;
@@ -482,13 +489,15 @@ pub fn llama(
         0
     };
 
+    let table = table_bytes.min(model_bytes);
     Some(Breakdown {
-        weights_bytes: model_bytes.saturating_add(tied),
+        weights_bytes: (model_bytes - table).saturating_add(tied),
         context_bytes,
         compute_bytes: clamp(compute),
         projector_bytes: projector,
         draft_bytes: draft,
         other_bytes: prompt_cache.saturating_add(checkpoints),
+        table_bytes: table,
     })
 }
 
@@ -586,7 +595,9 @@ pub fn with_fit(estimate: &Breakdown, devices: &[FitDevice]) -> Breakdown {
     let sum =
         |field: fn(&FitDevice) -> u64| devices.iter().map(field).fold(0u64, u64::saturating_add);
     Breakdown {
-        weights_bytes: sum(|device| device.model_bytes).max(estimate.weights_bytes),
+        weights_bytes: sum(|device| device.model_bytes)
+            .saturating_sub(estimate.table_bytes)
+            .max(estimate.weights_bytes),
         context_bytes: sum(|device| device.context_bytes),
         compute_bytes: sum(|device| device.compute_bytes),
         ..*estimate
@@ -866,7 +877,6 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlamaDefaults {
     pub mtp: bool,
-    pub per_layer_table: bool,
     pub architecture: Vec<String>,
     pub recipe: Vec<String>,
     recipe_reason: String,
@@ -888,7 +898,6 @@ impl LlamaDefaults {
             recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
         Self {
             mtp: has_mtp_head(shape) && slots == 1 && !speculative_recipe,
-            per_layer_table: shape.per_layer_table,
             architecture: family,
             recipe: recipe
                 .map(|recipe| recipe.arguments.clone())
@@ -937,15 +946,6 @@ impl LlamaDefaults {
                 value: Some("draft-mtp".into()),
                 source: DefaultSource::ModelFile,
                 reason: "The model file has an MTP head; drafting with it speeds up decoding."
-                    .into(),
-            });
-        }
-        if self.per_layer_table {
-            entries.push(DefaultEntry {
-                flag: "--override-tensor".into(),
-                value: Some("per_layer_token_embd=CPU".into()),
-                source: DefaultSource::ModelFile,
-                reason: "The model file has a per-layer embedding table; it is read a few rows per token, so it stays in system memory instead of the GPU."
                     .into(),
             });
         }

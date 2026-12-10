@@ -8,6 +8,7 @@ const ARRAY: u32 = 9;
 pub struct Gguf {
     tensors: u64,
     entries: Vec<(String, u32, Vec<u8>)>,
+    names: Vec<String>,
 }
 
 fn text(value: &str) -> Vec<u8> {
@@ -21,6 +22,7 @@ impl Gguf {
         Self {
             tensors,
             entries: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -65,6 +67,19 @@ impl Gguf {
         self
     }
 
+    /// Tensor infos with these names after the metadata; the tensor count becomes theirs.
+    pub fn tensor_names(mut self, names: &[&str]) -> Self {
+        self.tensors = names.len() as u64;
+        self.names = names.iter().map(|name| (*name).to_owned()).collect();
+        self
+    }
+
+    /// An n-gram table part as unsloth and ISTA publish it: split keys and one
+    /// `per_layer_token_embd.weight` tensor.
+    pub fn ngram_table(no: u16, count: u16, tensors_total: i32) -> Self {
+        Self::part(no, count, tensors_total, 1).tensor_names(&["per_layer_token_embd.weight"])
+    }
+
     /// A tokenizer vocabulary of `count` short strings, which a role read stops at.
     pub fn tokens(mut self, count: u64) -> Self {
         let mut value = STRING.to_le_bytes().to_vec();
@@ -86,6 +101,14 @@ impl Gguf {
             bytes.extend(text(key));
             bytes.extend(kind.to_le_bytes());
             bytes.extend(value);
+        }
+        for name in &self.names {
+            bytes.extend(text(name));
+            bytes.extend(2u32.to_le_bytes());
+            bytes.extend(128u64.to_le_bytes());
+            bytes.extend(1024u64.to_le_bytes());
+            bytes.extend(8u32.to_le_bytes());
+            bytes.extend(0u64.to_le_bytes());
         }
         bytes
     }

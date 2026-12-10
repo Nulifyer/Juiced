@@ -58,9 +58,49 @@ pub fn verify_path(path: &Path, part: u32, parts: u32) -> Result<(), PartError> 
     verify(&mut file, part, parts)
 }
 
+/// The tensor a per-layer embedding table file holds. llama.cpp maps it and reads only the
+/// rows each token needs.
+pub const TABLE_TENSOR: &str = "per_layer_token_embd";
+
+/// Whether a GGUF holds nothing but per-layer embedding table tensors.
+pub fn is_table(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut table = true;
+    crate::profiles::visit_gguf_tensor_names(&mut file, 64, |name| {
+        table &= name.starts_with(TABLE_TENSOR);
+    })
+    .is_ok_and(|visited| visited > 0)
+        && table
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_holding_only_the_per_layer_table_is_a_table() {
+        use crate::library::test_gguf::Gguf;
+        let directory = tempfile::tempdir().unwrap();
+        let write = |name: &str, header: Gguf| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, header.file(1, 4_096)).unwrap();
+            path
+        };
+        assert!(is_table(&write("table.gguf", Gguf::ngram_table(1, 2, 912))));
+        assert!(!is_table(&write(
+            "shard.gguf",
+            Gguf::part(1, 2, 912, 2).tensor_names(&["blk.40.ffn_up.weight", "output.weight"])
+        )));
+        assert!(!is_table(&write(
+            "mixed.gguf",
+            Gguf::part(1, 2, 912, 2)
+                .tensor_names(&["per_layer_token_embd.weight", "output.weight"])
+        )));
+        assert!(!is_table(&write("empty.gguf", Gguf::part(1, 2, 912, 0))));
+        assert!(!is_table(&directory.path().join("missing.gguf")));
+    }
 
     #[test]
     fn only_the_llama_cpp_spelling_names_a_part() {

@@ -627,14 +627,17 @@ pub struct Estimate {
 /// weights, companions and a fixed per-engine workspace.
 pub fn estimate(format: &ModelFormat, file_bytes: u64, context: Option<u64>) -> Estimate {
     let plan = context.map(|context| super::memory::Plan::new(context, 1, true));
-    estimate_with(format, file_bytes, 0, plan.as_ref())
+    estimate_with(format, file_bytes, 0, 0, plan.as_ref())
 }
 
 /// `model_bytes` excludes `projector_bytes`; the plan carries the launch context and flags.
+/// `table_bytes` is the part of `model_bytes` in memory-mapped per-layer table files; see
+/// [`super::memory::llama`].
 pub fn estimate_with(
     format: &ModelFormat,
     model_bytes: u64,
     projector_bytes: u64,
+    table_bytes: u64,
     plan: Option<&super::memory::Plan>,
 ) -> Estimate {
     let file_bytes = model_bytes.saturating_add(projector_bytes);
@@ -696,6 +699,7 @@ pub fn estimate_with(
             declared.architecture.as_deref(),
             model_bytes,
             projector_bytes,
+            table_bytes,
             plan,
         )
     {
@@ -705,7 +709,7 @@ pub fn estimate_with(
             context_tokens: Some(plan.context_tokens),
             kv_bytes: breakdown.context_bytes,
             workspace_bytes: resident_bytes
-                .saturating_sub(file_bytes)
+                .saturating_sub(file_bytes.saturating_sub(breakdown.table_bytes))
                 .saturating_sub(breakdown.context_bytes),
             resident_bytes,
             basis: "gguf-layout",

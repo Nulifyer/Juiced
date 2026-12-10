@@ -105,18 +105,18 @@ fn cpu(context: u64) -> Plan {
 #[test]
 fn hybrid_layers_charge_only_attention_kv_and_fixed_recurrent_state_per_slot() {
     let shape = qwen35moe();
-    let breakdown = llama(&shape, Some("qwen35moe"), 0, 0, &cpu(262_144)).unwrap();
+    let breakdown = llama(&shape, Some("qwen35moe"), 0, 0, 0, &cpu(262_144)).unwrap();
     // llama-fit-params b12032: Host context 5182 MiB (10 attention layers + 30 recurrent).
     assert_eq!(mib(breakdown.context_bytes), 5182);
     assert_eq!(
-        mib(llama(&shape, Some("qwen35moe"), 0, 0, &cpu(32_768))
+        mib(llama(&shape, Some("qwen35moe"), 0, 0, 0, &cpu(32_768))
             .unwrap()
             .context_bytes),
         702
     );
     let four = Plan::new(262_144, 4, false);
     assert_eq!(
-        mib(llama(&shape, Some("qwen35moe"), 0, 0, &four)
+        mib(llama(&shape, Some("qwen35moe"), 0, 0, 0, &four)
             .unwrap()
             .context_bytes),
         5371
@@ -125,19 +125,19 @@ fn hybrid_layers_charge_only_attention_kv_and_fixed_recurrent_state_per_slot() {
     quantized.cache_type_k = CacheType::Q8_0;
     quantized.cache_type_v = CacheType::Q8_0;
     // Engine: 2785 MiB with q8_0 K and V.
-    let q8 = mib(llama(&shape, Some("qwen35moe"), 0, 0, &quantized)
+    let q8 = mib(llama(&shape, Some("qwen35moe"), 0, 0, 0, &quantized)
         .unwrap()
         .context_bytes);
     assert!((2780..=2790).contains(&q8), "{q8}");
     let small = qwen35_4b();
     assert_eq!(
-        mib(llama(&small, Some("qwen35"), 0, 0, &cpu(16_384))
+        mib(llama(&small, Some("qwen35"), 0, 0, 0, &cpu(16_384))
             .unwrap()
             .context_bytes),
         562
     );
     assert_eq!(
-        mib(llama(&small, Some("qwen35"), 0, 0, &cpu(262_144))
+        mib(llama(&small, Some("qwen35"), 0, 0, 0, &cpu(262_144))
             .unwrap()
             .context_bytes),
         8242
@@ -148,20 +148,20 @@ fn hybrid_layers_charge_only_attention_kv_and_fixed_recurrent_state_per_slot() {
 fn sliding_window_layers_are_capped_at_the_window_unless_swa_full() {
     let gemma = gemma3();
     assert_eq!(
-        mib(llama(&gemma, Some("gemma3"), 0, 0, &cpu(131_072))
+        mib(llama(&gemma, Some("gemma3"), 0, 0, 0, &cpu(131_072))
             .unwrap()
             .context_bytes),
         2734
     );
     assert_eq!(
-        mib(llama(&gemma, Some("gemma3"), 0, 0, &cpu(8192))
+        mib(llama(&gemma, Some("gemma3"), 0, 0, 0, &cpu(8192))
             .unwrap()
             .context_bytes),
         334
     );
     let pattern = gemma4_e4b();
     assert_eq!(
-        mib(llama(&pattern, Some("gemma4"), 0, 0, &cpu(131_072))
+        mib(llama(&pattern, Some("gemma4"), 0, 0, 0, &cpu(131_072))
             .unwrap()
             .context_bytes),
         2088
@@ -169,18 +169,18 @@ fn sliding_window_layers_are_capped_at_the_window_unless_swa_full() {
     let mut full = cpu(131_072);
     full.swa_full = true;
     assert_eq!(
-        mib(llama(&pattern, Some("gemma4"), 0, 0, &full)
+        mib(llama(&pattern, Some("gemma4"), 0, 0, 0, &full)
             .unwrap()
             .context_bytes),
         7168
     );
     assert_eq!(
-        mib(llama(&gpt_oss(), Some("gpt-oss"), 0, 0, &cpu(131_072))
+        mib(llama(&gpt_oss(), Some("gpt-oss"), 0, 0, 0, &cpu(131_072))
             .unwrap()
             .context_bytes),
         3090
     );
-    let unknown = llama(&gemma, Some("unknown-swa"), 0, 0, &cpu(131_072)).unwrap();
+    let unknown = llama(&gemma, Some("unknown-swa"), 0, 0, 0, &cpu(131_072)).unwrap();
     assert_eq!(
         mib(unknown.context_bytes),
         34 * 131_072 * 4 * 512 * 2 / 1024 / 1024
@@ -190,29 +190,29 @@ fn sliding_window_layers_are_capped_at_the_window_unless_swa_full() {
 #[test]
 fn dense_models_match_the_engine_and_compute_tracks_vocabulary_and_mask() {
     let shape = dense_llama();
-    let breakdown = llama(&shape, Some("llama"), 0, 0, &cpu(32_768)).unwrap();
+    let breakdown = llama(&shape, Some("llama"), 0, 0, 0, &cpu(32_768)).unwrap();
     assert_eq!(mib(breakdown.context_bytes), 6912);
     assert_eq!(
-        mib(llama(&shape, Some("llama"), 0, 0, &cpu(131_072))
+        mib(llama(&shape, Some("llama"), 0, 0, 0, &cpu(131_072))
             .unwrap()
             .context_bytes),
         27_648
     );
     // Engine compute: 338 MiB at 32K and 434 MiB at 128K on CPU; the estimate stays above.
     assert!((338..=400).contains(&mib(breakdown.compute_bytes)));
-    let long = llama(&shape, Some("llama"), 0, 0, &cpu(131_072)).unwrap();
+    let long = llama(&shape, Some("llama"), 0, 0, 0, &cpu(131_072)).unwrap();
     assert!((434..=500).contains(&mib(long.compute_bytes)));
-    let ornith = llama(&qwen35moe(), Some("qwen35moe"), 0, 0, &cpu(262_144)).unwrap();
+    let ornith = llama(&qwen35moe(), Some("qwen35moe"), 0, 0, 0, &cpu(262_144)).unwrap();
     assert!((761..=800).contains(&mib(ornith.compute_bytes)));
     let mut gpu = Plan::new(262_144, 1, true);
     gpu.flash_attention = None;
-    let device = llama(&qwen35moe(), Some("qwen35moe"), 0, 0, &gpu).unwrap();
+    let device = llama(&qwen35moe(), Some("qwen35moe"), 0, 0, 0, &gpu).unwrap();
     // Vulkan0 757 + Host 272 MiB.
     assert!((1029..=1100).contains(&mib(device.compute_bytes)));
     let mut off = Plan::new(32_768, 1, true);
     off.flash_attention = Some(false);
     assert!(
-        mib(llama(&shape, Some("llama"), 0, 0, &off)
+        mib(llama(&shape, Some("llama"), 0, 0, 0, &off)
             .unwrap()
             .compute_bytes)
             >= 4206 + 108
@@ -223,7 +223,7 @@ fn dense_models_match_the_engine_and_compute_tracks_vocabulary_and_mask() {
 fn projector_draft_prompt_cache_and_checkpoints_are_charged_beyond_the_engine_fit() {
     let shape = qwen35moe();
     let mut plan = Plan::new(262_144, 1, true);
-    let plain = llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, &plan).unwrap();
+    let plain = llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, 0, &plan).unwrap();
     assert_eq!(plain.draft_bytes, 0);
     assert_eq!(plain.projector_bytes, 0);
     // Juiced's launch prompt cache (1 GiB) plus 32 checkpoints of 62.8 MiB.
@@ -233,7 +233,7 @@ fn projector_draft_prompt_cache_and_checkpoints_are_charged_beyond_the_engine_fi
     );
     let mut engine = plan.clone();
     engine.cache_ram_mib = None;
-    let engine = llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, &engine).unwrap();
+    let engine = llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, 0, &engine).unwrap();
     // The engine's 8 GiB default stops at one full context.
     assert_eq!(
         mib(engine.other_bytes),
@@ -246,6 +246,7 @@ fn projector_draft_prompt_cache_and_checkpoints_are_charged_beyond_the_engine_fi
         Some("qwen35moe"),
         29_208_731_392,
         902_822_240,
+        0,
         &plan,
     )
     .unwrap();
@@ -260,21 +261,38 @@ fn projector_draft_prompt_cache_and_checkpoints_are_charged_beyond_the_engine_fi
     let mut off = plan.clone();
     off.cache_ram_mib = Some(0);
     off.ctx_checkpoints = 0;
-    let core = llama(&shape, Some("qwen35moe"), 29_208_731_392, 902_822_240, &off).unwrap();
+    let core = llama(
+        &shape,
+        Some("qwen35moe"),
+        29_208_731_392,
+        902_822_240,
+        0,
+        &off,
+    )
+    .unwrap();
     assert_eq!(core.other_bytes, 0);
     assert!((34.0..36.0).contains(&(core.total() as f64 / GIB)));
-    let dense = llama(&dense_llama(), Some("llama"), 1, 0, &cpu(32_768)).unwrap();
+    let dense = llama(&dense_llama(), Some("llama"), 1, 0, 0, &cpu(32_768)).unwrap();
     assert_eq!(dense.other_bytes, 1024 * MIB);
     let tied = llama(
         &qwen35_4b(),
         Some("qwen35"),
         4_482_402_656,
         0,
+        0,
         &Plan::new(16_384, 1, true),
     )
     .unwrap();
     assert_eq!(tied.weights_bytes, 4_482_402_656 + 644 * MIB);
-    let cpu_tied = llama(&qwen35_4b(), Some("qwen35"), 4_482_402_656, 0, &cpu(16_384)).unwrap();
+    let cpu_tied = llama(
+        &qwen35_4b(),
+        Some("qwen35"),
+        4_482_402_656,
+        0,
+        0,
+        &cpu(16_384),
+    )
+    .unwrap();
     assert_eq!(cpu_tied.weights_bytes, 4_482_402_656);
 }
 
@@ -381,7 +399,7 @@ fn auto_context_is_the_largest_fitting_step_within_the_trained_limit() {
     let shape = qwen35moe();
     let total = |context| {
         let plan = Plan::new(context, 1, true);
-        llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, &plan).map(|b| b.total())
+        llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, 0, &plan).map(|b| b.total())
     };
     assert_eq!(auto_context(Some(262_144), u64::MAX, total), 262_144);
     let chosen = auto_context(Some(262_144), (34.0 * GIB) as u64, total);
@@ -420,33 +438,6 @@ fn defaults_add_metrics_cache_mtp_and_architecture_samplers_without_overriding()
 }
 
 #[test]
-fn a_per_layer_table_stays_in_system_memory_unless_the_launch_places_it() {
-    let shape = ModelShape {
-        per_layer_table: true,
-        ..dense_llama()
-    };
-    let defaults = LlamaDefaults::for_model(&shape, Some("llama"), 1);
-    let mut args: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
-    defaults.apply(&mut args);
-    assert!(
-        args.windows(2)
-            .any(|pair| pair == ["--override-tensor", "per_layer_token_embd=CPU"])
-    );
-    let mut placed: Vec<String> = ["--model", "{model}", "-ot", "per_layer_token_embd=CUDA0"]
-        .map(str::to_owned)
-        .into();
-    defaults.apply(&mut placed);
-    assert!(
-        !placed
-            .iter()
-            .any(|argument| argument == "--override-tensor")
-    );
-    let mut plain: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
-    LlamaDefaults::for_model(&dense_llama(), Some("llama"), 1).apply(&mut plain);
-    assert!(!plain.iter().any(|argument| argument == "--override-tensor"));
-}
-
-#[test]
 #[ignore = "requires JUICED_TEST_GGUF_DIR with GGUF headers; prints the estimate per file"]
 fn real_gguf_headers_estimate() {
     let directory = std::env::var_os("JUICED_TEST_GGUF_DIR").expect("JUICED_TEST_GGUF_DIR");
@@ -475,7 +466,7 @@ fn real_gguf_headers_estimate() {
             for gpu in [false, true] {
                 let plan = Plan::new(*context, 1, gpu);
                 if let Some(breakdown) =
-                    llama(&shape, declared.architecture.as_deref(), bytes, 0, &plan)
+                    llama(&shape, declared.architecture.as_deref(), bytes, 0, 0, &plan)
                 {
                     println!(
                         "{} ctx={context} gpu={gpu} weights={} context={} compute={} other={} total={}",
@@ -572,4 +563,36 @@ fn saved_short_flags_block_the_matching_tuned_defaults() {
     let mut saved: Vec<String> = ["-fa", "off", "-ub=512"].map(str::to_owned).into();
     defaults.apply(&mut saved);
     assert_eq!(saved, ["-fa", "off", "-ub=512", "--metrics"]);
+}
+
+#[test]
+fn a_memory_mapped_table_reserves_no_gpu_or_system_memory() {
+    let shape = dense_llama();
+    let gpu = Plan::new(4096, 1, true);
+    let plain = llama(&shape, Some("llama"), 1_000_000, 0, 0, &gpu).unwrap();
+    let table = llama(&shape, Some("llama"), 1_600_000, 0, 600_000, &gpu).unwrap();
+    assert_eq!(table.weights_bytes, plain.weights_bytes);
+    assert_eq!(table.table_bytes, 600_000);
+    assert_eq!(table.total(), plain.total());
+    let on_cpu = llama(&shape, Some("llama"), 1_600_000, 0, 600_000, &cpu(4096)).unwrap();
+    assert_eq!(
+        on_cpu.table_bytes, 600_000,
+        "a mapped table needs no RAM either"
+    );
+
+    let mapped = |model_bytes| FitDevice {
+        device: "CUDA0".into(),
+        model_bytes,
+        context_bytes: 0,
+        compute_bytes: 0,
+    };
+    assert_eq!(
+        with_fit(&table, &[mapped(1_600_000 + 50_000)]).weights_bytes,
+        1_050_000.max(plain.weights_bytes)
+    );
+    assert_eq!(
+        with_fit(&table, &[mapped(1_200_000)]).weights_bytes,
+        plain.weights_bytes,
+        "the metadata estimate floors a fit that left the table out"
+    );
 }
