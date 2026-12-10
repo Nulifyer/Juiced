@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Headers read so far, by repository-relative path.
 pub type Headers = BTreeMap<String, GgufEvidence>;
 
-/// Header reads one repository opening may ask for.
-pub const MAXIMUM_HEADER_READS: usize = 32;
+/// Header reads one repository opening may ask for. A read stops at the tokenizer, a few
+/// hundred bytes for a later split part, so a repository with a table part per quant and
+/// a dozen companions still settles in one opening.
+pub const MAXIMUM_HEADER_READS: usize = 96;
 /// Weights above this many bits per weight are unquantized exports, not a default.
 const DEFAULT_MAXIMUM_BITS: f64 = 8.5;
 /// File bytes also hold the header and tensors kept at 16 or 32 bits, so an 8.5-bit Q8_0
@@ -183,37 +185,47 @@ fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
         .collect()
 }
 
-/// The files whose headers settle what the repository offers: names that say companion,
-/// drafter or importance matrix, the lone files that may fill a series' missing part, and
-/// the later parts of a series, which may be a table read from disk (last parts first). One
-/// opening reads at most [`MAXIMUM_HEADER_READS`] of them.
+/// The files whose headers settle what the repository offers, in the order they matter:
+/// names that say projector or MTP sidecar and the lone files that may fill a series'
+/// missing part, then the last part of each series, which may be a table read from disk,
+/// then inner parts, then names that say drafter or importance matrix. One opening reads at
+/// most [`MAXIMUM_HEADER_READS`] of them.
 pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
     let incomplete = !missing_series(files).is_empty();
-    let unread = files.iter().filter(|file| {
-        !headers.contains_key(&file.path)
-            && quant::basename(&file.path)
-                .to_ascii_lowercase()
-                .ends_with(".gguf")
-    });
-    let mut wanted: Vec<FileMeta> = unread
-        .clone()
-        .filter(|file| match name_role(&file.path) {
-            Role::Projector | Role::MtpSidecar | Role::Drafter | Role::Imatrix => true,
-            Role::Model => incomplete,
-            _ => false,
+    let mut wanted: Vec<(u8, &FileMeta)> = files
+        .iter()
+        .filter(|file| {
+            !headers.contains_key(&file.path)
+                && quant::basename(&file.path)
+                    .to_ascii_lowercase()
+                    .ends_with(".gguf")
         })
-        .cloned()
-        .collect();
-    let mut parts: Vec<(bool, &FileMeta)> = unread
-        .filter(|file| name_role(&file.path) == Role::SplitPart)
         .filter_map(|file| {
-            let (_, part, parts) = quant::split_part(&file.path)?;
-            (part > 1).then_some((part != parts, file))
+            let tier = match name_role(&file.path) {
+                Role::Projector | Role::MtpSidecar => 0,
+                Role::Model if incomplete => 0,
+                Role::SplitPart => {
+                    let (_, part, parts) = quant::split_part(&file.path)?;
+                    match part {
+                        1 => return None,
+                        last if last == parts => 1,
+                        _ => 2,
+                    }
+                }
+                Role::Drafter | Role::Imatrix => 3,
+                _ => return None,
+            };
+            Some((tier, file))
         })
         .collect();
-    parts.sort_by_key(|(inner, _)| *inner);
-    wanted.extend(parts.into_iter().map(|(_, file)| file.clone()));
-    wanted
+    wanted.sort_by_key(|(tier, _)| *tier);
+    wanted.into_iter().map(|(_, file)| file.clone()).collect()
+}
+
+/// Whether a file's role can change which variants a repository offers. A drafter or an
+/// importance matrix by name is never a model, so its header only confirms that.
+pub fn settles_variants(path: &str) -> bool {
+    !matches!(name_role(path), Role::Drafter | Role::Imatrix)
 }
 
 /// `name` without `.gguf`, a `-00001-of-00002` part suffix or a byte-split suffix.

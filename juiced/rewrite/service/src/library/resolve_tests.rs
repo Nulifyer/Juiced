@@ -216,7 +216,7 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
     let none = Headers::new();
     assert_eq!(
         paths(&wanted_headers(&info.files, &none)),
-        ["imatrix-qwen3.8-27b.gguf", "mmproj-Qwen3.8-27B-BF16.gguf"]
+        ["mmproj-Qwen3.8-27B-BF16.gguf", "imatrix-qwen3.8-27b.gguf"]
     );
     let headers = Headers::from([
         (
@@ -761,9 +761,9 @@ fn a_lone_model_beside_an_incomplete_series_waits_for_its_header() {
 #[test]
 fn a_header_pass_that_could_not_read_a_file_takes_it_by_its_name() {
     let mut files = vec![file("Model-Q4_K_M-00001-of-00002.gguf", 100)];
-    files.extend((0..40).map(|index| file(&format!("Model-{index:02}-IQ4_NL.gguf"), 90)));
+    files.extend((0..100).map(|index| file(&format!("Model-{index:03}-IQ4_NL.gguf"), 90)));
     let none = Headers::new();
-    assert_eq!(wanted_headers(&files, &none).len(), 40);
+    assert_eq!(wanted_headers(&files, &none).len(), 100);
     assert!(
         roles(&files, &none, false)[1..]
             .iter()
@@ -784,10 +784,10 @@ fn a_header_pass_that_could_not_read_a_file_takes_it_by_its_name() {
         })
         .collect();
     let settled = variants(&files, &read, true);
-    assert_eq!(settled.len(), 41);
+    assert_eq!(settled.len(), 101);
     assert_eq!(
         settled.iter().filter(|variant| variant.complete).count(),
-        40
+        100
     );
     assert_eq!(
         variants(&files, &read, false).len(),
@@ -806,4 +806,29 @@ fn a_header_pass_that_could_not_read_a_file_takes_it_by_its_name() {
         "{:?}",
         labels(&unread)
     );
+}
+
+#[test]
+fn last_parts_are_read_before_drafters_and_importance_matrices() {
+    let files = vec![
+        file("imatrix-Model.gguf", 5),
+        file("dflash-Model-Q8_0.gguf", 6),
+        file("Model-Q4_K_M-00001-of-00003.gguf", 100),
+        file("Model-Q4_K_M-00002-of-00003.gguf", 101),
+        file("Model-Q4_K_M-00003-of-00003.gguf", 7),
+        file("mmproj-Model-F16.gguf", 8),
+    ];
+    assert_eq!(
+        paths(&wanted_headers(&files, &Headers::new())),
+        [
+            "mmproj-Model-F16.gguf",
+            "Model-Q4_K_M-00003-of-00003.gguf",
+            "Model-Q4_K_M-00002-of-00003.gguf",
+            "imatrix-Model.gguf",
+            "dflash-Model-Q8_0.gguf",
+        ]
+    );
+    assert!(!settles_variants("imatrix-Model.gguf"));
+    assert!(!settles_variants("dflash-Model-Q8_0.gguf"));
+    assert!(settles_variants("Model-Q4_K_M-00003-of-00003.gguf"));
 }

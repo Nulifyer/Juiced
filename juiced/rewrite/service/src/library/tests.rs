@@ -24,7 +24,7 @@ const BROKEN_REPO: &str = "fixture/Broken-GGUF";
 const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
-const MANY_FILES: usize = 34;
+const MANY_FILES: usize = 100;
 
 struct FakeFile {
     path: &'static str,
@@ -457,6 +457,13 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         ),
         (MANY_REPO, many_repo()),
         (
+            "fixture/Incidental-GGUF",
+            vec![
+                file("Incidental-Q8_0.gguf", split(3).file(31, 4_000)),
+                file("imatrix-Incidental.gguf", b"not a gguf header".repeat(64)),
+            ],
+        ),
+        (
             "moonshine-ai/moonshine-streaming",
             vec![file("onnx/tiny/encoder.ort", vec![7; 2_000])],
         ),
@@ -484,7 +491,7 @@ fn many_repo() -> Vec<FakeFile> {
     use super::test_gguf::Gguf;
     let names: &'static [String] = Box::leak(
         (0..MANY_FILES)
-            .map(|index| format!("Many-{index:02}-Q4_K_M.gguf"))
+            .map(|index| format!("Many-{index:03}-Q4_K_M.gguf"))
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
@@ -2819,10 +2826,46 @@ async fn a_header_that_fails_to_read_leaves_the_file_listed_by_its_name() {
         quant(broken, "Broken-Q4_K_M-00001-of-00002.gguf")["complete"],
         false
     );
+    assert!(
+        broken["quants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|quant| quant.get("default").is_none()),
+        "a file taken by its name may be a table, so nothing is the default"
+    );
+    let refused = library
+        .select_checkpoint(BROKEN_REPO, None, None, None)
+        .await
+        .expect_err("a default pick over unread headers is refused");
+    assert_eq!(refused.code, "library_headers_unread");
+    let named = library
+        .select_checkpoint(BROKEN_REPO, Some("IQ4_NL"), None, None)
+        .await
+        .unwrap();
+    assert_eq!(named.files, ["Broken-IQ4_NL.gguf"]);
+
+    let incidental = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some("fixture/Incidental-GGUF".into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let incidental = entry(&incidental, "fixture/Incidental-GGUF");
+    assert_eq!(
+        incidental["metadata_note"],
+        Value::Null,
+        "an unread importance matrix changes no variant"
+    );
+    assert!(quant(incidental, "Incidental-Q8_0.gguf")["default"].is_object());
 }
 
 #[tokio::test]
-async fn an_opening_reads_at_most_thirty_two_headers_and_lists_the_rest_by_name() {
+async fn an_opening_reads_at_most_ninety_six_headers_and_lists_the_rest_by_name() {
     let fixture = fixture().await;
     let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
     let opened = library

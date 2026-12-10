@@ -121,11 +121,11 @@ fn find_variant<'a>(variants: &'a [quant::Variant], wanted: &str) -> Option<&'a 
 }
 
 impl Library {
-    /// A repository's variants, and how long the hub's rate limit kept some headers unread.
+    /// A repository's variants, and what its header pass left unread.
     async fn repo_variants(
         &self,
         repo: &str,
-    ) -> Result<(Arc<hub::RepoInfo>, Vec<quant::Variant>, Option<Duration>), ApiError> {
+    ) -> Result<(Arc<hub::RepoInfo>, Vec<quant::Variant>, super::HeaderPass), ApiError> {
         if self.policy == SourcePolicy::Offline {
             return Err(ArtifactError::Offline.into());
         }
@@ -149,7 +149,7 @@ impl Library {
             .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
-        Ok((info, variants, pass.rate_limited))
+        Ok((info, variants, pass))
     }
 
     /// Picks the variant a native checkpoint names, else the file a native alias names, else
@@ -161,10 +161,11 @@ impl Library {
         alias_file: Option<&str>,
         engine: Option<crate::engines::catalog::Engine>,
     ) -> Result<Selection, ApiError> {
-        let (info, mut variants, rate_limited) = self.repo_variants(repo).await?;
-        if let Some(wait) = rate_limited {
+        let (info, mut variants, pass) = self.repo_variants(repo).await?;
+        if let Some(wait) = pass.rate_limited {
             return Err(super::rate_limited(wait));
         }
+        let settled = pass.note().is_none();
         let kind = engine.and_then(checkpoint::Kind::for_engine);
         variants.retain(|variant| variant.checkpoint == kind);
         let parameters = info.parameters;
@@ -175,6 +176,13 @@ impl Library {
             }),
             None if kind.is_some() => variants.iter().find(|variant| variant.complete),
             Some(wanted) => find_variant(&variants, wanted),
+            None if !settled => {
+                return Err(library_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "library_headers_unread",
+                    "Some of this repository's file headers couldn't be read, so Juiced can't tell which file is the model to pick. Retry, or name a quantization.",
+                ));
+            }
             None => resolve::default_variant(&variants, self.known_host(), parameters)
                 .map(|pick| &variants[pick.index]),
         }
@@ -203,7 +211,7 @@ impl Library {
 
     /// The native `GET /pull/variants` body for one repository.
     pub async fn native_variants(&self, repo: &str) -> Result<Value, ApiError> {
-        let (info, variants, _) = self.repo_variants(repo).await?;
+        let (info, variants, pass) = self.repo_variants(repo).await?;
         let mut ranked: Vec<&quant::Variant> = variants
             .iter()
             .filter(|variant| {
@@ -226,15 +234,21 @@ impl Library {
             }
             _ => "llamacpp",
         };
-        let preferred = resolve::default_variant(
-            &ranked
-                .iter()
-                .map(|variant| (*variant).clone())
-                .collect::<Vec<_>>(),
-            self.known_host(),
-            info.parameters,
-        )
-        .map(|pick| ranked[pick.index].primary.clone());
+        let preferred = pass
+            .note()
+            .is_none()
+            .then(|| {
+                resolve::default_variant(
+                    &ranked
+                        .iter()
+                        .map(|variant| (*variant).clone())
+                        .collect::<Vec<_>>(),
+                    self.known_host(),
+                    info.parameters,
+                )
+            })
+            .flatten()
+            .map(|pick| ranked[pick.index].primary.clone());
         ranked.sort_by(|left, right| {
             (Some(&right.primary) == preferred.as_ref())
                 .cmp(&(Some(&left.primary) == preferred.as_ref()))

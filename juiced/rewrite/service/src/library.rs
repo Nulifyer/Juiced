@@ -695,7 +695,10 @@ impl Library {
             return pass;
         }
         if self.hub.blocked().is_some() || !valid_revision(revision) {
-            pass.unread = missing.len();
+            pass.unread = missing
+                .iter()
+                .filter(|(file, _)| resolve::settles_variants(&file.path))
+                .count();
             return pass;
         }
         let mut reads = futures_util::stream::iter(missing)
@@ -707,6 +710,7 @@ impl Library {
         while let Some((file, result)) = reads.next().await {
             let evidence = match result {
                 Ok(evidence) => evidence,
+                Err(_) if !resolve::settles_variants(&file.path) => continue,
                 Err(error) => {
                     pass.unread += 1;
                     if error == HubError::RateLimited {
@@ -740,7 +744,10 @@ impl Library {
     ) -> HeaderPass {
         let headers = self.cached_headers(store.map(Arc::as_ref), &info.files);
         let mut wanted = resolve::wanted_headers(&info.files, &headers);
-        let capped = wanted.len() > resolve::MAXIMUM_HEADER_READS;
+        let capped = wanted
+            .iter()
+            .skip(resolve::MAXIMUM_HEADER_READS)
+            .any(|file| resolve::settles_variants(&file.path));
         wanted.truncate(resolve::MAXIMUM_HEADER_READS);
         let mut pass = match info.revision.as_deref() {
             Some(revision) => {
@@ -748,7 +755,10 @@ impl Library {
                 self.read_headers(store, &info.id, revision, wanted).await
             }
             None => HeaderPass {
-                unread: wanted.len(),
+                unread: wanted
+                    .iter()
+                    .filter(|file| resolve::settles_variants(&file.path))
+                    .count(),
                 ..HeaderPass::default()
             },
         };
@@ -2809,8 +2819,9 @@ fn entry_json(
 ) -> Value {
     let summary = entry.summary.as_ref();
     let variants = entry.variants.as_ref().map(|variants| {
-        // A listing has names without sizes, so no host rule can pick among them yet.
-        let preferred = (entry.metadata != "listing")
+        // A listing has names without sizes, and a header pass that left files unread may take
+        // a table or drafter for a model by its name, so no host rule picks among them.
+        let preferred = (entry.metadata != "listing" && entry.metadata_note.is_none())
             .then(|| resolve::default_variant(variants, host, entry.parameters))
             .flatten();
         variants
