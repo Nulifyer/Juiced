@@ -74,13 +74,65 @@ fn record(fake: &Fake, headers: &HeaderMap, api: bool) {
         .push((authorization, api));
 }
 
+/// The fake hub's listing, in trending order: name, downloads, pipeline tag, parameter
+/// count, context length, architecture and listed files.
+fn listed() -> Vec<Value> {
+    let gguf = |total: u64, context: Option<u64>, architecture: &str| json!({"total": total, "context_length": context, "architecture": architecture});
+    let split_files: Vec<Value> = [
+        "Split-Q4_K_M-00001-of-00003.gguf",
+        "Split-Q4_K_M-00002-of-00003.gguf",
+        "Split-Q4_K_M-00003-of-00003.gguf",
+        "Split-Q8_0-00001-of-00002.gguf",
+        "Split-IQ4_NL.gguf",
+        "mmproj-Split-F16.gguf",
+        "Split-F16.gguf",
+        "README.md",
+    ]
+    .iter()
+    .map(|name| json!({"rfilename": name}))
+    .collect();
+    let mut items = vec![
+        json!({"id": SPLIT_REPO, "downloads": 900, "likes": 12, "trendingScore": 50, "pipeline_tag": "text-generation", "tags": ["gguf", "license:mit"], "gguf": gguf(8_000_000_000, Some(4096), "llama"), "sha": REVISION,
+               "siblings": split_files}),
+        json!({"id": SINGLE_REPO, "likes": 3, "gated": "manual", "trendingScore": 40, "tags": ["gguf"], "gguf": gguf(100_000, Some(2048), "llama"), "sha": REVISION,
+               "siblings": [{"rfilename": "Tiny-Q4_K_M.gguf"}]}),
+        json!({"id": "not a repo id", "downloads": 1, "tags": ["gguf"]}),
+        json!({"id": "fixture/Embed-GGUF", "pipeline_tag": "feature-extraction", "downloads": 5, "tags": ["gguf"], "gguf": gguf(4_000, Some(512), "bert"),
+               "siblings": [{"rfilename": "Embed-Q8_0.gguf"}]}),
+        json!({"id": "fixture/Image-GGUF", "downloads": 7, "tags": ["gguf"], "gguf": gguf(12_000_000_000, None, "flux"),
+               "siblings": [{"rfilename": "image-Q8_0.gguf"}]}),
+        json!({"id": "fixture/Adapter-Only", "downloads": 70_000, "tags": ["gguf"], "gguf": gguf(9_000_000, None, "llama"),
+               "siblings": [{"rfilename": "README.md"}]}),
+    ];
+    for index in 1..=8 {
+        items.push(json!({"id": format!("fixture/Large-{index}-GGUF"), "downloads": 100 + index, "pipeline_tag": "text-generation", "tags": ["gguf"],
+                          "gguf": gguf(70_000_000_000, Some(8192), "llama"), "siblings": [{"rfilename": format!("Large-{index}-Q4_K_M.gguf")}]}));
+    }
+    items.push(json!({"id": "fixture/Small-Late-GGUF", "downloads": 2, "pipeline_tag": "text-generation", "tags": ["gguf"],
+                      "gguf": gguf(500_000_000, Some(8192), "qwen3"), "siblings": [{"rfilename": "Small-Late-Q4_K_M.gguf"}]}));
+    items
+}
+
+fn parameters(item: &Value) -> u64 {
+    item["gguf"]["total"].as_u64().unwrap_or(0)
+}
+
+fn billions(bound: &str) -> u64 {
+    bound.trim_end_matches('B').parse::<u64>().unwrap() * 1_000_000_000
+}
+
 async fn search(
     State(fake): State<Arc<Fake>>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
     record(&fake, &headers, true);
     fake.search_requests.fetch_add(1, Ordering::AcqRel);
+    let query: BTreeMap<String, String> = pairs
+        .iter()
+        .filter(|(name, _)| name != "expand[]")
+        .cloned()
+        .collect();
     fake.queries.lock().unwrap().push(query.clone());
     match fake.mode.load(Ordering::Acquire) {
         SLOW => tokio::time::sleep(Duration::from_secs(5)).await,
@@ -88,19 +140,70 @@ async fn search(
         OVERSIZED => return "x".repeat(8192).into_response(),
         _ => {}
     }
-    let items = json!([
-        {"id": SPLIT_REPO, "downloads": 900, "likes": 12, "pipeline_tag": "text-generation", "tags": ["gguf", "license:mit"]},
-        {"id": SINGLE_REPO, "likes": 3, "gated": "manual"},
-        {"id": "not a repo id", "downloads": 1},
-        {"id": "fixture/Embed-GGUF", "pipeline_tag": "feature-extraction", "downloads": 5},
-    ]);
-    let mut response = axum::Json(items).into_response();
-    if !query.contains_key("cursor") {
+    let expanded: Vec<&str> = pairs
+        .iter()
+        .filter(|(name, _)| name == "expand[]")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let words: Vec<String> = query
+        .get("search")
+        .map(|text| {
+            text.split_whitespace()
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+    let (low, high) = query.get("num_parameters").map_or((0, u64::MAX), |range| {
+        let mut bounds = (0, u64::MAX);
+        for bound in range.split(',') {
+            match bound.split_once(':') {
+                Some(("min", value)) => bounds.0 = billions(value),
+                Some(("max", value)) => bounds.1 = billions(value),
+                _ => {}
+            }
+        }
+        bounds
+    });
+    let mut items: Vec<Value> = listed()
+        .into_iter()
+        .filter(|item| {
+            let id = item["id"].as_str().unwrap().to_ascii_lowercase();
+            words.iter().all(|word| id.contains(word.as_str()))
+                && (low..high).contains(&parameters(item))
+                && query.get("filter").is_none_or(|filter| {
+                    item["tags"]
+                        .as_array()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == filter))
+                })
+                && query
+                    .get("pipeline_tag")
+                    .is_none_or(|pipeline| item["pipeline_tag"] == pipeline.as_str())
+        })
+        .collect();
+    if query.get("sort").map(String::as_str) == Some("downloads") {
+        items.sort_by_key(|item| std::cmp::Reverse(item["downloads"].as_u64().unwrap_or(0)));
+    }
+    for item in &mut items {
+        let object = item.as_object_mut().unwrap();
+        object.retain(|key, _| key == "id" || expanded.contains(&key.as_str()));
+    }
+    let limit: usize = query
+        .get("limit")
+        .map_or(10, |limit| limit.parse().unwrap());
+    let start: usize = query.get("cursor").map_or(0, |cursor| {
+        cursor.trim_start_matches("from-").parse().unwrap()
+    });
+    let page: Vec<Value> = items.iter().skip(start).take(limit).cloned().collect();
+    let mut response = axum::Json(page).into_response();
+    if start + limit < items.len() {
         response.headers_mut().insert(
             header::LINK,
-            "<https://hub.invalid/api/models?search=x&cursor=eyJwYWdlIjoyfQ%3D%3D>; rel=\"next\""
-                .parse()
-                .unwrap(),
+            format!(
+                "<https://hub.invalid/api/models?limit={limit}&cursor=from-{}>; rel=\"next\"",
+                start + limit
+            )
+            .parse()
+            .unwrap(),
         );
     }
     response
@@ -278,7 +381,7 @@ fn limits() -> HubLimits {
     HubLimits {
         request_timeout: Duration::from_millis(800),
         search_deadline: Duration::from_secs(2),
-        search_bytes: 4096,
+        search_bytes: 6144,
         ..HubLimits::default()
     }
 }
@@ -305,13 +408,7 @@ fn store(directory: &tempfile::TempDir, policy: SourcePolicy) -> Arc<ArtifactSto
 fn query(q: &str) -> SearchQuery {
     SearchQuery {
         q: Some(q.to_owned()),
-        hub: None,
-        task: None,
-        limit: None,
-        cursor: None,
-        engine: None,
-        repo: None,
-        source: None,
+        ..SearchQuery::default()
     }
 }
 
@@ -424,56 +521,198 @@ fn split_parts_group_into_ordered_complete_variants_and_skip_companions() {
         super::quant::quant_label("modèle-Q4_K_M.gguf").as_deref(),
         Some("Q4_K_M")
     );
-    assert_eq!(super::quant::stem("modèle-Q4_K_M.gguf"), "modèle");
     assert_eq!(super::quant::split_part("a-00003-of-00002.gguf"), None);
-    assert_eq!(super::quant::stem("ggml-tiny.en-q8_0.bin"), "ggml-tiny.en");
-    assert_eq!(
-        super::quant::stem("ggml-large-v3-turbo-q5_0.bin"),
-        "ggml-large-v3-turbo"
-    );
-    assert_eq!(super::quant::stem("ggml-base.bin"), "ggml-base");
 }
 
 #[test]
-fn compiled_catalog_passes_schema_check_and_rejects_invalid_entries() {
-    let compiled = super::catalog::catalog();
-    assert!(compiled.models.len() >= 20);
-    for task in [Task::Chat, Task::Embeddings, Task::Transcription] {
-        assert!(compiled.models.iter().any(|model| model.task == task));
-    }
-    let original: Value = serde_json::from_str(include_str!("catalog.json")).unwrap();
-    for (field, value) in [
-        ("id", json!("Qwen3-0.6b")),
-        ("repo", json!("unsloth")),
-        ("repo", json!("../escape")),
-        ("recommended_quant", json!("Q4_K_Mx")),
-        ("recommended_quant", Value::Null),
-        ("license", json!("Apache 2.0")),
-        ("task", json!("vision")),
-    ] {
-        let mut changed = original.clone();
-        changed["models"][0][field] = value.clone();
-        let parsed: Result<super::catalog::Catalog, _> = serde_json::from_value(changed);
-        assert!(
-            parsed.map_or(true, |catalog| catalog.validate().is_err()),
-            "{field}={value} passed the catalog schema"
-        );
-    }
-    let mut duplicate = original.clone();
-    let first = duplicate["models"][0].clone();
-    duplicate["models"].as_array_mut().unwrap().push(first);
-    let catalog: super::catalog::Catalog = serde_json::from_value(duplicate).unwrap();
-    assert!(catalog.validate().is_err());
-    let mut whisper = original.clone();
-    let index = whisper["models"]
+fn known_layouts_pass_their_schema_and_reject_invalid_entries() {
+    let compiled = super::layouts::known();
+    assert!(compiled.aliases.len() >= 20);
+    let text = include_str!("known_layouts.json");
+    assert!(
+        !text.contains("recommended"),
+        "known layouts name no recommended quant"
+    );
+    let original: Value = serde_json::from_str(text).unwrap();
+    let parse = |value: Value| -> Result<(), String> {
+        serde_json::from_value::<super::layouts::KnownLayouts>(value)
+            .map_err(|error| error.to_string())?
+            .validate()
+    };
+    assert_eq!(parse(original.clone()), Ok(()));
+    let set = original["repos"]
         .as_array()
         .unwrap()
         .iter()
-        .position(|model| model["variant_stem"].is_string())
+        .position(|repo| repo["sets"].is_array())
         .unwrap();
-    whisper["models"][index]["variant_stem"] = json!("ggml-other");
-    let catalog: super::catalog::Catalog = serde_json::from_value(whisper).unwrap();
-    assert!(catalog.validate().is_err());
+    type Change = Box<dyn Fn(&mut Value)>;
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "unknown version",
+            Box::new(|value| value["schema_version"] = json!(2)),
+        ),
+        (
+            "unknown field",
+            Box::new(|value| value["aliases"][0]["recommended_quant"] = json!("Q4_K_M")),
+        ),
+        (
+            "bad repository",
+            Box::new(|value| value["aliases"][0]["repo"] = json!("../escape")),
+        ),
+        (
+            "bad alias file",
+            Box::new(|value| value["aliases"][0]["file"] = json!("README.md")),
+        ),
+        (
+            "duplicate alias",
+            Box::new(|value| {
+                let first = value["aliases"][0].clone();
+                value["aliases"].as_array_mut().unwrap().push(first);
+            }),
+        ),
+        (
+            "alias shadows a set",
+            Box::new(move |value| {
+                value["aliases"][0]["name"] = value["repos"][set]["sets"][0]["name"].clone();
+            }),
+        ),
+        (
+            "duplicate repository",
+            Box::new(|value| {
+                let first = value["repos"][0].clone();
+                value["repos"].as_array_mut().unwrap().push(first);
+            }),
+        ),
+        (
+            "empty repository entry",
+            Box::new(|value| {
+                value["repos"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"repo": "owner/empty"}));
+            }),
+        ),
+        (
+            "companion repeats the primary",
+            Box::new(move |value| {
+                let primary = value["repos"][set]["sets"][0]["primary"].clone();
+                value["repos"][set]["sets"][0]["companions"][0]["file"] = primary;
+            }),
+        ),
+        (
+            "companion without a model-input role",
+            Box::new(move |value| {
+                value["repos"][set]["sets"][0]["companions"][0]["role"] = json!("model");
+            }),
+        ),
+        (
+            "bad pinned digest",
+            Box::new(move |value| {
+                value["repos"][set]["sets"][0]["companions"][0]["sha256"] = json!("short");
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        let mut changed = original.clone();
+        change(&mut changed);
+        assert!(parse(changed).is_err(), "{name} passed the schema check");
+    }
+    let known = super::layouts::known();
+    assert_eq!(
+        known.resolve("qwen3-0.6b-gguf"),
+        Some(("unsloth/Qwen3-0.6B-GGUF", None)),
+        "native names resolve to a repository without a preferred quant"
+    );
+    assert_eq!(
+        known.resolve("Whisper-Tiny"),
+        Some(("ggerganov/whisper.cpp", Some("ggml-tiny.bin"))),
+        "a repository of several models names the model's file"
+    );
+    assert_eq!(
+        known.resolve("kokoro-v1"),
+        Some(("mikkoph/kokoro-onnx", Some("kokoro-v1.0.onnx")))
+    );
+    assert_eq!(known.resolve("no-such-model"), None);
+}
+
+#[test]
+fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
+    use super::listing::{Size, Sort, classify, estimate, name_rank};
+    let body = Value::Array(listed()).to_string();
+    let page = super::hub::parse_search(body.as_bytes(), 20, 256, None).unwrap();
+    let row = |id: &str| page.repos.iter().find(|repo| repo.id == id).unwrap();
+    assert_eq!(classify(row(SPLIT_REPO)), Some(Task::Chat));
+    assert_eq!(
+        classify(row(SINGLE_REPO)),
+        Some(Task::Chat),
+        "an untagged GGUF with a context length is a language model"
+    );
+    assert_eq!(classify(row("fixture/Embed-GGUF")), Some(Task::Embeddings));
+    assert_eq!(
+        classify(row("fixture/Image-GGUF")),
+        Some(Task::Image),
+        "a diffusion GGUF has no context length"
+    );
+    assert_eq!(classify(row("fixture/Adapter-Only")), None);
+    let mut tagged = row(SINGLE_REPO).clone();
+    tagged.pipeline_tag = Some("image-to-video".into());
+    assert_eq!(classify(&tagged), None, "a tag Juiced doesn't run decides");
+    let split = row(SPLIT_REPO);
+    assert_eq!(split.parameters, Some(8_000_000_000));
+    assert_eq!(split.context_length, Some(4096));
+    assert_eq!(split.revision.as_deref(), Some(REVISION));
+    let names = split.siblings.as_ref().unwrap();
+    assert!(names.contains(&"Split-IQ4_NL.gguf".to_owned()));
+    assert!(
+        !names.contains(&"README.md".to_owned()),
+        "a listing keeps model files only"
+    );
+    let files: Vec<super::quant::FileMeta> = split
+        .siblings
+        .iter()
+        .flatten()
+        .map(|path| super::quant::FileMeta {
+            path: path.clone(),
+            bytes: None,
+            sha256: None,
+            blob: None,
+        })
+        .collect();
+    let variants = super::quant::group(&files);
+    let guess = estimate(split.parameters, &variants).unwrap();
+    assert_eq!(guess.basis, "parameters");
+    assert_eq!(guess.label.as_deref(), Some("IQ4_NL"));
+    assert_eq!(guess.bytes, 4_500_000_000);
+    assert_eq!(estimate(None, &variants), None);
+    let mut sized = variants.clone();
+    for variant in &mut sized {
+        for file in &mut variant.files {
+            file.bytes = Some(1_000);
+        }
+    }
+    let exact = estimate(split.parameters, &sized).unwrap();
+    assert_eq!(
+        (exact.basis, exact.bytes),
+        ("files", 1_000),
+        "known sizes win over the parameter estimate"
+    );
+    for (sort, upstream) in [
+        (Sort::Trending, "trendingScore"),
+        (Sort::Downloads, "downloads"),
+        (Sort::Likes, "likes"),
+        (Sort::Updated, "lastModified"),
+        (Sort::Created, "createdAt"),
+        (Sort::Match, "downloads"),
+    ] {
+        assert_eq!(sort.upstream(), upstream);
+    }
+    assert_eq!(Size::Medium.upstream(), "min:4B,max:14B");
+    assert_eq!(name_rank("unsloth/Qwen3-8B-GGUF", "qwen3-8b-gguf"), 0);
+    assert_eq!(name_rank("unsloth/Qwen3-8B-GGUF", "qwen3 8b"), 1);
+    assert_eq!(name_rank("unsloth/Qwen3-8B-GGUF", "8b"), 2);
+    assert_eq!(name_rank("unsloth/Qwen3-8B-GGUF", "wen3"), 3);
+    assert_eq!(name_rank("unsloth/Qwen3-8B-GGUF", "llama"), 4);
 }
 
 #[test]
@@ -481,6 +720,7 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     let page = super::hub::parse_search(
         br#"[{"id":"a/b","likes":2},{"id":"bad"},{"downloads":3},{"id":"a/b"},{"id":"c/d","downloads":7,"gated":"auto","tags":["license:mit"]}]"#,
         20,
+        256,
         None,
     )
     .unwrap();
@@ -492,11 +732,16 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     assert_eq!(page.repos[1].gated, Some(true));
     assert_eq!(page.repos[1].license.as_deref(), Some("mit"));
     assert_eq!(
-        super::hub::parse_search(b"{}", 20, None).err(),
+        page.repos[0].siblings, None,
+        "no listed files is not an empty repository"
+    );
+    assert_eq!(page.repos[0].parameters, None);
+    assert_eq!(
+        super::hub::parse_search(b"{}", 20, 256, None).err(),
         Some(HubError::Malformed)
     );
     assert_eq!(
-        super::hub::parse_search(b"[", 20, None).err(),
+        super::hub::parse_search(b"[", 20, 256, None).err(),
         Some(HubError::Malformed)
     );
     let sha = "AB".repeat(32);
@@ -562,8 +807,17 @@ async fn ttl_cache_expires_and_bounds_entries_and_bytes() {
     assert_eq!(cache.len(), 0);
 }
 
+fn ids(result: &Value) -> Vec<&str> {
+    result["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect()
+}
+
 #[tokio::test]
-async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
+async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
     let fixture = fixture().await;
     let library = library(
         &fixture,
@@ -573,48 +827,80 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
     let directory = tempfile::tempdir().unwrap();
     let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
     let result = library
-        .search(Some(store.clone()), query("fixture"))
+        .search(Some(store.clone()), query(""))
         .await
         .unwrap();
     assert_eq!(result["sources"]["huggingface"]["status"], "ok");
     assert_eq!(result["sources"]["huggingface"]["cached"], false);
     assert_eq!(result["sources"]["huggingface"]["skipped"], 1);
-    assert_eq!(result["sources"]["catalog"]["count"], 0);
-    assert_eq!(result["page"]["next_cursor"], "eyJwYWdlIjoyfQ==");
+    assert!(result["sources"].get("catalog").is_none());
+    assert_eq!(result["sort"], "trending");
+    assert_eq!(result["page"]["next_cursor"], "from-10");
+    assert_eq!(result["page"]["pages_read"], 1);
+    assert_eq!(result["page"]["partial"], false);
     assert_eq!(result["artifact_generation"], store.generation());
+    assert_eq!(
+        ids(&result),
+        [
+            SPLIT_REPO,
+            SINGLE_REPO,
+            "fixture/Embed-GGUF",
+            "fixture/Image-GGUF",
+            "fixture/Large-1-GGUF",
+            "fixture/Large-2-GGUF",
+            "fixture/Large-3-GGUF",
+            "fixture/Large-4-GGUF",
+        ],
+        "hub order, and a repository with no model file is left out"
+    );
+    assert_eq!(
+        fixture.fake.info_requests.load(Ordering::Acquire),
+        0,
+        "a listing reads no repository details"
+    );
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(sent.get("filter").map(String::as_str), Some("gguf"));
+    assert_eq!(sent.get("sort").map(String::as_str), Some("trendingScore"));
+    assert_eq!(sent.get("limit").map(String::as_str), Some("10"));
+    assert!(!sent.contains_key("search") && !sent.contains_key("pipeline_tag"));
     let split = entry(&result, SPLIT_REPO);
     assert_eq!(split["source"], "huggingface");
+    assert_eq!(split["metadata"], "listing");
     assert_eq!(split["task"], "chat");
     assert_eq!(split["downloads"], 900);
+    assert_eq!(split["trending_score"], 50.0);
     assert_eq!(split["license"], "mit");
     assert_eq!(split["revision"], REVISION);
-    assert_eq!(split["files_truncated"], false);
-    assert_eq!(split["quants"].as_array().unwrap().len(), 4);
+    assert_eq!(split["parameters"], 8_000_000_000_u64);
+    assert_eq!(split["context_length"], 4096);
+    assert_eq!(
+        split["estimate"],
+        json!({"bytes": 4_500_000_000_u64, "label": "IQ4_NL", "basis": "parameters"})
+    );
     let three = quant(split, "Split-Q4_K_M-00001-of-00003.gguf");
     assert_eq!(three["label"], "Q4_K_M");
     assert_eq!(three["parts"], 3);
-    assert_eq!(three["bytes"], 90_000);
-    assert_eq!(three["sha256"], Value::Null);
-    assert_eq!(three["pullable"], true);
-    assert_eq!(three["local"]["present"], false);
-    assert_eq!(three["files"][1]["sha256"], digest(&content(2, 30_000)));
-    let partial = quant(split, "Split-Q8_0-00001-of-00002.gguf");
+    assert_eq!(three["complete"], true);
     assert_eq!(
-        (partial["complete"].clone(), partial["pullable"].clone()),
-        (json!(false), json!(false))
+        three["bytes"],
+        Value::Null,
+        "sizes come when the repository opens"
     );
-    let unverifiable = quant(split, "Split-F16.gguf");
-    assert_eq!(unverifiable["sha256"], Value::Null);
-    assert_eq!(unverifiable["pullable"], false);
+    assert_eq!(three["pullable"], false);
+    assert_eq!(
+        quant(split, "Split-Q8_0-00001-of-00002.gguf")["complete"],
+        false
+    );
     let single = entry(&result, SINGLE_REPO);
-    assert_eq!(single["downloads"], Value::Null);
+    assert_eq!(single["task"], "chat", "untagged with a context length");
     assert_eq!(single["gated"], true);
-    assert_eq!(single["task"], Value::Null);
-    assert_eq!(single["license"], "apache-2.0");
+    assert_eq!(single["downloads"], Value::Null);
+    assert_eq!(entry(&result, "fixture/Image-GGUF")["task"], "image");
+    assert_eq!(entry(&result, "fixture/Embed-GGUF")["task"], "embeddings");
+
     let searches = fixture.fake.search_requests.load(Ordering::Acquire);
-    let infos = fixture.fake.info_requests.load(Ordering::Acquire);
     let again = library
-        .search(Some(store.clone()), query("fixture"))
+        .search(Some(store.clone()), query(""))
         .await
         .unwrap();
     assert_eq!(again["sources"]["huggingface"]["cached"], true);
@@ -622,43 +908,89 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
         fixture.fake.search_requests.load(Ordering::Acquire),
         searches
     );
-    assert_eq!(fixture.fake.info_requests.load(Ordering::Acquire), infos);
-    let embeddings = library
-        .search(
-            Some(store.clone()),
-            SearchQuery {
-                task: Some(Task::Embeddings),
-                ..query("embed")
-            },
-        )
-        .await
-        .unwrap();
-    let ids: Vec<&str> = embeddings["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["id"].as_str().unwrap())
-        .collect();
-    assert!(ids.contains(&"fixture/Embed-GGUF"));
-    assert!(!ids.contains(&SPLIT_REPO) && !ids.contains(&SINGLE_REPO));
-    assert!(ids.contains(&"nomic-embed-text-v1"));
-    let catalog = entry(&embeddings, "nomic-embed-text-v1");
-    assert_eq!(catalog["source"], "catalog");
-    assert_eq!(catalog["metadata"], "unavailable");
-    assert_eq!(catalog["metadata_error"], "huggingface_not_found");
-    assert_eq!(catalog["quants"], Value::Null);
-    assert_eq!(catalog["recommended_quant"], "Q4_K_S");
     let next = library
         .search(
             Some(store.clone()),
             SearchQuery {
-                cursor: Some("eyJwYWdlIjoyfQ==".into()),
-                ..query("fixture")
+                cursor: Some("from-10".into()),
+                ..query("")
             },
         )
         .await
         .unwrap();
     assert_eq!(next["page"]["next_cursor"], Value::Null);
+    assert_eq!(
+        ids(&next),
+        [
+            "fixture/Large-5-GGUF",
+            "fixture/Large-6-GGUF",
+            "fixture/Large-7-GGUF",
+            "fixture/Large-8-GGUF",
+            "fixture/Small-Late-GGUF",
+        ]
+    );
+
+    let by_downloads = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                sort: Some(super::listing::Sort::Downloads),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_downloads["sort"], "downloads");
+    assert_eq!(ids(&by_downloads)[0], SPLIT_REPO);
+    assert_eq!(ids(&by_downloads)[1], "fixture/Large-8-GGUF");
+    let sized = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                size: Some(super::listing::Size::Huge),
+                sort: Some(super::listing::Sort::Created),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        sent.get("num_parameters").map(String::as_str),
+        Some("min:40B")
+    );
+    assert_eq!(sent.get("sort").map(String::as_str), Some("createdAt"));
+    assert!(
+        ids(&sized)
+            .iter()
+            .all(|id| id.starts_with("fixture/Large-"))
+    );
+
+    let matched = library
+        .search(Some(store.clone()), query("gguf l"))
+        .await
+        .unwrap();
+    assert_eq!(matched["sort"], "match", "text sorts by best match");
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(sent.get("search").map(String::as_str), Some("gguf l"));
+    assert_eq!(sent.get("sort").map(String::as_str), Some("downloads"));
+    let named = library
+        .search(Some(store.clone()), query("large-8"))
+        .await
+        .unwrap();
+    assert_eq!(ids(&named), ["fixture/Large-8-GGUF"]);
+    let ranked = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                sort: Some(super::listing::Sort::Match),
+                ..query("small")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&ranked), ["fixture/Small-Late-GGUF"]);
+
     let exact = library
         .search(
             Some(store.clone()),
@@ -669,25 +1001,28 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
         )
         .await
         .unwrap();
-    let found: Vec<&str> = exact["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["repo"].as_str().unwrap())
-        .collect();
-    assert!(
-        found
-            .iter()
-            .any(|repo| repo.eq_ignore_ascii_case(SINGLE_REPO)),
-        "{exact}"
+    assert_eq!(ids(&exact), [SINGLE_REPO]);
+    let tiny = quant(entry(&exact, SINGLE_REPO), "Tiny-Q4_K_M.gguf");
+    assert_eq!(entry(&exact, SINGLE_REPO)["metadata"], "huggingface");
+    assert_eq!(tiny["bytes"], 50_000);
+    assert_eq!(tiny["sha256"], digest(&content(8, 50_000)));
+    assert_eq!(tiny["pullable"], true);
+    assert_eq!(
+        entry(&exact, SINGLE_REPO)["estimate"],
+        json!({"bytes": 50_000, "label": "Q4_K_M", "basis": "files"})
     );
-    assert!(
-        found
-            .iter()
-            .all(|repo| repo.eq_ignore_ascii_case(SINGLE_REPO)),
-        "{exact}"
+    let infos = fixture.fake.info_requests.load(Ordering::Acquire);
+    assert_eq!(infos, 1);
+    let listed = library
+        .search(Some(store.clone()), query(""))
+        .await
+        .unwrap();
+    assert_eq!(
+        quant(entry(&listed, SINGLE_REPO), "Tiny-Q4_K_M.gguf")["bytes"],
+        50_000,
+        "an opened repository keeps its exact files in the listing"
     );
-    assert_eq!(exact["sources"]["huggingface"]["status"], "ok");
+    assert_eq!(fixture.fake.info_requests.load(Ordering::Acquire), infos);
     let missing = library
         .search(
             Some(store.clone()),
@@ -700,10 +1035,6 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
         .unwrap();
     assert_eq!(missing["data"], json!([]), "{missing}");
     assert_eq!(missing["sources"]["huggingface"]["status"], "ok");
-    assert_eq!(
-        fixture.fake.queries.lock().unwrap().last().unwrap()["cursor"],
-        "eyJwYWdlIjoyfQ=="
-    );
     let observed = fixture.fake.authorization.lock().unwrap().clone();
     assert!(!observed.is_empty());
     assert!(
@@ -725,6 +1056,10 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
             cursor: Some("bad cursor".into()),
             ..query("x")
         },
+        SearchQuery {
+            fit_bytes: Some(0),
+            ..query("x")
+        },
         query(&"x".repeat(129)),
         query("bad\u{7}"),
         SearchQuery {
@@ -742,7 +1077,99 @@ async fn search_groups_catalog_and_hub_results_and_caches_upstream_reads() {
 }
 
 #[tokio::test]
-async fn bounded_upstream_failures_keep_the_catalog_available() {
+async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pages() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let filtered = |cursor: Option<&str>| SearchQuery {
+        task: Some(Task::Chat),
+        fit_bytes: Some(1_000_000_000),
+        limit: Some(3),
+        cursor: cursor.map(str::to_owned),
+        ..query("")
+    };
+    let first = library.search(None, filtered(None)).await.unwrap();
+    assert_eq!(ids(&first), [SINGLE_REPO]);
+    assert_eq!(first["page"]["pages_read"], 3);
+    assert_eq!(
+        first["page"]["partial"], true,
+        "the cap ends the page early"
+    );
+    assert_eq!(first["page"]["next_cursor"], "from-9");
+    for sent in fixture.fake.queries.lock().unwrap().iter() {
+        assert_eq!(sent.get("filter").map(String::as_str), Some("gguf"));
+        assert!(
+            !sent.contains_key("pipeline_tag"),
+            "the GGUF stream classifies tasks itself"
+        );
+    }
+    let rest = library
+        .search(None, filtered(Some("from-9")))
+        .await
+        .unwrap();
+    assert_eq!(ids(&rest), ["fixture/Small-Late-GGUF"]);
+    assert_eq!(rest["page"]["next_cursor"], Value::Null);
+    assert_eq!(rest["page"]["partial"], false);
+    let enough = library
+        .search(
+            None,
+            SearchQuery {
+                fit_bytes: Some(10_000_000_000),
+                limit: Some(3),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&enough),
+        [SPLIT_REPO, SINGLE_REPO, "fixture/Embed-GGUF"],
+        "a page that fills stops reading"
+    );
+    assert_eq!(enough["page"]["pages_read"], 2);
+    let unfiltered = library
+        .search(
+            None,
+            SearchQuery {
+                limit: Some(3),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(unfiltered["page"]["pages_read"], 1);
+    assert_eq!(ids(&unfiltered), [SPLIT_REPO, SINGLE_REPO]);
+    let images = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Image),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&images), ["fixture/Image-GGUF"]);
+    library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Transcription),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        sent.get("pipeline_tag").map(String::as_str),
+        Some("automatic-speech-recognition"),
+        "speech models are mostly ggml files, so the hub filters them by tag"
+    );
+    assert!(!sent.contains_key("filter"));
+}
+
+#[tokio::test]
+async fn bounded_upstream_failures_are_reported_without_failing_the_search() {
     let fixture = fixture().await;
     let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
     for (mode, code) in [
@@ -763,10 +1190,8 @@ async fn bounded_upstream_failures_keep_the_catalog_available() {
     }
     fixture.fake.mode.store(MALFORMED, Ordering::Release);
     let result = library.search(None, query("qwen3")).await.unwrap();
-    let catalog = entry(&result, "qwen3-0.6b");
-    assert_eq!(catalog["source"], "catalog");
-    assert_eq!(catalog["metadata_error"], "huggingface_malformed");
-    assert_eq!(catalog["license"], "apache-2.0");
+    assert_eq!(result["data"], json!([]));
+    assert_eq!(result["page"]["next_cursor"], Value::Null);
     let directory = tempfile::tempdir().unwrap();
     let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
     let error = library
@@ -812,7 +1237,7 @@ async fn bounded_upstream_failures_keep_the_catalog_available() {
 }
 
 #[tokio::test]
-async fn offline_policy_serves_catalog_and_local_files_without_network() {
+async fn offline_policy_serves_local_files_without_network() {
     let fixture = fixture().await;
     let online = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
     let directory = tempfile::tempdir().unwrap();
@@ -858,13 +1283,15 @@ async fn offline_policy_serves_catalog_and_local_files_without_network() {
     assert_eq!(tiny["local"]["present"], true);
     assert_eq!(tiny["pullable"], false);
     assert_eq!(tiny["sha256"], digest(&content(8, 50_000)));
-    let catalog = offline
-        .search(Some(store.clone()), query("whisper tiny"))
+    let front = offline
+        .search(Some(store.clone()), query(""))
         .await
         .unwrap();
-    let whisper = entry(&catalog, "whisper-tiny");
-    assert_eq!(whisper["metadata_error"], "huggingface_offline");
-    assert_eq!(whisper["recommended_file"], "ggml-tiny.bin");
+    assert_eq!(
+        ids(&front),
+        [SINGLE_REPO],
+        "offline, the files on disk are all there is to list"
+    );
     assert_eq!(
         (
             fixture.fake.search_requests.load(Ordering::Acquire),
@@ -1019,7 +1446,7 @@ async fn split_pull_pins_revision_queues_parts_and_publishes_one_set() {
             .all(|(authorization, _)| authorization.is_empty())
     );
     let result = library
-        .search(Some(store.clone()), query("fixture"))
+        .search(Some(store.clone()), query("split"))
         .await
         .unwrap();
     let three = quant(
@@ -1083,7 +1510,13 @@ async fn active_downloads_are_marked_and_reused_by_later_pulls() {
         )
         .unwrap();
     let result = library
-        .search(Some(store.clone()), query("fixture"))
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some(SINGLE_REPO.into()),
+                ..query("")
+            },
+        )
         .await
         .unwrap();
     let tiny = quant(entry(&result, SINGLE_REPO), "Tiny-Q4_K_M.gguf");
@@ -1346,6 +1779,7 @@ async fn hub_skipped_search_reads_only_the_cache() {
         .await
         .unwrap();
     assert_eq!(cold["sources"]["huggingface"]["status"], "skipped");
+    assert_eq!(cold["page"]["next_cursor"], Value::Null);
     assert_eq!(fixture.fake.search_requests.load(Ordering::Acquire), 0);
     assert_eq!(fixture.fake.info_requests.load(Ordering::Acquire), 0);
     assert!(
@@ -1355,7 +1789,7 @@ async fn hub_skipped_search_reads_only_the_cache() {
             .iter()
             .all(|entry| entry["source"] != "huggingface")
     );
-    library
+    let full = library
         .search(Some(store.clone()), query("fixture"))
         .await
         .unwrap();
@@ -1368,6 +1802,8 @@ async fn hub_skipped_search_reads_only_the_cache() {
         .await
         .unwrap();
     assert_eq!(warm["sources"]["huggingface"]["status"], "skipped");
+    assert_eq!(ids(&warm), ids(&full), "a cached page answers at once");
+    assert_eq!(warm["page"]["next_cursor"], full["page"]["next_cursor"]);
     assert_eq!(
         (
             fixture.fake.search_requests.load(Ordering::Acquire),
@@ -1377,88 +1813,17 @@ async fn hub_skipped_search_reads_only_the_cache() {
     );
 }
 
-#[tokio::test]
-async fn catalog_source_lists_only_the_catalog_without_a_hub_listing() {
-    let fixture = fixture().await;
-    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
-    let directory = tempfile::tempdir().unwrap();
-    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
-    let catalog = |task: Task, limit: Option<usize>| SearchQuery {
-        source: Some(SearchSource::Catalog),
-        task: Some(task),
-        limit,
-        ..query("")
-    };
-    let embeddings = library
-        .search(Some(store.clone()), catalog(Task::Embeddings, None))
-        .await
-        .unwrap();
-    let expected: Vec<&str> = super::catalog::catalog()
-        .models
-        .iter()
-        .filter(|model| model.task == Task::Embeddings)
-        .map(|model| model.id.as_str())
-        .collect();
-    let listed: Vec<&str> = embeddings["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(listed, expected);
-    assert!(
-        embeddings["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["source"] == "catalog")
-    );
-    assert_eq!(embeddings["sources"]["catalog"]["count"], expected.len());
-    assert_eq!(embeddings["sources"]["huggingface"]["status"], "ok");
-    assert_eq!(embeddings["page"]["next_cursor"], Value::Null);
-    assert_eq!(
-        fixture.fake.search_requests.load(Ordering::Acquire),
-        0,
-        "the catalog needs no hub listing"
-    );
-    assert_eq!(
-        fixture.fake.info_requests.load(Ordering::Acquire),
-        expected.len(),
-        "each catalog repository's files are still read"
-    );
-    let chat = library
-        .search(Some(store.clone()), catalog(Task::Chat, Some(2)))
-        .await
-        .unwrap();
-    assert_eq!(chat["data"].as_array().unwrap().len(), 2);
-    assert_eq!(fixture.fake.search_requests.load(Ordering::Acquire), 0);
-    for invalid in [
-        SearchQuery {
-            cursor: Some("eyJwYWdlIjoyfQ==".into()),
-            ..catalog(Task::Chat, None)
-        },
-        SearchQuery {
-            repo: Some(SINGLE_REPO.into()),
-            ..catalog(Task::Chat, None)
-        },
-    ] {
-        let error = library.search(None, invalid).await.unwrap_err();
-        assert_eq!(error.code, "invalid_library_query");
-    }
-}
-
 #[test]
-fn speech_catalog_entries_pin_engines_and_complete_their_moonshine_sets() {
-    let catalog = super::catalog::catalog();
-    let find = |id: &str| catalog.models.iter().find(|model| model.id == id).unwrap();
-    let parakeet = find("parakeet-redux");
+fn known_layouts_pin_engines_and_complete_their_moonshine_sets() {
+    let known = super::layouts::known();
     assert_eq!(
-        parakeet.engine,
+        known.engine("mudler/parakeet-cpp-gguf"),
         Some(crate::engines::catalog::Engine::Parakeet)
     );
-    assert_eq!(parakeet.native_id, "parakeet-cpp-gguf-redux-packed");
-    assert!(parakeet.includes("redux-packed.gguf"));
-    assert!(!parakeet.includes("redux-q8_0.gguf"));
+    assert_eq!(
+        known.resolve("parakeet-cpp-gguf-redux-packed"),
+        Some(("mudler/parakeet-cpp-gguf", Some("redux-packed.gguf")))
+    );
     let file = |path: &str, sha: Option<&str>| super::quant::FileMeta {
         path: path.into(),
         bytes: Some(10),
@@ -1481,25 +1846,23 @@ fn speech_catalog_entries_pin_engines_and_complete_their_moonshine_sets() {
         files.push(file(&format!("onnx/{size}/streaming_config.json"), None));
         files.push(file(&format!("onnx/{size}/tokenizer.json"), None));
     }
-    for (id, native, size) in [
-        (
-            "moonshine-tiny-streaming",
-            "Moonshine-Tiny-Streaming",
-            "tiny",
-        ),
-        (
-            "moonshine-small-streaming",
-            "Moonshine-Small-Streaming",
-            "small",
-        ),
+    let repo = "moonshine-ai/moonshine-streaming";
+    assert_eq!(
+        known.engine(repo),
+        Some(crate::engines::catalog::Engine::Moonshine)
+    );
+    let set = |name: &str| {
+        known
+            .sets(repo)
+            .iter()
+            .find(|set| set.name == name)
+            .unwrap()
+    };
+    for (native, size) in [
+        ("Moonshine-Tiny-Streaming", "tiny"),
+        ("Moonshine-Small-Streaming", "small"),
     ] {
-        let model = find(id);
-        assert_eq!(
-            model.engine,
-            Some(crate::engines::catalog::Engine::Moonshine)
-        );
-        assert_eq!(model.native_id, native);
-        let bundle = model.bundle(&files).unwrap();
+        let bundle = set(native).bundle(&files).unwrap();
         assert!(bundle.complete && bundle.verifiable());
         assert_eq!(bundle.primary, format!("onnx/{size}/encoder.ort"));
         assert_eq!(bundle.files.len(), 9);
@@ -1509,7 +1872,12 @@ fn speech_catalog_entries_pin_engines_and_complete_their_moonshine_sets() {
                 .iter()
                 .all(|file| file.path.starts_with(&format!("onnx/{size}/")))
         );
-        assert!(model.recommends(None, &bundle.primary));
+        assert_eq!(
+            known
+                .set_for(repo, &bundle.primary)
+                .map(|set| set.name.as_str()),
+            Some(native)
+        );
         let config = bundle
             .files
             .iter()
@@ -1520,9 +1888,18 @@ fn speech_catalog_entries_pin_engines_and_complete_their_moonshine_sets() {
             crate::artifacts::ArtifactRole::Configuration
         );
     }
+    let variants = super::grouped(repo, &files, None);
+    assert_eq!(
+        variants
+            .iter()
+            .filter(|variant| variant.primary == "onnx/tiny/encoder.ort")
+            .count(),
+        1,
+        "a set's primary is offered once, as the set"
+    );
     files.retain(|file| !file.path.ends_with("onnx/small/tokenizer.json"));
     assert!(
-        !find("moonshine-small-streaming")
+        !set("Moonshine-Small-Streaming")
             .bundle(&files)
             .unwrap()
             .complete

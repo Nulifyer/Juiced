@@ -1,4 +1,8 @@
-use super::{Task, quant, valid_file, valid_repo, valid_revision};
+use super::{
+    Task,
+    listing::{Size, Sort},
+    quant, valid_file, valid_repo, valid_revision,
+};
 use crate::artifacts::{ArtifactError, SourcePolicy};
 use reqwest::{StatusCode, Url, header};
 use serde_json::Value;
@@ -12,6 +16,22 @@ pub const DEFAULT_BASE: &str = "https://huggingface.co";
 pub const BASE_VARIABLE: &str = "JUICED_HUGGINGFACE_URL";
 pub const TOKEN_VARIABLE: &str = "HF_TOKEN";
 const CURSOR_BYTES: usize = 1024;
+const TAGS: usize = 64;
+/// Listing fields; `siblings` gives file names only, so a page needs no call per repository.
+const EXPAND: &[&str] = &[
+    "downloads",
+    "likes",
+    "trendingScore",
+    "lastModified",
+    "createdAt",
+    "pipeline_tag",
+    "tags",
+    "gguf",
+    "baseModels",
+    "gated",
+    "siblings",
+    "sha",
+];
 
 #[derive(Clone, Debug)]
 pub struct HubLimits {
@@ -107,6 +127,18 @@ pub struct RepoSummary {
     pub license: Option<String>,
     /// Weight formats the repository tags name, when the hub listed its tags.
     pub formats: Option<Formats>,
+    pub tags: Vec<String>,
+    pub trending_score: Option<f64>,
+    pub last_modified: Option<String>,
+    pub created_at: Option<String>,
+    /// The hub's GGUF summary: parameter count, architecture and context length.
+    pub parameters: Option<u64>,
+    pub architecture: Option<String>,
+    pub context_length: Option<u64>,
+    pub base_models: Vec<String>,
+    pub revision: Option<String>,
+    /// File names a listing reported, without sizes; `None` when it reported none.
+    pub siblings: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -118,9 +150,24 @@ pub struct Formats {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stream {
+    /// `filter=gguf`; the task is classified from each row, never sent upstream.
     Gguf,
+    /// Every format with the task's pipeline tag, for speech models published as ggml files.
+    Pipeline,
     /// Original checkpoints: Transformers or diffusion safetensors and ONNX exports.
     Checkpoint(Option<&'static str>),
+}
+
+/// One upstream listing request.
+#[derive(Clone, Copy, Debug)]
+pub struct Listing<'a> {
+    pub query: &'a str,
+    pub task: Option<Task>,
+    pub sort: Sort,
+    pub size: Option<Size>,
+    pub limit: usize,
+    pub cursor: Option<&'a str>,
+    pub stream: Stream,
 }
 
 #[derive(Clone, Debug)]
@@ -350,47 +397,64 @@ impl Hub {
             .map_err(|_| HubError::Timeout)?
     }
 
-    pub async fn search(
-        &self,
-        query: &str,
-        task: Option<Task>,
-        limit: usize,
-        cursor: Option<&str>,
-        stream: Stream,
-    ) -> Result<(Arc<SearchPage>, bool), HubError> {
+    fn search_url(&self, listing: &Listing) -> Result<Url, HubError> {
         let mut url = self.url(&["api", "models"])?;
         {
             let mut pairs = url.query_pairs_mut();
-            if !query.is_empty() {
-                pairs.append_pair("search", query);
+            if !listing.query.is_empty() {
+                pairs.append_pair("search", listing.query);
             }
-            match stream {
-                Stream::Gguf if task != Some(Task::Transcription) => {
+            match listing.stream {
+                Stream::Gguf => {
                     pairs.append_pair("filter", "gguf");
                 }
-                Stream::Gguf => {}
                 Stream::Checkpoint(Some(filter)) => {
                     pairs.append_pair("filter", filter);
                 }
-                Stream::Checkpoint(None) => {}
+                Stream::Pipeline | Stream::Checkpoint(None) => {}
             }
-            if let Some(pipeline) = task.and_then(Task::pipeline_filter) {
+            if listing.stream != Stream::Gguf
+                && let Some(pipeline) = listing.task.and_then(Task::pipeline_filter)
+            {
                 pairs.append_pair("pipeline_tag", pipeline);
             }
+            if let Some(size) = listing.size {
+                pairs.append_pair("num_parameters", size.upstream());
+            }
             pairs
-                .append_pair("sort", "downloads")
-                .append_pair("direction", "-1")
-                .append_pair("limit", &limit.min(self.limits.maximum_repos).to_string());
-            if let Some(cursor) = cursor {
+                .append_pair("sort", listing.sort.upstream())
+                .append_pair(
+                    "limit",
+                    &listing.limit.min(self.limits.maximum_repos).to_string(),
+                );
+            for field in EXPAND {
+                pairs.append_pair("expand[]", field);
+            }
+            if let Some(cursor) = listing.cursor {
                 pairs.append_pair("cursor", cursor);
             }
         }
+        Ok(url)
+    }
+
+    /// A listing page from the in-memory cache only.
+    pub fn cached_search(&self, listing: &Listing) -> Option<Arc<SearchPage>> {
+        self.searches.get(self.search_url(listing).ok()?.as_str())
+    }
+
+    pub async fn search(&self, listing: &Listing<'_>) -> Result<(Arc<SearchPage>, bool), HubError> {
+        let url = self.search_url(listing)?;
         let key = url.to_string();
         if let Some(page) = self.searches.get(&key) {
             return Ok((page, true));
         }
         let (body, next) = self.fetch(url, self.limits.search_bytes).await?;
-        let page = parse_search(&body, self.limits.maximum_repos, next)?;
+        let page = parse_search(
+            &body,
+            self.limits.maximum_repos,
+            self.limits.maximum_files,
+            next,
+        )?;
         let weight = body.len().min(self.limits.search_bytes);
         let page = Arc::new(page);
         self.searches.insert(key, page.clone(), weight);
@@ -580,6 +644,14 @@ fn license(item: &Value) -> Option<String> {
 
 fn summary(item: &Value) -> Option<RepoSummary> {
     let id = item["id"].as_str().filter(|id| valid_repo(id))?;
+    let tags: Vec<String> = item["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tag| short_text(tag, 128))
+        .take(TAGS)
+        .collect();
+    let gguf = &item["gguf"];
     Some(RepoSummary {
         id: id.to_owned(),
         downloads: count(&item["downloads"]),
@@ -587,20 +659,60 @@ fn summary(item: &Value) -> Option<RepoSummary> {
         pipeline_tag: short_text(&item["pipeline_tag"], 64),
         gated: gated(&item["gated"]),
         license: license(item),
-        formats: item["tags"].as_array().map(|tags| {
-            let has = |name: &str| tags.iter().any(|tag| tag.as_str() == Some(name));
+        formats: item["tags"].as_array().map(|_| {
+            let has = |name: &str| tags.iter().any(|tag| tag == name);
             Formats {
                 gguf: has("gguf"),
                 safetensors: has("safetensors"),
                 onnx: has("onnx"),
             }
         }),
+        trending_score: item["trendingScore"]
+            .as_f64()
+            .filter(|score| score.is_finite()),
+        last_modified: short_text(&item["lastModified"], 40),
+        created_at: short_text(&item["createdAt"], 40),
+        parameters: count(&gguf["total"]),
+        architecture: short_text(&gguf["architecture"], 64),
+        context_length: count(&gguf["context_length"]).filter(|length| *length > 0),
+        base_models: item["baseModels"]["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|model| model["id"].as_str().filter(|id| valid_repo(id)))
+            .map(str::to_owned)
+            .take(8)
+            .collect(),
+        revision: item["sha"]
+            .as_str()
+            .filter(|revision| valid_revision(revision))
+            .map(str::to_owned),
+        siblings: None,
+        tags,
     })
+}
+
+/// Listed file names a variant can come from, at most `maximum`.
+fn sibling_names(item: &Value, maximum: usize) -> Option<Vec<String>> {
+    let siblings = item["siblings"].as_array()?;
+    Some(
+        siblings
+            .iter()
+            .filter_map(|sibling| sibling["rfilename"].as_str())
+            .filter(|path| {
+                valid_file(path)
+                    && (quant::is_listed_file(path) || super::checkpoint::is_listed(path))
+            })
+            .take(maximum)
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 pub fn parse_search(
     body: &[u8],
     maximum: usize,
+    maximum_files: usize,
     next_cursor: Option<String>,
 ) -> Result<SearchPage, HubError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| HubError::Malformed)?;
@@ -612,7 +724,8 @@ pub fn parse_search(
     };
     for item in items.iter().take(maximum) {
         match summary(item) {
-            Some(repo) if !page.repos.iter().any(|known| known.id == repo.id) => {
+            Some(mut repo) if !page.repos.iter().any(|known| known.id == repo.id) => {
+                repo.siblings = sibling_names(item, maximum_files);
                 page.repos.push(repo)
             }
             _ => page.skipped += 1,

@@ -89,20 +89,18 @@ async fn search_pull_and_verified_artifacts_work_under_every_prefix() {
     ];
     let listed = hub.observed().len();
     for prefix in PREFIXES {
-        let catalog = search(&server, prefix, "source=catalog&task=tts&limit=20").await;
-        let data = catalog["data"].as_array().unwrap();
-        assert!(!data.is_empty());
-        assert!(
-            data.iter()
-                .all(|entry| entry["source"] == "catalog" && entry["task"] == "tts")
-        );
-        assert_eq!(catalog["page"]["next_cursor"], Value::Null);
+        let front = search(&server, prefix, "limit=20").await;
+        let repo = entry(&front, SINGLE);
+        assert_eq!(repo["metadata"], "listing");
+        assert_eq!(repo["task"], "chat");
+        assert_eq!(quant(repo, "Process-Q8_0.gguf")["bytes"], Value::Null);
+        assert_eq!(front["sort"], "trending");
     }
     assert!(
         hub.observed()[listed..]
             .iter()
-            .all(|request| request.path.starts_with("/api/models/")),
-        "the catalog source reads repository details without a hub listing"
+            .all(|request| request.path == "/api/models"),
+        "a listing reads no repository details"
     );
     for (prefix, file) in PREFIXES.iter().zip(files) {
         for key in [None, Some(CLIENT_KEY), Some("invalid-key")] {
@@ -125,8 +123,10 @@ async fn search_pull_and_verified_artifacts_work_under_every_prefix() {
                 .await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
         }
-        let result = search(&server, prefix, "q=process").await;
-        assert_eq!(result["sources"]["huggingface"]["status"], "ok");
+        let listed = search(&server, prefix, "q=process").await;
+        assert_eq!(listed["sources"]["huggingface"]["status"], "ok");
+        assert_eq!(entry(&listed, SINGLE)["source"], "huggingface");
+        let result = search(&server, prefix, &format!("repo={SINGLE}")).await;
         let repo = entry(&result, SINGLE);
         assert_eq!(repo["source"], "huggingface");
         assert_eq!(repo["revision"], REVISION);
@@ -181,7 +181,7 @@ async fn search_pull_and_verified_artifacts_work_under_every_prefix() {
         assert!(artifacts.contains(&hub.file(SINGLE, file).sha256().as_str()));
     }
 
-    let result = search(&server, "/v1", "q=shard").await;
+    let result = search(&server, "/v1", &format!("repo={SHARDED}")).await;
     let shard = quant(entry(&result, SHARDED), "Shard-Q4_K_M-00001-of-00002.gguf");
     assert_eq!(shard["parts"], 2);
     assert_eq!(shard["bytes"], 50_000);
@@ -238,7 +238,7 @@ async fn search_pull_and_verified_artifacts_work_under_every_prefix() {
 }
 
 #[tokio::test]
-async fn offline_and_blocked_policies_serve_catalog_and_local_results_only() {
+async fn offline_and_blocked_policies_serve_local_results_only() {
     let hub = Hub::start().await;
     let server = server(&hub, "offline").await;
     let before = hub.observed().len();
@@ -247,10 +247,7 @@ async fn offline_and_blocked_policies_serve_catalog_and_local_results_only() {
         assert_eq!(result["offline"], true);
         assert_eq!(result["sources"]["huggingface"]["status"], "offline");
         assert_eq!(result["page"]["next_cursor"], Value::Null);
-        let data = result["data"].as_array().unwrap();
-        assert!(!data.is_empty() && data.len() <= 5);
-        assert!(data.iter().all(|entry| entry["source"] == "catalog"));
-        assert!(data.iter().all(|entry| entry["quants"].is_null()));
+        assert_eq!(result["data"], json!([]));
         let (status, error) = server
             .json(
                 Method::POST,
@@ -268,19 +265,17 @@ async fn offline_and_blocked_policies_serve_catalog_and_local_results_only() {
     let public = server_with_default_policy(&hub).await;
     let result = search(&public, "/v1", "q=whisper&task=transcription").await;
     assert_eq!(result["sources"]["huggingface"]["status"], "blocked");
-    assert_eq!(
-        entry(&result, "whisper-tiny")["recommended_file"],
-        "ggml-tiny.bin"
-    );
+    assert_eq!(result["data"], json!([]));
     for query in [
         "limit=0",
         "limit=21",
         "cursor=%20",
         "task=vision",
         "unexpected=1",
-        "source=huggingface",
-        "source=catalog&repo=owner/name",
-        "source=catalog&cursor=eyJwYWdlIjoyfQ%3D%3D",
+        "source=catalog",
+        "sort=popular",
+        "size=tiny",
+        "fit_bytes=0",
     ] {
         let (status, _) = public
             .json(

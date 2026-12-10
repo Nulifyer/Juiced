@@ -223,9 +223,16 @@ async fn serve(
         }
     };
     if path == "/api/models" {
+        let filter = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("filter="));
         let items: Vec<Value> = repos
             .iter()
-            .map(|(repo, entry)| json!({"id": repo, "downloads": 900, "likes": 4, "pipeline_tag": entry.pipeline, "tags": entry.tags}))
+            .filter(|(_, entry)| filter.is_none_or(|filter| entry.tags.contains(&filter)))
+            .map(|(repo, entry)| {
+                let siblings: Vec<Value> = entry.files.iter().map(|file| json!({"rfilename": file.path})).collect();
+                json!({"id": repo, "sha": REVISION, "downloads": 900, "likes": 4, "pipeline_tag": entry.pipeline, "tags": entry.tags, "siblings": siblings})
+            })
             .collect();
         let body = serde_json::to_vec(&items).unwrap();
         return send(
@@ -561,9 +568,27 @@ async fn settled(server: &Server, id: &str) -> Value {
 #[tokio::test]
 async fn search_lists_checkpoint_folders_with_their_engine_files_and_filters() {
     let fixture = fixture().await;
-    let result = fixture.get("juiced/library/search?q=Tiny").await;
-    assert_eq!(result["sources"]["huggingface"]["status"], "ok", "{result}");
-    assert_eq!(result["sources"]["huggingface"]["authenticated"], true);
+    let listed = fixture
+        .get("juiced/library/search?q=Tiny&engine=vllm")
+        .await;
+    assert_eq!(listed["sources"]["huggingface"]["status"], "ok", "{listed}");
+    assert_eq!(listed["sources"]["huggingface"]["authenticated"], true);
+    let row = entry(&listed, CHAT);
+    assert_eq!(row["metadata"], "listing");
+    assert_eq!(row["quants"][0]["kind"], "checkpoint");
+    assert_eq!(row["quants"][0]["engine"], "vllm");
+    let gguf = fixture.get("juiced/library/search?q=Tiny").await;
+    assert!(
+        gguf["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["repo"] != CHAT),
+        "without an engine, Discover lists GGUF repositories: {gguf}"
+    );
+    let result = fixture
+        .get(&format!("juiced/library/search?repo={CHAT}"))
+        .await;
     let chat = entry(&result, CHAT);
     let [checkpoint] = chat["quants"].as_array().unwrap().as_slice() else {
         panic!("one checkpoint variant expected: {chat}");
@@ -598,6 +623,9 @@ async fn search_lists_checkpoint_folders_with_their_engine_files_and_filters() {
     assert_eq!(checkpoint["bytes"], expected);
     assert_eq!(chat["license"], "apache-2.0");
     assert_eq!(chat["gated"], false);
+    let result = fixture
+        .get(&format!("juiced/library/search?repo={CLASSIFIER}"))
+        .await;
     let classifier = entry(&result, CLASSIFIER);
     assert_eq!(classifier["gated"], true);
     assert_eq!(classifier["quants"][0]["label"], "ONNX");
@@ -732,7 +760,9 @@ async fn transformers_pull_learns_small_file_digests_resumes_after_a_crash_and_d
         ],
         "{view}"
     );
-    let searched = fixture.get("juiced/library/search?q=Tiny").await;
+    let searched = fixture
+        .get(&format!("juiced/library/search?repo={CHAT}"))
+        .await;
     let local = &entry(&searched, CHAT)["quants"][0]["local"];
     assert_eq!(local["present"], true, "{local}");
     assert_eq!(local["set"], set);

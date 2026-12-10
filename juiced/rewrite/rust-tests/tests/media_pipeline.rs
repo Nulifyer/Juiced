@@ -588,18 +588,15 @@ mod engines {
         assert_eq!(row("sd.cpp", "cuda")["unresolved"], "no_matching_gpu");
         assert_eq!(row("kokoros", "cpu")["build"]["asset"], KOKOROS_ASSET);
 
-        let search = server.get("juiced/library/search?q=kokoro&task=tts").await;
-        let kokoro_entry = search["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["catalog_id"] == "kokoro-v1")
-            .cloned()
-            .unwrap();
+        let search = server
+            .get(&format!("juiced/library/search?repo={KOKORO_REPO}"))
+            .await;
+        let kokoro_entry = search["data"][0].clone();
         let bundle = &kokoro_entry["quants"][0];
         assert_eq!(bundle["file"], KOKORO_FILE, "{kokoro_entry}");
+        assert_eq!(bundle["kind"], "bundle");
+        assert_eq!(bundle["native_id"], "kokoro-v1");
         assert_eq!(bundle["files"].as_array().unwrap().len(), 2);
-        assert_eq!(bundle["recommended"], true);
         assert_eq!(
             bundle["sha256"],
             hub.file(KOKORO_REPO, KOKORO_FILE).sha256()

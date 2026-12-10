@@ -14,12 +14,12 @@ pub struct Selection {
     pub engine: Option<String>,
 }
 
-/// Built-in registry entry for a native model name.
+/// The repository a native model name pulls, and its model file where the repository holds
+/// several models.
 #[derive(Clone, Debug)]
 pub struct Builtin {
     pub repo: String,
     pub file: Option<String>,
-    pub quant: Option<String>,
 }
 
 /// Splits `owner/repo[:VARIANT]`; a bare `owner/repo` selects the recommended variant.
@@ -77,15 +77,10 @@ pub fn registry_checkpoint(name: &str) -> Option<RegistryCheckpoint> {
 }
 
 pub fn builtin(name: &str) -> Option<Builtin> {
-    catalog::catalog()
-        .models
-        .iter()
-        .find(|model| model.native_id.eq_ignore_ascii_case(name) || model.id == name)
-        .map(|model| Builtin {
-            repo: model.repo.clone(),
-            file: model.recommended_file.clone(),
-            quant: model.recommended_quant.clone(),
-        })
+    layouts::known().resolve(name).map(|(repo, file)| Builtin {
+        repo: repo.to_owned(),
+        file: file.map(str::to_owned),
+    })
 }
 
 fn rank(label: Option<&str>) -> usize {
@@ -138,11 +133,10 @@ impl Library {
             &info.files,
             info.summary.pipeline_tag.as_deref(),
         ));
-        let bundles: Vec<_> = catalog::catalog()
-            .models
+        let bundles: Vec<_> = layouts::known()
+            .sets(repo)
             .iter()
-            .filter(|model| model.repo == repo)
-            .filter_map(|model| model.bundle(&info.files))
+            .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
         Ok((info, variants))
