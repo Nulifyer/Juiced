@@ -168,7 +168,7 @@ impl Manager {
             })).collect::<Vec<_>>(),
             "keeps": plan.keeps.iter().map(|kept| json!({
                 "name": kept.file.name, "bytes": kept.file.bytes, "location": kept.file.location,
-                "reason": kept.reason, "used_by": kept.others,
+                "reason": kept.reason, "used_by": kept.others, "role": kept.file.role,
             })).collect::<Vec<_>>(),
         }))
     }
@@ -198,7 +198,7 @@ impl Manager {
                     .collect::<Vec<_>>(),
                 plan.keeps
                     .iter()
-                    .map(|kept| json!({"name": kept.file.name, "reason": kept.reason, "used_by": kept.others}))
+                    .map(|kept| json!({"name": kept.file.name, "reason": kept.reason, "used_by": kept.others, "role": kept.file.role}))
                     .collect::<Vec<_>>(),
             )
         };

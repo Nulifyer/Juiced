@@ -6,7 +6,7 @@ import { notify } from "./toast";
 import { Button, Dialog } from "./ui";
 import { useResource } from "./useResource";
 
-export type RemovalKeep = { name: string; reason: string; usedBy: string[]; folder: string };
+export type RemovalKeep = { name: string; reason: string; usedBy: string[]; folder: string; role: string };
 export type RemovalPlan = { revision: number; removable: boolean; refusal: string | null; freedBytes: number; deletes: number; keeps: RemovalKeep[] };
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -20,7 +20,7 @@ export function parseRemoval(value: unknown): RemovalPlan {
   return {
     revision: count(row.revision), removable: row.removable, refusal: text(object(row.refusal).message) || null, freedBytes: count(row.freed_bytes),
     deletes: Array.isArray(row.deletes) ? row.deletes.length : 0,
-    keeps: keeps.map((keep) => ({ name: text(keep.name), reason: text(keep.reason), usedBy: Array.isArray(keep.used_by) ? keep.used_by.filter((id): id is string => typeof id === "string") : [], folder: text(keep.location).replace(/[\\/][^\\/]*$/, "") })),
+    keeps: keeps.map((keep) => ({ name: text(keep.name), reason: text(keep.reason), usedBy: Array.isArray(keep.used_by) ? keep.used_by.filter((id): id is string => typeof id === "string") : [], folder: text(keep.location).replace(/[\\/][^\\/]*$/, ""), role: text(keep.role) })),
   };
 }
 
@@ -30,8 +30,11 @@ export function removalSummary(plan: Pick<RemovalPlan, "deletes" | "freedBytes">
 }
 
 /** Why a file stays on disk after its model is removed. */
+const SHARED_KINDS: Record<string, string> = { table: "n-gram table", projector: "vision projector" };
+
 export function keepNote(keep: RemovalKeep): string {
-  if (keep.reason === "shared") return `${keep.name} stays. ${keep.usedBy.join(", ")} ${keep.usedBy.length === 1 ? "uses" : "use"} it.`;
+  const kind = SHARED_KINDS[keep.role];
+  if (keep.reason === "shared") return `${kind ? `The ${kind} ` : ""}${keep.name} stays. ${keep.usedBy.join(", ")} ${keep.usedBy.length === 1 ? "uses" : "use"} it.`;
   if (keep.reason === "linked") return `${keep.name} stays in ${keep.folder}. Juiced links it and didn't put it there.`;
   return `${keep.name} couldn't be deleted. It stays as a Disabled model.`;
 }

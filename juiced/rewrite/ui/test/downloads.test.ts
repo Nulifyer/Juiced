@@ -48,10 +48,10 @@ test("a failed split pull counts the bytes its failed parts' jobs kept", () => {
 
 test("the removal confirmation says what is deleted and what stays", () => {
   const plan = parseRemoval({ model: "demo", revision: 7, removable: true, refusal: null, freed_bytes: 3 * 1024 ** 3, deletes: [{ name: "demo-Q8_0.gguf", bytes: 3 * 1024 ** 3 }],
-    keeps: [{ name: "mmproj.gguf", bytes: 1, reason: "shared", used_by: ["demo-vision"], location: "/data/hub/mmproj.gguf" }, { name: "linked.gguf", bytes: 1, reason: "linked", used_by: [], location: "/models/linked.gguf" }] });
+    keeps: [{ name: "mmproj.gguf", bytes: 1, reason: "shared", role: "projector", used_by: ["demo-vision"], location: "/data/hub/mmproj.gguf" }, { name: "ngram-BF16.gguf", bytes: 1, reason: "shared", role: "table", used_by: ["a", "b"], location: "/data/hub/ngram-BF16.gguf" }, { name: "shared.gguf", bytes: 1, reason: "shared", role: "model", used_by: ["c"], location: "/data/hub/shared.gguf" }, { name: "linked.gguf", bytes: 1, reason: "linked", used_by: [], location: "/models/linked.gguf" }] });
   expect(plan.revision).toBe(7);
   expect(removalSummary(plan)).toBe("Deletes 1 file and frees 3.0 GiB.");
-  expect(plan.keeps.map(keepNote)).toEqual(["mmproj.gguf stays. demo-vision uses it.", "linked.gguf stays in /models. Juiced links it and didn't put it there."]);
+  expect(plan.keeps.map(keepNote)).toEqual(["The vision projector mmproj.gguf stays. demo-vision uses it.", "The n-gram table ngram-BF16.gguf stays. a, b use it.", "shared.gguf stays. c uses it.", "linked.gguf stays in /models. Juiced links it and didn't put it there."]);
   expect(removalSummary({ deletes: 0, freedBytes: 0 })).toBe("Deletes no files.");
   const refused = parseRemoval({ removable: false, refusal: { code: "model_files_read_only", message: "a.gguf is in a read-only folder." }, deletes: [], keeps: [] });
   expect([refused.removable, refused.refusal]).toEqual([false, "a.gguf is in a read-only folder."]);
