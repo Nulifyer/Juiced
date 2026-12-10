@@ -331,6 +331,8 @@ test.describe("Discover", () => {
       await tiny.getByRole("button", { name: "Tiny-Chat-GGUF", exact: true }).click();
       const detail = page.getByRole("complementary", { name: "Model detail" });
       const quants = detail.getByRole("listbox", { name: "Quants" });
+      // Narrow layouts show the detail in place of the list.
+      const listShown = async () => !await detail.getByRole("button", { name: "Back to results" }).isVisible();
       await quants.getByRole("option", { name: /Q4_K_M/ }).click();
       await expect(quants.getByRole("option", { selected: true }), "the detail has exact sizes").toContainText("256.0 KiB");
 
@@ -354,14 +356,14 @@ test.describe("Discover", () => {
       await quants.getByRole("option", { name: /Q8_0/ }).click();
       await detail.getByRole("button", { name: "Download" }).click();
       await expect(detail.getByRole("button", { name: "Open model" })).toBeVisible({ timeout: 60000 });
-      await expect(tiny.getByText("✓ On disk", { exact: true })).toBeVisible();
+      if (await listShown()) await expect(tiny.getByText("✓ On disk", { exact: true })).toBeVisible();
       await detail.getByRole("button", { name: "Remove", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: `Remove ${added}?` });
       await expect(confirm).toContainText("Deletes 1 file and frees 96.0 KiB.");
       await confirm.getByRole("button", { name: "Remove model", exact: true }).click();
       await expect(page.getByRole("status").filter({ hasText: `Removed ${added}.` })).toBeVisible();
       await expect(detail.getByRole("button", { name: "Download" }), "a removed quant can be downloaded again").toBeEnabled({ timeout: 15000 });
-      await expect(tiny.getByText("✓ On disk", { exact: true })).toHaveCount(0);
+      if (await listShown()) await expect(tiny.getByText("✓ On disk", { exact: true })).toHaveCount(0);
       await expect.poll(() => onDisk("Q8_0"), { timeout: 10000 }).toBe(false);
     } finally { await cleanup(); }
   });
