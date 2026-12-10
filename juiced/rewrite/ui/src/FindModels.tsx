@@ -5,7 +5,7 @@ import { gpuMemory, parseSystemInfo } from "./hardware";
 import { AddModel, type AddTarget } from "./AddModel";
 import { UrlDownload } from "./UrlDownload";
 import { parseArtifactInventory } from "./management";
-import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngines, searchPath, sizeBuckets, sorts, tasks, type FitFilter, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
+import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngines, searchPath, sizeBuckets, sorts, tasks, unsupportedText, type Companion, type FitFilter, type FitTone, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
 import { Badge, Button, Empty, HelpTip, Icon, Menu } from "./ui";
 import { LocalProgress, ProjectorChoice, ServerFolder, localTarget, useLocalFile } from "./LocalFiles";
 import { splitPart } from "./localFilesData";
@@ -17,6 +17,9 @@ import { notify } from "./toast";
 import { useResource } from "./useResource";
 
 const fit = (size: number | null, machine: Machine, engine?: string | null) => fitLabel(quantFit(size, engine, machine), engine, machine);
+/** Where a hub quant would run; one no engine takes can't run anywhere. */
+const quantFitLabel = (quant: Quant, machine: Machine): [string, FitTone] => quant.unsupported ? ["No engine runs this", "bad"] : fit(quant.modelBytes, machine, quant.engine);
+const companionName = (file: Companion) => file.label ?? file.file.split("/").pop() ?? file.file;
 const compact = (value: number | null) => value === null ? null : value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
 
 const taskNames: Record<string, string> = Object.fromEntries(tasks);
@@ -84,6 +87,8 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const [loading, setLoading] = useState(false);
   const [hubPending, setHubPending] = useState(false);
   const [selected, setSelected] = useState<{ id: string; repo: string; quant: string } | null>(null);
+  /** The companions picked for one quant: `projector` "" leaves the projector out. */
+  const [companions, setCompanions] = useState<{ key: string; projector?: string; table?: string }>({ key: "" });
   const wanted = useRef(initial);
   const [notice, setNotice] = useState("");
   const local = useLocalFile(client);
@@ -256,10 +261,11 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       await onRegistered();
     } catch (failure) { setError(plainError(failure, "The change didn't apply. Retry.")); }
   }
-  async function download(target: LibraryModel, item: Quant, policy: Policy, then: { id: string; engine?: string }) {
+  async function download(target: LibraryModel, item: Quant, policy: Policy, then: { id: string; engine?: string }, extra: { files?: string[]; skipProjector?: boolean } = {}) {
     setError(""); setNotice("");
     try {
-      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, file: item.file, expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
+      const files = extra.files?.length ? { files: [item.file, ...extra.files] } : { file: item.file };
+      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, ...files, ...(extra.skipProjector ? { skip_projector: true } : {}), expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
       // Another download finishing a part moves the generation; starting this one doesn't depend on that, and a repeated pull joins the first.
       await pull(generation).catch(async (failure) => {
         if (!(failure instanceof ApiError) || failure.code !== "artifact_revision_conflict") throw failure;
@@ -281,6 +287,14 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const partial = !!quant && !quant.present && quant.parts > 1 && quant.presentFiles > 0;
   const ready = file ? !!target && !file.error : !!quant?.present;
   const resetKey = file ? `file:${file.name}` : `${selected?.repo}:${selected?.quant}`;
+  const chosen = companions.key === resetKey ? companions : { key: resetKey };
+  const pickCompanion = (change: { projector?: string; table?: string }) => setCompanions({ ...chosen, ...change });
+  const projector = quant?.projectors.find((item) => item.file === (chosen.projector ?? quant.projectors[0]?.file));
+  const tableSlot = quant?.table ?? null;
+  const tableFile = tableSlot ? tableSlot.candidates.find((item) => item.file === (chosen.table ?? tableSlot.file)) ?? tableSlot.candidates[0]! : null;
+  const companionFiles = [...(tableSlot && tableSlot.candidates.length > 1 && chosen.table ? [chosen.table] : []), ...(projector && chosen.projector ? [projector.file] : [])];
+  const downloadBytes = quant && (projector || tableFile) && quant.modelBytes !== null ? quant.modelBytes + (tableFile?.bytes ?? 0) + (projector?.bytes ?? 0) : null;
+  const metadataNote = model ? metadataNoteText(model.metadataNote, model.retryAfter) : null;
   const thenPolicy = pendingAdd?.policy ?? (job?.state === "pulling" ? job.then?.policy : undefined);
   const settling = (!!pendingAdd && !!quant && progress(quant) === null) || (job?.state === "complete" && job.then?.state === "pending");
   const npuDone = job?.then?.state === "done" && job.then.model && users.includes(job.then.model) ? job.then.model : null;
@@ -330,9 +344,9 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         {rows.map(({ model: item, quant: entry }) => {
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];
           const percent = entry ? progress(entry) : null;
-          const estimate = entry && entry.bytes === null && item.estimate ? item.estimate : null;
-          const where = entry ? quantFit(entry.bytes ?? estimate?.bytes ?? null, entry.engine, machine) : "unknown";
-          const [fitText, fitTone] = fitLabel(where, entry?.engine, machine);
+          const estimate = entry && entry.modelBytes === null && item.estimate ? item.estimate : null;
+          const where = entry ? entry.unsupported ? "none" : quantFit(entry.modelBytes ?? estimate?.bytes ?? null, entry.engine, machine) : "unknown";
+          const [fitText, fitTone] = entry?.unsupported ? quantFitLabel(entry, machine) : fitLabel(where, entry?.engine, machine);
           const stored = (known: Quant) => known.present || !!diskQuant(inventory, item.repo, known);
           const have = entry && stored(entry) ? entry : item.quants.find(stored);
           const label = (known: Quant) => known.label === "Unknown" && known.file ? baseName(known.file) : known.label;
@@ -349,7 +363,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
               {entry ? <span className="result-quant" title={entry.kind === "checkpoint" ? `${entry.files.length} files for ${engineNames[entry.engine ?? ""] ?? entry.engine}` : entry.file}>
                 <span className={`status-dot ${fitTone}`} role="img" aria-label={fitText} title={fitText} />
                 <span className="result-label">{label(entry)}{entry.kind === "checkpoint" && entry.engine && <span className="muted"> · {engineNames[entry.engine] ?? entry.engine}</span>}</span>
-                <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.bytes !== null ? bytes(entry.bytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
+                <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.modelBytes !== null ? bytes(entry.modelBytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
                 {state && percent === null && <span className="muted">{state}</span>}
               </span> : <span className="muted result-quant">No downloadable files</span>}
               {item.quants.length > 1 ? <button className="link-button result-count" onClick={() => pick(item, entry)}>{item.quants.length} {item.source === "flm" ? "sizes" : "quants"}</button> : <span className="result-count" />}
@@ -387,18 +401,27 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       <div className="inspector-body">
         <div className="inspector-title"><h2 className="break-word">{model.name}</h2></div>
         <p className="field-help">{[model.publisher, model.license, model.gated ? "Gated" : null].filter(Boolean).join(" · ")}</p>
+        {metadataNote && <p className="inline-warning" role="note">{metadataNote}</p>}
         <QuantList listRef={quantList} label={onNpu ? "Sizes" : "Quants"} selected={quantKey(quant)} onSelect={(key) => pick(model, model.quants.find((entry) => quantKey(entry) === key))} items={[...model.quants].sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0)).map((entry): QuantItem => {
-          const [label, tone] = fit(entry.bytes, machine, entry.engine);
-          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, note: entry.isDefault ? "Default" : null, bytes: entry.bytes, title: entry.file, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
+          const [label, tone] = quantFitLabel(entry, machine);
+          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, note: entry.isDefault ? "Default" : entry.mtp ? "MTP" : null, bytes: entry.modelBytes, title: entry.file, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
         })} />
         <dl className="facts">
-          <div><dt>This machine</dt><dd><Badge tone={fit(quant.bytes, machine, quant.engine)[1]}>{fit(quant.bytes, machine, quant.engine)[0]}</Badge></dd></div>
+          <div><dt>This machine</dt><dd><Badge tone={quantFitLabel(quant, machine)[1]}>{quantFitLabel(quant, machine)[0]}</Badge></dd></div>
           {quant.engine && <div><dt>Runs on</dt><dd>{engineNames[quant.engine] ?? quant.engine}</dd></div>}
-          {quant.traits.length > 0 && <div><dt>Features</dt><dd>{quant.traits.join(", ")}</dd></div>}
+          {(quant.traits.length > 0 || quant.mtp) && <div><dt>Features</dt><dd>{[...quant.traits, ...(quant.mtp ? ["Multi-token prediction (MTP)"] : [])].join(", ")}</dd></div>}
+          {tableSlot && tableFile && <div className="fact-control"><dt>N-gram table <HelpTip label="N-gram table">Part {tableSlot.part} of {tableSlot.parts}. The engine reads it from disk while the model runs, so it takes disk space but no GPU or system memory.</HelpTip></dt>
+            <dd>{tableSlot.candidates.length > 1 && !quant.present
+              ? <><select aria-label="N-gram table" value={tableFile.file} onChange={(event) => pickCompanion({ table: event.target.value })}>{tableSlot.candidates.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {bytes(item.bytes)}</option>)}</select><span className="fact-note muted">Read from disk</span></>
+              : `${bytes(tableFile.bytes)} · read from disk`}</dd></div>}
+          {quant.projectors.length > 0 && !quant.present && <div className="fact-control"><dt>Vision projector</dt>
+            <dd><select aria-label="Vision projector" value={projector?.file ?? ""} onChange={(event) => pickCompanion({ projector: event.target.value })}>{quant.projectors.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {bytes(item.bytes)}</option>)}<option value="">None (text only)</option></select></dd></div>}
+          {downloadBytes !== null && !quant.present && <div><dt>Download</dt><dd>{bytes(downloadBytes)}</dd></div>}
           {(checkpoint || quant.parts > 1) && <div><dt>Files</dt><dd>{checkpoint ? quant.files.length : partial ? `${quantWords.parts(quant.presentFiles, quant.parts)} on disk` : `${quant.parts} parts`}</dd></div>}
           {quant.present && <div><dt>Stored</dt><dd>{quant.localPath ? `Hugging Face cache${quant.readOnly ? " · read-only" : ""}` : "Juiced storage"}</dd></div>}
           {users.length > 0 && <div><dt>Used by</dt><dd><span className="used-by">{users.map((id) => <button key={id} className="link-button" onClick={() => onOpenModel(id)}>{id}</button>)}</span></dd></div>}
         </dl>
+        {quant.unsupported && <p className="inline-warning">{unsupportedText(quant.unsupported)}</p>}
         {checkpoint && <div className="checkpoint-files"><span className="field-label">Files <HelpTip label="Checkpoint files">The weights, config and tokenizer files the engine reads as one folder. READMEs, images and other formats are skipped.</HelpTip></span><ul aria-label="Checkpoint files">{quant.files.map((part) => <li key={part.file}><span className="break-word">{part.member ?? part.file}</span><span className="numeric muted">{bytes(part.bytes)}</span></li>)}</ul></div>}
         {onNpu && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
         {progress(quant) !== null && <><progress aria-label="Download progress" max={100} value={progress(quant)!} /><p className="field-help">{quantWords.downloading(progress(quant)!)}{thenPolicy ? ` · then installed as ${policyNames[thenPolicy as Policy] ?? thenPolicy}` : ""}</p></>}
@@ -418,7 +441,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : quant.present ? failedAdd ? <div className="action-row wrap"><p className="inline-warning">{thenFailure(failedAdd.then!) ?? "The model wasn't installed."}</p><Button variant="primary" disabled={!online} onClick={() => void retryInstall(failedAdd.id)}>Retry</Button><Button variant="danger" disabled={!online} onClick={() => void removePull(failedAdd.id, `Removed ${model.name} ${quant.label}.`)}>Remove</Button></div>
               : onDisk?.install && onDisk.install.state !== "pending" ? <p className="inline-warning">On disk, but not a model yet. {onDisk.install.message}</p>
               : <p className="muted" role="status">Installing…</p>
-            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy) => download(model, quant, policy, { id: targetId, engine: quant.engine === "thenoise" ? "thenoise" : undefined }) } : undefined} />)}
+            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy) => download(model, quant, policy, { id: targetId, engine: quant.engine === "thenoise" ? "thenoise" : undefined }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
       </div>
     </aside>}

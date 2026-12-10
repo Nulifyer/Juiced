@@ -150,3 +150,8 @@ ul.quant-rows .quant-row:last-child { border-bottom: 1px solid var(--border); }
   .find-models.has-detail .find-main { display: none; }
 }
 @media (pointer: coarse) { .result-action .row-action, .result-open, .result-count { min-height: 44px; } }
+.facts .fact-control { align-items: center; }
+.facts .fact-control dt { display: flex; align-items: center; gap: 4px; flex: none; }
+.facts .fact-control dd { min-width: 0; }
+.facts .fact-note { display: block; margin-top: 2px; font-size: .72rem; }
+.facts .fact-control select { width: auto; max-width: 100%; min-height: 28px; padding-block: 3px; font-size: .78rem; }

@@ -15,9 +15,11 @@ test("quants that share a label stay separate and take the part of the file name
   expect(patches.quants.map((quant) => quantNames(patches.quants).get(quant))).toEqual(["patch-all-0", "patch-all-1", "patch-all-2"]);
 });
 
-test("featured quants are the ones on disk, downloading or the default, else the first four", () => {
+test("featured quants are the ones on disk, downloading or the default, else the sizes nearest the best fit", () => {
   const model = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("UD-Q4_K_M", "b.gguf", 4), remote("UD-Q2_K_XL", "c.gguf", 2), remote("Q8_0", "d.gguf", 8), remote("Q6_K", "e.gguf", 6)]);
-  expect(featured(model.quants).map((quant) => quant.label), "no quant name is preferred").toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q8_0"]);
+  expect(featured(model.quants).map((quant) => quant.label), "without a machine, the sizes around the middle one").toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q6_K"]);
+  expect(featured(model.quants, { gpu: 9, ram: 16 }).map((quant) => quant.label), "around the largest that fits").toEqual(["UD-Q2_K_XL", "UD-Q4_K_M", "Q6_K", "Q8_0"]);
+  expect(featured(model.quants, { gpu: 1, ram: 2 }).map((quant) => quant.label), "a file name never decides").toEqual(["UD-IQ1_M", "UD-Q2_K_XL", "UD-Q4_K_M", "Q6_K"]);
   const stored = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q8_0", "d.gguf", 8, { local: { present: true } })]);
   expect(featured(stored.quants).map((quant) => quant.label)).toEqual(["Q8_0"]);
   const picked = hub([remote("UD-IQ1_M", "a.gguf", 1), remote("Q6_K", "e.gguf", 6, { default: { fits: true } })]);

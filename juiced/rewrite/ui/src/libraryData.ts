@@ -1,12 +1,22 @@
 import { wordsMatch } from "./search";
 export type QuantJob = { id: string; state: string; downloaded_bytes: number; expected_bytes: number | null };
 export type QuantFile = { file: string; bytes: number | null; member: string | null };
-/** `isDefault`: the service's host-rule pick, set only once sizes are known. */
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; isDefault: boolean; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+/** A file a pull adds beside the model: a vision projector or an n-gram table. */
+export type Companion = { file: string; bytes: number | null; label: string | null };
+/** A series part filled by one of `candidates`; `file` is the one a pull takes unless another is chosen. */
+export type TableSlot = { part: number; parts: number; file: string | null; candidates: Companion[] };
+/**
+ * `isDefault`: the service's host-rule pick, set only once sizes are known. `modelBytes` leaves out
+ * an n-gram table, which runs from disk, so fit uses it; `bytes` is the whole download.
+ */
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 /** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
 export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
-/** `listing` is a row from a hub page: file names without sizes until the repository is opened. */
-export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; estimate: Estimate | null; quants: Quant[] };
+/**
+ * `listing` is a row from a hub page: file names without sizes until the repository is opened.
+ * `metadataNote` says why some files are known by name only; `retryAfter` is in seconds.
+ */
+export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[] };
 /** `partial`: the service stopped at its page cap with fewer matches than asked for. */
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
@@ -19,6 +29,12 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 const list = (value: unknown, limit: number) => Array.isArray(value) ? value.slice(0, limit).map(record) : [];
+const companion = (file: Record<string, unknown>): Companion => ({ file: text(file.file) ?? "", bytes: number(file.bytes), label: text(file.label) });
+function tableSlot(value: unknown): TableSlot | null {
+  if (!value || typeof value !== "object") return null;
+  const slot = record(value), candidates = list(slot.candidates, 16).map(companion).filter((file) => file.file);
+  return candidates.length ? { part: number(slot.part) ?? 2, parts: number(slot.parts) ?? 2, file: text(slot.file), candidates } : null;
+}
 
 export function parseSearch(value: unknown): SearchResult {
   const item = record(value), sources = record(item.sources ?? {}), hub = record(sources.huggingface ?? {}), page = record(item.page ?? {});
@@ -31,10 +47,12 @@ export function parseSearch(value: unknown): SearchResult {
       source: model.source === "local" ? "local" as const : "huggingface" as const, listing: model.metadata === "listing",
       downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true,
       estimate: estimate && number(estimate.bytes) !== null ? { bytes: number(estimate.bytes)!, label: text(estimate.label), basis: estimate.basis === "files" ? "files" as const : "parameters" as const } : null,
+      metadataNote: text(model.metadata_note), retryAfter: number(model.retry_after),
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
-          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
+          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
+          unsupported: text(quant.unsupported), mtp: quant.mtp === true, table: tableSlot(quant.table), projectors: list(quant.projectors, 16).map(companion).filter((file) => file.file),
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
           jobs: list(quant.jobs, 16).map((job) => ({ id: text(job.id) ?? "", state: text(job.state) ?? "", downloaded_bytes: number(job.downloaded_bytes) ?? 0, expected_bytes: number(job.expected_bytes) })),
@@ -61,10 +79,19 @@ export function progress(quant: Quant): number | null {
   return quant.bytes ? Math.min(100, done / quant.bytes * 100) : 0;
 }
 
-/** The few quants a result card or a model's quant list shows before the rest. */
-export function featured(quants: Quant[]): Quant[] {
+/**
+ * The few quants a model's quant list shows before the rest: what is on disk, downloading, a
+ * checkpoint or the service's default; else those nearest in size to this machine's best fit.
+ */
+export function featured(quants: Quant[], machine: Machine | null = null, count = 4): Quant[] {
+  const bySize = (left: Quant, right: Quant) => (left.bytes ?? Infinity) - (right.bytes ?? Infinity);
   const picked = quants.filter((quant) => quant.present || quant.jobs.length > 0 || quant.kind === "checkpoint" || quant.isDefault);
-  return (picked.length ? picked : quants.slice(0, 4)).slice(0, 6).sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0));
+  if (picked.length) return picked.slice(0, 6).sort(bySize);
+  const sized = quants.filter((quant) => quant.bytes !== null).sort(bySize);
+  const anchor = (machine ? sized.filter((quant) => fits(quant, machine)).at(-1) : undefined) ?? sized[Math.floor((sized.length - 1) / 2)];
+  if (!anchor) return quants.slice(0, count);
+  const distance = (quant: Quant) => Math.abs(quant.bytes! - anchor.bytes!);
+  return sized.map((quant, index) => [quant, index] as const).sort(([left, a], [right, b]) => distance(left) - distance(right) || a - b).slice(0, count).map(([quant]) => quant).sort(bySize);
 }
 
 /** Repositories publish several files under one quant label, so the file identifies a quant. */
@@ -137,11 +164,11 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, isDefault: false, pullable: true,
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, projectors: [],
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, estimate: null, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, estimate: null, metadataNote: null, retryAfter: null, quants }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };
@@ -150,6 +177,21 @@ export type FitTone = "good" | "warning" | "bad" | "quiet";
 const gpuOnly = new Set(["vllm", "thenoise"]);
 /** Weights need room above their file size for context and compute buffers. */
 const headroom = 1.15;
+
+/** Why the service can't run a variant, in the console's words. */
+export function unsupportedText(reason: string): string {
+  if (reason === "no_engine") return "No Juiced engine runs this model's files.";
+  if (reason === "needs_joining") return "Published as raw byte pieces that must be joined into one file first. Juiced can't join them.";
+  return "Juiced can't run this file.";
+}
+
+/** Why some files in an opened repository are known by name only. */
+export function metadataNoteText(note: string | null, retryAfter: number | null): string | null {
+  if (note === "headers_rate_limited") return `Hugging Face is limiting requests, so some files are sorted by name only.${retryAfter ? ` Retry in ${retryAfter} seconds for exact details.` : ""}`;
+  if (note === "headers_unread") return "Some file headers couldn't be read, so those files are sorted by name only.";
+  if (note === "headers_capped") return "This repository has many files. Only some headers were read; the rest are sorted by name.";
+  return null;
+}
 
 /** Where a quant of this size would run on this machine. */
 export function quantFit(bytes: number | null, engine: string | null | undefined, machine: Machine): Fit {
@@ -194,14 +236,14 @@ export function fitBudget(fit: FitFilter | null, machine: Machine): number | nul
   return null;
 }
 
-const fits = (quant: Quant, machine: Machine) => { const fit = quantFit(quant.bytes, quant.engine, machine); return fit === "gpu" || fit === "memory" || fit === "npu"; };
+function fits(quant: Quant, machine: Machine) { if (quant.unsupported) return false; const fit = quantFit(quant.modelBytes, quant.engine, machine); return fit === "gpu" || fit === "memory" || fit === "npu"; }
 
 /**
  * The one quant a result row offers: what is on disk, then what is downloading, then the service's
  * default for this host, then the largest that fits this machine, then the smallest.
  */
 export function rowQuant(quants: Quant[], machine: Machine): Quant | undefined {
-  const bySize = [...quants].sort((left, right) => (left.bytes ?? Infinity) - (right.bytes ?? Infinity));
+  const bySize = [...quants].sort((left, right) => (left.modelBytes ?? Infinity) - (right.modelBytes ?? Infinity));
   const fitting = bySize.filter((quant) => fits(quant, machine));
   return quants.find((quant) => quant.present) ?? quants.find((quant) => progress(quant) !== null)
     ?? quants.find((quant) => quant.isDefault)

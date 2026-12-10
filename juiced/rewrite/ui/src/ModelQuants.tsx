@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { Client } from "./api";
 import type { Model } from "./domain";
 import type { DiscoverTarget } from "./FindModels";
-import { engineNames, featured, parseSearch, progress, type LibraryModel } from "./libraryData";
+import { gpuMemory, parseSystemInfo } from "./hardware";
+import { engineNames, featured, parseSearch, progress, type LibraryModel, type Machine } from "./libraryData";
 import type { LocalGroup, LocalInventory } from "./localLibraryData";
 import { weightsGroup } from "./LocalModels";
 import { DeleteFiles } from "./DeleteFiles";
@@ -21,7 +22,7 @@ export type QuantRow =
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 /** One size-ordered list: this model's quant, the others on disk, and a few that can still be downloaded. */
-export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "policy">[], group: LocalGroup, hub: LibraryModel | null): { rows: QuantRow[]; more: number } {
+export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "policy">[], group: LocalGroup, hub: LibraryModel | null, machine: Machine | null = null): { rows: QuantRow[]; more: number } {
   const rows: QuantRow[] = [];
   for (const quant of group.quants) {
     const others = quant.usedBy.filter((id) => id !== model.id);
@@ -35,7 +36,7 @@ export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "
   }
   const onDisk = new Set(group.files.map((file) => file.name));
   const missing = (hub?.quants ?? []).filter((quant) => !quant.present && !onDisk.has(baseName(quant.file)));
-  const offered = featured(missing.filter((quant) => quant.pullable || progress(quant) !== null));
+  const offered = featured(missing.filter((quant) => quant.pullable || progress(quant) !== null), machine);
   for (const quant of offered) {
     rows.push({ kind: "remote", key: `hub:${quant.kind}:${quant.engine ?? ""}:${quant.file}`, label: quant.kind === "checkpoint" && quant.engine ? `${quant.label} · ${engineNames[quant.engine] ?? quant.engine}` : quant.label, bytes: quant.bytes, file: quant.file, progress: progress(quant) });
   }
@@ -57,7 +58,10 @@ export function ModelQuants({ model, models, inventory, client, online, onOpenMo
   const hub = useMemo(() => search.data?.models.find((entry) => entry.repo.toLowerCase() === repo?.toLowerCase()) ?? null, [search.data, repo]);
   const downloading = hub?.quants.some((quant) => progress(quant) !== null) ?? false;
   useEffect(() => { setPeriod(downloading ? 2000 : 0); }, [downloading]);
-  const view = useMemo(() => group ? quantRows(model, models, group, hub) : null, [model, models, group, hub]);
+  const info = useResource(client, "system-info", parseSystemInfo, 0, true, !!repo && online);
+  const gpu = info.data?.gpus.reduce((best, item) => Math.max(best, gpuMemory(item) ?? 0), 0) || null, ram = info.data?.memory?.total_bytes ?? null;
+  const machine = useMemo<Machine | null>(() => info.data ? { gpu, ram } : null, [info.data, gpu, ram]);
+  const view = useMemo(() => group ? quantRows(model, models, group, hub, machine) : null, [model, models, group, hub, machine]);
   if (!group || !view) return null;
   const { rows, more } = view;
   const reachable = !!search.data && (search.data.hub === "ok" || search.data.hub === "skipped");
