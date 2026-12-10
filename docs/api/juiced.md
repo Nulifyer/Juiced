@@ -274,12 +274,17 @@ with files on this machine attached. Query parameters:
 Without `engine`, Juiced lists GGUF repositories, or speech models for
 `task=transcription`, text-to-speech models for `task=tts` and ONNX classifiers
 for `task=classify`. On the first page of a search with `q` and no `engine`,
-Juiced also asks Hugging Face for every format and keeps the repositories it can
-run (an original checkpoint or a known file layout) after the GGUF results.
-When `q` is an `owner/name` identifier, that repository is looked up directly and
-listed first. Repositories whose file layouts Juiced knows (such as Kokoro,
-Moonshine and whisper.cpp) are found when `q` names the repository, one of its
-file sets or an alias, even when no Hugging Face page lists them. Hugging Face
+Juiced also asks Hugging Face for every format. Repositories whose file layouts
+Juiced knows (such as Kokoro, Moonshine and whisper.cpp) are found when every
+word of `q`, at least three characters long, starts a word of the repository,
+one of its file sets or a non-GGUF alias, even when no Hugging Face page lists
+them. The all-format page adds repositories with a generative checkpoint (a
+`text-generation` or `image-text-to-text` model) and a task Juiced runs. Known
+layouts first, then those checkpoints, add at most three rows beyond `limit`,
+after the GGUF results; they don't continue on later pages. When `q` is an
+`owner/name` identifier, that repository is looked up directly and listed first,
+one more row. A Transformers folder tagged for another pipeline, such as
+`fill-mask` or `image-classification`, is not listed as a vLLM checkpoint. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, following the Hugging Face cursor for up to three pages to
 fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
@@ -299,7 +304,9 @@ GGUF header fields (a GGUF with a context length and no tag is `chat`), and adds
 `{"bytes": 4278750000, "label": "Q4_K_M", "basis": "parameters"}`. `basis` is
 `files` when the smallest complete variant's sizes are known, and `parameters`
 when the estimate is the parameter count times the bits per weight of the
-smallest listed quant. Estimates undercount split and multi-file repositories.
+smallest listed quant. Estimates leave out n-gram tables. A parameter count less
+than a quarter of what the file names or known sizes state is ignored; the
+estimate then comes from the file sizes, or is null. Estimates undercount split and multi-file repositories.
 A listing reads no GGUF headers, so it marks no `default` quant and can't tell
 whether a lone file fills a split's missing part: the split is listed with
 `complete: false` until the repository is opened with `repo=`.
@@ -355,11 +362,12 @@ A GGUF quant may also have:
   which no Juiced engine runs; a pull returns 422 `library_no_engine`.
 
 Opening one repository (`repo=`) reads the GGUF headers of small or ambiguous
-files and of every later split part, up to 32 headers, to tell models from
+files and of every later split part, up to 96 headers, to tell models from
 projectors, drafters, importance matrices and n-gram tables. A file whose header
 couldn't be read is listed by its name. The result then has `metadata_note`:
 `headers_rate_limited` (with `retry_after` in seconds), `headers_unread` or
-`headers_capped`.
+`headers_capped`, and no quant is marked `default`, since a file taken by its
+name may be a table. A drafter or importance matrix left unread sets no note.
 
 `POST /v1/juiced/library/pull` downloads one variant:
 
