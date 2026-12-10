@@ -14,38 +14,53 @@ const weights = Uint8Array.from({ length: 256 * 1024 }, (_, index) => index % 25
 const sha256 = new Bun.CryptoHasher("sha256").update(weights).digest("hex");
 const failed = new Set<string>();
 const hubRevision = "0123456789abcdef0123456789abcdef01234567";
+/** A `declared` file reports that size and serves only `bytes`, enough for a header read. */
 type HubFile = { path: string; bytes: Uint8Array; declared?: number; small?: boolean };
 const hubBytes = (seed: number, length: number) => Uint8Array.from({ length }, (_, index) => (index % 239) ^ seed);
 function metadataGguf(context: number, length: number) {
   return ggufFile([["general.architecture", "llama"], ["llama.context_length", context]], length);
 }
-/** A metadata-only GGUF of text and u32 entries, zero-padded to `length` bytes. */
-function ggufFile(entries: [string, string | number][], length: number) {
+/**
+ * A GGUF of text and u32 entries, zero-padded to `length` bytes. `tensors` is the declared tensor
+ * count; `names` adds tensor infos and counts as the tensors when given.
+ */
+function ggufFile(entries: [string, string | number][], length: number, tensors = 0, names: string[] = []) {
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [encoder.encode("GGUF")];
   const integer = (bits: 32 | 64, value: number) => { const view = new DataView(new ArrayBuffer(bits / 8)); if (bits === 32) view.setUint32(0, value, true); else view.setBigUint64(0, BigInt(value), true); parts.push(new Uint8Array(view.buffer)); };
   const string = (text: string) => { const bytes = encoder.encode(text); integer(64, bytes.length); parts.push(bytes); };
-  integer(32, 3); integer(64, 0); integer(64, entries.length);
+  integer(32, 3); integer(64, names.length || tensors); integer(64, entries.length);
   for (const [key, value] of entries) {
     string(key);
     if (typeof value === "string") { integer(32, 8); string(value); } else { integer(32, 4); integer(32, value); }
   }
+  for (const name of names) { string(name); integer(32, 2); integer(64, 128); integer(64, 1024); integer(32, 8); integer(64, 0); }
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const part of parts) { bytes.set(part, offset); offset += part.length; }
   return bytes;
 }
-const hubDigest = (file: HubFile) => file.declared ? "f".repeat(64) : new Bun.CryptoHasher("sha256").update(file.bytes).digest("hex");
+/** A declared file's digest stands for content the fixture never serves, so each file has its own. */
+const hubDigest = (file: HubFile) => new Bun.CryptoHasher("sha256").update(file.declared ? `declared:${file.path}` : file.bytes).digest("hex");
 const gitBlob = (file: HubFile) => new Bun.CryptoHasher("sha1").update(`blob ${file.bytes.length}\0`).update(file.bytes).digest("hex");
 const smallFile = (path: string, text: string): HubFile => ({ path, bytes: new TextEncoder().encode(text), small: true });
-/** `gguf` is what the hub reports from a repository's GGUF headers; `trending` orders the default listing. */
-type HubRepo = { pipeline: string | null; downloads: number; files: HubFile[]; tags?: string[]; gated?: boolean; trending?: number; likes?: number; gguf?: { total?: number; architecture?: string; context_length?: number } };
+/**
+ * `gguf` is what the hub reports from a repository's GGUF headers; `trending` orders the default
+ * listing. An `unlisted` repository is on no listing page, only behind its exact identifier.
+ */
+type HubRepo = { pipeline: string | null; downloads: number; files: HubFile[]; tags?: string[]; gated?: boolean; trending?: number; likes?: number; unlisted?: boolean; gguf?: { total?: number; architecture?: string; context_length?: number } };
 const declaredGguf = (name: string, parameters: number, labels: [string, number][]) => labels.map(([label, bits]): HubFile => ({ path: `${name}-${label}.gguf`, bytes: new Uint8Array(), declared: Math.round(parameters * bits / 8) }));
 /** Repositories that only fill the listing: enough of them to page, at sizes across every parameter class. */
 const listedRepos: [string, HubRepo][] = ([["Atlas", 7, 48], ["Beacon", 3, 41], ["Cirrus", 14, 39], ["Delta", 32, 37], ["Ember", 1, 35], ["Fjord", 70, 33], ["Grove", 8, 31], ["Harbor", 4, 29], ["Iris", 12, 27], ["Juniper", 2, 25], ["Kestrel", 27, 23], ["Lumen", 0.5, 21], ["Meridian", 24, 19], ["Nimbus", 9, 17]] as const).map(([name, billions, trending], index) => {
   const parameters = billions * 1e9;
   return [`fixture-labs/${name}-${billions}B-GGUF`, { pipeline: "text-generation", downloads: 1000 + index * 731, likes: 40 - index, trending, gguf: { total: parameters, architecture: "llama", context_length: 32768 }, files: declaredGguf(`${name}-${billions}B`, parameters, [["Q4_K_M", 4.89], ["Q6_K", 6.56], ["Q8_0", 8.5]]) }];
 });
+const declared = (path: string, size: number, header = new Uint8Array()): HubFile => ({ path, bytes: header, declared: Math.round(size) });
+const visionHeader = () => ggufFile([["general.type", "model"], ["general.architecture", "gemma3"], ["gemma3.context_length", 131072]], 4096, 444);
+const projectorHeader = () => ggufFile([["general.type", "mmproj"], ["general.architecture", "clip"]], 4096, 439);
+/** An ISTA Qwen4 MoE build: part 1 carries the model and an MTP head, part 2 is an n-gram table one of two files fills. */
+const tablePart = (tensors: number) => ggufFile([["split.no", 1], ["split.count", 2], ["split.tensors.count", tensors + 1]], 4096, 0, ["per_layer_token_embd.weight"]);
+const tableModel = (tensors: number) => ggufFile([["general.type", "model"], ["general.architecture", "qwen4exp"], ["general.basename", "Qwen4-Mini"], ["qwen4exp.context_length", 262144], ["qwen4exp.nextn_predict_layers", 1], ["qwen4exp.ple.embedding_length", 256], ["split.no", 0], ["split.count", 2], ["split.tensors.count", tensors + 1]], 4096, tensors);
 const hubRepos = new Map<string, HubRepo>([
   ["Qwen/Qwen3-0.6B", { pipeline: "text-generation", downloads: 9800000, tags: ["transformers", "safetensors"], files: [smallFile("config.json", '{"architectures":["Qwen3ForCausalLM"],"hidden_size":1024,"num_attention_heads":16,"num_key_value_heads":8,"num_hidden_layers":28,"head_dim":128,"max_position_embeddings":40960,"torch_dtype":"bfloat16"}'), smallFile("generation_config.json", '{"temperature":0.6}'), smallFile("tokenizer_config.json", '{"model_max_length":131072}'), smallFile("merges.txt", "#version: 0.2\n"), smallFile("vocab.json", "{}"), { path: "tokenizer.json", bytes: hubBytes(41, 64 * 1024) }, { path: "model.safetensors", bytes: new Uint8Array(), declared: 1503300328 }, smallFile("README.md", "# Qwen3-0.6B")] }],
   ["fixture-labs/Tiny-Classifier-ONNX", { pipeline: "text-classification", downloads: 3100, tags: ["onnx", "text-classification"], files: [smallFile("config.json", '{"architectures":["DistilBertForSequenceClassification"],"id2label":{"0":"safe","1":"phishing"}}'), smallFile("tokenizer.json", '{"version":"1.0","model":{"type":"WordPiece"}}'), smallFile("special_tokens_map.json", '{"cls_token":"[CLS]"}'), smallFile("vocab.txt", "[PAD]\n[UNK]\nhello\n"), { path: "model.onnx", bytes: Uint8Array.from({ length: 192 * 1024 }, (_, index) => index < 2 ? [8, 7][index]! : (index % 241) ^ 17) }, smallFile("README.md", "# Tiny classifier")] }],
@@ -55,6 +70,16 @@ const hubRepos = new Map<string, HubRepo>([
   ["nomic-ai/nomic-embed-text-v1-GGUF", { pipeline: "sentence-similarity", downloads: 61000, files: [{ path: "nomic-embed-text-v1.Q4_K_S.gguf", bytes: metadataGguf(2048, 32 * 1024) }, { path: "nomic-embed-text-v1.Q8_0.gguf", bytes: new Uint8Array(), declared: 146146432 }] }],
   ["fixture-labs/Untagged-Chat-GGUF", { pipeline: null, downloads: 900, trending: 44, gguf: { total: 3e9, architecture: "qwen3", context_length: 8192 }, files: declaredGguf("Untagged-Chat", 3e9, [["Q4_K_M", 4.89], ["Q8_0", 8.5]]) }],
   ["fixture-labs/Flux-Mini-GGUF", { pipeline: null, downloads: 700, trending: 43, gguf: { total: 12e9, architecture: "flux" }, files: declaredGguf("flux-mini", 12e9, [["Q4_0", 4.5], ["Q8_0", 8.5]]) }],
+  ["fixture-labs/Hidden-Exact-GGUF", { pipeline: "text-generation", downloads: 12, unlisted: true, files: declaredGguf("Hidden-Exact", 1e9, [["Q4_K_M", 4.89]]) }],
+  ["mikkoph/kokoro-onnx", { pipeline: null, downloads: 30, unlisted: true, tags: ["onnx"], files: [declared("kokoro-v1.0.onnx", 310 * 1024 ** 2), declared("voices-v1.0.bin", 27 * 1024 ** 2)] }],
+  ["fixture-labs/Kokoro-82M-GGUF", { pipeline: "text-to-speech", downloads: 20, files: declaredGguf("Kokoro-82M", 82e6, [["Q8_0", 8.5]]) }],
+  ["ggerganov/whisper.cpp", { pipeline: "automatic-speech-recognition", downloads: 40, tags: ["whisper"], files: [declared("ggml-tiny.bin", 77.7 * 1024 ** 2), declared("ggml-base.bin", 147.9 * 1024 ** 2)] }],
+  ["fixture-labs/Vision-Chat-GGUF", { pipeline: "image-text-to-text", downloads: 60, files: [declared("Vision-Chat-Q4_K_M.gguf", 2.49 * 1024 ** 3, visionHeader()), declared("Vision-Chat-Q8_0.gguf", 4.13 * 1024 ** 3, visionHeader()), declared("mmproj-Vision-Chat-F16.gguf", 851 * 1024 ** 2, projectorHeader()), declared("mmproj-Vision-Chat-BF16.gguf", 851 * 1024 ** 2, projectorHeader())] }],
+  ["fixture-labs/Qwen4-Mini-GSQ-GGUF", { pipeline: "image-text-to-text", downloads: 50, files: [
+    declared("Qwen4-Mini-GSQ-IQ2_S-00001-of-00002.gguf", 13386391840, tableModel(911)), declared("Qwen4-Mini-GSQ-IQ3_S-00001-of-00002.gguf", 16613949728, tableModel(911)),
+    declared("mmproj-Qwen4-Mini-BF16.gguf", 902822048, projectorHeader()), declared("ngram/Qwen4-Mini-ngram-BF16.gguf", 40960917696, tablePart(911)), declared("ngram/Qwen4-Mini-ngram-Q8_0.gguf", 21760487616, tablePart(911)),
+    smallFile("mtp-patch/patch_mtp.py", "print('fixture')\n"),
+  ] }],
   ...listedRepos,
 ]);
 const hubDates = new Map([...hubRepos.keys()].map((repo, index) => [repo, { created: new Date(Date.UTC(2026, 0, 1 + index * 7)).toISOString(), modified: new Date(Date.UTC(2026, 10, 30 - index)).toISOString() }]));
@@ -94,7 +119,7 @@ function hub(url: URL): Response | undefined {
     const has = (entry: HubRepo, format: string) => hubTags(entry).includes(format) || entry.files.some((file) => file.path.endsWith(`.${format}`));
     const key = url.searchParams.get("sort") ?? "trendingScore";
     const order = (repo: string, entry: HubRepo) => key === "downloads" ? entry.downloads : key === "likes" ? entry.likes ?? 3 : key === "lastModified" ? Date.parse(hubDates.get(repo)!.modified) : key === "createdAt" ? Date.parse(hubDates.get(repo)!.created) : entry.trending ?? entry.downloads / 1e6;
-    const matched = [...hubRepos].filter(([repo, entry]) => words.every((word) => repo.toLowerCase().includes(word)) && (!pipeline || entry.pipeline === pipeline) && filters.every((format) => has(entry, format))
+    const matched = [...hubRepos].filter(([repo, entry]) => !entry.unlisted && words.every((word) => repo.toLowerCase().includes(word)) && (!pipeline || entry.pipeline === pipeline) && filters.every((format) => has(entry, format))
       && (!sized || (entry.gguf?.total !== undefined && entry.gguf.total >= low && entry.gguf.total <= high)))
       .sort(([left, a], [right, b]) => order(right, b) - order(left, a));
     const start = Number(/^from-(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
@@ -120,6 +145,7 @@ function hub(url: URL): Response | undefined {
   }
   const file = hubFiles.get(url.pathname);
   if (file?.small) return new Response(new Blob([file.bytes as Uint8Array<ArrayBuffer>]), { headers: { "Content-Length": String(file.bytes.length), ETag: `"${gitBlob(file)}"` } });
+  if (file?.declared && file.bytes.length) return new Response(file.bytes as Uint8Array<ArrayBuffer>, { headers: { "Content-Length": String(file.bytes.length) } });
   if (file && !file.declared) return new Response(slowBody(file.bytes, 0, 4096, 60), { headers: { "Content-Length": String(file.bytes.length), ETag: `"${hubDigest(file)}"` } });
   if (url.pathname.includes("/resolve/")) return new Response("Not found", { status: 404 });
 }

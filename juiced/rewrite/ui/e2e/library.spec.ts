@@ -80,8 +80,8 @@ test.describe("Discover", () => {
     await expect(sort).toHaveValue("trending");
     await expect(sort.getByRole("option")).toHaveText(["Trending", "Most downloads", "Most liked", "Recently updated", "Newest"]);
     await page.getByRole("button", { name: "Show more" }).click();
-    await expect(rows).toHaveCount(20);
-    await expect(status(page), "the last page ends the list").toHaveText("20 models");
+    await expect(rows).toHaveCount(23);
+    await expect(status(page), "the last page ends the list").toHaveText("23 models");
     await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
     expect(sent.at(-1)!.get("cursor"), "the hub's cursor").toBe("from-12");
 
@@ -261,6 +261,75 @@ test.describe("Discover", () => {
     await (await back.isVisible() ? back : detail.getByRole("button", { name: "Close detail" })).click();
     await expect(detail).toHaveCount(0);
     await expect(qwen).toBeVisible();
+  });
+
+  test("a search finds an exact repository, a known layout by its file set and speech models by name", async ({ page }) => {
+    await discover(page);
+    await searchBox(page).fill("fixture-labs/Hidden-Exact-GGUF");
+    await expect(list(page).getByRole("listitem").first(), "an unlisted repository typed in full comes first").toContainText("Hidden-Exact-GGUF", { timeout: 15000 });
+
+    await searchBox(page).fill("kokoro");
+    const onnx = result(page, /^kokoro-onnx$/);
+    await expect(onnx, "the known Kokoro layout, though no listing page carries it").toBeVisible({ timeout: 15000 });
+    await expect(onnx.getByRole("button", { name: /^Download kokoro-onnx/ })).toBeVisible();
+    const gguf = result(page, /^Kokoro-82M-GGUF$/);
+    await expect(gguf.getByRole("img", { name: "No engine runs this" }), "a speech GGUF no engine runs is not offered as runnable").toBeVisible();
+    await expect(gguf.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+    await gguf.getByRole("button", { name: "Kokoro-82M-GGUF", exact: true }).click();
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    await expect(detail.getByText("No Juiced engine runs this model's files.")).toBeVisible({ timeout: 15000 });
+    await expect(detail.getByRole("button", { name: "Download" })).toBeDisabled();
+    await (await detail.getByRole("button", { name: "Back to results" }).isVisible() ? detail.getByRole("button", { name: "Back to results" }) : detail.getByRole("button", { name: "Close detail" })).click();
+
+    await searchBox(page).fill("whisper");
+    const whisper = result(page, /^whisper\.cpp$/);
+    await expect(whisper).toBeVisible({ timeout: 15000 });
+    await expect(whisper).toContainText("Speech to text");
+  });
+
+  test("the detail offers a vision projector and an n-gram table, and a download sends the choices", async ({ page }) => {
+    const pulls: any[] = [];
+    await page.route("**/v1/juiced/library/pull", async (route) => {
+      pulls.push(route.request().postDataJSON());
+      await route.fulfill({ status: 503, json: { error: { code: "e2e_stopped", message: "Stopped by the test." } } });
+    });
+    await discover(page);
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    await searchBox(page).fill("vision-chat");
+    await result(page, /^Vision-Chat-GGUF$/).getByRole("button", { name: "Vision-Chat-GGUF", exact: true }).click();
+    await detail.getByRole("listbox", { name: "Quants" }).getByRole("option", { name: /Q8_0/ }).click();
+    const projector = detail.getByRole("combobox", { name: "Vision projector" });
+    const downloadSize = detail.locator(".facts > div").filter({ has: page.getByRole("term").filter({ hasText: /^Download$/ }) });
+    await expect(projector, "the first matched projector is the default").toHaveValue("mmproj-Vision-Chat-BF16.gguf", { timeout: 15000 });
+    await expect(projector.getByRole("option")).toHaveText(["BF16 · 851.0 MiB", "F16 · 851.0 MiB", "None (text only)"]);
+    await detail.getByRole("button", { name: "Download" }).click();
+    await expect.poll(() => pulls.length).toBe(1);
+    expect(pulls[0], "the default projector is the service's own pick").toMatchObject({ repo: "fixture-labs/Vision-Chat-GGUF", file: "Vision-Chat-Q8_0.gguf" });
+    expect(pulls[0].skip_projector).toBeUndefined();
+    await expect(downloadSize, "the download counts the projector").toContainText("5.0 GiB");
+    await projector.selectOption("");
+    await expect(downloadSize).toHaveCount(0);
+    await detail.getByRole("button", { name: "Download" }).click();
+    await expect.poll(() => pulls.length).toBe(2);
+    expect(pulls[1]).toMatchObject({ file: "Vision-Chat-Q8_0.gguf", skip_projector: true });
+    await noHorizontalOverflow(page, "Vision detail");
+
+    await (await detail.getByRole("button", { name: "Back to results" }).isVisible() ? detail.getByRole("button", { name: "Back to results" }) : detail.getByRole("button", { name: "Close detail" })).click();
+    await searchBox(page).fill("qwen4-mini");
+    await result(page, /^Qwen4-Mini-GSQ-GGUF$/).getByRole("button", { name: "Qwen4-Mini-GSQ-GGUF", exact: true }).click();
+    const table = detail.getByRole("combobox", { name: "N-gram table" });
+    await expect(table).toHaveValue("ngram/Qwen4-Mini-ngram-BF16.gguf", { timeout: 15000 });
+    await expect(table.getByRole("option")).toHaveText(["BF16 · 38.1 GiB", "Q8_0 · 20.3 GiB"]);
+    await expect(detail.getByText("Read from disk"), "the table needs disk space, not memory").toBeVisible();
+    const quants = detail.getByRole("listbox", { name: "Quants" });
+    await quants.getByRole("option", { name: /IQ3_S/ }).click();
+    await expect(quants.getByRole("option", { selected: true }), "the size and fit leave the table out").toContainText("15.5 GiB");
+    await expect(detail.getByRole("definition").filter({ hasText: /CPU|GPU|too big/ })).toHaveText("Runs on the CPU");
+    await table.selectOption("ngram/Qwen4-Mini-ngram-Q8_0.gguf");
+    await detail.getByRole("button", { name: "Download" }).click();
+    await expect.poll(() => pulls.length).toBe(3);
+    expect(pulls[2]).toMatchObject({ repo: "fixture-labs/Qwen4-Mini-GSQ-GGUF", files: ["Qwen4-Mini-GSQ-IQ3_S-00001-of-00002.gguf", "ngram/Qwen4-Mini-ngram-Q8_0.gguf"] });
+    await noHorizontalOverflow(page, "Table detail");
   });
 
   test("picking a quant keeps its row and the results in place", async ({ page }) => {
