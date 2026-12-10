@@ -86,11 +86,12 @@ pub const OPERATOR_READ_ROUTES: [&str; 31] = [
     "/juiced/protocols/health",
     "/juiced/barista",
 ];
-pub const WRITE_ROUTES: [&str; 48] = [
+pub const WRITE_ROUTES: [&str; 49] = [
     "/juiced/runtime-packages/import",
     "/juiced/engines/install",
     "/juiced/models/add",
     "/juiced/models/remove",
+    "/juiced/models/removal",
     "/juiced/policy",
     "/load",
     "/unload",

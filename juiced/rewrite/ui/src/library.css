@@ -40,7 +40,7 @@ ul.quant-rows .quant-row:last-child { border-bottom: 1px solid var(--border); }
 .quant-name span.muted, .quant-state { font-size: .75rem; }
 .quant-state { white-space: nowrap; }
 .quant-row .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.quant-action { display: flex; justify-content: flex-end; min-width: 52px; }
+.quant-action { display: flex; justify-content: flex-end; gap: 4px; min-width: 52px; }
 .quant-action .row-action { min-width: 52px; }
 .models-toolbar { gap: 8px 12px; }
 .models-toolbar .toolbar-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }

@@ -16,6 +16,6 @@
 .reclaim-row.kept label { cursor: default; }
 .reclaim-list { max-height: 420px; overflow-y: auto; }
 .reclaim-preview { max-height: 320px; overflow-y: auto; margin: 8px 0; }
-.model-usage .data-head, .model-usage .data-row { grid-template-columns: minmax(0, 2fr) 90px 90px 110px; }
+.model-usage .data-head, .model-usage .data-row { grid-template-columns: minmax(0, 2fr) 90px 90px 110px 84px; }
 @media (max-width: 1150px) { .storage-columns { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 860px) { .model-usage .data-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } .model-usage .data-row [role="rowheader"] { grid-column: 1 / -1; } }
+@media (max-width: 860px) { .model-usage .data-row { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; } .model-usage .data-row [role="rowheader"] { grid-column: 1 / -1; } .model-usage .row-end { align-self: end; } }

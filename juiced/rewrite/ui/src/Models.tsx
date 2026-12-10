@@ -13,6 +13,7 @@ import { ModelUpdate } from "./ModelUpdate";
 import { ModelIdle, residencyNote } from "./Residency";
 import { ModelFiles, installFailures, weightsGroup } from "./LocalModels";
 import { RemoveModel } from "./RemoveModel";
+import { RemoveModels } from "./RemoveModels";
 import { ModelQuants } from "./ModelQuants";
 import type { DiscoverTarget } from "./FindModels";
 import { notify } from "./toast";
@@ -39,8 +40,8 @@ function workerFailure(code: string): string {
   return "The worker needs attention. Review its current state before retrying.";
 }
 
-type ListProps = { models: Model[]; selected?: string; onSelect: (id: string) => void; mode: "models" | "policy"; mutate: Mutate; busy: boolean; online: boolean; idleControl?: ReactNode; budgetControl?: ReactNode; inventory?: LocalInventory | null; onDiscover?: () => void; onEngines?: () => void; client?: Client; resources?: Resources };
-type SortKey = "name" | "state" | "memory";
+type ListProps = { models: Model[]; selected?: string; onSelect: (id: string) => void; mode: "models" | "policy"; mutate: Mutate; busy: boolean; online: boolean; idleControl?: ReactNode; budgetControl?: ReactNode; inventory?: LocalInventory | null; onDiscover?: () => void; onEngines?: () => void; client?: Client; resources?: Resources; onRemoved?: (ids: string[]) => void | Promise<void> };
+type SortKey = "name" | "state" | "memory" | "disk";
 const placeholderClient = new Client("", "");
 
 export function parseUpdates(value: unknown): string[] {
@@ -48,10 +49,17 @@ export function parseUpdates(value: unknown): string[] {
   return (Array.isArray(data) ? data : []).filter((item) => item && typeof item === "object" && item.update_available === true && typeof item.id === "string").map((item) => item.id as string);
 }
 
+/** Bytes on disk of the files each model uses; a file several models share counts for each. */
+export function diskBytes(inventory: LocalInventory | null | undefined): Map<string, number> {
+  const sizes = new Map<string, number>();
+  for (const file of inventory?.groups.flatMap((group) => group.files) ?? []) for (const id of file.usedBy) sizes.set(id, (sizes.get(id) ?? 0) + file.bytes);
+  return sizes;
+}
+
 /** Without a chosen column, loaded models come first, then loading, enabled and disabled ones. */
-export function sortModels(models: Model[], chosen: { key: SortKey; descending: boolean } | null): Model[] {
+export function sortModels(models: Model[], chosen: { key: SortKey; descending: boolean } | null, disk?: Map<string, number>): Model[] {
   const sort = chosen ?? { key: "state" as const, descending: false };
-  const rank = (model: Model) => sort.key === "memory" ? model.resident_bytes ?? -1 : sort.key === "state" ? (model.loaded ? 0 : model.state === "loading" ? 1 : model.policy === "disabled" ? 3 : 2) : 0;
+  const rank = (model: Model) => sort.key === "memory" ? model.resident_bytes ?? -1 : sort.key === "disk" ? disk?.get(model.id) ?? -1 : sort.key === "state" ? (model.loaded ? 0 : model.state === "loading" ? 1 : model.policy === "disabled" ? 3 : 2) : 0;
   const sorted = [...models].sort((left, right) => (sort.key === "name" ? left.id.localeCompare(right.id) : rank(left) - rank(right)) || left.id.localeCompare(right.id));
   return sort.descending ? sorted.reverse() : sorted;
 }
@@ -111,7 +119,7 @@ function focusRow(id: string) {
   });
 }
 
-function BulkBar({ models, chosen, mutate, disabled, onClear, onKeep }: { models: Model[]; chosen: Set<string>; mutate: Mutate; disabled: boolean; onClear: () => void; onKeep: (ids: string[]) => void }) {
+function BulkBar({ models, chosen, mutate, disabled, onClear, onKeep, onRemove }: { models: Model[]; chosen: Set<string>; mutate: Mutate; disabled: boolean; onClear: () => void; onKeep: (ids: string[]) => void; onRemove?: (ids: string[]) => void }) {
   const picked = models.filter((model) => chosen.has(model.id));
   const loadable = picked.filter((model) => !model.loaded && !loadReason(model));
   const unloadable = picked.filter((model) => model.loaded && !unloadReason(model));
@@ -123,6 +131,7 @@ function BulkBar({ models, chosen, mutate, disabled, onClear, onKeep }: { models
     <select aria-label="Set loading policy for selected models" value="" disabled={disabled} onChange={(event) => { const policy = event.target.value as Policy; if (policy) onKeep(picked.map((model) => model.id)); if (policy) void run(picked.filter((model) => model.policy !== policy && !(policy === "disabled" && model.active_requests > 0)), (model) => mutate("juiced/policy", { model: model.id, policy, expected_revision: model.revision }, `${model.id} is now ${policyNames[policy]}.`)); }}>
       <option value="">Set policy…</option><option value="hot">Hot</option><option value="on-demand">On demand</option><option value="disabled">Disabled</option>
     </select>
+    {onRemove && <Button variant="danger" disabled={disabled || picked.length === 0} onClick={() => onRemove(picked.map((model) => model.id))}>Remove…</Button>}
     <span className="spacer" />
     <Button variant="ghost" onClick={onClear}>Clear</Button>
   </div>;
@@ -173,8 +182,9 @@ export function quantLabel(model: Pick<Model, "id">, inventory: LocalInventory |
   return !label || genericLabels.has(label.toLowerCase()) || model.id.toLowerCase().includes(label.toLowerCase()) ? null : label;
 }
 
-export function ModelList({ models, selected, onSelect, mode, mutate, busy, online, idleControl, budgetControl, inventory, onDiscover, onEngines, client, resources }: ListProps) {
+export function ModelList({ models, selected, onSelect, mode, mutate, busy, online, idleControl, budgetControl, inventory, onDiscover, onEngines, client, resources, onRemoved }: ListProps) {
   const [query, setQuery] = useState("");
+  const [removing, setRemoving] = useState<string[] | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set());
   const [sort, setSort] = useState<{ key: SortKey; descending: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -209,7 +219,8 @@ export function ModelList({ models, selected, onSelect, mode, mutate, busy, onli
   const matches = matchingModels(served, query);
   const searching = query.trim() !== "";
   const revealed = scoped === "enabled" && searching ? matches.filter((model) => model.policy === "disabled").length : 0;
-  const visible = sortModels(scoped === null || (scoped === "enabled" && searching) ? matches : matches.filter((model) => kept.has(model.id) || (model.policy === "disabled") === (scoped === "disabled")), sort);
+  const disk = useMemo(() => diskBytes(inventory), [inventory]);
+  const visible = sortModels(scoped === null || (scoped === "enabled" && searching) ? matches : matches.filter((model) => kept.has(model.id) || (model.policy === "disabled") === (scoped === "disabled")), sort, disk);
   const scopeChips = mode === "models" && enabledCount > 0 && disabledCount > 0 ? <div className="chip-filter scope-filter" role="group" aria-label="Status filter">
     {enabledCount > 0 && <button aria-pressed={scoped === "enabled"} onClick={() => setScope(scoped === "enabled" ? null : "enabled")}>Enabled <span>{enabledCount}</span></button>}
     {disabledCount > 0 && <button aria-pressed={scoped === "disabled"} onClick={() => setScope(scoped === "disabled" ? null : "disabled")}>Disabled <span>{disabledCount}</span></button>}
@@ -227,18 +238,19 @@ export function ModelList({ models, selected, onSelect, mode, mutate, busy, onli
   const draggedModel = models.find((model) => model.id === dragging);
   const dragFit = draggedModel && draggedModel.policy !== "hot" ? hotFit(draggedModel, models, resources) : null;
   const updateAction = client && mode === "models" && models.length > 0 ? <span className="update-action"><Button variant="ghost" disabled={!online || checking} onClick={() => void checkUpdates()}>{checking ? "Checking…" : "Check for updates"}</Button><HelpTip label="Check for updates">Compares each Hugging Face model with its upstream files. Nothing is downloaded.</HelpTip></span> : null;
-  const disk = inventory && <span className="muted library-total">{bytes(inventory.totalBytes)} on disk{inventory.truncated && <HelpTip label="disk use">Large folders are counted up to a limit.</HelpTip>}</span>;
+  const total = inventory && <span className="muted library-total">{bytes(inventory.totalBytes)} on disk{inventory.truncated && <HelpTip label="disk use">Large folders are counted up to a limit.</HelpTip>}</span>;
   const failures = mode === "models" ? installFailures(inventory) : [];
   return <section className="inventory" aria-label="Model inventory">
     <div className="toolbar models-toolbar">
       <input type="search" aria-label="Search models" placeholder="Search models" value={query} onChange={(event) => { setQuery(event.target.value); setKept(new Set()); }} />
-      {(disk || updateAction) && <div className="toolbar-side">{disk}{updateAction}</div>}
-      {(disk || updateAction) && (chips.length > 1 || scopeChips) && <span className="toolbar-break" />}
+      {(total || updateAction) && <div className="toolbar-side">{total}{updateAction}</div>}
+      {(total || updateAction) && (chips.length > 1 || scopeChips) && <span className="toolbar-break" />}
       {chips.length > 1 && <div className="chip-filter" role="group" aria-label="Service filter"><button aria-pressed={service === null} onClick={() => setService(null)}>All <span>{models.length}</span></button>{chips.map(([id, label, count]) => <button key={id} aria-pressed={service === id} onClick={() => setService(service === id ? null : id)}>{label} <span>{count}</span></button>)}</div>}
       {scopeChips}
       {budgetControl}
     </div>
-    {mode === "models" && chosen.size > 0 && <BulkBar models={models} chosen={chosen} mutate={mutate} disabled={locked} onClear={() => setChosen(new Set())} onKeep={(ids) => setKept((current) => new Set([...current, ...ids]))} />}
+    {mode === "models" && chosen.size > 0 && <BulkBar models={models} chosen={chosen} mutate={mutate} disabled={locked} onClear={() => setChosen(new Set())} onKeep={(ids) => setKept((current) => new Set([...current, ...ids]))} onRemove={client ? setRemoving : undefined} />}
+    {removing && client && <RemoveModels client={client} models={removing} onClose={() => setRemoving(null)} onRemoved={async (ids) => { setChosen((current) => new Set([...current].filter((id) => !ids.includes(id)))); await onRemoved?.(ids); }} />}
     {failures.length > 0 && <p className="inline-warning install-failures" role="status">{failures.length === 1 ? `${failures[0]!.name} is on disk but isn't a model yet.` : `${failures.length} model files on disk aren't models yet.`} {failures[0]!.message}{failures[0]!.message.includes("Engines") && onEngines ? <> <button className="link-button" onClick={onEngines}>Open Engines</button></> : null}</p>}
     {models.length === 0 ? <Empty title="No models yet">{onDiscover ? <><button className="link-button" onClick={onDiscover}>Find a model</button> to get started.</> : "Find a model in Discover to get started."}</Empty> : visible.length === 0 ? <Empty title="No matches">Try another search or filter.</Empty> : mode === "policy" ? <div className="policy-board">
       {(["hot", "on-demand", "disabled"] as Policy[]).map((policy) => <section className={`policy-lane ${dragging ? "droppable" : ""}`} key={policy} aria-label={`${policyNames[policy]} models`}
@@ -253,12 +265,13 @@ export function ModelList({ models, selected, onSelect, mode, mutate, busy, onli
         </div>)}
       </section>)}
     </div> : <div className="data-table model-table" role="table" aria-label="Registered models">
-      <div className="data-head" role="row"><SortHeader label="Model" id="name" sort={sort} onSort={onSort} pick={<label className="pick-hit"><input type="checkbox" className="pick" aria-label="Select all shown models" checked={allChosen} onChange={() => setChosen(allChosen ? new Set() : new Set(visible.map((model) => model.id)))} /></label>} /><SortHeader label="State" id="state" sort={sort} onSort={onSort} /><span role="columnheader">Policy</span><SortHeader label="Memory" id="memory" sort={sort} onSort={onSort} numeric /><span role="columnheader"><span className="sr-only">Action</span></span></div>
+      <div className="data-head" role="row"><SortHeader label="Model" id="name" sort={sort} onSort={onSort} pick={<label className="pick-hit"><input type="checkbox" className="pick" aria-label="Select all shown models" checked={allChosen} onChange={() => setChosen(allChosen ? new Set() : new Set(visible.map((model) => model.id)))} /></label>} /><SortHeader label="State" id="state" sort={sort} onSort={onSort} /><span role="columnheader">Policy</span><SortHeader label="Memory" id="memory" sort={sort} onSort={onSort} numeric /><SortHeader label="Disk" id="disk" sort={sort} onSort={onSort} numeric /><span role="columnheader"><span className="sr-only">Action</span></span></div>
       {visible.map((model) => <div className={`data-row model-row ${selected === model.id ? "selected" : ""} ${chosen.has(model.id) ? "chosen" : ""}`} role="row" key={model.id} onClick={() => onSelect(model.id)}>
-        <div role="cell" className="model-identity picked"><label className="pick-hit" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="pick" aria-label={`Select ${model.id}`} checked={chosen.has(model.id)} onChange={() => toggle(model.id)} /></label><div className="identity-text"><button className="model-name" data-model={model.id} aria-pressed={selected === model.id} onClick={(event) => { event.stopPropagation(); onSelect(model.id); }}><ModelName name={model.id} /></button><span className="model-meta"><span className="row-state"><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}</span>{[...taskNames(model), quants.get(model.id)].filter(Boolean).join(" · ")}{updates.has(model.id) && <> · {client ? <ModelUpdate client={client} model={model} online={online} available compact onDone={() => { setChecked(null); void listed.reload(); }} /> : <span className="update-note">update available</span>}</>}</span></div></div>
+        <div role="cell" className="model-identity picked"><label className="pick-hit" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="pick" aria-label={`Select ${model.id}`} checked={chosen.has(model.id)} onChange={() => toggle(model.id)} /></label><div className="identity-text"><button className="model-name" data-model={model.id} aria-pressed={selected === model.id} onClick={(event) => { event.stopPropagation(); onSelect(model.id); }}><ModelName name={model.id} /></button><span className="model-meta"><span className="row-state"><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}</span>{[...taskNames(model), quants.get(model.id)].filter(Boolean).join(" · ")}{disk.has(model.id) && <span className="disk-meta"> · {bytes(disk.get(model.id)!)} on disk</span>}{updates.has(model.id) && <> · {client ? <ModelUpdate client={client} model={model} online={online} available compact onDone={() => { setChecked(null); void listed.reload(); }} /> : <span className="update-note">update available</span>}</>}</span></div></div>
         <div role="cell" className={`model-state ${model.error || !model.downloaded ? "tone-bad" : ""}`} title={residencyNote(model) ?? undefined}><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}{model.loaded && model.active_requests > 0 ? <span className="muted"> · {model.active_requests}/{model.max_inflight} busy</span> : null}<LoadingNote model={model} /></div>
         <div role="cell" onChange={() => keep(model.id)}><PolicySelect model={model} models={models} resources={resources} mutate={mutate} disabled={locked} client={client} /></div>
         <div role="cell" className={`numeric ${model.loaded ? "" : "muted"}`}>{bytes(model.resident_bytes)}</div>
+        <div role="cell" className="numeric muted">{disk.has(model.id) ? bytes(disk.get(model.id)!) : "—"}</div>
         <div role="cell" className="row-end"><RowAction model={model} mutate={mutate} disabled={locked} /></div>
       </div>)}
     </div>}
@@ -269,7 +282,7 @@ export const primaryRepo = (model: Model, inventory: LocalInventory | null): str
 
 type InspectorTab = "overview" | "settings" | "manage";
 
-export function Inspector({ model, models = [], resources, busy, online, onClose, onDirty, mutate, client, stopLoad, inventory = null, onRemoved, onOpenModel, onDiscover }: { model: Model; models?: Model[]; resources?: Resources; busy: boolean; online: boolean; onClose: () => void; onDirty: (value: boolean) => void; mutate: Mutate; client: Client; stopLoad?: () => void; inventory?: LocalInventory | null; onRemoved?: () => void | Promise<void>; onOpenModel?: (id: string) => void; onDiscover?: (target: DiscoverTarget) => void }) {
+export function Inspector({ model, models = [], resources, busy, online, onClose, onDirty, mutate, client, stopLoad, inventory = null, onRemoved, onChanged, onOpenModel, onDiscover }: { model: Model; models?: Model[]; resources?: Resources; busy: boolean; online: boolean; onClose: () => void; onDirty: (value: boolean) => void; mutate: Mutate; client: Client; stopLoad?: () => void; inventory?: LocalInventory | null; onRemoved?: () => void | Promise<void>; onChanged?: () => void | Promise<void>; onOpenModel?: (id: string) => void; onDiscover?: (target: DiscoverTarget) => void }) {
   const [profileDirty, setProfileDirty] = useState(false);
   const [artifactDirty, setArtifactDirty] = useState(false);
   const [runtimeDirty, setRuntimeDirty] = useState(false);
@@ -333,7 +346,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
         {dirty && <p className="field-help">Save or cancel your changes first.</p>}
       </section>
       <ModelCheck model={model} client={client} online={online} disabled={busy || dirty} />
-      {onOpenModel && onDiscover && <ModelQuants model={model} models={models} inventory={inventory} client={client} online={online} onOpenModel={onOpenModel} onDiscover={onDiscover} />}
+      {onOpenModel && onDiscover && <ModelQuants model={model} models={models} inventory={inventory} client={client} online={online} onOpenModel={onOpenModel} onDiscover={onDiscover} onRemoved={onRemoved} onChanged={onChanged} />}
       </div>
       <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden={tab !== "settings"}>
       <ContextInspector model={model} client={client} online={online} busy={busy} policyDirty={artifactDirty || runtimeDirty} onDirty={setProfileDirty} mutate={mutate} advanced={advanced} />

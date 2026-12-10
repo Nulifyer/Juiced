@@ -71,10 +71,11 @@ Juiced refuses an item that a model registration, a running download, a running
 worker or a saved session still uses, and never deletes from a read-only library
 mount. If storage changed since the review, nothing is deleted; review again.
 
-To remove a model and its files, use **Remove model** on the model's **Manage**
-tab under **Models**. Files another model shares stay until the last model that
-uses them is removed.
-**Models on disk** shows what removing each model would free.
+**Models on disk** shows what removing each model would free. **Remove** on a
+row removes that model and its files after one confirmation, the same as
+**Remove model** on the model's **Manage** tab under **Models**. Files another
+model shares stay until the last model that uses them is removed. See
+[remove a model](models.md#remove-a-model).
 
 ## Free-space guard
 

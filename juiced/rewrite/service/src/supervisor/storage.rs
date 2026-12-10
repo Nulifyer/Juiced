@@ -537,6 +537,14 @@ impl Manager {
         .map_err(|shortfall| shortfall.into_error(action))
     }
 
+    /// Drops the cached Storage view, so the next read shows a change made elsewhere.
+    pub(super) fn invalidate_storage_view(&self) {
+        cached_view()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.config_path);
+    }
+
     pub(super) fn cache_directory(&self) -> PathBuf {
         self.cache_directory.clone()
     }

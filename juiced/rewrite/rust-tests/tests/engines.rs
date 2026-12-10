@@ -1545,6 +1545,14 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
         "acme/Foreign-GGUF",
         &[("Foreign-Q4_0.gguf", metadata_gguf(512))],
     );
+    let pair = cache_repo(
+        &server.directory.path().join("huggingface/hub"),
+        "acme/Pair-GGUF",
+        &[
+            ("Pair-Q4_0.gguf", metadata_gguf(1536)),
+            ("Pair-Q8_0.gguf", metadata_gguf(3072)),
+        ],
+    );
     std::fs::write(shared.path().join("Linked-Q5_0.gguf"), metadata_gguf(8192)).unwrap();
     let mut mode = std::fs::metadata(&mounted).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o555);
@@ -1553,7 +1561,14 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
     let read_only_enforced = std::fs::write(&probe, b"").is_err();
     let _ = std::fs::remove_file(probe);
     server.server.restart().await;
-    for id in ["Tiny-Q4_K_M", "Tiny-Q8_0", "Locked-Q4_0", "Foreign-Q4_0"] {
+    for id in [
+        "Tiny-Q4_K_M",
+        "Tiny-Q8_0",
+        "Locked-Q4_0",
+        "Foreign-Q4_0",
+        "Pair-Q4_0",
+        "Pair-Q8_0",
+    ] {
         assert_eq!(wait_for_model(&server, id).await["policy"], "disabled");
     }
     let plan = |id: &'static str| {
@@ -1597,6 +1612,15 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
                 )
                 .await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{prefix}");
+            let (status, _) = server
+                .json(
+                    Method::POST,
+                    &format!("{prefix}/juiced/models/removal"),
+                    Some(json!({"models":["Tiny-Q8_0"]})),
+                    key,
+                )
+                .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{prefix}");
         }
     }
 
@@ -1631,7 +1655,7 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
     assert_eq!(error["error"]["code"], "model_files_not_owned");
     assert!(foreign.join("Foreign-Q4_0.gguf").exists());
 
-    // A loaded model.
+    // A loaded model: the preview says it is unloaded first; a stale revision changes nothing.
     let current = model(&server, "Tiny-Q4_K_M").await.unwrap();
     let (status, enabled) = server
         .post(
@@ -1642,28 +1666,23 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
     assert_eq!(status, StatusCode::OK, "{enabled}");
     let (status, loaded) = server.post("load", json!({"model":"Tiny-Q4_K_M"})).await;
     assert_eq!(status, StatusCode::OK, "{loaded}");
-    let busy = plan("Tiny-Q4_K_M").await;
-    assert_eq!(busy["refusal"]["code"], "model_in_use", "{busy}");
-    assert_eq!(busy["refusal"]["message"], "Unload the model first.");
-    let (status, error) = remove("Tiny-Q4_K_M", busy["revision"].as_u64().unwrap()).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{error}");
-    assert_eq!(error["error"]["code"], "model_in_use");
-    let (status, _) = server.post("unload", json!({"model":"Tiny-Q4_K_M"})).await;
-    assert_eq!(status, StatusCode::OK);
-
-    // A stale revision.
     let ready = plan("Tiny-Q4_K_M").await;
     assert_eq!(ready["removable"], true, "{ready}");
+    assert_eq!(ready["unload"], true, "{ready}");
     let size = metadata_gguf(2048).len() as u64;
     assert_eq!(ready["freed_bytes"], size);
     assert_eq!(ready["deletes"][0]["name"], "Tiny-Q4_K_M.gguf");
     let (status, error) = remove("Tiny-Q4_K_M", 0).await;
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert_eq!(error["error"]["code"], "revision_conflict");
+    let still = model(&server, "Tiny-Q4_K_M").await.unwrap();
+    assert_eq!(still["loaded"], true, "{still}");
+    assert_eq!(still["policy"], "on-demand");
 
-    // Enabled but idle: one call disables, removes and deletes, and the model stays gone.
+    // One call disables, unloads, removes and deletes, and the model stays gone.
     let (status, removed) = remove("Tiny-Q4_K_M", ready["revision"].as_u64().unwrap()).await;
     assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["unloaded"], true, "{removed}");
     assert_eq!(removed["freed_bytes"], size);
     assert_eq!(removed["deleted"], json!(["Tiny-Q4_K_M.gguf"]));
     assert!(!owned.join("Tiny-Q4_K_M.gguf").exists());
@@ -1726,6 +1745,64 @@ async fn remove_deletes_only_this_models_files_and_refuses_with_a_reason() {
     assert_eq!(removed["kept"][0]["reason"], "linked");
     assert!(linked.exists());
     assert!(model(&server, "linked").await.is_none());
+
+    // Several at once: files they share only with each other go, a refused one stays.
+    let worker = binary("juiced-test-worker", "JUICED_TEST_WORKER");
+    let (status, twin) = server
+        .post(
+            "models/register",
+            json!({
+                "id":"pair-twin","model_file":pair.join("Pair-Q8_0.gguf"),"command":worker,
+                "args":["--port","{port}","--model","{model}"],"resident_bytes":64,
+                "max_inflight":1,"operations":["chat/completions"],"policy":"disabled","revision":0,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{twin}");
+    let names = ["Pair-Q4_0", "Pair-Q8_0", "pair-twin", "Foreign-Q4_0"];
+    let (status, preview) = server
+        .post("juiced/models/removal", json!({ "models": names }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["removable"], 3, "{preview}");
+    assert_eq!(
+        preview["freed_bytes"],
+        (metadata_gguf(1536).len() + metadata_gguf(3072).len()) as u64
+    );
+    assert_eq!(preview["keeps"], json!([]), "shared only within the set");
+    assert_eq!(
+        preview["models"][3]["refusal"]["code"],
+        "model_files_not_owned"
+    );
+    let requests: Vec<Value> = preview["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| json!({"model": row["model"], "expected_revision": row["revision"]}))
+        .collect();
+    let (status, removed) = server
+        .post("juiced/models/remove", json!({ "models": requests }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["removed"], 3, "{removed}");
+    assert_eq!(removed["models"][3]["removed"], false);
+    assert_eq!(
+        removed["models"][3]["refusal"]["code"],
+        "model_files_not_owned"
+    );
+    assert!(!pair.join("Pair-Q4_0.gguf").exists());
+    assert!(!pair.join("Pair-Q8_0.gguf").exists());
+    assert!(foreign.join("Foreign-Q4_0.gguf").exists());
+    for id in ["Pair-Q4_0", "Pair-Q8_0", "pair-twin"] {
+        assert!(model(&server, id).await.is_none(), "{id}");
+    }
+    let (status, invalid) = server
+        .post(
+            "juiced/models/removal",
+            json!({"models": ["Foreign-Q4_0", "Foreign-Q4_0"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
 
     let (status, missing) = server
         .json(

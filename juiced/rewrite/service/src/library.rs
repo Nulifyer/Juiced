@@ -6,6 +6,7 @@ mod hub;
 mod local;
 pub(crate) mod native;
 mod quant;
+mod removal;
 pub(crate) mod resolve;
 #[cfg(test)]
 pub(crate) mod test_gguf;
@@ -20,6 +21,9 @@ pub use local::{
     Hub as LocalHub, LocalFile as LocalInventoryFile, LocalInventory, Registered, ScanInputs,
     Storage as LocalStorage, remove_cache_file, writable,
 };
+#[cfg(test)]
+pub(crate) use removal::test_inventory;
+pub use removal::{RemovalPull, RemovalTouch};
 pub const LOCAL_STORE_LISTING: usize = local::STORE_LISTING;
 
 use crate::{

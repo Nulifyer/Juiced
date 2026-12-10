@@ -1,4 +1,7 @@
 import { test as base, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 
 export { expect };
 export const sourceOrigin = `http://127.0.0.1:${process.env.JUICED_SOURCE_PORT ?? 13308}`;
@@ -287,4 +290,20 @@ export async function capture(page: Page, name: string, ready: () => Promise<voi
     await page.screenshot({ path: `${directory}/${name}-${width}x${height}.png` });
   }
   await page.setViewportSize(original);
+}
+
+/** Owned Hugging Face cache files of 4 KiB each in a repository of their own, so a test can delete them. */
+export async function disposableFiles(hub: string, repo: string, names: string[]) {
+  const directory = resolve(hub, `models--e2e--${repo}`);
+  const snapshot = resolve(directory, "snapshots", "abcdef".repeat(6) + "abcd");
+  await mkdir(snapshot, { recursive: true });
+  await mkdir(resolve(directory, "blobs"), { recursive: true });
+  const files = [];
+  for (const name of names) {
+    const blob = resolve(directory, "blobs", createHash("sha256").update(`${repo}/${name}`).digest("hex"));
+    await writeFile(blob, new Uint8Array(4096));
+    await symlink(relative(snapshot, blob), resolve(snapshot, name)).catch(() => undefined);
+    files.push({ file: resolve(snapshot, name), blob });
+  }
+  return files;
 }
