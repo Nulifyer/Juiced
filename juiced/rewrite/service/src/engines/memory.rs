@@ -405,7 +405,8 @@ fn clamp(value: u128) -> u64 {
 /// beyond `llama-fit-params`: projector, MTP draft context, prompt cache and context
 /// checkpoints. `None` when the metadata lacks the attention shape.
 /// `model_bytes` counts every weight file; `table_bytes` is the part of it in per-layer table
-/// files, which llama.cpp keeps memory-mapped on disk.
+/// files, which llama.cpp keeps memory-mapped on disk. Per-layer table tensors inside the
+/// model file count the same way.
 pub fn llama(
     shape: &ModelShape,
     architecture: Option<&str>,
@@ -489,7 +490,9 @@ pub fn llama(
         0
     };
 
-    let table = table_bytes.min(model_bytes);
+    let table = table_bytes
+        .saturating_add(shape.per_layer_table_bytes.unwrap_or(0))
+        .min(model_bytes);
     Some(Breakdown {
         weights_bytes: (model_bytes - table).saturating_add(tied),
         context_bytes,

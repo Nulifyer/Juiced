@@ -580,6 +580,17 @@ fn a_memory_mapped_table_reserves_no_gpu_or_system_memory() {
         "a mapped table needs no RAM either"
     );
 
+    let inside = ModelShape {
+        per_layer_table_bytes: Some(600_000),
+        ..dense_llama()
+    };
+    let embedded = llama(&inside, Some("llama"), 1_600_000, 0, 0, &gpu).unwrap();
+    assert_eq!(
+        (embedded.weights_bytes, embedded.table_bytes),
+        (plain.weights_bytes, 600_000),
+        "table tensors inside the model file are mapped the same way"
+    );
+
     let mapped = |model_bytes| FitDevice {
         device: "CUDA0".into(),
         model_bytes,

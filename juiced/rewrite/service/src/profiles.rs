@@ -1131,6 +1131,10 @@ pub struct ModelShape {
     pub vocab_size: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tied_embedding_bytes: Option<u64>,
+    /// Bytes of `per_layer_token_embd*` tensors inside this file. llama.cpp keeps them on the
+    /// CPU, memory-mapped, whatever `-ngl` is, so they take disk space but no reserved memory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per_layer_table_bytes: Option<u64>,
     /// The file declares the publisher's sampler (`general.sampling.*`), which llama.cpp applies
     /// when no sampler flag is passed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1668,6 +1672,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
             .map(|(_, values)| values.clone())
     };
     let head_count_kv_layers = shape_array(SHAPE_KEYS[3]);
+    let sizes = tensor_sizes(&mut input, tensors, alignment.unwrap_or(32)).unwrap_or_default();
     let shape = ModelShape {
         block_count: shape_value(SHAPE_KEYS[0]),
         embedding_length: shape_value(SHAPE_KEYS[1]),
@@ -1696,7 +1701,8 @@ pub fn read_gguf_shape<R: Read + Seek>(
         ssm_group_count: shape_value(SHAPE_KEYS[16]),
         shortconv_cache: shape_value(SHORTCONV_KEY),
         vocab_size: shape_value(SHAPE_KEYS[17]).or(vocabulary),
-        tied_embedding_bytes: tied_embedding_bytes(&mut input, tensors, alignment.unwrap_or(32)),
+        tied_embedding_bytes: sizes.tied_embedding,
+        per_layer_table_bytes: sizes.per_layer_table,
         publisher_sampling,
         sampling,
         basename,
@@ -1715,16 +1721,24 @@ pub fn read_gguf_shape<R: Read + Seek>(
     ))
 }
 
-/// Without an `output.weight` tensor llama.cpp reuses `token_embd.weight` for the output
-/// head, and GPU builds hold a second copy of it on the device. Best effort: a tensor table
-/// that cannot be read leaves the size unknown.
-fn tied_embedding_bytes<R: Read + Seek>(
+#[derive(Default)]
+struct TensorSizes {
+    /// Without an `output.weight` tensor llama.cpp reuses `token_embd.weight` for the output
+    /// head, and GPU builds hold a second copy of it on the device.
+    tied_embedding: Option<u64>,
+    per_layer_table: Option<u64>,
+}
+
+/// Sizes read from the tensor table, each tensor running to the next tensor's offset or the
+/// end of the file. Best effort: a tensor table that cannot be read leaves them unknown.
+fn tensor_sizes<R: Read + Seek>(
     input: &mut MetadataReader<'_, R>,
     tensors: u64,
     alignment: u64,
-) -> Option<u64> {
+) -> Option<TensorSizes> {
     let mut offsets = Vec::with_capacity(tensors.min(65_536) as usize);
     let mut embedding = None;
+    let mut tables = Vec::new();
     let mut output = false;
     for _ in 0..tensors {
         let name = input.string(1024).ok()?;
@@ -1737,20 +1751,32 @@ fn tied_embedding_bytes<R: Read + Seek>(
         match name.as_str() {
             "token_embd.weight" => embedding = Some(offset),
             "output.weight" => output = true,
+            table if table.starts_with(crate::engines::split::TABLE_TENSOR) => tables.push(offset),
             _ => {}
         }
         offsets.push(offset);
     }
-    let embedding = embedding.filter(|_| !output)?;
     let alignment = alignment.clamp(1, 1 << 20);
     let start = input.position.div_ceil(alignment).checked_mul(alignment)?;
     let data = input.file_bytes.checked_sub(start)?;
-    let end = offsets
+    let size = |from: u64| {
+        let end = offsets
+            .iter()
+            .copied()
+            .filter(|offset| *offset > from)
+            .min()
+            .unwrap_or(data);
+        end.checked_sub(from).filter(|bytes| *bytes > 0)
+    };
+    let per_layer_table = tables
         .into_iter()
-        .filter(|offset| *offset > embedding)
-        .min()
-        .unwrap_or(data);
-    end.checked_sub(embedding).filter(|bytes| *bytes > 0)
+        .map(size)
+        .try_fold(0u64, |total, bytes| total.checked_add(bytes?))
+        .filter(|bytes| *bytes > 0);
+    Some(TensorSizes {
+        tied_embedding: embedding.filter(|_| !output).and_then(size),
+        per_layer_table,
+    })
 }
 
 #[cfg(test)]
@@ -1781,6 +1807,32 @@ mod tests {
         let mut bytes = Vec::new();
         string(&mut bytes, value.as_bytes());
         bytes
+    }
+
+    #[test]
+    fn the_shape_sizes_per_layer_table_tensors_inside_the_file() {
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(3_u64.to_le_bytes());
+        bytes.extend(1_u64.to_le_bytes());
+        string(&mut bytes, b"general.architecture");
+        bytes.extend(8_u32.to_le_bytes());
+        bytes.extend(text("llama"));
+        for (name, offset) in [
+            ("token_embd.weight", 0_u64),
+            ("per_layer_token_embd.weight", 1024),
+            ("blk.0.attn_q.weight", 4096),
+        ] {
+            string(&mut bytes, name.as_bytes());
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(256_u64.to_le_bytes());
+            bytes.extend(8_u32.to_le_bytes());
+            bytes.extend(offset.to_le_bytes());
+        }
+        bytes.resize(bytes.len().div_ceil(32) * 32 + 8192, 0);
+        let (_, shape) = read_gguf_shape(&mut Cursor::new(bytes)).unwrap();
+        assert_eq!(shape.per_layer_table_bytes, Some(3072));
+        assert_eq!(shape.tied_embedding_bytes, Some(1024));
     }
 
     #[test]
