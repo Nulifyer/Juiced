@@ -799,6 +799,29 @@ fn text(value: &str) -> Vec<u8> {
     bytes
 }
 
+#[test]
+fn gguf_companions_bind_one_projector_and_one_table() {
+    let directory = tempfile::tempdir().unwrap();
+    let model = directory.path().join("model.gguf");
+    std::fs::write(&model, qwen3_gguf()).unwrap();
+    let (format, _) = models::detect(&model).unwrap();
+    let companion = |name: &str, role| models::Companion {
+        name: name.to_owned(),
+        role,
+    };
+    use crate::artifacts::ArtifactRole;
+    let projector = companion("mmproj", ArtifactRole::Projector);
+    let table = companion("ple", ArtifactRole::ExternalTensor);
+    let arguments =
+        models::companion_arguments(&format, &[projector.clone(), table.clone()]).unwrap();
+    assert_eq!(
+        arguments,
+        ["--mmproj", "{member:mmproj}", "--ple", "{member:ple}"]
+    );
+    let second = companion("ple-again", ArtifactRole::ExternalTensor);
+    assert!(models::companion_arguments(&format, &[table, second]).is_err());
+}
+
 fn qwen3_gguf() -> Vec<u8> {
     let u32_value = |value: u32| value.to_le_bytes().to_vec();
     gguf(&[

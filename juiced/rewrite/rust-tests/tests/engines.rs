@@ -1223,6 +1223,93 @@ async fn linked_split_models_find_their_parts_and_projector_in_place() {
     assert_eq!(refused["error"]["code"], "split_part_missing");
 }
 
+/// Part 1 of a split model with a per-layer embedding table, whose part 2 is published as a
+/// separate table file.
+fn table_model_part() -> Vec<u8> {
+    use support::gguf::Entry::*;
+    support::gguf::build(&[
+        ("general.architecture", Text("llama")),
+        ("llama.context_length", U32(2048)),
+        ("llama.block_count", U32(2)),
+        ("llama.embedding_length", U32(64)),
+        ("llama.attention.head_count", U32(4)),
+        ("llama.attention.head_count_kv", U32(2)),
+        ("llama.attention.key_length", U32(16)),
+        ("llama.attention.value_length", U32(16)),
+        ("llama.vocab_size", U32(1000)),
+        ("llama.ple.embedding_length", U32(16)),
+        ("split.no", U32(0)),
+        ("split.count", U32(2)),
+    ])
+}
+
+#[tokio::test]
+async fn a_linked_split_with_a_separate_table_launches_with_it_in_system_memory() {
+    let imports = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(imports.path()).unwrap();
+    let server = engine_server_with(|config| config["import_roots"] = json!([root])).await;
+    install_llama(&server).await;
+    let folder = root.join("ista");
+    std::fs::create_dir_all(folder.join("ngram")).unwrap();
+    let first = folder.join("Table-IQ3_S-00001-of-00002.gguf");
+    std::fs::write(&first, table_model_part()).unwrap();
+    let table = folder.join("ngram/Table-ngram-Q8_0.gguf");
+    std::fs::write(&table, split_part(2, 2)).unwrap();
+    let wrong_count = folder.join("ngram/Other-ngram.gguf");
+    std::fs::write(&wrong_count, split_part(2, 3)).unwrap();
+
+    let (status, refused) = server
+        .post("juiced/models/add", json!({"path": first, "id": "missing"}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["error"]["code"], "split_part_missing");
+    for (candidate, code) in [(&first, "table_invalid"), (&wrong_count, "table_mismatch")] {
+        let (status, refused) = server
+            .post(
+                "juiced/models/add",
+                json!({"path": first, "table": candidate, "id": "refused"}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+    }
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"path": first, "table": table, "id": "Table-IQ3_S", "policy": "on-demand"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert!(
+        has_pair(&added["execution_profile"]["args"], "--ple", "{member:ple}"),
+        "{added}"
+    );
+    assert_eq!(
+        added["estimate"]["file_bytes"],
+        table_model_part().len() + split_part(2, 2).len(),
+        "{added}"
+    );
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(&server.config_path).unwrap()).unwrap();
+    let model = saved["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "Table-IQ3_S")
+        .unwrap();
+    assert_eq!(
+        model["companions"],
+        json!([{"name": "ple", "role": "external-tensor", "path": table}])
+    );
+    chat(&server, "Table-IQ3_S").await;
+    assert_eq!(launched(&server, "--model").as_deref(), first.to_str());
+    assert_eq!(launched(&server, "--ple").as_deref(), table.to_str());
+    assert_eq!(
+        launched(&server, "--override-tensor").as_deref(),
+        Some("per_layer_token_embd=CPU")
+    );
+}
+
 /// Writes `models--owner--name` with content-addressed blobs behind snapshot links, the
 /// layout `huggingface_hub` leaves behind.
 fn cache_repo(hub: &Path, repo: &str, files: &[(&str, Vec<u8>)]) -> PathBuf {

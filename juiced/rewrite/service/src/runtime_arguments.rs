@@ -575,6 +575,7 @@ fn member_flag(flag: &str, adapter: Provider, server_phase: bool) -> Option<Arti
         },
         Provider::LlamaCpp => match flag {
             "-mm" | "--mmproj" => Some(ArtifactRole::Projector),
+            "--ple" => Some(ArtifactRole::ExternalTensor),
             _ => None,
         },
         Provider::TheNoise => match flag {
@@ -1995,6 +1996,42 @@ mod tests {
             assert_eq!(error.code, "unbound_runtime_side_input", "{flag}");
             assert!(!error.to_string().contains("private-value"));
         }
+    }
+
+    #[test]
+    fn llama_tables_bind_only_as_companions() {
+        let mut input = base();
+        input.extend(args(&["--ple", "/private/table.gguf"]));
+        let error = validate(Provider::LlamaCpp, &input).unwrap_err();
+        assert_eq!(error.code, "invalid_runtime_binding");
+        let mut input = base();
+        input.extend(args(&["--ple", "{member:ple}"]));
+        let template = validate(Provider::LlamaCpp, &input).unwrap();
+        assert_eq!(
+            template.member_requirements().collect::<Vec<_>>(),
+            vec![("ple", ArtifactRole::ExternalTensor)]
+        );
+        let resolved = template
+            .resolve(Bindings {
+                model: "/m.gguf",
+                port: 9,
+                cache: "/c",
+                members: &[Member {
+                    name: "ple",
+                    role: ArtifactRole::ExternalTensor,
+                    path: "/models/ngram-Q8_0.gguf",
+                }],
+            })
+            .unwrap();
+        assert!(
+            resolved
+                .windows(2)
+                .any(|pair| pair == ["--ple", "/models/ngram-Q8_0.gguf"])
+        );
+        assert_eq!(
+            passthrough(Provider::LlamaCpp, "--ple"),
+            Passthrough::Companion
+        );
     }
 
     #[test]
