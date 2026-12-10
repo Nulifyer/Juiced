@@ -469,6 +469,20 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         ),
         (MANY_REPO, many_repo()),
         (
+            "fixture/Inside-GGUF",
+            vec![
+                file(
+                    "Inside-BF16-00001-of-00002.gguf",
+                    split(3).split(0, 2, 4).file(32, 8_000),
+                ),
+                file(
+                    "Inside-BF16-00002-of-00002.gguf",
+                    super::test_gguf::Gguf::ngram_table(1, 2, 4).file(33, 3_000),
+                ),
+                file("Inside-IQ1_M.gguf", split(4).file(34, 5_000)),
+            ],
+        ),
+        (
             "fixture/Incidental-GGUF",
             vec![
                 file("Incidental-Q8_0.gguf", split(3).file(31, 4_000)),
@@ -3362,4 +3376,28 @@ async fn the_all_format_pass_adds_a_few_generative_checkpoints_only() {
         "{:?}",
         ids(&vllm)
     );
+}
+
+#[tokio::test]
+async fn a_build_beside_a_table_part_says_its_size_counts_a_table_inside() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some("fixture/Inside-GGUF".into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let inside = entry(&opened, "fixture/Inside-GGUF");
+    let split = quant(inside, "Inside-BF16-00001-of-00002.gguf");
+    assert_eq!(split["table"]["file"], "Inside-BF16-00002-of-00002.gguf");
+    assert_eq!(split["model_bytes"], 8_000);
+    assert_eq!(split.get("table_inside"), None);
+    let single = quant(inside, "Inside-IQ1_M.gguf");
+    assert_eq!(single["table_inside"], true);
+    assert_eq!(single["model_bytes"], 5_000);
 }

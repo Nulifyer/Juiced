@@ -2843,6 +2843,14 @@ fn entry_json(
             .enumerate()
             .map(|(index, variant)| {
                 let mut row = variant_json(entry, variant, presence, cache, pullable, store);
+                // A sibling with a table part shows the model has per-layer tables; a build
+                // without one keeps them inside its own files, so its size counts them.
+                if variant.table.is_none()
+                    && variant.checkpoint.is_none()
+                    && variants.iter().any(|sibling| sibling.table.is_some())
+                {
+                    row["table_inside"] = json!(true);
+                }
                 if let Some(pick) = preferred.filter(|pick| pick.index == index) {
                     row["default"] = json!({"fits": pick.fits});
                 }

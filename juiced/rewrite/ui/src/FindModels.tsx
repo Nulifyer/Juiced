@@ -18,7 +18,11 @@ import { useResource } from "./useResource";
 
 const fit = (size: number | null, machine: Machine, engine?: string | null) => fitLabel(quantFit(size, engine, machine), engine, machine);
 /** Where a hub quant would run; one no engine takes can't run anywhere. */
-const quantFitLabel = (quant: Quant, machine: Machine): [string, FitTone] => quant.unsupported ? ["No engine runs this", "bad"] : fit(quant.modelBytes, machine, quant.engine);
+function quantFitLabel(quant: Quant, machine: Machine): [string, FitTone] {
+  if (quant.unsupported) return ["No engine runs this", "bad"];
+  const [label, tone] = fit(quant.modelBytes, machine, quant.engine);
+  return [quant.tableInside && tone !== "quiet" ? `${label} (estimate)` : label, tone];
+}
 const companionName = (file: Companion) => file.label ?? file.file.split("/").pop() ?? file.file;
 const compact = (value: number | null) => value === null ? null : value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
 
@@ -422,6 +426,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           {users.length > 0 && <div><dt>Used by</dt><dd><span className="used-by">{users.map((id) => <button key={id} className="link-button" onClick={() => onOpenModel(id)}>{id}</button>)}</span></dd></div>}
         </dl>
         {quant.unsupported && <p className="inline-warning">{unsupportedText(quant.unsupported)}</p>}
+        {quant.tableInside && !quant.unsupported && <p className="field-help">This build likely holds its n-gram table inside its files. The engine reads the table from disk, so the size and fit count more memory than it needs.</p>}
         {checkpoint && <div className="checkpoint-files"><span className="field-label">Files <HelpTip label="Checkpoint files">The weights, config and tokenizer files the engine reads as one folder. READMEs, images and other formats are skipped.</HelpTip></span><ul aria-label="Checkpoint files">{quant.files.map((part) => <li key={part.file}><span className="break-word">{part.member ?? part.file}</span><span className="numeric muted">{bytes(part.bytes)}</span></li>)}</ul></div>}
         {onNpu && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
         {progress(quant) !== null && <><progress aria-label="Download progress" max={100} value={progress(quant)!} /><p className="field-help">{quantWords.downloading(progress(quant)!)}{thenPolicy ? ` · then installed as ${policyNames[thenPolicy as Policy] ?? thenPolicy}` : ""}</p></>}
