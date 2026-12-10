@@ -45,6 +45,7 @@ group("barista", () => {
   test("describes reads, approvals and outcomes in plain words", () => {
     expect(describe("juiced_list_models", {})).toBe("Checked models");
     expect(describe("juiced_search_models", { query: "qwen" })).toBe("Searched for \"qwen\"");
+    expect(describe("juiced_search_models", {}), "no query lists what is trending").toBe("Browsed trending models");
     expect(describe("juiced_load", { model: "Ornith-1.5-35B-A3B-GGUF-Q6_K" })).toBe("Load Ornith-1.5-35B-A3B-GGUF-Q6_K?");
     expect(describe("juiced_set_policy", { model: "m", policy: "hot" })).toBe("Set m to Hot?");
     expect(describe("juiced_set_model_settings", { model: "m", changes: { context_tokens: 8192, gpu_layers: null }, apply: "reload" })).toBe("Change m: context tokens 8192, gpu layers automatic, and reload it now?");

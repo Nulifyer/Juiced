@@ -1,9 +1,13 @@
 import { wordsMatch } from "./search";
 export type QuantJob = { id: string; state: string; downloaded_bytes: number; expected_bytes: number | null };
 export type QuantFile = { file: string; bytes: number | null; member: string | null };
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; file: string; parts: number; bytes: number | null; recommended: boolean; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
-export type LibraryModel = { id: string; repo: string; name: string; nativeId: string | null; publisher: string | null; task: string | null; source: "catalog" | "huggingface" | "local" | "flm"; downloads: number | null; likes: number | null; license: string | null; gated: boolean; quants: Quant[] };
-export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; pullable: boolean; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+/** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
+export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
+/** `listing` is a row from a hub page: file names without sizes until the repository is opened. */
+export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; estimate: Estimate | null; quants: Quant[] };
+/** `partial`: the service stopped at its page cap with fewer matches than asked for. */
+export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
 export type Pull = { id: string; state: string; error: string | null; repo: string; label: string | null; files: PullFile[]; set: string | null };
 
@@ -18,22 +22,26 @@ const list = (value: unknown, limit: number) => Array.isArray(value) ? value.sli
 export function parseSearch(value: unknown): SearchResult {
   const item = record(value), sources = record(item.sources ?? {}), hub = record(sources.huggingface ?? {}), page = record(item.page ?? {});
   return {
-    generation: number(item.artifact_generation) ?? 0, offline: item.offline === true, hub: text(hub.status) ?? "unavailable", authenticated: hub.authenticated === true, next: text(page.next_cursor),
-    models: list(item.data, 64).map((model) => ({
-      id: text(model.id) ?? text(model.repo) ?? "", repo: text(model.repo) ?? "", name: text(model.name) ?? text(model.repo) ?? "", nativeId: text(model.native_id), publisher: text(model.publisher), task: text(model.task),
-      source: model.source === "catalog" || model.source === "local" ? model.source : "huggingface",
+    generation: number(item.artifact_generation) ?? 0, offline: item.offline === true, hub: text(hub.status) ?? "unavailable", authenticated: hub.authenticated === true, next: text(page.next_cursor), partial: page.partial === true,
+    models: list(item.data, 64).map((model) => {
+      const estimate = model.estimate && typeof model.estimate === "object" ? record(model.estimate) : null;
+      return {
+      id: text(model.id) ?? text(model.repo) ?? "", repo: text(model.repo) ?? "", name: text(model.name) ?? text(model.repo) ?? "", publisher: text(model.publisher), task: text(model.task),
+      source: model.source === "local" ? "local" as const : "huggingface" as const, listing: model.metadata === "listing",
       downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true,
+      estimate: estimate && number(estimate.bytes) !== null ? { bytes: number(estimate.bytes)!, label: text(estimate.label), basis: estimate.basis === "files" ? "files" as const : "parameters" as const } : null,
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
-          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), recommended: quant.recommended === true, pullable: quant.pullable === true,
+          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), pullable: quant.pullable === true,
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
           jobs: list(quant.jobs, 16).map((job) => ({ id: text(job.id) ?? "", state: text(job.state) ?? "", downloaded_bytes: number(job.downloaded_bytes) ?? 0, expected_bytes: number(job.expected_bytes) })),
           users: null, traits: [],
         };
       }),
-    })),
+      };
+    }),
   };
 }
 
@@ -55,7 +63,7 @@ export function progress(quant: Quant): number | null {
 const common = ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0", "F16", "BF16", "MXFP4"];
 /** The few quants a result card or a model's quant list shows before the rest. */
 export function featured(quants: Quant[]): Quant[] {
-  const picked = quants.filter((quant) => quant.recommended || quant.present || quant.jobs.length > 0 || quant.kind === "checkpoint" || common.includes(quant.label.toUpperCase().replace(/^UD-/, "")));
+  const picked = quants.filter((quant) => quant.present || quant.jobs.length > 0 || quant.kind === "checkpoint" || common.includes(quant.label.toUpperCase().replace(/^UD-/, "")));
   return (picked.length ? picked : quants.slice(0, 4)).slice(0, 6).sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0));
 }
 
@@ -116,23 +124,24 @@ export const flmJob = (flm: Flm, checkpoint: string) => [...flm.jobs].reverse().
  * FastFlowLM's chat checkpoints as search results: one model per family, one quant per size tag.
  * Only chat checkpoints can be added, so the others are left out.
  */
-export function flmResults(flm: Flm | null, query: string, task: string | null): LibraryModel[] {
+export function flmResults(flm: Flm | null, query: string, task: string | null, size: SizeBucket | null = null): LibraryModel[] {
   if (!flm?.available || (task !== null && task !== "chat")) return [];
   const families = new Map<string, Quant[]>();
   for (const item of flm.models) {
     if (item.kind !== "chat") continue;
     const cut = item.checkpoint.indexOf(":"), family = cut > 0 ? item.checkpoint.slice(0, cut) : item.checkpoint;
     if (!wordsMatch(`${item.checkpoint} ${item.labels.join(" ")} fastflowlm flm npu`, query)) continue;
+    if (size && !inSize(parameterCount(cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint), size)) continue;
     // FastFlowLM reports the footprint in GiB, the unit the service reserves for it.
     const bytes = item.footprint_gb === null ? null : Math.round(item.footprint_gb * 1024 ** 3);
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, file: item.checkpoint, parts: 1, bytes, recommended: false, pullable: true,
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, pullable: true,
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, nativeId: null, publisher: "FastFlowLM", task: "chat", source: "flm" as const, downloads: null, likes: null, license: null, gated: false, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, estimate: null, quants }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };
@@ -161,121 +170,73 @@ export function fitLabel(fit: Fit, engine: string | null | undefined, machine: M
   return ["Likely too big for this machine", "bad"];
 }
 
-const GiB = 1024 ** 3;
-export const sizeBuckets = [["small", "Under 2 GiB", 0, 2 * GiB], ["medium", "2 to 8 GiB", 2 * GiB, 8 * GiB], ["large", "8 to 24 GiB", 8 * GiB, 24 * GiB], ["huge", "Over 24 GiB", 24 * GiB, Infinity]] as const;
+/** Parameter-count classes; the hub applies them, so every page is already narrowed. */
+export const sizeBuckets = [["small", "Under 4B parameters"], ["medium", "4B to 14B"], ["large", "14B to 40B"], ["huge", "Over 40B"]] as const;
 export type SizeBucket = typeof sizeBuckets[number][0];
+const sizeBounds: Record<SizeBucket, [number, number]> = { small: [0, 4e9], medium: [4e9, 14e9], large: [14e9, 40e9], huge: [40e9, Infinity] };
+/** A size tag such as `8b` or `300m` as a parameter count. */
+export function parameterCount(tag: string): number | null {
+  const match = /^(\d+(?:\.\d+)?)([bm])$/i.exec(tag.trim());
+  return match ? Number(match[1]) * (match[2]!.toLowerCase() === "b" ? 1e9 : 1e6) : null;
+}
+export const inSize = (parameters: number | null, size: SizeBucket) => parameters !== null && parameters >= sizeBounds[size][0] && parameters < sizeBounds[size][1];
 export type FitFilter = "gpu" | "memory" | "npu";
-export const sorts = [["match", "Best match"], ["downloads", "Most downloads"], ["size", "Smallest first"]] as const;
+/** Hub orders. Best match needs search text: it re-ranks each page by how well names match. */
+export const sorts = [["trending", "Trending"], ["downloads", "Most downloads"], ["likes", "Most liked"], ["updated", "Recently updated"], ["created", "Newest"], ["match", "Best match"]] as const;
 export type Sort = typeof sorts[number][0];
-export type ResultFilters = { fit: FitFilter | null; size: SizeBucket | null; sort: Sort };
-export type ResultView = { model: LibraryModel; quants: Quant[] };
+/** The order a search uses: the chosen one, or best match with text and trending without. */
+export const effectiveSort = (sort: Sort | null, query: string): Sort => sort === "match" && !query.trim() ? "trending" : sort ?? (query.trim() ? "match" : "trending");
 
-/** Whether one quant passes the hardware and size filters. "Fits memory" includes what fits the GPU. */
-export function quantMatches(quant: Quant, filters: Pick<ResultFilters, "fit" | "size">, machine: Machine): boolean {
-  if (filters.fit) {
-    const fit = quantFit(quant.bytes, quant.engine, machine);
-    if (filters.fit === "memory" ? fit !== "gpu" && fit !== "memory" : fit !== filters.fit) return false;
-  }
-  if (filters.size) {
-    const [, , from, to] = sizeBuckets.find(([id]) => id === filters.size)!;
-    if (quant.bytes === null || quant.bytes < from || quant.bytes >= to) return false;
-  }
-  return true;
+/** The memory a hardware filter allows; the service keeps repositories whose smallest variant fits it. */
+export function fitBudget(fit: FitFilter | null, machine: Machine): number | null {
+  if (fit === "gpu") return machine.gpu;
+  if (fit === "memory") return Math.max(machine.gpu ?? 0, machine.ram ?? 0) || null;
+  return null;
 }
 
-/** Each model with the quants that pass the filters; a model none of whose quants pass is dropped. */
-export function filterResults(models: LibraryModel[], filters: ResultFilters, machine: Machine): ResultView[] {
-  const narrowed = filters.fit !== null || filters.size !== null;
-  const views = models.map((model) => ({ model, quants: narrowed ? model.quants.filter((quant) => quantMatches(quant, filters, machine)) : model.quants })).filter((view) => !narrowed || view.quants.length > 0);
-  if (filters.sort === "match") return views;
-  const smallest = (view: ResultView) => view.quants.reduce((least, quant) => quant.bytes !== null && quant.bytes < least ? quant.bytes : least, Infinity);
-  const rank = filters.sort === "downloads" ? (view: ResultView) => -(view.model.downloads ?? -1) : smallest;
-  return views.map((view, index) => ({ view, index })).sort((left, right) => rank(left.view) - rank(right.view) || left.index - right.index).map((entry) => entry.view);
-}
-
-/** Quants most repositories publish, in the order a row prefers them when nothing is recommended. */
+/** Quants most repositories publish, in the order a row prefers them. */
 const preferred = ["Q4_K_M", "UD-Q4_K_XL", "Q4_K_S", "Q4_0", "Q5_K_M", "Q6_K", "Q8_0"];
 const fits = (quant: Quant, machine: Machine) => { const fit = quantFit(quant.bytes, quant.engine, machine); return fit === "gpu" || fit === "memory" || fit === "npu"; };
 
 /**
- * The one quant a result row offers: what is on disk, then what is downloading, then the recommended
- * quant, then a common quant that fits this machine, then the largest that fits, then the smallest.
+ * The one quant a result row offers: what is on disk, then what is downloading, then a common quant
+ * that fits this machine, then the largest that fits, then the smallest.
  */
 export function rowQuant(quants: Quant[], machine: Machine): Quant | undefined {
   const bySize = [...quants].sort((left, right) => (left.bytes ?? Infinity) - (right.bytes ?? Infinity));
   const fitting = bySize.filter((quant) => fits(quant, machine));
-  return quants.find((quant) => quant.present) ?? quants.find((quant) => progress(quant) !== null) ?? quants.find((quant) => quant.recommended)
+  return quants.find((quant) => quant.present) ?? quants.find((quant) => progress(quant) !== null)
     ?? preferred.map((label) => fitting.find((quant) => quant.label.toUpperCase() === label)).find(Boolean)
     ?? fitting.at(-1) ?? bySize[0];
 }
 
-/** The types Discover suggests models for, in the order it lists them. */
-export const suggestedTasks = ["chat", "embeddings", "transcription", "tts", "image"] as const;
-export const suggestionLimit = 6;
-const sideCap = 4 * GiB;
-export type Suggestion = { model: LibraryModel; quant: Quant };
-
-/**
- * A short list of recommended models for this machine, from the catalog: for each type, the largest
- * recommended quant that fits a share of GPU memory (RAM without a GPU). Chat gets two, one within
- * half of that memory, at the largest quant up to 8 bits that fits that half, and one within an
- * eighth; every other type gets one within an eighth. The
- * eighth is capped at 4 GiB so those stay quick downloads. Models with a quant on disk or
- * downloading, gated models and quants of unknown size are left out.
- */
-export function suggest(models: LibraryModel[], machine: Machine): Suggestion[] {
-  const capacity = machine.gpu ?? machine.ram;
-  const main = capacity === null ? sideCap : capacity / 2, side = capacity === null ? sideCap : Math.min(capacity / 8, sideCap);
-  const known = machine.gpu !== null || machine.ram !== null;
-  const candidates = models.flatMap((model): Suggestion[] => {
-    if (model.source !== "catalog" || model.gated || model.quants.some((quant) => quant.present || quant.presentFiles > 0 || progress(quant) !== null)) return [];
-    const quant = model.quants.find((entry) => entry.recommended);
-    return quant && quant.bytes !== null && quant.pullable && (!known || fits(quant, machine)) ? [{ model, quant }] : [];
-  }).sort((left, right) => right.quant.bytes! - left.quant.bytes!);
-  const picked: Suggestion[] = [];
-  for (const task of suggestedTasks) for (const budget of task === "chat" ? [main, side] : [side]) {
-    const pick = candidates.find((entry) => entry.model.task === task && entry.quant.bytes! * headroom <= budget && !picked.some((taken) => taken.model.id === entry.model.id));
-    if (pick) picked.push(budget === main && known ? { model: pick.model, quant: sharpest(pick, budget, machine) } : pick);
-  }
-  return picked.slice(0, suggestionLimit);
-}
-
-/** Past 8 bits a quant only grows; these are the unquantized exports. */
-const unquantized = /(^|[^a-z0-9])(b?f16|f32)($|[^a-z0-9])/i;
-/**
- * The recommended quant is sized for a modest machine. Where the first chat model's share has
- * room, the suggestion takes the largest quant of that model that still fits it.
- */
-function sharpest(pick: Suggestion, budget: number, machine: Machine): Quant {
-  return pick.model.quants.reduce((best, quant) => quant.label && !unquantized.test(quant.label) && quant.bytes !== null && quant.pullable && quant.bytes > best.bytes! && quant.bytes * headroom <= budget && fits(quant, machine) ? quant : best, pick.quant);
-}
-
-export type Search = { query: string; task: string | null; engine: string | null; fit: FitFilter | null; size: SizeBucket | null };
-/** Search text or any filter makes a search; without them Discover lists suggestions. Sort only orders results. */
-export const isSearch = (search: Search) => search.query.trim() !== "" || search.task !== null || search.engine !== null || search.fit !== null || search.size !== null;
+export type Search = { query: string; task: string | null; engine: string | null; sort: Sort | null; size: SizeBucket | null; fitBytes: number | null };
 export const searchPageSize = 12;
-/** One page of a search. Type and engine go to the service; hardware and size narrow its pages here. */
-export function searchPath(search: Pick<Search, "query" | "task" | "engine">, cursor?: string): string {
+/** One page of a search; every filter but the NPU goes to the service, which fills the page. */
+export function searchPath(search: Search, cursor?: string): string {
   const params = new URLSearchParams({ limit: String(searchPageSize) });
   if (search.query.trim()) params.set("q", search.query.trim());
   if (search.task) params.set("task", search.task);
   if (search.engine) params.set("engine", search.engine);
+  params.set("sort", effectiveSort(search.sort, search.query));
+  if (search.size) params.set("size", search.size);
+  if (search.fitBytes) params.set("fit_bytes", String(Math.floor(search.fitBytes)));
   if (cursor) params.set("cursor", cursor);
   return `juiced/library/search?${params}`;
 }
-/** The catalog models of one suggested type, with the sizes `suggest` chooses by. */
-export const suggestionPath = (task: string) => `juiced/library/search?source=catalog&task=${task}&limit=20`;
+/** One repository with its exact files, sizes and digests. */
+export const repoPath = (repo: string) => `juiced/library/search?${new URLSearchParams({ repo })}`;
 
 /** Pages of one search as a single result: models in page order, a repository listed once. */
 export function mergePages(pages: SearchResult[]): SearchResult | null {
   const first = pages[0];
   if (!first) return null;
-  const ids = new Set<string>(), repos = new Set<string>(), models: LibraryModel[] = [];
+  const repos = new Set<string>(), models: LibraryModel[] = [];
   for (const model of pages.flatMap((page) => page.models)) {
     const repo = model.repo.toLowerCase();
-    // Several catalog models share a repository; a hub entry repeats one only by repository.
-    if (model.source === "catalog" ? ids.has(model.id) : repos.has(repo)) continue;
-    ids.add(model.id); repos.add(repo); models.push(model);
+    if (repos.has(repo)) continue;
+    repos.add(repo); models.push(model);
   }
-  return { ...first, models, next: pages.at(-1)!.next };
+  const last = pages.at(-1)!;
+  return { ...first, models, next: last.next, partial: last.partial };
 }
