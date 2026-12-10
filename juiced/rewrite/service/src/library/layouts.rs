@@ -214,6 +214,20 @@ impl KnownLayouts {
             })
     }
 
+    /// Every repository with a name search text can match: each known repository with its
+    /// set names, then each alias with its native name.
+    pub fn named(&self) -> impl Iterator<Item = (&str, String)> {
+        let repos = self.repos.iter().map(|known| {
+            let sets: Vec<&str> = known.sets.iter().map(|set| set.name.as_str()).collect();
+            (known.repo.as_str(), sets.join(" "))
+        });
+        let aliases = self
+            .aliases
+            .iter()
+            .map(|alias| (alias.repo.as_str(), alias.name.clone()));
+        repos.chain(aliases)
+    }
+
     /// The set a pull of `primary` from `repo` publishes, for the name it suggests.
     pub fn set_for(&self, repo: &str, primary: &str) -> Option<&FileSet> {
         self.sets(repo).iter().find(|set| set.primary == primary)

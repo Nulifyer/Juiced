@@ -19,6 +19,9 @@ const SINGLE_REPO: &str = "fixture/Tiny-GGUF";
 const TABLE_REPO: &str = "fixture/Table-GGUF";
 const MISMATCH_REPO: &str = "fixture/Mismatch-GGUF";
 const BROKEN_REPO: &str = "fixture/Broken-GGUF";
+/// No pipeline tag and no listing row for `kokoro`, as on the Hub: only its known layout
+/// finds it.
+const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 34;
@@ -123,8 +126,8 @@ fn listed() -> Vec<Value> {
     }
     items.push(json!({"id": "fixture/Small-Late-GGUF", "downloads": 2, "pipeline_tag": "text-generation", "tags": ["gguf"],
                       "gguf": gguf(500_000_000, Some(8192), "qwen3"), "siblings": [{"rfilename": "Small-Late-Q4_K_M.gguf"}]}));
-    items.push(json!({"id": "mikkoph/kokoro-onnx", "downloads": 40, "pipeline_tag": "text-to-speech", "tags": ["onnx"], "sha": REVISION,
-                      "siblings": [{"rfilename": "kokoro-v1.0.onnx"}, {"rfilename": "voices-v1.0.bin"}, {"rfilename": "README.md"}]}));
+    items.push(json!({"id": "fixture/Kokoro-82M-GGUF", "downloads": 45, "pipeline_tag": "text-to-speech", "tags": ["gguf"],
+                      "siblings": [{"rfilename": "Kokoro-82M-Q8_0.gguf"}]}));
     items.push(json!({"id": "fixture/Kokoro-Unrunnable-ONNX", "downloads": 30, "pipeline_tag": "text-to-speech", "tags": ["onnx"],
                       "siblings": [{"rfilename": "onnx/model.onnx"}, {"rfilename": "config.json"}]}));
     items.push(json!({"id": "ggerganov/whisper.cpp", "downloads": 50, "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper"],
@@ -253,11 +256,18 @@ async fn info_response(fake: &Fake, repo: &str, revision: Option<&str>) -> Respo
         })
         .chain([json!({"rfilename": "README.md", "size": 12}), json!({"rfilename": 7})])
         .collect();
-    axum::Json(json!({
+    let mut body = json!({
         "id": repo, "sha": REVISION, "downloads": 900, "likes": 12,
         "cardData": {"license": "apache-2.0"}, "gated": false, "siblings": siblings,
-    }))
-    .into_response()
+    });
+    if let Some(pipeline) = listed()
+        .into_iter()
+        .find(|item| item["id"] == repo)
+        .and_then(|item| item.get("pipeline_tag").cloned())
+    {
+        body["pipeline_tag"] = pipeline;
+    }
+    axum::Json(body).into_response()
 }
 
 async fn info(
@@ -449,6 +459,22 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         (
             "moonshine-ai/moonshine-streaming",
             vec![file("onnx/tiny/encoder.ort", vec![7; 2_000])],
+        ),
+        (
+            KOKORO_REPO,
+            vec![
+                file("kokoro-v1.0.onnx", vec![8; 3_000]),
+                file("voices-v1.0.bin", vec![9; 1_000]),
+            ],
+        ),
+        (
+            "fixture/Kokoro-82M-GGUF",
+            vec![file(
+                "Kokoro-82M-Q8_0.gguf",
+                Gguf::new(400)
+                    .text("general.architecture", "kokoro")
+                    .file(10, 2_000),
+            )],
         ),
     ])
 }
@@ -1210,6 +1236,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
             "fixture/Large-7-GGUF",
             "fixture/Large-8-GGUF",
             "fixture/Small-Late-GGUF",
+            "fixture/Kokoro-82M-GGUF",
         ]
     );
 
@@ -1272,7 +1299,14 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         )
         .await
         .unwrap();
-    assert_eq!(ids(&ranked), ["fixture/Small-Late-GGUF"]);
+    assert_eq!(
+        ids(&ranked),
+        [
+            "fixture/Small-Late-GGUF",
+            "moonshine-ai/moonshine-streaming"
+        ],
+        "a known layout whose file set names the words follows the GGUF matches"
+    );
 
     let before = fixture.fake.info_requests.load(Ordering::Acquire);
     let exact = library
@@ -3012,12 +3046,16 @@ async fn a_text_search_also_finds_other_formats_exact_repositories_and_known_lay
     let kokoro = library.search(None, query("kokoro")).await.unwrap();
     assert_eq!(
         ids(&kokoro),
-        ["mikkoph/kokoro-onnx"],
-        "an ONNX repository with no runnable layout is left out"
+        ["fixture/Kokoro-82M-GGUF", KOKORO_REPO],
+        "the GGUF page, then the known layout the hub's text search missed; an ONNX export no engine runs is left out"
     );
-    let row = entry(&kokoro, "mikkoph/kokoro-onnx");
-    assert_eq!(row["task"], "tts");
-    assert_eq!(row["quants"][0]["kind"], "bundle");
+    let onnx = entry(&kokoro, KOKORO_REPO);
+    assert_eq!(onnx["quants"][0]["kind"], "bundle");
+    assert_eq!(onnx["quants"][0]["unsupported"], Value::Null);
+    let gguf = entry(&kokoro, "fixture/Kokoro-82M-GGUF");
+    assert_eq!(gguf["task"], "tts");
+    assert_eq!(gguf["quants"][0]["unsupported"], "no_engine");
+    assert_eq!(gguf["quants"][0]["pullable"], false);
     let filters: Vec<Option<&str>> = sent_since(from)
         .iter()
         .map(|sent| {
@@ -3033,26 +3071,36 @@ async fn a_text_search_also_finds_other_formats_exact_repositories_and_known_lay
         "a GGUF page, then every format"
     );
 
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let refused = library
+        .pull(
+            store,
+            PullRequest {
+                repo: "fixture/Kokoro-82M-GGUF".into(),
+                file: Some("Kokoro-82M-Q8_0.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: 0,
+                then: None,
+                skip_projector: false,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "library_no_engine");
+
+    let by_set_name = library.search(None, query("kokoro-v1")).await.unwrap();
+    assert!(ids(&by_set_name).contains(&KOKORO_REPO), "{by_set_name}");
+
     let whisper = library.search(None, query("whisper")).await.unwrap();
     assert_eq!(ids(&whisper), ["ggerganov/whisper.cpp"]);
-    assert_eq!(
-        entry(&whisper, "ggerganov/whisper.cpp")["task"],
-        "transcription"
-    );
-    assert_eq!(
-        entry(&whisper, "ggerganov/whisper.cpp")["quants"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let whisper = entry(&whisper, "ggerganov/whisper.cpp");
+    assert_eq!(whisper["task"], "transcription");
+    assert_eq!(whisper["quants"].as_array().unwrap().len(), 2);
 
     let moonshine = library.search(None, query("moonshine")).await.unwrap();
-    assert_eq!(
-        ids(&moonshine),
-        ["moonshine-ai/moonshine-streaming"],
-        "a known layout the listing misses is looked up by name"
-    );
+    assert_eq!(ids(&moonshine), ["moonshine-ai/moonshine-streaming"]);
     assert_eq!(
         entry(&moonshine, "moonshine-ai/moonshine-streaming")["engine"],
         "moonshine"
@@ -3081,19 +3129,19 @@ async fn a_text_search_also_finds_other_formats_exact_repositories_and_known_lay
             None,
             SearchQuery {
                 task: Some(Task::Tts),
-                ..query("")
+                ..query("kokoro")
             },
         )
         .await
         .unwrap();
-    assert_eq!(ids(&speech), ["mikkoph/kokoro-onnx"]);
+    assert_eq!(ids(&speech), ["fixture/Kokoro-82M-GGUF", KOKORO_REPO]);
     let sent = sent_since(from);
+    assert!(!sent.is_empty());
     assert!(sent.iter().all(|sent| {
         sent.get("pipeline_tag").map(String::as_str) == Some("text-to-speech")
             && !sent.contains_key("filter")
     }));
 }
-
 #[tokio::test]
 async fn a_pull_adds_the_best_matched_projector_unless_told_to_skip_it() {
     let fixture = fixture().await;

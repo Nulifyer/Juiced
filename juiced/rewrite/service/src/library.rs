@@ -49,8 +49,8 @@ use std::{
 const DEFAULT_LIMIT: usize = 10;
 /// Upstream pages one search reads at most while its filters drop rows.
 const FILL_PAGES: usize = 3;
-/// Repositories with a known layout that one text search looks up by name when the listing
-/// missed them.
+/// Repositories with a known layout or native name that one text search looks up when the
+/// listing missed them.
 const KNOWN_LOOKUPS: usize = 3;
 const QUERY_BYTES: usize = 128;
 const QUERY_TERMS: usize = 8;
@@ -290,6 +290,22 @@ struct Entry {
     variants: Option<Vec<quant::Variant>>,
     parameters: Option<u64>,
     estimate: Option<listing::Estimate>,
+}
+
+/// Why a variant can't run: no engine takes its task in this file format.
+const NO_ENGINE: &str = "no_engine";
+
+/// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
+/// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine.
+fn mark_engineless(repo: &str, task: Option<Task>, variants: &mut [quant::Variant]) {
+    if task != Some(Task::Tts) || layouts::known().repo(repo).is_some() {
+        return;
+    }
+    for variant in variants {
+        if variant.checkpoint.is_none() && variant.roles.is_empty() {
+            variant.unsupported.get_or_insert(NO_ENGINE);
+        }
+    }
 }
 
 /// What a search keeps from each listed repository.
@@ -1540,21 +1556,19 @@ impl Library {
         found.append(&mut others);
         if wide && blocked.is_none() {
             let typed = valid_repo(&text).then(|| text.clone());
-            let named: Vec<String> = layouts::known()
-                .repos
-                .iter()
-                .map(|known| known.repo.clone())
-                .filter(|repo| {
-                    let repo = repo.to_ascii_lowercase();
-                    terms.iter().all(|term| repo.contains(term.as_str()))
-                })
-                .filter(|repo| {
-                    !found
+            let mut named: Vec<String> = Vec::new();
+            for (repo, name) in layouts::known().named() {
+                let words = format!("{repo} {name}").to_ascii_lowercase();
+                if terms.iter().all(|term| words.contains(term.as_str()))
+                    && !named.iter().any(|known| known.eq_ignore_ascii_case(repo))
+                    && !found
                         .iter()
                         .any(|known| known.repo.eq_ignore_ascii_case(repo))
-                })
-                .take(KNOWN_LOOKUPS)
-                .collect();
+                {
+                    named.push(repo.to_owned());
+                }
+            }
+            named.truncate(KNOWN_LOOKUPS);
             let wanted: Vec<String> = typed
                 .iter()
                 .cloned()
@@ -1630,6 +1644,11 @@ impl Library {
             }
         }
         let mut entries = found;
+        for entry in &mut entries {
+            if let Some(variants) = &mut entry.variants {
+                mark_engineless(&entry.repo, entry.task, variants);
+            }
+        }
         let learned = store
             .as_ref()
             .map(|store| self.learned_digests(store))
@@ -1860,6 +1879,11 @@ impl Library {
             &info.files,
             info.summary.pipeline_tag.as_deref(),
         ));
+        mark_engineless(
+            &request.repo,
+            listing::classify(&info.summary),
+            &mut variants,
+        );
         let accepts = |variant: &quant::Variant, file: &String| {
             variant
                 .files
@@ -1910,12 +1934,22 @@ impl Library {
             .or(holding.first())
             .copied()
             .ok_or_else(|| invalid("Select files from exactly one quantization variant."))?;
-        if variant.unsupported.is_some() {
-            return Err(library_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "library_needs_joining",
-                "This model is published as raw byte pieces (.gguf.partNofM) that must be joined into one file before any engine can read it. Juiced can't join them.",
-            ));
+        match variant.unsupported {
+            None => {}
+            Some(NO_ENGINE) => {
+                return Err(library_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "library_no_engine",
+                    "No Juiced engine runs this text-to-speech model.",
+                ));
+            }
+            Some(_) => {
+                return Err(library_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "library_needs_joining",
+                    "This model is published as raw byte pieces (.gguf.partNofM) that must be joined into one file before any engine can read it. Juiced can't join them.",
+                ));
+            }
         }
         if !variant.complete {
             return Err(library_error(
@@ -2944,7 +2978,10 @@ fn variant_json(
         "model_bytes": variant.model_bytes(),
         "sha256": (variant.files.len() == 1 || !variant.roles.is_empty()).then(|| variant.files[0].sha256.clone()).flatten(),
         "files": files,
-        "pullable": pullable && entry.metadata == "huggingface" && variant.verifiable(),
+        "pullable": pullable
+            && entry.metadata == "huggingface"
+            && variant.verifiable()
+            && variant.unsupported.is_none(),
         "unsupported": variant.unsupported,
         "mtp": variant.mtp,
         "table": variant.table.as_ref().map(|slot| json!({
