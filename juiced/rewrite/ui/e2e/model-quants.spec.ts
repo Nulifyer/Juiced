@@ -42,8 +42,8 @@ test.describe("Model quants", () => {
       const section = inspector.getByRole("region", { name: "Quants", exact: true });
       const quants = section.getByRole("list", { name: "Quants of Qwen3-0.6B-GGUF" });
       await expect(quants.getByRole("listitem").filter({ hasText: "This model" })).toContainText("Q8_0");
-      await expect(quants.getByRole("button", { name: /^Get / })).toHaveCount(6);
-      await expect(section.getByRole("button", { name: "+4 more in Discover" })).toBeVisible();
+      await expect(quants.getByRole("button", { name: /^Get / })).toHaveCount(5);
+      await expect(section.getByRole("button", { name: "+5 more in Discover" })).toBeVisible();
       await expect(section.getByText("Checking Hugging Face…")).toHaveCount(0);
       await noHorizontalOverflow(page, "Model quants with downloads");
       await quants.getByRole("button", { name: "Get Q4_K_M" }).click();

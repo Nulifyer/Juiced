@@ -38,14 +38,38 @@ function ggufFile(entries: [string, string | number][], length: number) {
 const hubDigest = (file: HubFile) => file.declared ? "f".repeat(64) : new Bun.CryptoHasher("sha256").update(file.bytes).digest("hex");
 const gitBlob = (file: HubFile) => new Bun.CryptoHasher("sha1").update(`blob ${file.bytes.length}\0`).update(file.bytes).digest("hex");
 const smallFile = (path: string, text: string): HubFile => ({ path, bytes: new TextEncoder().encode(text), small: true });
-const hubRepos = new Map<string, { pipeline: string; downloads: number; files: HubFile[]; tags?: string[]; gated?: boolean }>([
+/** `gguf` is what the hub reports from a repository's GGUF headers; `trending` orders the default listing. */
+type HubRepo = { pipeline: string | null; downloads: number; files: HubFile[]; tags?: string[]; gated?: boolean; trending?: number; likes?: number; gguf?: { total?: number; architecture?: string; context_length?: number } };
+const declaredGguf = (name: string, parameters: number, labels: [string, number][]) => labels.map(([label, bits]): HubFile => ({ path: `${name}-${label}.gguf`, bytes: new Uint8Array(), declared: Math.round(parameters * bits / 8) }));
+/** Repositories that only fill the listing: enough of them to page, at sizes across every parameter class. */
+const listedRepos: [string, HubRepo][] = ([["Atlas", 7, 48], ["Beacon", 3, 41], ["Cirrus", 14, 39], ["Delta", 32, 37], ["Ember", 1, 35], ["Fjord", 70, 33], ["Grove", 8, 31], ["Harbor", 4, 29], ["Iris", 12, 27], ["Juniper", 2, 25], ["Kestrel", 27, 23], ["Lumen", 0.5, 21], ["Meridian", 24, 19], ["Nimbus", 9, 17]] as const).map(([name, billions, trending], index) => {
+  const parameters = billions * 1e9;
+  return [`fixture-labs/${name}-${billions}B-GGUF`, { pipeline: "text-generation", downloads: 1000 + index * 731, likes: 40 - index, trending, gguf: { total: parameters, architecture: "llama", context_length: 32768 }, files: declaredGguf(`${name}-${billions}B`, parameters, [["Q4_K_M", 4.89], ["Q6_K", 6.56], ["Q8_0", 8.5]]) }];
+});
+const hubRepos = new Map<string, HubRepo>([
   ["Qwen/Qwen3-0.6B", { pipeline: "text-generation", downloads: 9800000, tags: ["transformers", "safetensors"], files: [smallFile("config.json", '{"architectures":["Qwen3ForCausalLM"],"hidden_size":1024,"num_attention_heads":16,"num_key_value_heads":8,"num_hidden_layers":28,"head_dim":128,"max_position_embeddings":40960,"torch_dtype":"bfloat16"}'), smallFile("generation_config.json", '{"temperature":0.6}'), smallFile("tokenizer_config.json", '{"model_max_length":131072}'), smallFile("merges.txt", "#version: 0.2\n"), smallFile("vocab.json", "{}"), { path: "tokenizer.json", bytes: hubBytes(41, 64 * 1024) }, { path: "model.safetensors", bytes: new Uint8Array(), declared: 1503300328 }, smallFile("README.md", "# Qwen3-0.6B")] }],
   ["fixture-labs/Tiny-Classifier-ONNX", { pipeline: "text-classification", downloads: 3100, tags: ["onnx", "text-classification"], files: [smallFile("config.json", '{"architectures":["DistilBertForSequenceClassification"],"id2label":{"0":"safe","1":"phishing"}}'), smallFile("tokenizer.json", '{"version":"1.0","model":{"type":"WordPiece"}}'), smallFile("special_tokens_map.json", '{"cls_token":"[CLS]"}'), smallFile("vocab.txt", "[PAD]\n[UNK]\nhello\n"), { path: "model.onnx", bytes: Uint8Array.from({ length: 192 * 1024 }, (_, index) => index < 2 ? [8, 7][index]! : (index % 241) ^ 17) }, smallFile("README.md", "# Tiny classifier")] }],
   ["unsloth/Qwen3-0.6B-GGUF", { pipeline: "text-generation", downloads: 125000, files: ["Q2_K", "Q3_K_M", "Q4_0", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0", "F16", "IQ4_NL", "IQ2_XXS"].map((label, index): HubFile => ({ path: `Qwen3-0.6B-${label}.gguf`, bytes: hubBytes(index + 1, 4096 + index * 512) })).concat([{ path: "Qwen3-0.6B-BF16.gguf", bytes: new Uint8Array(), declared: 4 * 1024 ** 4 }]) }],
   ["fixture-labs/Tiny-Chat-GGUF", { pipeline: "text-generation", downloads: 4200, files: [{ path: "Tiny-Chat-Q4_K_M.gguf", bytes: hubBytes(31, 256 * 1024) }, { path: "Tiny-Chat-Q8_0.gguf", bytes: metadataGguf(2048, 96 * 1024) }] }],
   ["unsloth/Qwen3-1.7B-GGUF", { pipeline: "text-generation", downloads: 247000, files: [{ path: "Qwen3-1.7B-Q4_0.gguf", bytes: metadataGguf(4096, 48 * 1024) }, { path: "Qwen3-1.7B-Q8_0.gguf", bytes: new Uint8Array(), declared: 1834426016 }] }],
   ["nomic-ai/nomic-embed-text-v1-GGUF", { pipeline: "sentence-similarity", downloads: 61000, files: [{ path: "nomic-embed-text-v1.Q4_K_S.gguf", bytes: metadataGguf(2048, 32 * 1024) }, { path: "nomic-embed-text-v1.Q8_0.gguf", bytes: new Uint8Array(), declared: 146146432 }] }],
+  ["fixture-labs/Untagged-Chat-GGUF", { pipeline: null, downloads: 900, trending: 44, gguf: { total: 3e9, architecture: "qwen3", context_length: 8192 }, files: declaredGguf("Untagged-Chat", 3e9, [["Q4_K_M", 4.89], ["Q8_0", 8.5]]) }],
+  ["fixture-labs/Flux-Mini-GGUF", { pipeline: null, downloads: 700, trending: 43, gguf: { total: 12e9, architecture: "flux" }, files: declaredGguf("flux-mini", 12e9, [["Q4_0", 4.5], ["Q8_0", 8.5]]) }],
+  ...listedRepos,
 ]);
+const hubDates = new Map([...hubRepos.keys()].map((repo, index) => [repo, { created: new Date(Date.UTC(2026, 0, 1 + index * 7)).toISOString(), modified: new Date(Date.UTC(2026, 10, 30 - index)).toISOString() }]));
+const hubTags = (entry: HubRepo) => entry.tags ?? ["gguf", ...(entry.pipeline ? [entry.pipeline] : [])];
+/** `min:4B,max:14B` as bounds in parameters. */
+function parameterBounds(value: string | null): [number, number] {
+  let low = 0, high = Infinity;
+  for (const part of value?.split(",") ?? []) {
+    const match = /^(min|max):(\d+(?:\.\d+)?)([KMB])$/.exec(part.trim());
+    if (!match) continue;
+    const amount = Number(match[2]) * { K: 1e3, M: 1e6, B: 1e9 }[match[3] as "K" | "M" | "B"];
+    if (match[1] === "min") low = amount; else high = amount;
+  }
+  return [low, high];
+}
 const hubFiles = new Map<string, HubFile>([...hubRepos].flatMap(([repo, entry]) => entry.files.map((file): [string, HubFile] => [`/${repo}/resolve/${hubRevision}/${file.path}`, file])));
 function slowBody(bytes: Uint8Array, start: number, chunk: number, delay: number) {
   let position = start, cancelled = false;
@@ -62,18 +86,37 @@ function slowBody(bytes: Uint8Array, start: number, chunk: number, delay: number
 }
 function hub(url: URL): Response | undefined {
   if (url.pathname === "/api/models") {
-    const search = (url.searchParams.get("search") ?? "").toLowerCase();
+    const words = (url.searchParams.get("search") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     const pipeline = url.searchParams.get("pipeline_tag");
     const filters = url.searchParams.getAll("filter");
-    const has = (entry: { files: HubFile[] }, format: string) => entry.files.some((file) => file.path.endsWith(`.${format}`));
-    return Response.json([...hubRepos].filter(([repo, entry]) => repo.toLowerCase().includes(search) && (!pipeline || entry.pipeline === pipeline) && filters.every((format) => has(entry, format))).map(([id, entry]) => ({ id, downloads: entry.downloads, likes: 3, pipeline_tag: entry.pipeline, tags: entry.tags ?? ["gguf"] })));
+    const [low, high] = parameterBounds(url.searchParams.get("num_parameters"));
+    const sized = url.searchParams.has("num_parameters");
+    const has = (entry: HubRepo, format: string) => hubTags(entry).includes(format) || entry.files.some((file) => file.path.endsWith(`.${format}`));
+    const key = url.searchParams.get("sort") ?? "trendingScore";
+    const order = (repo: string, entry: HubRepo) => key === "downloads" ? entry.downloads : key === "likes" ? entry.likes ?? 3 : key === "lastModified" ? Date.parse(hubDates.get(repo)!.modified) : key === "createdAt" ? Date.parse(hubDates.get(repo)!.created) : entry.trending ?? entry.downloads / 1e6;
+    const matched = [...hubRepos].filter(([repo, entry]) => words.every((word) => repo.toLowerCase().includes(word)) && (!pipeline || entry.pipeline === pipeline) && filters.every((format) => has(entry, format))
+      && (!sized || (entry.gguf?.total !== undefined && entry.gguf.total >= low && entry.gguf.total <= high)))
+      .sort(([left, a], [right, b]) => order(right, b) - order(left, a));
+    const start = Number(/^from-(\d+)$/.exec(url.searchParams.get("cursor") ?? "")?.[1] ?? 0);
+    const limit = Math.max(1, Number(url.searchParams.get("limit") ?? 1000));
+    const page = matched.slice(start, start + limit);
+    const headers = new Headers();
+    if (start + limit < matched.length) {
+      const next = new URL(url); next.searchParams.set("cursor", `from-${start + limit}`);
+      headers.set("Link", `<${next}>; rel="next"`);
+    }
+    return Response.json(page.map(([id, entry]) => ({
+      id, sha: hubRevision, downloads: entry.downloads, likes: entry.likes ?? 3, trendingScore: entry.trending ?? 0, lastModified: hubDates.get(id)!.modified, createdAt: hubDates.get(id)!.created,
+      ...(entry.pipeline ? { pipeline_tag: entry.pipeline } : {}), tags: hubTags(entry), gated: entry.gated ?? false, ...(entry.gguf ? { gguf: entry.gguf } : {}),
+      siblings: [...entry.files.map((file) => ({ rfilename: file.path })), { rfilename: ".gitattributes" }],
+    })), { headers });
   }
   const info = /^\/api\/models\/([^/]+\/[^/]+)(?:\/revision\/([0-9a-f]{40}))?$/.exec(url.pathname);
   if (info && url.searchParams.get("blobs") === "true") {
     const entry = hubRepos.get(info[1]!);
     if (!entry || (info[2] && info[2] !== hubRevision)) return new Response("{}", { status: 401 });
     const siblings = entry.files.map((file) => { const size = file.declared ?? file.bytes.length; return file.small ? { rfilename: file.path, size, blobId: gitBlob(file) } : { rfilename: file.path, size, lfs: { sha256: hubDigest(file), size, pointerSize: 134 } }; });
-    return Response.json({ id: info[1], sha: hubRevision, downloads: entry.downloads, likes: 3, pipeline_tag: entry.pipeline, gated: entry.gated ?? false, tags: entry.tags ?? ["gguf"], cardData: { license: "apache-2.0" }, siblings: [...siblings, { rfilename: ".gitattributes", size: 1519 }] });
+    return Response.json({ id: info[1], sha: hubRevision, downloads: entry.downloads, likes: entry.likes ?? 3, ...(entry.pipeline ? { pipeline_tag: entry.pipeline } : {}), gated: entry.gated ?? false, tags: hubTags(entry), ...(entry.gguf ? { gguf: entry.gguf } : {}), cardData: { license: "apache-2.0" }, siblings: [...siblings, { rfilename: ".gitattributes", size: 1519 }] });
   }
   const file = hubFiles.get(url.pathname);
   if (file?.small) return new Response(new Blob([file.bytes as Uint8Array<ArrayBuffer>]), { headers: { "Content-Length": String(file.bytes.length), ETag: `"${gitBlob(file)}"` } });

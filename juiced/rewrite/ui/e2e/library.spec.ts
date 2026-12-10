@@ -4,9 +4,10 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { api, closeInspector, expect, largeText, modelsTab, modelsView, navigate, noHorizontalOverflow, open, openModel, test } from "./support";
 
-const result = (page: Page, name: RegExp) => page.getByRole("list", { name: "Search results" }).getByRole("listitem").filter({ has: page.getByText(name) });
-const suggestions = (page: Page) => page.getByRole("list", { name: "Suggested models" });
+const list = (page: Page) => page.getByRole("list", { name: "Search results" });
+const result = (page: Page, name: RegExp) => list(page).getByRole("listitem").filter({ has: page.getByText(name) });
 const searchBox = (page: Page) => page.getByRole("searchbox", { name: "Search models" });
+const status = (page: Page) => page.locator(".result-line").getByRole("status");
 const GiB = 1024 ** 3;
 
 async function discover(page: Page) {
@@ -14,42 +15,30 @@ async function discover(page: Page) {
   await modelsView(page, "Discover");
 }
 
-/** Discover with a search for `text`, once the Qwen3 0.6B result is listed. */
-async function findModels(page: Page, text = "") {
-  await discover(page);
-  if (text) await searchBox(page).fill(text);
-  else await page.getByRole("combobox", { name: "Type" }).selectOption({ label: "Chat" });
-  await expect(result(page, /^Qwen3 0\.6B$/)).toBeVisible({ timeout: 15000 });
+/** Every library search the page sends, as its query parameters. */
+function searches(page: Page) {
+  const sent: URLSearchParams[] = [];
+  page.on("request", (outgoing) => { const url = new URL(outgoing.url()); if (url.pathname === "/v1/juiced/library/search") sent.push(url.searchParams); });
+  return sent;
 }
 
-type Fake = { id: string; name: string; task: string; gib: number; label?: string; present?: boolean; source?: string; downloads?: number; repo?: string };
-const fakeModel = ({ id, name, task, gib, label = "Q4_K_M", present = false, source = "catalog", downloads, repo = `fixture/${id}` }: Fake) => ({
-  id, repo, name, publisher: "fixture", task, source, downloads: downloads ?? null, gated: false,
+type Fake = { id: string; gib: number; label?: string; present?: boolean; downloads?: number; listing?: boolean };
+const fakeModel = ({ id, gib, label = "Q4_K_M", present = false, downloads, listing = false }: Fake) => ({
+  id: `fixture/${id}`, repo: `fixture/${id}`, name: id, publisher: "fixture", task: "chat", source: "huggingface", metadata: listing ? "listing" : "huggingface", downloads: downloads ?? null, gated: false,
+  estimate: { bytes: Math.round(gib * GiB / 2), label: "Q2_K", basis: listing ? "parameters" : "files" },
   quants: [
-    { label: "Q2_K", kind: "quant", file: `${id}-Q2_K.gguf`, parts: 1, bytes: Math.round(gib * GiB / 2), recommended: false, pullable: true, sha256: null, local: { present: false }, jobs: [] },
-    { label, kind: "quant", file: `${id}-${label}.gguf`, parts: 1, bytes: Math.round(gib * GiB), recommended: source === "catalog", pullable: true, sha256: null, local: { present }, jobs: [] },
+    { label: "Q2_K", kind: "quant", file: `${id}-Q2_K.gguf`, parts: 1, bytes: listing ? null : Math.round(gib * GiB / 2), pullable: !listing, sha256: null, local: { present: false }, jobs: [] },
+    { label, kind: "quant", file: `${id}-${label}.gguf`, parts: 1, bytes: listing ? null : Math.round(gib * GiB), pullable: !listing, sha256: null, local: { present }, jobs: [] },
   ],
 });
-const fakePage = (data: unknown[], next: string | null = null) => ({ schema_version: 1, artifact_generation: 1, offline: false, sources: { huggingface: { status: "ok", authenticated: false } }, data, page: { limit: 12, next_cursor: next } });
-/** The fixture machine has 31 GiB of memory and no GPU: 15.6 GiB for the first chat model, 3.9 GiB for the rest. */
-const catalog: Fake[] = [
-  { id: "chat-30b", name: "Chat 30B", task: "chat", gib: 17.3 }, { id: "chat-14b", name: "Chat 14B", task: "chat", gib: 8 }, { id: "chat-12b", name: "Chat 12B", task: "chat", gib: 12, present: true },
-  { id: "chat-4b", name: "Chat 4B", task: "chat", gib: 2.7, label: "UD-Q4_K_XL" }, { id: "chat-1b", name: "Chat 1B", task: "chat", gib: 1 },
-  { id: "embed-small", name: "Embed Small", task: "embeddings", gib: 0.6, label: "Q8_0" }, { id: "embed-large", name: "Embed Large", task: "embeddings", gib: 7.5, label: "Q8_0" },
-  { id: "speech-turbo", name: "Speech Turbo", task: "transcription", gib: 1.5 }, { id: "speech-large", name: "Speech Large", task: "transcription", gib: 3.1 },
-  { id: "voice", name: "Voice", task: "tts", gib: 0.3 }, { id: "picture", name: "Picture", task: "image", gib: 1.9, label: "F16" },
-];
+const fakePage = (data: unknown[], next: string | null = null, partial = false) => ({ schema_version: 1, artifact_generation: 1, offline: false, sources: { huggingface: { status: "ok", authenticated: false } }, data, page: { limit: 12, next_cursor: next, partial } });
 
-/** Answers Discover's requests from fixed data; `hub` supplies each page of a search by its cursor. */
-async function fakeLibrary(page: Page, hub: (cursor: string | null, url: URL) => Promise<unknown> | unknown = () => fakePage([])) {
-  const requests: string[] = [];
+/** Answers Discover's searches from fixed pages; `hub` supplies each page of a search by its cursor. */
+async function fakeLibrary(page: Page, hub: (cursor: string | null, url: URL) => Promise<unknown> | unknown) {
   await page.route("**/v1/juiced/library/search*", async (route) => {
     const url = new URL(route.request().url());
-    requests.push(url.search);
-    if (url.searchParams.get("source") === "catalog") return route.fulfill({ json: fakePage(catalog.filter((model) => model.task === url.searchParams.get("task")).map(fakeModel)) });
     return route.fulfill({ json: await hub(url.searchParams.get("cursor"), url) });
   });
-  return requests;
 }
 
 /** Removes a model a download added and its file, once the download and its add have settled. */
@@ -60,207 +49,138 @@ async function removeDownloaded(service: ReturnType<typeof api>, model: string, 
 }
 
 test.describe("Discover", () => {
-  test("opens on a short list of suggestions for this machine, each with one quant and one Download", async ({ page }, info) => {
-    const requests = await fakeLibrary(page);
+  test("opens on what is trending on Hugging Face, with every filter and no suggestions", async ({ page }) => {
+    const sent = searches(page);
     await discover(page);
-    const rows = suggestions(page).getByRole("listitem");
-    await expect(rows, "two chat models, then one of each other type; what is on disk or too large is left out").toHaveText([/^Chat 14B/, /^Chat 4B/, /^Embed Small/, /^Speech Large/, /^Voice/, /^Picture/]);
-    await expect(page.getByRole("heading", { name: "Suggested for this machine" })).toBeVisible();
-    await expect(rows.nth(0)).toContainText("fixture · Chat");
-    await expect(rows.nth(0).locator(".result-quant")).toHaveText(/^Q4_K_M\s*8\.0 GiB$/);
-    await expect(rows.nth(0).locator(".result-quant").getByRole("img")).toHaveAccessibleName("Runs on the CPU");
-    await expect(rows.nth(1).locator(".result-quant")).toContainText("UD-Q4_K_XL");
-    await expect(rows.nth(3)).toContainText("Speech to text");
-    for (const row of await rows.all()) await expect(row.getByRole("button", { name: /^Download / })).toBeEnabled();
-    await expect(rows.getByText("Recommended"), "every suggestion is recommended, so no row says it").toHaveCount(0);
-    await expect(page.getByRole("list", { name: "Search results" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
-    await expect(page.getByRole("combobox", { name: "Sort" }), "sort orders search results only").toBeDisabled();
-    expect(requests.filter((query) => !query.includes("source=catalog")), "no catalog or hub search until the user asks").toEqual([]);
-    if (info.project.name !== "phone") expect(await page.locator("main").evaluate((main) => main.scrollHeight <= main.clientHeight), "the suggestions fit one screen").toBe(true);
-    await page.getByRole("button", { name: "How suggestions are chosen" }).click();
-    await expect(page.getByText("For each type, the largest recommended model that fits.")).toBeVisible();
-    await page.keyboard.press("Escape");
+    const rows = list(page).getByRole("listitem");
+    await expect(rows).toHaveCount(12, { timeout: 15000 });
+    await expect(rows.first(), "the hub's trending order").toContainText("Atlas-7B-GGUF");
+    await expect(status(page)).toHaveText("First 12 models");
+    const opening = sent.filter((params) => !params.has("hub") && !params.has("repo"));
+    expect(opening.length).toBeGreaterThan(0);
+    for (const params of opening) {
+      expect(params.get("sort"), "trending without text").toBe("trending");
+      expect(params.has("q")).toBe(false);
+    }
+    await expect(searchBox(page)).toHaveAttribute("placeholder", "Search Hugging Face models");
+    await expect(page.getByText(/Suggested|Recommended/)).toHaveCount(0);
+    await expect(page.getByText("★")).toHaveCount(0);
 
-    await rows.nth(1).getByRole("button", { name: "2 quants" }).click();
-    const detail = page.getByRole("complementary", { name: "Model detail" });
-    await expect(detail.getByRole("listbox", { name: "Quants" }).getByRole("option", { selected: true })).toContainText("UD-Q4_K_XL");
-    await noHorizontalOverflow(page, "Discover suggestions");
-  });
+    const atlas = result(page, /^Atlas-7B-GGUF$/);
+    await expect(atlas).toContainText("fixture-labs · Chat");
+    await expect(atlas.locator(".result-quant"), "a listed repository shows an estimate until it is opened").toHaveText(/^Q4_K_M\s*≈ 4\.0 GiB est\.$/);
+    await expect(atlas.locator(".result-quant .numeric")).toHaveAttribute("title", /parameter count/);
+    await expect(atlas.getByRole("button", { name: "View Atlas-7B-GGUF Q4_K_M" })).toBeVisible();
+    await expect(atlas.getByRole("button", { name: /^Download/ }), "sizes and digests come with the detail").toHaveCount(0);
+    await expect(result(page, /^Untagged-Chat-GGUF$/), "a GGUF with a context length and no tag is chat").toContainText("Chat");
+    await expect(result(page, /^Flux-Mini-GGUF$/), "an image architecture is an image model").toContainText("Images");
 
-  test("a suggestion downloads in one step, keeps its row and then leads to the model", async ({ page, request }) => {
-    test.setTimeout(120000);
-    const service = api(request);
-    const added = "Qwen3-1.7B-Q4_0";
-    const sha = async () => (await service.json<any>("/v1/juiced/library/search?source=catalog&task=chat&limit=20")).data.find((model: any) => model.id === "qwen3-1.7b").quants.find((quant: any) => quant.label === "Q4_0").sha256 as string;
-    const cleanup = () => removeDownloaded(service, added, sha);
-    await cleanup();
-    // The first chat suggestion takes the largest quant that fits; on a small machine that is the one the fixture serves.
-    await page.route("**/v1/system-info", async (route) => {
-      const response = await route.fetch(), body = await response.json();
-      body.devices.gpus = [];
-      body.devices.memory = { ...body.devices.memory, total_bytes: 3 * 1024 ** 3, available_bytes: 3 * 1024 ** 3 };
-      await route.fulfill({ response, json: body });
-    });
-    try {
-      await discover(page);
-      const row = suggestions(page).getByRole("listitem").filter({ has: page.getByText("Qwen3 1.7B", { exact: true }) });
-      await expect(row.locator(".result-quant")).toContainText("Q4_0");
-      await expect(suggestions(page).getByRole("listitem").filter({ hasText: "Qwen3 0.6B" }), "a model with a quant on disk is not suggested").toHaveCount(0);
-      const top = async () => (await row.boundingBox())!.y;
-      const before = await top();
-      const pulling = page.waitForRequest((outgoing) => outgoing.method() === "POST" && new URL(outgoing.url()).pathname === "/v1/juiced/library/pull");
-      await row.getByRole("button", { name: "Download Qwen3 1.7B Q4_0" }).click();
-      expect((await pulling).postDataJSON()).toMatchObject({ repo: "unsloth/Qwen3-1.7B-GGUF", file: "Qwen3-1.7B-Q4_0.gguf", then: { policy: "on-demand", id: added } });
-      await expect(page.getByRole("status").filter({ hasText: "Downloading Qwen3 1.7B Q4_0. It's installed as On demand when done." })).toBeVisible();
-      await expect(row.getByRole("button", { name: `Open model ${added}` })).toBeVisible({ timeout: 60000 });
-      await expect(row.getByText("✓ On disk", { exact: true })).toBeVisible();
-      await expect(row.getByRole("button", { name: /^Download/ }), "a model on disk is not offered as a download").toHaveCount(0);
-      expect(await top(), "the row stays where it was through the download").toBe(before);
-      await expect(suggestions(page).getByRole("listitem"), "a finished download does not reshuffle the suggestions").toHaveCount(2);
-      await row.getByRole("button", { name: `Open model ${added}` }).click();
-      await expect(page.getByRole("complementary", { name: "Model inspector" }).getByRole("heading", { name: added, level: 2 })).toBeVisible();
-    } finally { await cleanup(); }
-  });
+    const sort = page.getByRole("combobox", { name: "Sort" });
+    await expect(sort).toBeEnabled();
+    await expect(sort).toHaveValue("trending");
+    await expect(sort.getByRole("option")).toHaveText(["Trending", "Most downloads", "Most liked", "Recently updated", "Newest"]);
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(rows).toHaveCount(20);
+    await expect(status(page), "the last page ends the list").toHaveText("20 models");
+    await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+    expect(sent.at(-1)!.get("cursor"), "the hub's cursor").toBe("from-12");
 
-  test("search or any filter replaces the suggestions with service results; clearing brings them back", async ({ page }) => {
-    await discover(page);
-    await expect(suggestions(page).getByRole("listitem").first()).toBeVisible({ timeout: 15000 });
-    await expect(page.getByRole("button", { name: /refresh/i })).toHaveCount(0);
     await searchBox(page).fill("qwen3");
-    const qwen = result(page, /^Qwen3 0\.6B$/);
+    await expect(sort, "text ranks by best match").toHaveValue("match");
+    await expect(sort.getByRole("option")).toHaveCount(6);
+    const qwen = result(page, /^Qwen3-0\.6B-GGUF$/);
     await expect(qwen).toBeVisible({ timeout: 15000 });
-    await expect(suggestions(page)).toHaveCount(0);
-    await expect(qwen.getByText("Recommended", { exact: true })).toBeVisible();
-    await expect(qwen).toContainText("unsloth · Chat");
     await expect(qwen.getByText("✓ On disk", { exact: true })).toBeVisible();
     await expect(qwen.locator(".result-quant"), "the quant on disk is the one shown").toContainText("Q8_0");
     await expect(qwen.getByRole("button", { name: "11 quants" })).toBeVisible();
-    await expect(qwen.getByRole("button", { name: /^Download/ }), "a model on disk leads to it, not to a download").toHaveCount(0);
-
-    await searchBox(page).fill("tiny-chat");
-    const tiny = result(page, /^Tiny-Chat-GGUF$/);
-    await expect(page.getByRole("list", { name: "Search results" }).getByRole("listitem")).toHaveCount(1);
-    await expect(tiny).toContainText("fixture-labs · Chat · 4k downloads");
-    await expect(tiny.getByText("Recommended", { exact: true })).toHaveCount(0);
-    await expect(tiny.locator(".result-quant")).toContainText("Q4_K_M");
-    await expect(tiny.getByRole("button", { name: "Download Tiny-Chat-GGUF Q4_K_M" })).toBeEnabled();
     await searchBox(page).fill("no-such-model-anywhere");
     await expect(page.getByRole("heading", { name: "No models found" })).toBeVisible();
     await expect(page.getByText("Try a shorter search.")).toBeVisible();
     await searchBox(page).fill("");
-    await expect(suggestions(page).getByRole("listitem").first(), "no search and no filter: suggestions again").toBeVisible();
-    await expect(page.getByRole("list", { name: "Search results" })).toHaveCount(0);
-
-    const type = page.getByRole("combobox", { name: "Type" });
-    const searched = page.waitForRequest((outgoing) => { const url = new URL(outgoing.url()); return url.pathname === "/v1/juiced/library/search" && url.searchParams.get("task") === "embeddings" && !url.searchParams.has("source") && !url.searchParams.has("q"); });
-    await type.selectOption({ label: "Embeddings" });
-    await searched;
-    await expect(type).toHaveAttribute("data-active", "true");
-    await expect(result(page, /^Nomic Embed Text v1$/)).toBeVisible();
-    await expect(result(page, /^Qwen3 Embedding 8B$/), "a filter searches the whole catalog, not the suggestions").toBeVisible();
-    await expect(qwen).toHaveCount(0);
-    await expect(tiny).toHaveCount(0);
-    await type.selectOption({ label: "Speech to text" });
-    await expect(result(page, /^Whisper Tiny$/)).toBeVisible();
-    await expect(result(page, /^Whisper Tiny$/).locator(".result-meta"), "result lines use the type names").toContainText("Speech to text");
-    await expect(result(page, /^Nomic Embed Text v1$/)).toHaveCount(0);
-    await page.getByRole("button", { name: "Clear filters" }).click();
-    await expect(type).toHaveValue("");
-    await expect(suggestions(page).getByRole("listitem").first()).toBeVisible();
+    await expect(sort).toHaveValue("trending");
+    await expect(rows.first()).toContainText("Atlas-7B-GGUF");
   });
 
-  test("hardware, size and sort narrow the same results and clear in one step", async ({ page }) => {
+  test("sort, type, size and hardware go to the service, and clearing filters keeps the sort", async ({ page }) => {
+    const sent = searches(page);
     await discover(page);
-    const clear = page.getByRole("button", { name: "Clear filters" });
-    await expect(clear, "nothing to clear without a filter").toHaveCount(0);
-    const type = page.getByRole("combobox", { name: "Type" });
-    await type.selectOption({ label: "Chat" });
-    const results = page.getByRole("list", { name: "Search results" }).getByRole("listitem");
-    const qwen = result(page, /^Qwen3 0\.6B$/), offered = qwen.locator(".result-quant");
-    await expect(qwen).toBeVisible({ timeout: 15000 });
-    const count = page.locator(".result-line").getByRole("status");
-    await expect(page.getByText("Searching Hugging Face…")).toHaveCount(0);
-    await expect(count).toHaveText(new RegExp(`^${await results.count()} models$`));
-    const top = (await qwen.boundingBox())!.y, bar = await page.locator(".find-filters").boundingBox();
+    const rows = list(page).getByRole("listitem");
+    await expect(rows.first()).toContainText("Atlas-7B-GGUF", { timeout: 15000 });
+    const latest = () => sent.filter((params) => !params.has("hub") && !params.has("repo")).at(-1)!;
+    const bar = await page.locator(".find-filters").boundingBox();
 
-    const size = page.getByRole("combobox", { name: "Size" }), hardware = page.getByRole("combobox", { name: "Hardware" });
-    await expect(hardware.getByRole("option", { name: "NPU" }), "no NPU choice without FastFlowLM").toHaveCount(0);
-    await size.selectOption({ label: "Over 24 GiB" });
-    await expect(result(page, /^Tiny-Chat-GGUF$/), "a model with no quant that large is dropped").toHaveCount(0);
-    await expect(offered, "the row offers a quant that matches").toContainText("BF16");
-    await expect(qwen.getByRole("button", { name: "View Qwen3 0.6B BF16" }), "a quant too big for this machine is not a one-step download").toBeVisible();
-    await expect(count).toHaveText(new RegExp(`^${await results.count()} models?$`));
-    expect((await qwen.boundingBox())!.y, "a filter moves no result down").toBe(top);
-    await hardware.selectOption({ label: "Fits memory" });
-    await expect(qwen, "filters combine: its only large quant does not fit").toHaveCount(0);
+    const sort = page.getByRole("combobox", { name: "Sort" });
+    await sort.selectOption({ label: "Most downloads" });
+    await expect(rows.first()).toContainText("Qwen3-1.7B-GGUF");
+    await expect(rows.first()).toContainText("247k downloads");
+    expect(latest().get("sort")).toBe("downloads");
+
+    const size = page.getByRole("combobox", { name: "Size" });
+    await size.selectOption({ label: "4B to 14B" });
+    await expect(rows.first()).toContainText("Nimbus-9B-GGUF");
+    await expect(result(page, /^Fjord-70B-GGUF$/)).toHaveCount(0);
+    expect(latest().get("size"), "the hub filters by parameter count").toBe("medium");
     await expect(size).toHaveAttribute("data-active", "true");
-    await expect(hardware).toHaveAttribute("data-active", "true");
+
+    const type = page.getByRole("combobox", { name: "Type" });
+    await type.selectOption({ label: "Images" });
+    await expect(rows).toHaveText([/^Flux-Mini-GGUF/]);
+    await expect(status(page)).toHaveText("1 model");
+    expect(latest().get("task")).toBe("image");
     await type.selectOption({ label: "Classify" });
     await expect(page.getByRole("heading", { name: "No models found" })).toBeVisible();
     await expect(page.getByText("No model matches every filter.")).toBeVisible();
-    await type.selectOption("");
-    await size.selectOption({ label: "Under 2 GiB" });
-    await expect(offered).toContainText("KiB");
-    await expect(offered).not.toContainText("BF16");
+
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(size).toHaveValue("");
+    await expect(type).toHaveValue("");
+    await expect(sort, "sorting is not a filter: clearing keeps it").toHaveValue("downloads");
+    await expect(page.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
+
+    const hardware = page.getByRole("combobox", { name: "Hardware" });
+    await expect(hardware.getByRole("option", { name: "NPU" }), "no NPU choice without FastFlowLM").toHaveCount(0);
+    await hardware.selectOption({ label: "Fits memory" });
+    await expect(result(page, /^Atlas-7B-GGUF$/)).toBeVisible();
+    await expect(result(page, /^Fjord-70B-GGUF$/), "a model too large for this machine's memory is left out").toHaveCount(0);
+    expect(Number(latest().get("fit_bytes")), "the console sends its memory budget").toBeGreaterThan(GiB);
     await noHorizontalOverflow(page, "Discover with filters");
     expect(await page.locator(".find-filters").boundingBox(), "filters move nothing in the bar").toEqual(bar);
-
-    await clear.click();
-    await expect(size).toHaveValue("");
-    await expect(hardware).toHaveValue("");
-    await expect(clear).toHaveCount(0);
-    await expect(suggestions(page).getByRole("listitem").first()).toBeVisible();
-
-    const sort = page.getByRole("combobox", { name: "Sort" });
-    await type.selectOption({ label: "Chat" });
-    await sort.selectOption({ label: "Most downloads" });
-    await expect(results.first()).toContainText("Qwen3-0.6B");
-    await expect(results.first()).toContainText("9.8M downloads");
-    await clear.click();
-    await expect(sort, "sorting is not a filter: clearing keeps it").toHaveValue("downloads");
-    await expect(clear).toHaveCount(0);
   });
 
-  test("a narrow filter says results stop at the loaded pages and offers more", async ({ page }) => {
-    const models = (from: number, count: number, gib: number) => Array.from({ length: count }, (_, index) => fakeModel({ id: `hub-${from + index}`, name: `Hub Model ${from + index}`, task: "chat", gib, source: "huggingface", downloads: 1000 - from - index }));
-    const pages: Record<string, unknown> = { "": fakePage(models(1, 12, 30), "page-2"), "page-2": fakePage([...models(13, 11, 30), fakeModel({ id: "hub-small", name: "Hub Small", task: "chat", gib: 1, source: "huggingface" })], "page-3"), "page-3": fakePage(models(24, 3, 30)) };
-    const requests = await fakeLibrary(page, (cursor) => pages[cursor ?? ""]);
+  test("a filter the hub can't apply says when it stopped early and searches on", async ({ page }) => {
+    const pages: Record<string, unknown> = {
+      "": fakePage([], "page-2", true),
+      "page-2": fakePage([fakeModel({ id: "Hub-Small", gib: 1 })], "page-3", true),
+      "page-3": fakePage([fakeModel({ id: "Hub-Tiny", gib: 0.5 }), fakeModel({ id: "Hub-Mini", gib: 0.7 })]),
+    };
+    const sent = searches(page);
+    await fakeLibrary(page, (cursor) => pages[cursor ?? ""]);
     await discover(page);
-    await page.getByRole("combobox", { name: "Type" }).selectOption({ label: "Chat" });
-    const results = page.getByRole("list", { name: "Search results" }).getByRole("listitem");
-    const count = page.locator(".result-line").getByRole("status");
-    await expect(results).toHaveCount(12);
-    await expect(count, "a cut list says so").toHaveText("First 12 models");
-    await page.getByRole("combobox", { name: "Size" }).selectOption({ label: "Under 2 GiB" });
-    await expect(page.getByRole("heading", { name: "No match in the first 12 models" }), "an empty page is not the end of the search").toBeVisible();
+    await page.getByRole("combobox", { name: "Hardware" }).selectOption({ label: "Fits memory" });
+    await expect(page.getByRole("heading", { name: "No match yet" }), "an empty page is not the end of the search").toBeVisible();
     await page.getByRole("button", { name: "Search more" }).click();
-    await expect(results).toHaveText([/^Hub Small/]);
-    await expect(count).toHaveText("1 of the first 24 models match");
-    expect(requests.at(-1), "the next page keeps the filter").toContain("task=chat");
-    expect(requests.at(-1)).toContain("cursor=page-2");
+    const rows = list(page).getByRole("listitem");
+    await expect(rows).toHaveText([/^Hub-Small/]);
+    await expect(status(page)).toHaveText("1 match so far");
+    expect(sent.at(-1)!.get("cursor")).toBe("page-2");
+    expect(sent.at(-1)!.has("fit_bytes"), "the next page keeps the filter").toBe(true);
     await page.getByRole("button", { name: "Show more" }).click();
-    await expect(count, "the last page ends the list").toHaveText("1 model");
-    await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Clear filters" }).click();
-    await page.getByRole("combobox", { name: "Type" }).selectOption({ label: "Chat" });
-    await expect(results, "a new search starts from the first page").toHaveCount(12);
-    await page.getByRole("button", { name: "Show more" }).click();
-    await expect(results).toHaveCount(24);
-    await expect(count).toHaveText("First 24 models");
+    await expect(rows).toHaveCount(3);
+    await expect(status(page), "the last page ends the list").toHaveText("3 models");
   });
 
   test("the list is one column and the search bar stays put in every state and width", async ({ page }, info) => {
     test.setTimeout(120000);
     let wait = 0;
-    const many = Array.from({ length: 30 }, (_, index) => fakeModel({ id: `hub-${index}`, name: index % 7 === 0 ? `Hub-Model-With-A-Long-Repository-Name-${index}-GGUF` : `Hub Model ${index}`, task: "chat", gib: 1 + index, source: index % 5 === 0 ? "catalog" : "huggingface", present: index === 3, downloads: 5000 * index }));
+    const many = Array.from({ length: 30 }, (_, index) => fakeModel({ id: index % 7 === 0 ? `Hub-Model-With-A-Long-Repository-Name-${index}-GGUF` : `Hub-Model-${index}`, gib: 1 + index, present: index === 3, downloads: 5000 * index, listing: index % 2 === 0 }));
     await fakeLibrary(page, async (_, url) => {
       if (wait) await new Promise((done) => setTimeout(done, wait));
-      const text = url.searchParams.get("q") ?? "";
+      const text = url.searchParams.get("q") ?? "", repo = url.searchParams.get("repo");
+      if (repo) return fakePage(many.filter((model) => model.repo === repo).map((model) => ({ ...model, metadata: "huggingface" })));
       return fakePage(text === "none" ? [] : text === "few" ? many.slice(0, 2) : many);
     });
     await discover(page);
-    const bar = page.locator(".find-filters"), list = page.locator(".model-results");
+    const bar = page.locator(".find-filters"), items = page.locator(".model-results");
     const layout = () => page.evaluate(() => {
       const box = (element: Element) => { const rect = element.getBoundingClientRect(); return [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(","); };
       const controls = [...document.querySelectorAll(".find-filters > input[type=search], .find-filters > select, .find-filters > .menu-trigger")];
@@ -275,32 +195,27 @@ test.describe("Discover", () => {
       await page.setViewportSize({ width, height: 900 });
       const type = page.getByRole("combobox", { name: "Type" }), detail = page.getByRole("complementary", { name: "Model detail" });
       const closeDetail = async () => { const back = detail.getByRole("button", { name: "Back to results" }); await (await back.isVisible() ? back : detail.getByRole("button", { name: "Close detail" })).click(); await expect(detail).toHaveCount(0); };
-      await expect(suggestions(page).getByRole("listitem")).toHaveCount(6);
-      const states: [string, Awaited<ReturnType<typeof layout>>][] = [["suggestions", await layout()]];
+      await expect(items.getByRole("listitem")).toHaveCount(30);
+      const states: [string, Awaited<ReturnType<typeof layout>>][] = [["opening list", await layout()]];
       const record = async (state: string) => { states.push([state, await layout()]); };
-      await suggestions(page).getByRole("listitem").first().getByRole("button", { name: "Chat 14B", exact: true }).click();
+      await items.getByRole("listitem").nth(1).getByRole("button", { name: "Hub-Model-1", exact: true }).click();
       await expect(detail).toBeVisible();
-      await record("suggestions with the detail open");
+      await record("the detail open");
       await closeDetail();
       wait = 600;
       await type.selectOption({ label: "Chat" });
-      await expect(page.locator(".result-line").getByRole("status")).toHaveText("Searching…");
+      await expect(bar).toBeVisible();
       await record("loading");
-      await expect(list.getByRole("listitem")).toHaveCount(30);
+      await expect(items).toHaveAttribute("aria-busy", "false");
       wait = 0;
       await record("many results with a filter");
-      await list.getByRole("listitem").nth(1).getByRole("button", { name: "Hub Model 1", exact: true }).click();
-      await expect(detail).toBeVisible();
-      await record("many results with the detail open");
-      await closeDetail();
       await searchBox(page).fill("few");
-      await expect(list.getByRole("listitem")).toHaveCount(2);
+      await expect(items.getByRole("listitem")).toHaveCount(2);
       await record("few results");
-      await page.getByRole("combobox", { name: "Size" }).selectOption({ label: "Over 24 GiB" });
-      await page.getByRole("combobox", { name: "Hardware" }).selectOption({ label: "Fits memory" });
+      await page.getByRole("combobox", { name: "Size" }).selectOption({ label: "Over 40B" });
+      await searchBox(page).fill("none");
       await expect(page.getByRole("heading", { name: "No models found" })).toBeVisible();
       await record("every filter set and nothing found");
-      await searchBox(page).fill("none");
       await page.getByRole("button", { name: "Clear filters" }).click();
       await expect(page.getByText("Try a shorter search.")).toBeVisible();
       await record("no results");
@@ -317,35 +232,20 @@ test.describe("Discover", () => {
     }
   });
 
-  test("models that share a repository each open their own detail", async ({ page }) => {
-    const shared = [{ id: "speech-tiny", name: "Speech Tiny", gib: 0.1 }, { id: "speech-turbo", name: "Speech Turbo", gib: 1.5 }].map((model) => fakeModel({ ...model, task: "transcription", repo: "fixture/speech" }));
-    await fakeLibrary(page, () => fakePage(shared));
+  test("the detail panel reads the repository in full and lists every quant with a fit badge", async ({ page }) => {
+    const sent = searches(page);
     await discover(page);
-    await page.getByRole("combobox", { name: "Type" }).selectOption({ label: "Speech to text" });
-    const rows = page.getByRole("list", { name: "Search results" }).getByRole("listitem");
-    await expect(rows).toHaveCount(2);
-    const bar = await page.locator(".find-filters").boundingBox();
-    await rows.nth(1).getByRole("button", { name: "Speech Turbo", exact: true }).click();
-    const detail = page.getByRole("complementary", { name: "Model detail" });
-    await expect(detail.getByRole("heading", { name: "Speech Turbo" }), "the second model of the repository, not the first").toBeVisible();
-    await expect(detail.getByRole("listbox", { name: "Quants" }).getByRole("option", { selected: true })).toContainText("1.5 GiB");
-    expect(await page.locator(".find-filters").boundingBox()).toEqual(bar);
-    if (await rows.first().isVisible()) {
-      await expect(rows.nth(1)).toHaveClass(/selected/);
-      await expect(rows.nth(0), "only the opened model is marked").not.toHaveClass(/selected/);
-    }
-  });
-
-  test("the detail panel lists every quant with a fit badge", async ({ page }) => {
-    await findModels(page, "qwen3 0.6b");
-    const qwen = result(page, /^Qwen3 0\.6B$/);
+    await searchBox(page).fill("qwen3 0.6b");
+    const qwen = result(page, /^Qwen3-0\.6B-GGUF$/);
     await qwen.getByRole("button", { name: "11 quants" }).click();
     const detail = page.getByRole("complementary", { name: "Model detail" });
-    await expect(detail.getByRole("heading", { name: "Qwen3 0.6B" })).toBeVisible();
+    await expect(detail.getByRole("heading", { name: "Qwen3-0.6B-GGUF" })).toBeVisible();
     await expect(detail).toContainText("unsloth · apache-2.0");
+    await expect.poll(() => sent.some((params) => params.get("repo") === "unsloth/Qwen3-0.6B-GGUF"), "opening a row reads its repository").toBe(true);
     const quants = detail.getByRole("listbox", { name: "Quants" });
     await expect(quants.getByRole("option")).toHaveCount(11);
     await expect(quants.getByRole("option", { selected: true }), "the panel opens on the quant the row offers").toContainText("Q8_0");
+    await expect(quants.getByRole("option").filter({ hasText: "★" })).toHaveCount(0);
     await quants.getByRole("option", { name: /Q4_0/ }).click();
     const machine = detail.getByRole("definition").filter({ hasText: /GPU|CPU|too big/ });
     await expect(machine).toHaveText(/^(Fits in GPU memory|Runs on the CPU)$/);
@@ -366,7 +266,8 @@ test.describe("Discover", () => {
   test("picking a quant keeps its row and the results in place", async ({ page }) => {
     let full = 0;
     await page.route("**/v1/juiced/library/search*", async (route) => {
-      const hub = !route.request().url().includes("hub=false");
+      const url = new URL(route.request().url());
+      const hub = url.searchParams.get("hub") !== "false" && !url.searchParams.has("repo");
       // A slow refresh leaves time to see a status line or dimming that would move the results.
       if (hub && full > 0) await new Promise((done) => setTimeout(done, 400));
       const response = await route.fetch();
@@ -374,14 +275,16 @@ test.describe("Discover", () => {
       if (hub) full++;
       for (const model of body.data) {
         if (model.repo !== "unsloth/Qwen3-0.6B-GGUF") continue;
-        const twins = model.quants.map((quant: any) => ({ ...quant, file: `mtp/${quant.file.replace(".gguf", "-MTP.gguf")}`, bytes: quant.bytes + 1, recommended: false, sha256: null, local: { present: false }, jobs: [] }));
+        const twins = model.quants.map((quant: any) => ({ ...quant, file: `mtp/${quant.file.replace(".gguf", "-MTP.gguf")}`, bytes: quant.bytes === null ? null : quant.bytes + 1, sha256: null, local: { present: false }, jobs: [] }));
         model.quants = [...model.quants, ...twins];
         model.quants[0].jobs = [{ id: "e2e-job", state: "downloading", downloaded_bytes: 1, expected_bytes: model.quants[0].bytes }];
       }
       await route.fulfill({ response, json: body });
     });
-    await findModels(page, "qwen3");
-    const qwen = result(page, /^Qwen3 0\.6B$/);
+    await discover(page);
+    await searchBox(page).fill("qwen3");
+    const qwen = result(page, /^Qwen3-0\.6B-GGUF$/);
+    await expect(qwen).toBeVisible({ timeout: 15000 });
     const top = async (locator: Locator) => (await locator.boundingBox())!.y;
     await expect.poll(() => full).toBeGreaterThan(0);
     await expect(page.getByText("Searching Hugging Face…")).toHaveCount(0);
@@ -394,59 +297,73 @@ test.describe("Discover", () => {
     for (const index of [15, 9, 20, 14]) {
       const option = quants.getByRole("option").nth(index);
       await option.scrollIntoViewIfNeeded();
-      const before = await top(option), height = await quants.evaluate((list) => list.scrollHeight);
+      const before = await top(option), height = await quants.evaluate((element) => element.scrollHeight);
       await option.click();
       await expect(option).toHaveAttribute("aria-selected", "true");
       await expect(quants.getByRole("option", { selected: true })).toHaveCount(1);
       expect(await top(option)).toBe(before);
       // Selecting changes no row's height, whatever the font's widths.
-      expect(await quants.evaluate((list) => list.scrollHeight)).toBe(height);
+      expect(await quants.evaluate((element) => element.scrollHeight)).toBe(height);
     }
     await expect(quants.getByRole("option", { selected: true })).toContainText(/Qwen3-0\.6B-.+/);
   });
 
-  test("a result downloads from its row with progress and is then marked on disk", async ({ page, request }) => {
+  test("a listed model downloads from its detail, a download can be cancelled, and Remove deletes what it added", async ({ page, request }) => {
+    test.setTimeout(150000);
     const service = api(request);
-    const search = await service.json<any>(`/v1/juiced/library/search?q=tiny-chat&limit=12`);
-    const sha: string = search.data[0].quants.find((quant: any) => quant.label === "Q4_K_M").sha256;
-    await removeDownloaded(service, "Tiny-Chat-Q4_K_M", async () => sha);
-    const pulls: number[] = [];
-    await page.route("**/v1/juiced/library/pull", async (route) => {
-      pulls.push(route.request().postDataJSON().expected_generation);
-      if (pulls.length > 1) return route.continue();
-      await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "artifact_revision_conflict", message: "The artifact state changed. Refresh the current revision before retrying." } }) });
-    });
+    const repo = "fixture-labs/Tiny-Chat-GGUF", added = "Tiny-Chat-Q8_0";
+    const exact = await service.json<any>(`/v1/juiced/library/search?repo=${encodeURIComponent(repo)}`);
+    const digest = (label: string): string => exact.data[0].quants.find((quant: any) => quant.label === label).sha256;
+    const onDisk = async (label: string) => (await service.artifacts()).artifacts.some((item: any) => item.id === digest(label));
+    const cleanup = async () => {
+      await service.removePulls(repo);
+      await removeDownloaded(service, added, async () => digest("Q8_0"));
+      await expect.poll(async () => { try { await service.removeArtifact(digest("Q4_K_M")); return true; } catch { return false; } }, { timeout: 15000 }).toBe(true);
+    };
+    await cleanup();
+    await service.installEngine();
     try {
       await discover(page);
       await searchBox(page).fill("tiny-chat");
       const tiny = result(page, /^Tiny-Chat-GGUF$/);
+      await expect(tiny.getByRole("button", { name: /^(View|Download) Tiny-Chat-GGUF/ }), "a cached repository offers its download; a listed one, its detail").toBeVisible({ timeout: 15000 });
       await expect(tiny.getByText("✓ On disk", { exact: true })).toHaveCount(0);
-      const place = async () => { const box = (await tiny.boundingBox())!; return [box.y, box.height]; };
-      const before = await place();
-      await tiny.getByRole("button", { name: "Download Tiny-Chat-GGUF Q4_K_M" }).click();
-      await expect(page.getByRole("status").filter({ hasText: "Downloading Tiny-Chat-GGUF Q4_K_M." })).toBeVisible();
-      expect(pulls).toHaveLength(2);
-      await expect(page.getByText("The artifact state changed")).toHaveCount(0);
-      await expect(tiny.locator(".result-action").getByRole("status")).toHaveText(/^Downloading \d+%$/);
-      expect(await place(), "a download in progress keeps the row's place and height").toEqual(before);
-      await expect(tiny.getByText("✓ On disk", { exact: true })).toBeVisible({ timeout: 20000 });
-      await expect(tiny.locator(".result-quant")).toContainText("Q4_K_M");
-      await expect(tiny.getByRole("button", { name: /^Download/ })).toHaveCount(0);
-      await expect(tiny.getByRole("button", { name: /^(Open model|View) / })).toBeVisible();
-      expect((await service.artifacts()).artifacts.some((item: any) => item.id === sha)).toBe(true);
+      await tiny.getByRole("button", { name: "Tiny-Chat-GGUF", exact: true }).click();
+      const detail = page.getByRole("complementary", { name: "Model detail" });
+      const quants = detail.getByRole("listbox", { name: "Quants" });
+      await quants.getByRole("option", { name: /Q4_K_M/ }).click();
+      await expect(quants.getByRole("option", { selected: true }), "the detail has exact sizes").toContainText("256.0 KiB");
 
-      await modelsTab(page, "Downloads").click();
-      const row = page.getByRole("list", { name: "Download list" }).getByRole("listitem", { name: "Tiny-Chat-GGUF Q4_K_M" });
-      await expect(row).toContainText("Not installed");
-      await expect(row.getByRole("button")).toHaveText(["Retry", "Remove"]);
-      await row.getByRole("button", { name: "Remove" }).click();
-      await expect(row, "Remove takes the download and its files away").toHaveCount(0);
-      await expect.poll(async () => (await service.artifacts()).artifacts.some((item: any) => item.id === sha), { timeout: 10000 }).toBe(false);
-    } finally {
-      await expect.poll(async () => (await service.artifacts()).jobs.every((job: any) => !job.writer_active), { timeout: 20000 }).toBe(true);
-      await service.removePulls("fixture-labs/Tiny-Chat-GGUF");
-      await service.removeArtifact(sha);
-    }
+      await detail.getByRole("button", { name: "Download" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Downloading Tiny-Chat-GGUF Q4_K_M." })).toBeVisible();
+      const cancel = detail.getByRole("button", { name: "Cancel download" });
+      await expect(cancel).toBeVisible({ timeout: 10000 });
+      await cancel.click();
+      await expect(page.getByRole("status").filter({ hasText: "Cancelled the download of Tiny-Chat-GGUF Q4_K_M." })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Download" }), "a cancelled download can start again").toBeEnabled({ timeout: 15000 });
+      await expect.poll(async () => (await service.json<any>("/v1/juiced/library/pulls")).data.filter((pull: any) => pull.repo === repo)).toEqual([]);
+
+      // These bytes are not a model, so the download finishes without one and Remove takes the files back.
+      await detail.getByRole("button", { name: "Download" }).click();
+      await expect(detail.getByText("Juiced can't tell which engine runs this file.")).toBeVisible({ timeout: 30000 });
+      await detail.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Removed Tiny-Chat-GGUF Q4_K_M." })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Download" })).toBeEnabled({ timeout: 15000 });
+      await expect.poll(() => onDisk("Q4_K_M"), { timeout: 10000 }).toBe(false);
+
+      await quants.getByRole("option", { name: /Q8_0/ }).click();
+      await detail.getByRole("button", { name: "Download" }).click();
+      await expect(detail.getByRole("button", { name: "Open model" })).toBeVisible({ timeout: 60000 });
+      await expect(tiny.getByText("✓ On disk", { exact: true })).toBeVisible();
+      await detail.getByRole("button", { name: "Remove", exact: true }).click();
+      const confirm = page.getByRole("dialog", { name: `Remove ${added}?` });
+      await expect(confirm).toContainText("Deletes 1 file and frees 96.0 KiB.");
+      await confirm.getByRole("button", { name: "Remove model", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: `Removed ${added}.` })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Download" }), "a removed quant can be downloaded again").toBeEnabled({ timeout: 15000 });
+      await expect(tiny.getByText("✓ On disk", { exact: true })).toHaveCount(0);
+      await expect.poll(() => onDisk("Q8_0"), { timeout: 10000 }).toBe(false);
+    } finally { await cleanup(); }
   });
 });
 

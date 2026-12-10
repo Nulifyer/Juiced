@@ -5,7 +5,7 @@ const repo = "fixture-labs/Tiny-Classifier-ONNX";
 const added = "Tiny-Classifier-ONNX";
 
 async function checkpoint(request: APIRequestContext) {
-  const search = await api(request).json<any>("/v1/juiced/library/search?q=tiny-classifier&engine=onnxruntime");
+  const search = await api(request).json<any>(`/v1/juiced/library/search?repo=${encodeURIComponent(repo)}`);
   return search.data.find((model: any) => model.repo === repo).quants[0];
 }
 
