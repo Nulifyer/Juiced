@@ -272,7 +272,14 @@ with files on this machine attached. Query parameters:
 | `hub=false` | Answer from cached Hugging Face pages and local files only |
 
 Without `engine`, Juiced lists GGUF repositories, or speech models for
-`task=transcription` and ONNX classifiers for `task=classify`. Hugging Face
+`task=transcription`, text-to-speech models for `task=tts` and ONNX classifiers
+for `task=classify`. On the first page of a search with `q` and no `engine`,
+Juiced also asks Hugging Face for every format and keeps the repositories it can
+run (an original checkpoint or a known file layout) after the GGUF results.
+When `q` is an `owner/name` identifier, that repository is looked up directly and
+listed first. Repositories whose file layouts Juiced knows (such as Kokoro,
+Moonshine and whisper.cpp) are found when `q` names the repository, one of its
+file sets or an alias, even when no Hugging Face page lists them. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, following the Hugging Face cursor for up to three pages to
 fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
@@ -319,27 +326,40 @@ quant looks like this:
 `sha256` is null for small files Hugging Face keeps outside LFS until Juiced has
 downloaded them. `sources.huggingface.authenticated` reports whether the server
 has a Hugging Face token for gated repositories: `HF_TOKEN`, the file
-`HF_TOKEN_PATH` names, or `$HF_HOME/token`.
+`HF_TOKEN_PATH` names, `$HF_HOME/token`, or `~/.cache/huggingface/token`
+(`%USERPROFILE%` on Windows). The token files are read only when
+`JUICED_HUGGINGFACE_URL` is unset or names `https://huggingface.co`; a mirror
+gets a token only from `HF_TOKEN`.
 
 A GGUF quant may also have:
 
 - `default: {"fits": true}` on the one quant Juiced would pick for this machine:
   the highest precision up to 8.5 bits per weight whose files plus 15% fit GPU
-  memory (RAM without a GPU), preferring an MTP build. `fits` is false when
-  nothing fits and the smallest was picked.
+  memory (RAM without a GPU). Juiced picks the plain build over an MTP build of
+  the same quant. `fits` is false when nothing fits and the smallest was picked.
+- `model_bytes`: the size that runs. It leaves out an n-gram table part, which
+  the engine reads from disk without reserving GPU or system memory; `bytes`
+  is the whole download. Fit and `default` use `model_bytes`.
 - `mtp: true` when the build carries multi-token prediction layers.
-- `projectors`: vision projectors that apply to it, best first. Add one to
-  `files` to download it with the quant.
-- `table: {part, parts, file, candidates}` when one split part is missing and
-  the repository holds n-gram tables that match it. `candidates` lists them with
-  `file`, `bytes`, `sha256` and `label`; name one in `files` to choose it, or
-  Juiced takes the highest precision that fits RAM.
+- `projectors`: vision projectors that apply to it, best first. A pull adds the
+  first one unless `files` names another or the request sets
+  `"skip_projector": true`.
+- `table: {part, parts, file, candidates}` when one split part is an n-gram
+  table. `candidates` lists the matching tables with `file`, `bytes`, `sha256`
+  and `label`; name one in `files` to choose it, or Juiced takes the first that
+  fits on disk. A series whose own later part holds only `per_layer_token_embd`
+  has that part as its single candidate.
 - `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
   can't be pulled; a pull returns 422 `library_needs_joining`.
+- `unsupported: "no_engine"` for a text-to-speech file outside a known layout,
+  which no Juiced engine runs; a pull returns 422 `library_no_engine`.
 
 Opening one repository (`repo=`) reads the GGUF headers of small or ambiguous
-files to tell models from projectors, drafters, importance matrices and n-gram
-tables.
+files and of every later split part, up to 32 headers, to tell models from
+projectors, drafters, importance matrices and n-gram tables. A file whose header
+couldn't be read is listed by its name. The result then has `metadata_note`:
+`headers_rate_limited` (with `retry_after` in seconds), `headers_unread` or
+`headers_capped`.
 
 `POST /v1/juiced/library/pull` downloads one variant:
 
@@ -353,7 +373,8 @@ the search reply's `artifact_generation`; a stale one returns 409
 
 `file` names any file of the variant, or `files` lists several from one variant;
 Juiced downloads the whole variant at the repository's current commit, or at
-`revision`. Small files without a published SHA-256 are fetched first and checked
+`revision`. When Hugging Face rate-limits the header reads a pull needs, the
+pull returns 429 `library_rate_limited` and says when to retry. Small files without a published SHA-256 are fetched first and checked
 against their git blob id (`library_file_mismatch`, 502, when they differ). The
 reply and `GET /v1/juiced/library/pulls/ID` return the pull with `state`
 (`downloading`, `waiting`, `publishing`, `complete` or `failed`), `files`, `jobs`,

@@ -7,8 +7,12 @@ with the loading policy you want.
 
 1. Open **Models → Discover**. It opens on the GGUF models trending on Hugging
    Face right now. Juiced does not keep a list of suggested models.
-2. Search by name, for example `qwen3`, `llama` or `whisper`, or set a filter
-   beside the search box. Filters combine, and **Clear filters** resets them.
+2. Search by name, for example `qwen3`, `llama`, `kokoro` or `whisper`, or set
+   a filter beside the search box. Filters combine, and **Clear filters** resets
+   them. Type a full repository name such as `unsloth/Qwen3-0.6B-GGUF` to put
+   that repository first, even when Hugging Face lists it on no page. A search
+   without an engine filter also finds non-GGUF models Juiced can run, listed
+   after the GGUF results.
 
    | Filter | Choices |
    |---|---|
@@ -39,19 +43,30 @@ with the loading policy you want.
    **N quants** to open the detail panel with every quant.
 4. In the detail panel, compare the quants. Each row shows a fit dot, the quant,
    its state on this machine and its size. The quant Juiced picks for this
-   machine is marked **Default**. Some repositories publish a model in two parts
-   whose second part is a shared n-gram table; opening the model reads the files
-   to pair each quant with its table. A quant on disk is a model, so its
+   machine is marked **Default**; it is never an MTP build when a plain build of
+   the same quant exists, and an MTP build is marked **MTP**. A quant on disk is a model, so its
    state is that model's loading policy. An unfinished split download shows the
    parts on disk. **This machine** spells out the fit, such as
-   **Fits in GPU memory** or **Runs on the CPU**. A quant on disk offers
+   **Fits in GPU memory** or **Runs on the CPU**. A model no Juiced engine
+   runs, such as a text-to-speech GGUF, says so and can't be downloaded.
+   A quant on disk offers
    **Open model** and **Remove** instead of **Download**. **Remove** deletes the
    model that uses it and the files nothing else uses, after one confirmation.
    When a quant is on disk but could not become a model, **Remove** deletes its
    files.
-5. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.
+5. For a vision model, **Vision projector** names the projector that downloads
+   with it. Choose another, or **None (text only)** to leave it out. Some
+   repositories publish a model in two parts whose second part is an n-gram
+   table. Juiced reads the files' headers to pair each quant with its table and
+   shows it under **N-gram table**. When the repository offers the table at two
+   precisions, such as BF16 and Q8_0, choose one there. The engine reads the
+   table from disk, so it needs disk space but no GPU or system memory, and
+   the quant's size and fit leave it out. **Download** shows the total.
+   If Hugging Face limits requests or a header can't be read, a note says the
+   files are sorted by name only and when to retry.
+6. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.
    **On demand** is the default.
-6. Select **Download**. Progress shows in the panel and under **Downloads**.
+7. Select **Download**. Progress shows in the panel and under **Downloads**.
    **Cancel download** stops it and deletes what it fetched.
    When the download finishes, the model is under **Installed** with that
    policy. For a
@@ -136,9 +151,11 @@ Some engines run a model's original folder instead of a GGUF file:
 vLLM and TheNoise need a supported GPU. A checkpoint can still be downloaded on a
 host without one, but its **Downloads** row then reports `no_usable_backend`.
 
-Gated repositories need a Hugging Face token. Set `HF_TOKEN` on the server and
-accept the repository's license on Hugging Face. Juiced sends the token only to
-Hugging Face, never to the download mirrors it redirects to.
+Gated repositories need a Hugging Face token. Set `HF_TOKEN` on the server, or
+sign in with `hf auth login`, and accept the repository's license on Hugging
+Face. Juiced sends the token only to Hugging Face, never to the download mirrors
+it redirects to. With `JUICED_HUGGINGFACE_URL` set to a mirror, only `HF_TOKEN`
+is sent; the token file `hf auth login` writes is used only for Hugging Face.
 
 Files that two models share are stored once. Removing a model deletes only the
 files no other model uses. See [manage storage](storage.md).
