@@ -1140,6 +1140,10 @@ pub struct ModelShape {
     /// `general.basename`, the model name without quant or publisher, for curated recipes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basename: Option<String>,
+    /// The file declares a per-layer embedding table (`<arch>.ple.*`), which llama.cpp keeps
+    /// in system memory only when told to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub per_layer_table: bool,
 }
 
 /// The `general.sampling.*` values llama.cpp reads from a GGUF.
@@ -1322,6 +1326,120 @@ pub fn read_gguf_split<R: Read + Seek>(reader: &mut R) -> Result<GgufSplit, Erro
     Ok(split)
 }
 
+/// What a GGUF header says about the file's role, read without the tokenizer unless `full`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct GgufEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub general_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basename: Option<String>,
+    #[serde(default)]
+    pub tensor_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_no: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_tensors: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nextn_predict_layers: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_layer_table: bool,
+    /// Every metadata entry was read, so a key it lacks is absent from the file.
+    #[serde(default)]
+    pub complete: bool,
+}
+
+/// Reads role evidence from a reader positioned at the file's first byte. Without `full` it
+/// stops at the first `tokenizer.` entry: the tokenizer is most of a large header, and the
+/// role keys (`general.*`, `<arch>.*`) come before it in converted models.
+pub fn read_gguf_evidence<R: Read + Seek>(
+    reader: &mut R,
+    file_bytes: u64,
+    full: bool,
+) -> Result<GgufEvidence, Error> {
+    let mut input = MetadataReader {
+        reader: BufReader::with_capacity(16 * 1024, reader),
+        position: 0,
+        file_bytes,
+    };
+    if input.bytes::<4>()? != *b"GGUF" || !matches!(input.u32()?, 2 | 3) {
+        return Err(Error::new(
+            "invalid_gguf",
+            "The artifact is not a supported GGUF file.",
+        ));
+    }
+    let mut evidence = GgufEvidence {
+        tensor_count: input.u64()?,
+        ..GgufEvidence::default()
+    };
+    let entries = input.u64()?;
+    if entries > MAX_METADATA_ENTRIES {
+        return Err(Error::new(
+            "gguf_limit",
+            "The GGUF header exceeds its metadata-entry count limit.",
+        ));
+    }
+    let mut scoped: Vec<(String, String, Option<u64>)> = Vec::new();
+    let mut table_prefixes: Vec<String> = Vec::new();
+    let mut read = 0;
+    while read < entries {
+        let key = input.string(1024)?;
+        if !full && key.starts_with("tokenizer.") {
+            break;
+        }
+        read += 1;
+        let kind = input.u32()?;
+        let integer = matches!(kind, 0..=5 | 10 | 11);
+        match key.as_str() {
+            "general.type" if kind == 8 => evidence.general_type = input.lenient_string(64)?,
+            "general.architecture" if kind == 8 => {
+                evidence.architecture = input.lenient_string(128)?
+            }
+            "general.basename" if kind == 8 => {
+                evidence.basename = input
+                    .lenient_string(256)?
+                    .filter(|name| !name.trim().is_empty())
+            }
+            "split.no" if integer => evidence.split_no = Some(input.integer(kind)?.unwrap_or(0)),
+            "split.count" if integer => evidence.split_count = input.integer(kind)?,
+            "split.tensors.count" if integer => evidence.split_tensors = input.integer(kind)?,
+            _ => {
+                let Some((prefix, rest)) = key.split_once('.') else {
+                    input.skip_value(kind)?;
+                    continue;
+                };
+                if rest.starts_with("ple.") && !table_prefixes.iter().any(|known| known == prefix) {
+                    table_prefixes.push(prefix.to_owned());
+                }
+                if integer && matches!(rest, "context_length" | "nextn_predict_layers") {
+                    scoped.push((prefix.to_owned(), rest.to_owned(), input.integer(kind)?));
+                } else {
+                    input.skip_value(kind)?;
+                }
+            }
+        }
+    }
+    evidence.complete = read == entries;
+    if let Some(architecture) = evidence.architecture.clone() {
+        for (prefix, name, value) in scoped {
+            if prefix != architecture {
+                continue;
+            }
+            match name.as_str() {
+                "context_length" => evidence.context_length = value,
+                _ => evidence.nextn_predict_layers = value,
+            }
+        }
+        evidence.per_layer_table = table_prefixes.contains(&architecture);
+    }
+    Ok(evidence)
+}
+
 /// Visits at most `limit` tensor names after skipping the bounded metadata section.
 pub fn visit_gguf_tensor_names<R: Read + Seek>(
     reader: &mut R,
@@ -1419,8 +1537,14 @@ pub fn read_gguf_shape<R: Read + Seek>(
     let mut publisher_sampling = false;
     let mut sampling = PublisherSampling::default();
     let mut basename = None;
+    let mut table_prefixes = Vec::new();
     for _ in 0..entries {
         let key = input.string(1024)?;
+        if let Some((prefix, rest)) = key.split_once('.')
+            && rest.starts_with("ple.")
+        {
+            table_prefixes.push(prefix.to_owned());
+        }
         if key.is_empty() || key.chars().any(char::is_control) || seen.contains(&key) {
             return Err(Error::new(
                 "invalid_gguf",
@@ -1542,6 +1666,9 @@ pub fn read_gguf_shape<R: Read + Seek>(
         publisher_sampling,
         sampling,
         basename,
+        per_layer_table: architecture
+            .as_deref()
+            .is_some_and(|architecture| table_prefixes.iter().any(|prefix| prefix == architecture)),
     };
     Ok((
         DeclaredContext {

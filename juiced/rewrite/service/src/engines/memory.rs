@@ -740,6 +740,7 @@ const ALIASES: &[&[&str]] = &[
     &["--spec-type"],
     &["-cram", "--cache-ram"],
     &["--metrics"],
+    &["--override-tensor", "-ot"],
 ];
 
 fn aliases(flag: &str) -> &'static [&'static str] {
@@ -865,6 +866,7 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlamaDefaults {
     pub mtp: bool,
+    pub per_layer_table: bool,
     pub architecture: Vec<String>,
     pub recipe: Vec<String>,
     recipe_reason: String,
@@ -886,6 +888,7 @@ impl LlamaDefaults {
             recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
         Self {
             mtp: has_mtp_head(shape) && slots == 1 && !speculative_recipe,
+            per_layer_table: shape.per_layer_table,
             architecture: family,
             recipe: recipe
                 .map(|recipe| recipe.arguments.clone())
@@ -934,6 +937,15 @@ impl LlamaDefaults {
                 value: Some("draft-mtp".into()),
                 source: DefaultSource::ModelFile,
                 reason: "The model file has an MTP head; drafting with it speeds up decoding."
+                    .into(),
+            });
+        }
+        if self.per_layer_table {
+            entries.push(DefaultEntry {
+                flag: "--override-tensor".into(),
+                value: Some("per_layer_token_embd=CPU".into()),
+                source: DefaultSource::ModelFile,
+                reason: "The model file has a per-layer embedding table; it is read a few rows per token, so it stays in system memory instead of the GPU."
                     .into(),
             });
         }
