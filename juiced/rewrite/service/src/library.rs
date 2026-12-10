@@ -268,6 +268,9 @@ pub struct PullRequest {
     pub expected_generation: u64,
     #[serde(default)]
     pub then: Option<AddWhenDone>,
+    /// Leaves out the vision projector a pull adds by default when it names none.
+    #[serde(default)]
+    pub skip_projector: bool,
 }
 
 struct Entry {
@@ -1917,7 +1920,8 @@ impl Library {
                 "The hub does not list every part of this split model.",
             ));
         }
-        let variant = self.chosen_companions(&store, variant, &requested)?;
+        let variant =
+            self.chosen_companions(&store, variant, &requested, request.skip_projector)?;
         if !variant.verifiable() {
             return Err(library_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -2229,13 +2233,14 @@ impl Library {
     }
 
     /// The files a pull of `variant` downloads: its table slot filled with the requested
-    /// table file, else the highest precision that fits system memory and disk, and at most
-    /// one requested projector.
+    /// table file, else the highest precision that fits system memory and disk, and the
+    /// requested projector, else the best-matched one unless `skip_projector`.
     fn chosen_companions(
         &self,
         store: &ArtifactStore,
         variant: &quant::Variant,
         requested: &[String],
+        skip_projector: bool,
     ) -> Result<quant::Variant, ApiError> {
         let invalid =
             |message: &str| library_error(StatusCode::BAD_REQUEST, "invalid_library_pull", message);
@@ -2276,11 +2281,14 @@ impl Library {
                     .collect();
             }
         }
-        let projectors: Vec<&quant::FileMeta> = variant
+        let mut projectors: Vec<&quant::FileMeta> = variant
             .projectors
             .iter()
             .filter(|file| requested.contains(&file.path))
             .collect();
+        if projectors.is_empty() && !skip_projector {
+            projectors.extend(variant.projectors.first());
+        }
         match projectors.as_slice() {
             [] => {}
             [projector] => {

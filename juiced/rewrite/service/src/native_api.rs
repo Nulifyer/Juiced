@@ -604,6 +604,10 @@ async fn start_pull(manager: &Manager, selection: &Selection) -> Result<String, 
             revision: None,
             expected_generation: store.generation(),
             then: None,
+            skip_projector: selection
+                .files
+                .iter()
+                .all(|file| !selection.projectors.contains(file)),
         };
         match manager.library().pull(store.clone(), request).await {
             Ok(view) => {

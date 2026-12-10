@@ -1535,6 +1535,7 @@ async fn bounded_upstream_failures_are_reported_without_failing_the_search() {
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1555,6 +1556,7 @@ async fn bounded_upstream_failures_are_reported_without_failing_the_search() {
                 revision: Some(REVISION.into()),
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1583,6 +1585,7 @@ async fn offline_policy_serves_local_files_without_network() {
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1645,6 +1648,7 @@ async fn offline_policy_serves_local_files_without_network() {
                 revision: None,
                 expected_generation: 0,
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1683,6 +1687,7 @@ async fn split_pull_pins_revision_queues_parts_and_publishes_one_set() {
                 revision: None,
                 expected_generation: store.generation() + 1,
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1698,6 +1703,7 @@ async fn split_pull_pins_revision_queues_parts_and_publishes_one_set() {
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: true,
             },
         )
         .await
@@ -1732,6 +1738,7 @@ async fn split_pull_pins_revision_queues_parts_and_publishes_one_set() {
                 revision: Some(REVISION.into()),
                 expected_generation: 0,
                 then: None,
+                skip_projector: true,
             },
         )
         .await
@@ -1801,6 +1808,7 @@ async fn split_pull_pins_revision_queues_parts_and_publishes_one_set() {
                 revision: None,
                 expected_generation: 0,
                 then: None,
+                skip_projector: true,
             },
         )
         .await
@@ -1867,6 +1875,7 @@ async fn active_downloads_are_marked_and_reused_by_later_pulls() {
                 revision: None,
                 expected_generation: 0,
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -1889,6 +1898,7 @@ fn tiny_pull() -> PullRequest {
         revision: None,
         expected_generation: 0,
         then: None,
+        skip_projector: false,
     }
 }
 
@@ -2021,6 +2031,7 @@ async fn pull_rejects_ambiguous_incomplete_unverifiable_and_unknown_files() {
             revision: revision.map(str::to_owned),
             expected_generation: 0,
             then: None,
+            skip_projector: false,
         };
     for (request, status, code) in [
         (
@@ -2264,6 +2275,7 @@ async fn add_intent_is_journaled_with_its_pull_and_holds_it_until_settled() {
             policy,
             engine: None,
         }),
+        skip_projector: false,
     };
     hold(&fixture, true);
     let started = library
@@ -2654,6 +2666,7 @@ async fn a_rate_limited_header_read_pauses_further_reads() {
                 revision: None,
                 expected_generation: 0,
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -2766,6 +2779,7 @@ async fn a_table_slot_pull_publishes_the_table_as_the_missing_part() {
         revision: None,
         expected_generation: store.generation(),
         then: None,
+        skip_projector: false,
     };
     let error = library
         .pull(store.clone(), pull(vec!["ngram/Table-ngram-Q8_0.gguf"]))
@@ -2840,6 +2854,7 @@ async fn a_table_whose_tensor_total_disagrees_with_part_one_is_not_published() {
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: false,
             },
         )
         .await
@@ -3014,4 +3029,44 @@ async fn a_text_search_also_finds_other_formats_exact_repositories_and_known_lay
         sent.get("pipeline_tag").map(String::as_str) == Some("text-to-speech")
             && !sent.contains_key("filter")
     }));
+}
+
+#[tokio::test]
+async fn a_pull_adds_the_best_matched_projector_unless_told_to_skip_it() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let request = |skip_projector| PullRequest {
+        repo: SPLIT_REPO.into(),
+        file: Some("Split-IQ4_NL.gguf".into()),
+        files: None,
+        revision: None,
+        expected_generation: 0,
+        then: None,
+        skip_projector,
+    };
+    let with = library.pull(store.clone(), request(false)).await.unwrap();
+    let files: Vec<&str> = with["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["Split-IQ4_NL.gguf", "mmproj-Split-F16.gguf"]);
+    let without = library.pull(store.clone(), request(true)).await.unwrap();
+    assert_ne!(without["pull"], with["pull"]);
+    assert_eq!(without["files"].as_array().unwrap().len(), 1);
+    let finished = wait_for_pull(&library, with["pull"].as_str().unwrap()).await;
+    assert_eq!(finished["state"], "complete", "{finished}");
+    let set = store
+        .artifact_set(finished["set"].as_str().unwrap())
+        .unwrap();
+    let roles: Vec<_> = set
+        .specification
+        .members
+        .iter()
+        .map(|member| member.role)
+        .collect();
+    assert_eq!(roles, [ArtifactRole::Model, ArtifactRole::Projector]);
 }

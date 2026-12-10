@@ -332,6 +332,7 @@ impl Manager {
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
+                skip_projector: true,
             };
             match library
                 .pull_with(store.clone(), pull, Some(then.clone()))
