@@ -229,7 +229,7 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
         ),
     ]);
     assert!(wanted_headers(&info.files, &headers).is_empty());
-    let roles = roles(&info.files, &headers);
+    let roles = roles(&info.files, &headers, false);
     let role_of = |path: &str| {
         roles[info
             .files
@@ -240,7 +240,7 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
     assert_eq!(role_of("imatrix-qwen3.8-27b.gguf"), Role::Imatrix);
     assert_eq!(role_of("mmproj-Qwen3.8-27B-BF16.gguf"), Role::Projector);
 
-    let variants = variants(&info.files, &headers);
+    let variants = variants(&info.files, &headers, false);
     assert_eq!(
         labels(&variants),
         [
@@ -304,13 +304,13 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
 fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
     let info = ista_35b();
     let none = Headers::new();
-    let roles_without = roles(&info.files, &none);
+    let roles_without = roles(&info.files, &none, false);
     for (file, role) in info.files.iter().zip(&roles_without) {
         if file.path.starts_with("ngram/") {
             assert_eq!(*role, Role::Pending, "{}", file.path);
         }
     }
-    let unread = variants(&info.files, &none);
+    let unread = variants(&info.files, &none, false);
     assert_eq!(labels(&unread), ["IQ2_S", "IQ3_S", "IQ3_XXS", "Q2_K_XL"]);
     assert!(
         unread
@@ -345,7 +345,7 @@ fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
             table().evidence(false),
         ),
     ]);
-    let variants_read = variants(&info.files, &headers);
+    let variants_read = variants(&info.files, &headers, false);
     assert_eq!(
         labels(&variants_read),
         ["IQ2_S", "IQ3_S", "IQ3_XXS", "Q2_K_XL"]
@@ -386,7 +386,7 @@ fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
         "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf".to_owned(),
         qwen4_first_part().evidence(true),
     );
-    let full = variants(&info.files, &headers);
+    let full = variants(&info.files, &headers, false);
     let iq3 = find(&full, "IQ3_S");
     assert!(iq3.complete && iq3.table.is_some());
     assert_eq!(iq3.mtp, Some(true));
@@ -398,7 +398,7 @@ fn ista_moe_builds_take_their_missing_part_from_an_ngram_table() {
             .split(0, 2, 900)
             .evidence(true),
     );
-    let mismatched = variants(&info.files, &headers);
+    let mismatched = variants(&info.files, &headers, false);
     let iq3 = find(&mismatched, "IQ3_S");
     assert!(!iq3.complete && iq3.table.is_none());
     assert!(find(&mismatched, "IQ2_S").complete);
@@ -445,7 +445,7 @@ fn a_table_that_disagrees_with_its_siblings_fills_nothing() {
             Gguf::part(1, 2, 912, 2).evidence(false),
         ),
     ]);
-    let variants = variants(&files, &headers);
+    let variants = variants(&files, &headers, false);
     assert_eq!(variants.len(), 1);
     assert!(!variants[0].complete && variants[0].table.is_none());
 
@@ -453,7 +453,7 @@ fn a_table_that_disagrees_with_its_siblings_fills_nothing() {
         "tables/table-BF16.gguf".to_owned(),
         Gguf::part(1, 3, 912, 1).evidence(false),
     )]);
-    let variants = super::variants(&files[..2], &wrong_slot);
+    let variants = super::variants(&files[..2], &wrong_slot, false);
     assert!(variants.iter().all(|variant| variant.table.is_none()));
 
     let two_missing = vec![
@@ -464,7 +464,7 @@ fn a_table_that_disagrees_with_its_siblings_fills_nothing() {
         "tables/table-BF16.gguf".to_owned(),
         Gguf::part(1, 3, 912, 1).evidence(false),
     )]);
-    let variants = super::variants(&two_missing, &headers);
+    let variants = super::variants(&two_missing, &headers, false);
     assert!(!variants[0].complete && variants[0].table.is_none());
 }
 
@@ -472,7 +472,7 @@ fn a_table_that_disagrees_with_its_siblings_fills_nothing() {
 fn unsloth_moe_repository_keeps_folders_and_never_offers_drafters() {
     let info = unsloth_35b();
     let none = Headers::new();
-    let variants = variants(&info.files, &none);
+    let variants = variants(&info.files, &none, false);
     assert_eq!(
         labels(&variants),
         ["BF16", "Q8_0", "UD-IQ2_M", "UD-Q4_K_XL", "UD-Q8_K_XL"]
@@ -483,7 +483,7 @@ fn unsloth_moe_repository_keeps_folders_and_never_offers_drafters() {
             .iter()
             .all(|variant| !variant.primary.starts_with("MTP/"))
     );
-    let roles = roles(&info.files, &none);
+    let roles = roles(&info.files, &none, false);
     for (file, role) in info.files.iter().zip(&roles) {
         if let Some(name) = file.path.strip_prefix("MTP/") {
             let expected = if name.starts_with("dflash-") {
@@ -525,7 +525,7 @@ fn projectors_pair_deepest_first_then_sixteen_bit() {
     files.push(file("BF16/mmproj-Q8_0.gguf", 500));
     files.push(file("other/mmproj-F16.gguf", 1_000));
     let none = Headers::new();
-    let variants = variants(&files, &none);
+    let variants = variants(&files, &none, false);
     assert_eq!(
         paths(&find(&variants, "BF16").projectors),
         [
@@ -562,7 +562,7 @@ fn projectors_pair_deepest_first_then_sixteen_bit() {
                 .evidence(false),
         ),
     ]);
-    let variants = super::variants(&files, &headers);
+    let variants = super::variants(&files, &headers, false);
     assert_eq!(
         paths(&find(&variants, "Q4_0").projectors),
         ["mmproj-BF16.gguf"]
@@ -586,7 +586,7 @@ fn bartowski_repository_defaults_up_to_eight_bits() {
             projector().evidence(false),
         ),
     ]);
-    let variants = variants(&info.files, &headers);
+    let variants = variants(&info.files, &headers, false);
     assert_eq!(variants.len(), 28);
     assert!(
         variants
@@ -622,7 +622,7 @@ fn byte_splits_are_listed_but_never_runnable() {
     assert!(info.files.iter().all(|file| file.path != "imatrix.dat"));
     let none = Headers::new();
     assert!(wanted_headers(&info.files, &none).is_empty());
-    let variants = variants(&info.files, &none);
+    let variants = variants(&info.files, &none, false);
     assert_eq!(labels(&variants), ["IQ2_M", "Q4_K_M", "Q6_K"]);
     for variant in &variants {
         assert_eq!(variant.unsupported, Some("needs_joining"));
@@ -652,7 +652,7 @@ fn shared_labels_fall_back_to_the_file_name_then_its_folder() {
         file("Other-Q4_K_M.gguf", 13),
         file("Model-Q8_0.gguf", 14),
     ];
-    let variants = variants(&files, &Headers::new());
+    let variants = variants(&files, &Headers::new(), false);
     assert_eq!(
         labels(&variants),
         [
@@ -672,14 +672,70 @@ fn a_lone_model_beside_an_incomplete_series_waits_for_its_header() {
         file("Model-IQ4_NL.gguf", 90),
     ];
     let none = Headers::new();
-    assert_eq!(roles(&files, &none), [Role::SplitPart, Role::Pending]);
+    assert_eq!(
+        roles(&files, &none, false),
+        [Role::SplitPart, Role::Pending]
+    );
     assert_eq!(paths(&wanted_headers(&files, &none)), ["Model-IQ4_NL.gguf"]);
     let headers = Headers::from([(
         "Model-IQ4_NL.gguf".to_owned(),
         Gguf::model("llama", None, 10).evidence(false),
     )]);
-    assert_eq!(roles(&files, &headers), [Role::SplitPart, Role::Model]);
+    assert_eq!(
+        roles(&files, &headers, false),
+        [Role::SplitPart, Role::Model]
+    );
     let complete = vec![file("Model-IQ4_NL.gguf", 90)];
-    assert_eq!(roles(&complete, &none), [Role::Model]);
+    assert_eq!(roles(&complete, &none, false), [Role::Model]);
     assert!(wanted_headers(&complete, &none).is_empty());
+}
+
+#[test]
+fn a_header_pass_that_could_not_read_a_file_takes_it_by_its_name() {
+    let mut files = vec![file("Model-Q4_K_M-00001-of-00002.gguf", 100)];
+    files.extend((0..40).map(|index| file(&format!("Model-{index:02}-IQ4_NL.gguf"), 90)));
+    let none = Headers::new();
+    assert_eq!(wanted_headers(&files, &none).len(), 40);
+    assert!(
+        roles(&files, &none, false)[1..]
+            .iter()
+            .all(|role| *role == Role::Pending)
+    );
+    assert!(
+        roles(&files, &none, true)[1..]
+            .iter()
+            .all(|role| *role == Role::Model)
+    );
+    let read: Headers = files[1..=MAXIMUM_HEADER_READS]
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                Gguf::model("llama", None, 10).evidence(false),
+            )
+        })
+        .collect();
+    let settled = variants(&files, &read, true);
+    assert_eq!(settled.len(), 41);
+    assert_eq!(
+        settled.iter().filter(|variant| variant.complete).count(),
+        40
+    );
+    assert_eq!(
+        variants(&files, &read, false).len(),
+        1 + MAXIMUM_HEADER_READS
+    );
+
+    let info = ista_35b();
+    let unread = variants(&info.files, &none, true);
+    assert!(
+        [
+            "ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
+            "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+        ]
+        .iter()
+        .all(|path| unread.iter().any(|variant| variant.primary == *path)),
+        "{:?}",
+        labels(&unread)
+    );
 }

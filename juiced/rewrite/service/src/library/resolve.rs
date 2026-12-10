@@ -141,9 +141,10 @@ pub fn role(path: &str, header: Option<&GgufEvidence>) -> Role {
 }
 
 /// Every file's role. A lone model-named GGUF in a repository with a name series missing
-/// parts may be the table that fills it, so without its header it is pending.
-pub fn roles(files: &[FileMeta], headers: &Headers) -> Vec<Role> {
-    let incomplete = !missing_series(files).is_empty();
+/// parts may be the table that fills it, so without its header it is pending until a header
+/// pass has `settled` the repository; a file that pass could not read is then taken by its name.
+pub fn roles(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Role> {
+    let incomplete = !settled && !missing_series(files).is_empty();
     files
         .iter()
         .map(|file| {
@@ -183,7 +184,8 @@ fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
 }
 
 /// The files whose headers settle what the repository offers: names that say companion,
-/// drafter or importance matrix, and the lone files that may fill a series' missing part.
+/// drafter or importance matrix, and the lone files that may fill a series' missing part. One
+/// opening reads at most [`MAXIMUM_HEADER_READS`] of them.
 pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
     let incomplete = !missing_series(files).is_empty();
     files
@@ -199,7 +201,6 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
             Role::Model => incomplete,
             _ => false,
         })
-        .take(MAXIMUM_HEADER_READS)
         .cloned()
         .collect()
 }
@@ -306,9 +307,9 @@ fn mtp(path: &str, header: Option<&GgufEvidence>) -> Option<bool> {
 }
 
 /// The variants `files` offer: one per model file or complete name series, a series missing a
-/// part when table files fill it, and byte splits that can't run.
-pub fn variants(files: &[FileMeta], headers: &Headers) -> Vec<Variant> {
-    let roles = roles(files, headers);
+/// part when table files fill it, and byte splits that can't run. `settled` as for [`roles`].
+pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Variant> {
+    let roles = roles(files, headers, settled);
     let projectors: Vec<&FileMeta> = files
         .iter()
         .zip(&roles)

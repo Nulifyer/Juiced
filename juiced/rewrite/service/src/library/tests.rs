@@ -18,6 +18,10 @@ const SPLIT_REPO: &str = "fixture/Split-GGUF";
 const SINGLE_REPO: &str = "fixture/Tiny-GGUF";
 const TABLE_REPO: &str = "fixture/Table-GGUF";
 const MISMATCH_REPO: &str = "fixture/Mismatch-GGUF";
+const BROKEN_REPO: &str = "fixture/Broken-GGUF";
+const MANY_REPO: &str = "fixture/Many-GGUF";
+/// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
+const MANY_FILES: usize = 34;
 
 struct FakeFile {
     path: &'static str,
@@ -421,7 +425,42 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         ),
         (TABLE_REPO, table_repo(4)),
         (MISMATCH_REPO, table_repo(5)),
+        (
+            BROKEN_REPO,
+            vec![
+                file(
+                    "Broken-Q4_K_M-00001-of-00002.gguf",
+                    split(3).split(0, 2, 6).file(30, 4_000),
+                ),
+                file("Broken-IQ4_NL.gguf", b"not a gguf header".repeat(64)),
+            ],
+        ),
+        (MANY_REPO, many_repo()),
     ])
+}
+
+/// A repository mid-upload: part 1 of a series, and more lone files than one opening reads.
+fn many_repo() -> Vec<FakeFile> {
+    use super::test_gguf::Gguf;
+    let names: &'static [String] = Box::leak(
+        (0..MANY_FILES)
+            .map(|index| format!("Many-{index:02}-Q4_K_M.gguf"))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    std::iter::once(FakeFile {
+        path: "Many-Q8_0-00001-of-00002.gguf",
+        bytes: Gguf::model("llama", Some("Many"), 3)
+            .split(0, 2, 6)
+            .file(40, 2_000),
+        lfs: true,
+    })
+    .chain(names.iter().enumerate().map(|(index, name)| FakeFile {
+        path: name.as_str(),
+        bytes: Gguf::model("llama", Some("Many"), 3).file(41 + index as u8, 1_000),
+        lfs: true,
+    }))
+    .collect()
 }
 
 /// An ISTA-style repository: a first part whose second part is one of two n-gram tables, and a
@@ -618,6 +657,7 @@ fn split_parts_group_into_ordered_complete_variants_and_skip_companions() {
             file("README.md", Some(1)),
         ],
         &headers,
+        false,
     );
     assert_eq!(variants.len(), 3);
     let split = variants.iter().find(|variant| variant.parts == 3).unwrap();
@@ -787,7 +827,7 @@ fn ista_listing_rows_offer_every_build_until_the_repository_opens() {
                 blob: None,
             })
             .collect();
-        let variants = super::resolve::variants(&files, &super::resolve::Headers::new());
+        let variants = super::resolve::variants(&files, &super::resolve::Headers::new(), false);
         (repo, variants)
     };
     let labels = |variants: &[super::quant::Variant]| -> Vec<String> {
@@ -891,7 +931,7 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
             blob: None,
         })
         .collect();
-    let variants = super::resolve::variants(&files, &super::resolve::Headers::new());
+    let variants = super::resolve::variants(&files, &super::resolve::Headers::new(), false);
     let guess = estimate(split.parameters, &variants).unwrap();
     assert_eq!(guess.basis, "parameters");
     assert_eq!(
@@ -2171,7 +2211,7 @@ fn known_layouts_pin_engines_and_complete_their_moonshine_sets() {
             crate::artifacts::ArtifactRole::Configuration
         );
     }
-    let variants = super::grouped(repo, &files, None, &super::resolve::Headers::new());
+    let variants = super::grouped(repo, &files, None, &super::resolve::Headers::new(), false);
     assert_eq!(
         variants
             .iter()
@@ -2573,16 +2613,102 @@ async fn a_rate_limited_header_read_pauses_further_reads() {
     let limited = open().await.unwrap();
     let reads = fixture.fake.header_requests.load(Ordering::Acquire);
     assert!((1..=3).contains(&reads), "{reads}");
-    assert_eq!(
-        entry(&limited, SPLIT_REPO)["quants"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+    let split = entry(&limited, SPLIT_REPO);
+    assert_eq!(split["metadata_note"], "headers_rate_limited");
+    assert!((1..=7).contains(&split["retry_after"].as_u64().unwrap()));
+    let files: Vec<&str> = split["quants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|quant| quant["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.contains(&"Split-IQ4_NL.gguf") && files.contains(&"Split-F16.gguf"),
+        "a mid-upload repository keeps the files it could not read: {files:?}"
     );
+    assert_eq!(quant(split, "Split-IQ4_NL.gguf")["complete"], true);
     fixture.fake.limited.store(false, Ordering::Release);
     open().await.unwrap();
     assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), reads);
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let error = library
+        .pull(
+            store,
+            PullRequest {
+                repo: SPLIT_REPO.into(),
+                file: Some("Split-IQ4_NL.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: 0,
+                then: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(error.code, "library_rate_limited");
+    assert!(error.message.contains("Retry in "), "{}", error.message);
+}
+
+#[tokio::test]
+async fn a_header_that_fails_to_read_leaves_the_file_listed_by_its_name() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(BROKEN_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let broken = entry(&opened, BROKEN_REPO);
+    assert_eq!(broken["metadata_note"], "headers_unread");
+    assert_eq!(broken["retry_after"], Value::Null);
+    let lone = quant(broken, "Broken-IQ4_NL.gguf");
+    assert_eq!(
+        (lone["complete"].clone(), lone["parts"].clone()),
+        (json!(true), json!(1))
+    );
+    assert_eq!(
+        quant(broken, "Broken-Q4_K_M-00001-of-00002.gguf")["complete"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn an_opening_reads_at_most_thirty_two_headers_and_lists_the_rest_by_name() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(MANY_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.fake.header_requests.load(Ordering::Acquire),
+        super::resolve::MAXIMUM_HEADER_READS
+    );
+    let many = entry(&opened, MANY_REPO);
+    assert_eq!(many["metadata_note"], "headers_capped");
+    let quants = many["quants"].as_array().unwrap();
+    assert_eq!(quants.len(), MANY_FILES + 1);
+    assert_eq!(
+        quants
+            .iter()
+            .filter(|quant| quant["complete"] == true)
+            .count(),
+        MANY_FILES
+    );
 }
 
 #[tokio::test]

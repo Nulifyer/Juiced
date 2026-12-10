@@ -121,10 +121,11 @@ fn find_variant<'a>(variants: &'a [quant::Variant], wanted: &str) -> Option<&'a 
 }
 
 impl Library {
+    /// A repository's variants, and how long the hub's rate limit kept some headers unread.
     async fn repo_variants(
         &self,
         repo: &str,
-    ) -> Result<(Arc<hub::RepoInfo>, Vec<quant::Variant>), ApiError> {
+    ) -> Result<(Arc<hub::RepoInfo>, Vec<quant::Variant>, Option<Duration>), ApiError> {
         if self.policy == SourcePolicy::Offline {
             return Err(ArtifactError::Offline.into());
         }
@@ -136,8 +137,8 @@ impl Library {
             .info(repo, None, false)
             .await
             .map_err(hub_api_error)?;
-        let headers = self.opened_headers(None, &info).await;
-        let mut variants = resolve::variants(&info.files, &headers);
+        let pass = self.opened_headers(None, &info).await;
+        let mut variants = resolve::variants(&info.files, &pass.headers, true);
         variants.extend(checkpoint::variants(
             &info.files,
             info.summary.pipeline_tag.as_deref(),
@@ -148,22 +149,26 @@ impl Library {
             .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
-        Ok((info, variants))
+        Ok((info, variants, pass.rate_limited))
     }
 
-    /// Picks the variant a native checkpoint names, or the recommended one when it names none.
+    /// Picks the variant a native checkpoint names, else the file a native alias names, else
+    /// the host rule's default.
     pub async fn select_checkpoint(
         &self,
         repo: &str,
         variant: Option<&str>,
-        recommended: Option<&str>,
+        alias_file: Option<&str>,
         engine: Option<crate::engines::catalog::Engine>,
     ) -> Result<Selection, ApiError> {
-        let (info, mut variants) = self.repo_variants(repo).await?;
+        let (info, mut variants, rate_limited) = self.repo_variants(repo).await?;
+        if let Some(wait) = rate_limited {
+            return Err(super::rate_limited(wait));
+        }
         let kind = engine.and_then(checkpoint::Kind::for_engine);
         variants.retain(|variant| variant.checkpoint == kind);
         let parameters = info.parameters;
-        let chosen = match variant.or(recommended) {
+        let chosen = match variant.or(alias_file) {
             Some(wanted) if kind.is_some() => variants.iter().find(|variant| {
                 find_variant(std::slice::from_ref(variant), wanted).is_some()
                     || variant.primary.eq_ignore_ascii_case(wanted)
@@ -198,7 +203,7 @@ impl Library {
 
     /// The native `GET /pull/variants` body for one repository.
     pub async fn native_variants(&self, repo: &str) -> Result<Value, ApiError> {
-        let (info, variants) = self.repo_variants(repo).await?;
+        let (info, variants, _) = self.repo_variants(repo).await?;
         let mut ranked: Vec<&quant::Variant> = variants
             .iter()
             .filter(|variant| {

@@ -708,6 +708,15 @@ impl Hub {
             .map_err(|_| HubError::Timeout)?
     }
 
+    /// How long header reads stay paused after a 429.
+    pub fn rate_limit_remaining(&self) -> Option<Duration> {
+        self.paused_until
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .and_then(|until| until.checked_duration_since(Instant::now()))
+            .filter(|remaining| !remaining.is_zero())
+    }
+
     pub fn token(&self) -> Option<&str> {
         self.token.as_ref().map(|token| token.0.as_str())
     }

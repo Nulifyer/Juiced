@@ -178,6 +178,19 @@ fn library_error(status: StatusCode, code: &'static str, message: &str) -> ApiEr
     ApiError::new(status, code, message)
 }
 
+/// Hugging Face stopped the header reads that tell a repository's files apart.
+fn rate_limited(wait: Duration) -> ApiError {
+    let seconds = wait.as_secs().max(1);
+    library_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "library_rate_limited",
+        &format!(
+            "Hugging Face is limiting requests, so Juiced can't yet tell this repository's files apart. Retry in {seconds} second{}.",
+            if seconds == 1 { "" } else { "s" }
+        ),
+    )
+}
+
 fn removal_interrupted() -> ApiError {
     library_error(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -264,6 +277,9 @@ struct Entry {
     revision: Option<String>,
     metadata: &'static str,
     metadata_error: Option<&'static str>,
+    /// Why some file roles rest on names alone after the repository opened.
+    metadata_note: Option<&'static str>,
+    retry_after: Option<Duration>,
     files_truncated: Option<bool>,
     variants: Option<Vec<quant::Variant>>,
     parameters: Option<u64>,
@@ -457,6 +473,33 @@ pub struct Library {
     host: Mutex<resolve::Host>,
 }
 
+/// What opening a repository learned from its files' headers.
+#[derive(Default)]
+struct HeaderPass {
+    headers: resolve::Headers,
+    /// Wanted headers the pass could not read; their files are taken by their names.
+    unread: usize,
+    /// How long until the hub's rate limit lets header reads resume, when it stopped some.
+    rate_limited: Option<Duration>,
+    /// More files wanted reading than one opening reads.
+    capped: bool,
+}
+
+impl HeaderPass {
+    /// Why some roles rest on file names alone, for the detail view.
+    fn note(&self) -> Option<&'static str> {
+        if self.rate_limited.is_some() {
+            Some("headers_rate_limited")
+        } else if self.unread > 0 {
+            Some("headers_unread")
+        } else if self.capped {
+            Some("headers_capped")
+        } else {
+            None
+        }
+    }
+}
+
 /// Header reads kept in memory, by file SHA-256.
 const HEADER_CACHE: usize = 4096;
 /// Concurrent header reads for one repository.
@@ -571,27 +614,30 @@ impl Library {
     }
 
     /// Reads the headers of `wanted` files the cache lacks, at most four at a time. Failed
-    /// reads are not kept, so the next opening tries again; their files fall back to their
-    /// names.
+    /// reads are not kept, so the next opening tries again; the pass counts them.
     async fn read_headers(
         &self,
         store: Option<&Arc<ArtifactStore>>,
         repo: &str,
         revision: &str,
         wanted: Vec<(quant::FileMeta, bool)>,
-    ) -> resolve::Headers {
-        let mut headers = resolve::Headers::new();
+    ) -> HeaderPass {
+        let mut pass = HeaderPass::default();
         let mut missing = Vec::new();
         for (file, full) in wanted {
             match self.cached_header(store.map(Arc::as_ref), &file, full) {
                 Some(evidence) => {
-                    headers.insert(file.path.clone(), evidence);
+                    pass.headers.insert(file.path.clone(), evidence);
                 }
                 None => missing.push((file, full)),
             }
         }
-        if missing.is_empty() || self.hub.blocked().is_some() || !valid_revision(revision) {
-            return headers;
+        if missing.is_empty() {
+            return pass;
+        }
+        if self.hub.blocked().is_some() || !valid_revision(revision) {
+            pass.unread = missing.len();
+            return pass;
         }
         let mut reads = futures_util::stream::iter(missing)
             .map(|(file, full)| async move {
@@ -600,42 +646,56 @@ impl Library {
             })
             .buffer_unordered(HEADER_READS);
         while let Some((file, result)) = reads.next().await {
-            if let Ok(evidence) = result {
-                if let Some(digest) = &file.sha256 {
-                    let store = store.cloned();
-                    let digest = digest.clone();
-                    let kept = evidence.clone();
-                    self.keep_header(None, &digest, &kept);
-                    if let Some(store) = store {
-                        let _ = tokio::task::spawn_blocking(move || {
-                            store.remember_header(&digest, &kept)
-                        })
-                        .await;
+            let evidence = match result {
+                Ok(evidence) => evidence,
+                Err(error) => {
+                    pass.unread += 1;
+                    if error == HubError::RateLimited {
+                        pass.rate_limited = self.hub.rate_limit_remaining().or(pass.rate_limited);
                     }
+                    continue;
                 }
-                headers.insert(file.path.clone(), evidence);
+            };
+            if let Some(digest) = &file.sha256 {
+                let store = store.cloned();
+                let digest = digest.clone();
+                let kept = evidence.clone();
+                self.keep_header(None, &digest, &kept);
+                if let Some(store) = store {
+                    let _ =
+                        tokio::task::spawn_blocking(move || store.remember_header(&digest, &kept))
+                            .await;
+                }
             }
+            pass.headers.insert(file.path.clone(), evidence);
         }
-        headers
+        pass
     }
 
-    /// Opens a repository: reads the headers that settle its files' roles, then resolves its
-    /// variants.
+    /// Opens a repository: reads the headers that settle its files' roles, at most
+    /// [`resolve::MAXIMUM_HEADER_READS`] of them.
     async fn opened_headers(
         &self,
         store: Option<&Arc<ArtifactStore>>,
         info: &RepoInfo,
-    ) -> resolve::Headers {
-        let mut headers = self.cached_headers(store.map(Arc::as_ref), &info.files);
-        let Some(revision) = info.revision.as_deref() else {
-            return headers;
+    ) -> HeaderPass {
+        let headers = self.cached_headers(store.map(Arc::as_ref), &info.files);
+        let mut wanted = resolve::wanted_headers(&info.files, &headers);
+        let capped = wanted.len() > resolve::MAXIMUM_HEADER_READS;
+        wanted.truncate(resolve::MAXIMUM_HEADER_READS);
+        let mut pass = match info.revision.as_deref() {
+            Some(revision) => {
+                let wanted = wanted.into_iter().map(|file| (file, false)).collect();
+                self.read_headers(store, &info.id, revision, wanted).await
+            }
+            None => HeaderPass {
+                unread: wanted.len(),
+                ..HeaderPass::default()
+            },
         };
-        let wanted = resolve::wanted_headers(&info.files, &headers)
-            .into_iter()
-            .map(|file| (file, false))
-            .collect();
-        headers.extend(self.read_headers(store, &info.id, revision, wanted).await);
-        headers
+        pass.capped = capped;
+        pass.headers.extend(headers);
+        pass
     }
 
     /// Resolves each time a download stops running, finished or failed.
@@ -1149,10 +1209,8 @@ impl Library {
             .collect()
     }
 
-    /// One listed repository as an entry: exact files when its details are cached, otherwise
-    /// the file names the listing reported.
-    /// A listing row. Its variants come from file names alone unless the repository was opened
-    /// recently; a listing reads no headers.
+    /// A listing row: exact files when the repository's details are cached, otherwise the file
+    /// names the listing reported. A listing reads no headers.
     fn listed_entry(
         &self,
         store: Option<&ArtifactStore>,
@@ -1177,6 +1235,8 @@ impl Library {
             revision: repo.revision.clone(),
             metadata: "unavailable",
             metadata_error: None,
+            metadata_note: None,
+            retry_after: None,
             files_truncated: None,
             variants: None,
             parameters: repo.parameters,
@@ -1184,7 +1244,7 @@ impl Library {
         };
         if let Some(info) = self.hub.cached_info(&repo.id) {
             let headers = self.cached_headers(store, &info.files);
-            apply_info(&mut entry, Some(&Ok(info)), &headers);
+            apply_info(&mut entry, Some(&Ok(info)), &headers, false);
         } else if let Some(names) = &repo.siblings {
             let files: Vec<quant::FileMeta> = names
                 .iter()
@@ -1202,6 +1262,7 @@ impl Library {
                 &files,
                 Some(repo.pipeline_tag.as_deref()),
                 &resolve::Headers::new(),
+                false,
             ));
         }
         entry
@@ -1409,17 +1470,22 @@ impl Library {
                         revision: None,
                         metadata: "unavailable",
                         metadata_error: None,
+                        metadata_note: None,
+                        retry_after: None,
                         files_truncated: None,
                         variants: None,
                         parameters: None,
                         estimate: None,
                     };
-                    let headers = if skip_hub {
-                        self.cached_headers(store.as_deref(), &info.files)
+                    if skip_hub {
+                        let headers = self.cached_headers(store.as_deref(), &info.files);
+                        apply_info(&mut entry, infos.get(repo), &headers, false);
                     } else {
-                        self.opened_headers(store.as_ref(), info).await
-                    };
-                    apply_info(&mut entry, infos.get(repo), &headers);
+                        let pass = self.opened_headers(store.as_ref(), info).await;
+                        apply_info(&mut entry, infos.get(repo), &pass.headers, true);
+                        entry.metadata_note = pass.note();
+                        entry.retry_after = pass.rate_limited;
+                    }
                     entry.estimate = listing::estimate(
                         entry.parameters,
                         entry.variants.as_deref().unwrap_or_default(),
@@ -1649,8 +1715,11 @@ impl Library {
                 "The hub did not report the commit for this repository.",
             )
         })?;
-        let headers = self.opened_headers(Some(&store), &info).await;
-        let mut variants = resolve::variants(&info.files, &headers);
+        let pass = self.opened_headers(Some(&store), &info).await;
+        if let Some(wait) = pass.rate_limited {
+            return Err(rate_limited(wait));
+        }
+        let mut variants = resolve::variants(&info.files, &pass.headers, true);
         let bundles: Vec<_> = layouts::known()
             .sets(&request.repo)
             .iter()
@@ -2428,6 +2497,7 @@ fn grouped(
     files: &[quant::FileMeta],
     pipeline: Option<Option<&str>>,
     headers: &resolve::Headers,
+    settled: bool,
 ) -> Vec<quant::Variant> {
     let mut variants: Vec<quant::Variant> = layouts::known()
         .sets(repo)
@@ -2435,7 +2505,7 @@ fn grouped(
         .filter_map(|set| set.bundle(files))
         .collect();
     let sets = variants.len();
-    variants.extend(resolve::variants(files, headers));
+    variants.extend(resolve::variants(files, headers, settled));
     if let Some(pipeline) = pipeline {
         variants.extend(checkpoint::variants(files, pipeline));
     }
@@ -2455,6 +2525,7 @@ fn apply_info(
     entry: &mut Entry,
     info: Option<&Result<Arc<RepoInfo>, HubError>>,
     headers: &resolve::Headers,
+    settled: bool,
 ) {
     match info {
         Some(Ok(info)) => {
@@ -2468,6 +2539,7 @@ fn apply_info(
                 &info.files,
                 Some(info.summary.pipeline_tag.as_deref()),
                 headers,
+                settled,
             ));
             if entry.summary.is_none() {
                 entry.summary = Some(info.summary.clone());
@@ -2517,7 +2589,7 @@ fn attach_local(
             files.push(file.file.clone());
             files.sort_by(|left, right| left.path.cmp(&right.path));
             files.dedup_by(|left, right| left.path == right.path);
-            *variants = grouped(&entry.repo, &files, None, &resolve::Headers::new());
+            *variants = grouped(&entry.repo, &files, None, &resolve::Headers::new(), false);
         }
         if !attached {
             leftovers.entry(file.repo.clone()).or_default().push(file);
@@ -2535,7 +2607,7 @@ fn attach_local(
             continue;
         }
         let metas: Vec<quant::FileMeta> = files.iter().map(|file| file.file.clone()).collect();
-        let variants = grouped(&repo, &metas, None, &resolve::Headers::new());
+        let variants = grouped(&repo, &metas, None, &resolve::Headers::new(), false);
         if variants.is_empty() {
             continue;
         }
@@ -2552,6 +2624,8 @@ fn attach_local(
             revision: files.first().map(|file| file.revision.clone()),
             metadata: "local",
             metadata_error: None,
+            metadata_note: None,
+            retry_after: None,
             files_truncated: None,
             estimate: listing::estimate(None, &variants),
             variants: Some(variants),
@@ -2612,6 +2686,8 @@ fn entry_json(
         "revision": entry.revision,
         "metadata": entry.metadata,
         "metadata_error": entry.metadata_error,
+        "metadata_note": entry.metadata_note,
+        "retry_after": entry.retry_after.map(|wait| wait.as_secs().max(1)),
         "files_truncated": entry.files_truncated,
         "quants": variants,
     })
