@@ -347,6 +347,10 @@ A GGUF quant may also have:
 - `model_bytes`: the size that runs. It leaves out an n-gram table part, which
   the engine reads from disk without reserving GPU or system memory; `bytes`
   is the whole download. Fit and `default` use `model_bytes`.
+- `table_inside: true` when a sibling build has an n-gram table part and this
+  one has none, so it likely holds the table inside its own files. Its
+  `model_bytes` then counts the table, and fit is an estimate. At load, Juiced
+  reads the table tensors' sizes from the file and reserves no memory for them.
 - `mtp: true` when the build carries multi-token prediction layers.
 - `projectors`: vision projectors that apply to it, best first. A pull adds the
   first one unless `files` names another or the request sets
