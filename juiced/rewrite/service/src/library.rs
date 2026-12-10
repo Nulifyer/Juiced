@@ -49,6 +49,9 @@ use std::{
 const DEFAULT_LIMIT: usize = 10;
 /// Upstream pages one search reads at most while its filters drop rows.
 const FILL_PAGES: usize = 3;
+/// Repositories with a known layout that one text search looks up by name when the listing
+/// missed them.
+const KNOWN_LOOKUPS: usize = 3;
 const QUERY_BYTES: usize = 128;
 const QUERY_TERMS: usize = 8;
 const MAXIMUM_PULLS: usize = 64;
@@ -284,6 +287,39 @@ struct Entry {
     variants: Option<Vec<quant::Variant>>,
     parameters: Option<u64>,
     estimate: Option<listing::Estimate>,
+}
+
+/// What a search keeps from each listed repository.
+struct Rows {
+    /// Original checkpoints only, never GGUF repositories.
+    checkpoints: bool,
+    task: Option<Task>,
+    wanted_kind: Option<checkpoint::Kind>,
+    fit_bytes: Option<u64>,
+}
+
+/// An entry for a repository looked up by name, before its files are applied.
+fn repo_entry(repo: &str, info: &RepoInfo) -> Entry {
+    Entry {
+        id: repo.to_owned(),
+        repo: repo.to_owned(),
+        name: repo
+            .split_once('/')
+            .map_or(repo, |(_, name)| name)
+            .to_owned(),
+        task: listing::classify(&info.summary),
+        source: "huggingface",
+        summary: None,
+        revision: None,
+        metadata: "unavailable",
+        metadata_error: None,
+        metadata_note: None,
+        retry_after: None,
+        files_truncated: None,
+        variants: None,
+        parameters: None,
+        estimate: None,
+    }
 }
 
 struct LocalFile {
@@ -1209,18 +1245,55 @@ impl Library {
             .collect()
     }
 
-    /// A listing row: exact files when the repository's details are cached, otherwise the file
-    /// names the listing reported. A listing reads no headers.
-    fn listed_entry(
+    /// A listing row the search's filters keep, or `None`.
+    fn admitted(
         &self,
         store: Option<&ArtifactStore>,
         repo: &RepoSummary,
-        stream: hub::Stream,
-    ) -> Entry {
-        let task = match stream {
-            hub::Stream::Gguf => listing::classify(repo),
-            _ => repo.pipeline_tag.as_deref().and_then(Task::from_pipeline),
-        };
+        rows: &Rows,
+    ) -> Option<Entry> {
+        if rows.checkpoints
+            && repo
+                .formats
+                .is_some_and(|formats| formats.gguf || !(formats.safetensors || formats.onnx))
+        {
+            return None;
+        }
+        let mut entry = self.listed_entry(store, repo);
+        if !rows.checkpoints && rows.task.is_some_and(|task| entry.task != Some(task)) {
+            return None;
+        }
+        if let Some(variants) = &mut entry.variants {
+            variants.retain(|variant| {
+                let kind = variant.checkpoint;
+                (!rows.checkpoints || kind.is_some())
+                    && rows.wanted_kind.is_none_or(|wanted| kind == Some(wanted))
+                    && kind.is_none_or(|kind| rows.task.is_none_or(|task| kind_task(kind) == task))
+            });
+            if variants.is_empty() {
+                return None;
+            }
+        } else if rows.checkpoints {
+            return None;
+        }
+        entry.estimate = listing::estimate(
+            entry.parameters,
+            entry.variants.as_deref().unwrap_or_default(),
+        );
+        if let Some(budget) = rows.fit_bytes
+            && entry.estimate.as_ref().is_none_or(|estimate| {
+                estimate.bytes.saturating_add(estimate.bytes * 3 / 20) > budget
+            })
+        {
+            return None;
+        }
+        Some(entry)
+    }
+
+    /// A listing row: exact files when the repository's details are cached, otherwise the file
+    /// names the listing reported. A listing reads no headers.
+    fn listed_entry(&self, store: Option<&ArtifactStore>, repo: &RepoSummary) -> Entry {
+        let task = listing::classify(repo);
         let mut entry = Entry {
             id: repo.id.clone(),
             repo: repo.id.clone(),
@@ -1327,16 +1400,22 @@ impl Library {
             .map(str::to_ascii_lowercase)
             .collect();
         let stream = match (wanted_kind, task) {
-            (Some(kind), _) => hub::Stream::Checkpoint(Some(kind.hub_filter())),
-            (None, Some(Task::Transcription)) => hub::Stream::Pipeline,
-            (None, Some(Task::Classify)) => hub::Stream::Checkpoint(Some("onnx")),
+            (Some(kind), _) => hub::Stream::Checkpoint(kind.hub_filter()),
+            (None, Some(Task::Transcription | Task::Tts)) => hub::Stream::Any,
+            (None, Some(Task::Classify)) => hub::Stream::Checkpoint("onnx"),
             (None, _) => hub::Stream::Gguf,
         };
-        let checkpoints = matches!(stream, hub::Stream::Checkpoint(_));
+        let rows = Rows {
+            checkpoints: matches!(stream, hub::Stream::Checkpoint(_)),
+            task,
+            wanted_kind,
+            fit_bytes: query.fit_bytes,
+        };
         // Filters the hub can't apply drop rows, so more pages are read to fill this one.
-        let fills = checkpoints
-            || query.fit_bytes.is_some()
-            || (stream == hub::Stream::Gguf && task.is_some());
+        let fills = rows.checkpoints || query.fit_bytes.is_some() || task.is_some();
+        // A text search's first page also lists what runs in other formats, and the repository
+        // the text names exactly.
+        let wide = first_page && !text.is_empty() && exact.is_none() && wanted_kind.is_none();
         let blocked = self.hub.blocked();
         let skip_hub = query.hub == Some(false);
         let mut hub_error = blocked;
@@ -1345,6 +1424,7 @@ impl Library {
         let mut pages_read = 0;
         let mut next_cursor = None;
         let mut found: Vec<Entry> = Vec::new();
+        let mut others: Vec<Entry> = Vec::new();
         if exact.is_none() && blocked.is_none() {
             let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
             let mut cursor = query.cursor.clone();
@@ -1385,44 +1465,9 @@ impl Library {
                     if found.iter().any(|known| known.repo == repo.id) {
                         continue;
                     }
-                    if checkpoints
-                        && repo.formats.is_some_and(|formats| {
-                            formats.gguf || !(formats.safetensors || formats.onnx)
-                        })
-                    {
-                        continue;
+                    if let Some(entry) = self.admitted(store.as_deref(), repo, &rows) {
+                        found.push(entry);
                     }
-                    let mut entry = self.listed_entry(store.as_deref(), repo, stream);
-                    if !checkpoints && task.is_some_and(|task| entry.task != Some(task)) {
-                        continue;
-                    }
-                    if let Some(variants) = &mut entry.variants {
-                        variants.retain(|variant| {
-                            let kind = variant.checkpoint;
-                            (!checkpoints || kind.is_some())
-                                && wanted_kind.is_none_or(|wanted| kind == Some(wanted))
-                                && kind.is_none_or(|kind| {
-                                    task.is_none_or(|task| kind_task(kind) == task)
-                                })
-                        });
-                        if variants.is_empty() {
-                            continue;
-                        }
-                    } else if checkpoints {
-                        continue;
-                    }
-                    entry.estimate = listing::estimate(
-                        entry.parameters,
-                        entry.variants.as_deref().unwrap_or_default(),
-                    );
-                    if let Some(budget) = query.fit_bytes
-                        && entry.estimate.as_ref().is_none_or(|estimate| {
-                            estimate.bytes.saturating_add(estimate.bytes * 3 / 20) > budget
-                        })
-                    {
-                        continue;
-                    }
-                    found.push(entry);
                 }
                 next_cursor = page.next_cursor.clone();
                 if !fills
@@ -1440,9 +1485,106 @@ impl Library {
             if pages_read == 0 && skip_hub {
                 next_cursor = None;
             }
+            if wide && stream == hub::Stream::Gguf {
+                let listing = hub::Listing {
+                    query: &text,
+                    task,
+                    sort,
+                    size: query.size,
+                    limit,
+                    cursor: None,
+                    stream: hub::Stream::Any,
+                };
+                let page = if skip_hub {
+                    self.hub.cached_search(&listing)
+                } else {
+                    let deadline = tokio::time::Instant::now() + self.hub.limits.request_timeout;
+                    match tokio::time::timeout_at(deadline, self.hub.search(&listing)).await {
+                        Ok(Ok((page, hit))) => {
+                            cached = Some(cached.unwrap_or(true) && hit);
+                            Some(page)
+                        }
+                        _ => None,
+                    }
+                };
+                for repo in page.iter().flat_map(|page| &page.repos) {
+                    if found
+                        .iter()
+                        .chain(&others)
+                        .any(|known| known.repo == repo.id)
+                    {
+                        continue;
+                    }
+                    if let Some(entry) = self.admitted(store.as_deref(), repo, &rows)
+                        && entry
+                            .variants
+                            .as_ref()
+                            .is_some_and(|variants| !variants.is_empty())
+                    {
+                        others.push(entry);
+                    }
+                }
+            }
         }
         if sort == listing::Sort::Match {
             found.sort_by_key(|entry| listing::name_rank(&entry.repo, &text));
+            others.sort_by_key(|entry| listing::name_rank(&entry.repo, &text));
+        }
+        found.append(&mut others);
+        if wide && blocked.is_none() {
+            let typed = valid_repo(&text).then(|| text.clone());
+            let named: Vec<String> = layouts::known()
+                .repos
+                .iter()
+                .map(|known| known.repo.clone())
+                .filter(|repo| {
+                    let repo = repo.to_ascii_lowercase();
+                    terms.iter().all(|term| repo.contains(term.as_str()))
+                })
+                .filter(|repo| {
+                    !found
+                        .iter()
+                        .any(|known| known.repo.eq_ignore_ascii_case(repo))
+                })
+                .take(KNOWN_LOOKUPS)
+                .collect();
+            let wanted: Vec<String> = typed
+                .iter()
+                .cloned()
+                .chain(
+                    named
+                        .into_iter()
+                        .filter(|repo| typed.as_ref() != Some(repo)),
+                )
+                .collect();
+            let infos = if skip_hub {
+                wanted
+                    .iter()
+                    .filter_map(|repo| Some((repo.clone(), Ok(self.hub.cached_info(repo)?))))
+                    .collect()
+            } else if wanted.is_empty() {
+                BTreeMap::new()
+            } else {
+                self.infos(wanted.clone()).await
+            };
+            for repo in &wanted {
+                let Some(Ok(info)) = infos.get(repo) else {
+                    continue;
+                };
+                let mut entry = repo_entry(&info.id, info);
+                let headers = self.cached_headers(store.as_deref(), &info.files);
+                apply_info(&mut entry, infos.get(repo), &headers, false);
+                entry.estimate = listing::estimate(
+                    entry.parameters,
+                    entry.variants.as_deref().unwrap_or_default(),
+                );
+                if typed.as_ref() == Some(repo) {
+                    found.retain(|known| !known.repo.eq_ignore_ascii_case(&entry.repo));
+                    found.insert(0, entry);
+                } else if task.is_none_or(|task| entry.task.is_none_or(|own| own == task)) {
+                    found.push(entry);
+                }
+            }
         }
         if let Some(repo) = exact.as_deref() {
             let infos = if skip_hub {
@@ -1457,26 +1599,7 @@ impl Library {
             };
             match infos.get(repo) {
                 Some(Ok(info)) => {
-                    let mut entry = Entry {
-                        id: repo.to_owned(),
-                        repo: repo.to_owned(),
-                        name: repo
-                            .split_once('/')
-                            .map_or(repo, |(_, name)| name)
-                            .to_owned(),
-                        task: listing::classify(&info.summary),
-                        source: "huggingface",
-                        summary: None,
-                        revision: None,
-                        metadata: "unavailable",
-                        metadata_error: None,
-                        metadata_note: None,
-                        retry_after: None,
-                        files_truncated: None,
-                        variants: None,
-                        parameters: None,
-                        estimate: None,
-                    };
+                    let mut entry = repo_entry(repo, info);
                     if skip_hub {
                         let headers = self.cached_headers(store.as_deref(), &info.files);
                         apply_info(&mut entry, infos.get(repo), &headers, false);

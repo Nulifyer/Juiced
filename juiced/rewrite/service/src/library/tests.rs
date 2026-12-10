@@ -123,6 +123,12 @@ fn listed() -> Vec<Value> {
     }
     items.push(json!({"id": "fixture/Small-Late-GGUF", "downloads": 2, "pipeline_tag": "text-generation", "tags": ["gguf"],
                       "gguf": gguf(500_000_000, Some(8192), "qwen3"), "siblings": [{"rfilename": "Small-Late-Q4_K_M.gguf"}]}));
+    items.push(json!({"id": "mikkoph/kokoro-onnx", "downloads": 40, "pipeline_tag": "text-to-speech", "tags": ["onnx"], "sha": REVISION,
+                      "siblings": [{"rfilename": "kokoro-v1.0.onnx"}, {"rfilename": "voices-v1.0.bin"}, {"rfilename": "README.md"}]}));
+    items.push(json!({"id": "fixture/Kokoro-Unrunnable-ONNX", "downloads": 30, "pipeline_tag": "text-to-speech", "tags": ["onnx"],
+                      "siblings": [{"rfilename": "onnx/model.onnx"}, {"rfilename": "config.json"}]}));
+    items.push(json!({"id": "ggerganov/whisper.cpp", "downloads": 50, "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper"],
+                      "siblings": [{"rfilename": "ggml-base.en.bin"}, {"rfilename": "ggml-tiny.bin"}]}));
     items
 }
 
@@ -436,6 +442,10 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             ],
         ),
         (MANY_REPO, many_repo()),
+        (
+            "moonshine-ai/moonshine-streaming",
+            vec![file("onnx/tiny/encoder.ort", vec![7; 2_000])],
+        ),
     ])
 }
 
@@ -1260,6 +1270,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         .unwrap();
     assert_eq!(ids(&ranked), ["fixture/Small-Late-GGUF"]);
 
+    let before = fixture.fake.info_requests.load(Ordering::Acquire);
     let exact = library
         .search(
             Some(store.clone()),
@@ -1284,7 +1295,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         json!({"bytes": 50_000, "label": "Q4_K_M", "basis": "files"})
     );
     let infos = fixture.fake.info_requests.load(Ordering::Acquire);
-    assert_eq!(infos, 1);
+    assert_eq!(infos, before + 1);
     let listed = library
         .search(Some(store.clone()), query(""))
         .await
@@ -2909,4 +2920,98 @@ fn a_local_split_missing_its_table_part_is_completed_by_the_table_beside_it() {
         .collect();
     assert_eq!(roles.get("ngram/Qwen4-ngram-Q8_0.gguf"), Some(&"table"));
     assert_eq!(roles.get("imatrix-qwen4.gguf"), Some(&"imatrix"));
+}
+
+#[tokio::test]
+async fn a_text_search_also_finds_other_formats_exact_repositories_and_known_layouts() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let sent_since = |from: usize| -> Vec<BTreeMap<String, String>> {
+        fixture.fake.queries.lock().unwrap()[from..].to_vec()
+    };
+
+    let from = fixture.fake.queries.lock().unwrap().len();
+    let kokoro = library.search(None, query("kokoro")).await.unwrap();
+    assert_eq!(
+        ids(&kokoro),
+        ["mikkoph/kokoro-onnx"],
+        "an ONNX repository with no runnable layout is left out"
+    );
+    let row = entry(&kokoro, "mikkoph/kokoro-onnx");
+    assert_eq!(row["task"], "tts");
+    assert_eq!(row["quants"][0]["kind"], "bundle");
+    let filters: Vec<Option<&str>> = sent_since(from)
+        .iter()
+        .map(|sent| {
+            sent.get("filter").map(|filter| match filter.as_str() {
+                "gguf" => "gguf",
+                _ => "other",
+            })
+        })
+        .collect();
+    assert_eq!(
+        filters,
+        [Some("gguf"), None],
+        "a GGUF page, then every format"
+    );
+
+    let whisper = library.search(None, query("whisper")).await.unwrap();
+    assert_eq!(ids(&whisper), ["ggerganov/whisper.cpp"]);
+    assert_eq!(
+        entry(&whisper, "ggerganov/whisper.cpp")["task"],
+        "transcription"
+    );
+    assert_eq!(
+        entry(&whisper, "ggerganov/whisper.cpp")["quants"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let moonshine = library.search(None, query("moonshine")).await.unwrap();
+    assert_eq!(
+        ids(&moonshine),
+        ["moonshine-ai/moonshine-streaming"],
+        "a known layout the listing misses is looked up by name"
+    );
+    assert_eq!(
+        entry(&moonshine, "moonshine-ai/moonshine-streaming")["engine"],
+        "moonshine"
+    );
+
+    let typed = library.search(None, query(TABLE_REPO)).await.unwrap();
+    assert_eq!(ids(&typed)[0], TABLE_REPO, "{typed}");
+    assert_eq!(entry(&typed, TABLE_REPO)["metadata"], "huggingface");
+    let listed_too = library.search(None, query(SINGLE_REPO)).await.unwrap();
+    assert_eq!(ids(&listed_too), [SINGLE_REPO]);
+    let next_page = library
+        .search(
+            None,
+            SearchQuery {
+                cursor: Some("from-10".into()),
+                ..query("kokoro")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(ids(&next_page).is_empty(), "only a first page widens");
+
+    let from = fixture.fake.queries.lock().unwrap().len();
+    let speech = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Tts),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&speech), ["mikkoph/kokoro-onnx"]);
+    let sent = sent_since(from);
+    assert!(sent.iter().all(|sent| {
+        sent.get("pipeline_tag").map(String::as_str) == Some("text-to-speech")
+            && !sent.contains_key("filter")
+    }));
 }

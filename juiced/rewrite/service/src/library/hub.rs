@@ -187,10 +187,12 @@ pub struct Formats {
 pub enum Stream {
     /// `filter=gguf`; the task is classified from each row, never sent upstream.
     Gguf,
-    /// Every format with the task's pipeline tag, for speech models published as ggml files.
-    Pipeline,
-    /// Original checkpoints: Transformers or diffusion safetensors and ONNX exports.
-    Checkpoint(Option<&'static str>),
+    /// Every format, narrowed by the task's pipeline tag when one is set: speech models
+    /// published as ggml files, ONNX text to speech, and the checkpoints a text search finds.
+    Any,
+    /// Original checkpoints with this weight tag: Transformers or diffusion safetensors and
+    /// ONNX exports.
+    Checkpoint(&'static str),
 }
 
 /// One upstream listing request.
@@ -447,10 +449,10 @@ impl Hub {
                 Stream::Gguf => {
                     pairs.append_pair("filter", "gguf");
                 }
-                Stream::Checkpoint(Some(filter)) => {
+                Stream::Checkpoint(filter) => {
                     pairs.append_pair("filter", filter);
                 }
-                Stream::Pipeline | Stream::Checkpoint(None) => {}
+                Stream::Any => {}
             }
             if listing.stream != Stream::Gguf
                 && let Some(pipeline) = listing.task.and_then(Task::pipeline_filter)
