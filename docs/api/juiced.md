@@ -389,31 +389,73 @@ example `engine_not_installed` or `model_exceeds_memory_budget`) or `unusable`
 `companion_file`). Failures are also written to the service log, and
 `GET /v1/juiced/storage` adds the message as `note` on the file's row.
 
+`POST /v1/juiced/library/local/delete` with `{"files": ["ID", …]}` (1 to 64
+file `id`s from `GET /v1/juiced/library/local`) deletes files no model uses and
+returns `{deleted, freed_bytes}`. It deletes nothing and refuses with the first
+reason when a file is gone (404 `local_file_not_found`), a model uses it (409
+`local_file_in_use`), it is in a read-only folder (409 `local_file_read_only`),
+it is outside Juiced's data folder (403 `local_file_not_owned`) or a running
+worker or download holds it (409 `local_file_busy`).
+
 ### Remove a model
 
 `GET /v1/juiced/models/removal?model=ID` previews a removal:
 
 ```json
 {"model": "Qwen3-0.6B-Q4_K_M", "revision": 9, "removable": true, "refusal": null,
+ "unload": true, "active_requests": 0,
  "freed_bytes": 484220320,
  "deletes": [{"name": "Qwen3-0.6B-Q4_K_M.gguf", "bytes": 484220320, "location": "/data/…"}],
  "keeps": [{"name": "mmproj-F16.gguf", "bytes": 811000000, "reason": "shared",
-            "used_by": ["Qwen3-0.6B-vision"], "location": "/data/…"}]}
+            "used_by": ["Qwen3-0.6B-vision"], "location": "/data/…"}],
+ "downloads": [{"pull": "…", "name": "unsloth/Qwen3-0.6B-GGUF Q4_K_M", "models": ["Qwen3-0.6B-Q4_K_M"]}]}
 ```
 
+`unload` is true when the model is loaded, starting or has a process.
+`active_requests` counts its running requests. `downloads` lists the downloads
+the removal cancels: ones that belong to the model, such as its update.
+
 `POST /v1/juiced/models/remove` with `{"model": "ID", "expected_revision": 9}`
-sets the model to Disabled if needed, removes it and deletes the files only it
-uses. It returns `{model, removed, freed_bytes, deleted, kept, sessions_forgotten}`.
+removes the model in this order:
+
+1. Sets it to Disabled, so no new request or load starts.
+2. Cancels its own downloads. A finished download of the files being deleted
+   that has not made its model yet is forgotten.
+3. Waits up to 30 seconds for running requests to finish and for a start in
+   progress to end.
+4. Unloads it.
+5. Checks again, removes the registration and deletes the files only it uses.
+
+It returns `{model, removed, unloaded, freed_bytes, deleted, kept,
+downloads_cancelled, sessions_forgotten}`.
 
 - A file another model uses stays (`reason: "shared"`).
 - A file linked from a folder outside Juiced's storage and Hugging Face caches
   stays where it is (`reason: "linked"`).
-- Nothing changes, and the reply is 409 with the reason, when the model is loaded
-  or has running requests (`model_in_use`), an alias targets it (`alias_target`),
-  a file is in a read-only folder (`model_files_read_only`), a file is in a
-  Hugging Face cache outside Juiced's data folder (`model_files_not_owned`), or
-  the revision is stale (`revision_conflict`). Juiced would find those files
-  again and bring the model back, so set the model to Disabled instead.
+- A file that could not be deleted is listed with `reason: "undeleted"`.
+- Nothing changes, and the reply is 409 with the reason, when an alias targets
+  the model (`alias_target`), another download still fetches or needs one of its
+  files (`model_files_downloading`), a file is in a read-only folder
+  (`model_files_read_only`), a file is in a Hugging Face cache outside Juiced's
+  data folder (`model_files_not_owned`), or the revision is stale
+  (`revision_conflict`). Juiced would find those files again and bring the model
+  back, so set the model to Disabled instead. An unknown model is 404.
+- When requests still run after 30 seconds (409 `model_busy`, with the count) or
+  the unload fails, the model stays registered and Disabled, and the message
+  says so.
+
+To remove several models together, preview with `POST /v1/juiced/models/removal`
+and `{"models": ["ID", …]}` (1 to 64 different models). The reply has the same
+`freed_bytes`, `deletes`, `keeps` and `downloads` for the whole set, `removable`
+(how many can go), and `models`: one `{model, revision, removable, refusal,
+unload, active_requests}` per name, in request order. A file that only models in
+the set use is deleted with them. Then `POST /v1/juiced/models/remove` with
+`{"models": [{"model": "ID", "expected_revision": 9}, …]}` removes each model
+that can go and returns 200 with `{models, removed, freed_bytes, deleted, kept,
+downloads_cancelled, sessions_forgotten}`. Each `models` row is `{model,
+removed, refusal, disabled, unloaded}`; `disabled` is true when the removal set
+the model to Disabled but it stayed. A repeated or missing name, or more than 64,
+is 400 `invalid_model_removal`.
 
 `POST /v1/delete` with `expected_revision` still removes only the registration.
 The files it leaves in Juiced's storage or a Hugging Face cache are registered

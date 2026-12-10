@@ -289,21 +289,43 @@ card and README on Hugging Face.
 
 ## Remove a model
 
-1. Open the model and unload it if it is loaded.
-2. Open the **Manage** tab. It lists the model's files and where they are.
-3. Select **Remove model**. The confirmation says how many files are deleted,
-   the space that frees and which files stay.
-4. Select **Remove model** again to confirm.
+1. Open the model and open the **Manage** tab. It lists the model's files and
+   where they are.
+2. Select **Remove model**. The confirmation says how many files are deleted,
+   the space that frees and which files stay. For a loaded model it also says
+   that Juiced unloads it first.
+3. Select **Remove model** (or **Unload and remove**) to confirm.
 
-Removing a model deletes the files only it uses.
+Removing a model deletes the files only it uses. Juiced first sets it to
+**Disabled**, so no new request starts on it, and cancels a download that
+belongs to it, such as an update. Then it waits up to 30 seconds for running
+requests to finish, unloads the model, and removes it.
 
 - A file another model uses stays until that model is removed too.
 - A file you linked from your own folder stays where it is.
-- **Remove model** is unavailable, with the reason beside it, when the model is
-  loaded or busy, or when a file is in a read-only folder or in a Hugging Face
-  cache outside Juiced's data folder. Juiced would find those files again and
-  list the model again. Set the model to **Disabled** to keep its files and
-  hide it from apps.
+- If requests are still running after 30 seconds, the model stays, set to
+  **Disabled**. The message says how many requests were running. Remove it
+  again when they finish.
+- **Remove model** is unavailable, with the reason beside it, when an alias
+  targets the model, when another download still fetches one of its files, or
+  when a file is in a read-only folder or in a Hugging Face cache outside
+  Juiced's data folder. Juiced would find those files again and list the model
+  again. Set the model to **Disabled** to keep its files and hide it from apps.
+
+You can also remove models from these places:
+
+- **Installed**: select models with their checkboxes, then select **Remove…**.
+  One confirmation lists the models, the total space freed and each model that
+  stays, with its reason. Files that only the selected models share are
+  deleted with them. If a model can't be removed, the others are still removed,
+  and the result lists each model.
+- The **Quants** list in a model's details: **Remove** on a quant on disk
+  removes the model that runs it. **Delete** on a quant that isn't a model, such
+  as a split download that stopped part way, deletes its files.
+- **Engines & hardware → Storage → Models on disk**: **Remove** on each row.
+
+The **Disk** column under **Installed** shows the space each model's files take.
+Select its heading to sort by it.
 
 See [choose a published variant](variants.md) to add another quant while keeping
 the original model.
