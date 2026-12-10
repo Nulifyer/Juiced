@@ -150,6 +150,12 @@ impl Library {
             .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
+        super::mark_engineless(
+            repo,
+            super::listing::classify(&info.summary),
+            Some(&info.summary),
+            &mut variants,
+        );
         Ok((info, variants, pass))
     }
 
@@ -190,12 +196,21 @@ impl Library {
                 .map(|pick| &variants[pick.index]),
         }
         .ok_or_else(|| {
+            if variants
+                .iter()
+                .any(|variant| variant.unsupported == Some(super::NO_ENGINE))
+            {
+                return super::no_engine();
+            }
             library_error(
                 StatusCode::NOT_FOUND,
                 "library_file_not_found",
                 "The checkpoint names no model file or quantization in this repository.",
             )
         })?;
+        if chosen.unsupported == Some(super::NO_ENGINE) {
+            return Err(super::no_engine());
+        }
         Ok(Selection {
             repo: repo.to_owned(),
             files: chosen.files.iter().map(|file| file.path.clone()).collect(),
@@ -218,12 +233,17 @@ impl Library {
         let mut ranked: Vec<&quant::Variant> = variants
             .iter()
             .filter(|variant| {
-                variant.complete && variant.roles.is_empty() && variant.checkpoint.is_none()
+                variant.complete
+                    && variant.unsupported.is_none()
+                    && variant.roles.is_empty()
+                    && variant.checkpoint.is_none()
             })
             .collect();
         let checkpoints: Vec<&quant::Variant> = variants
             .iter()
-            .filter(|variant| variant.complete && variant.checkpoint.is_some())
+            .filter(|variant| {
+                variant.complete && variant.unsupported.is_none() && variant.checkpoint.is_some()
+            })
             .collect();
         let recipe = match (ranked.is_empty(), checkpoints.first()) {
             (true, Some(first)) => {

@@ -298,6 +298,14 @@ struct Entry {
 /// Why a variant can't run: no engine takes its task in this file format.
 const NO_ENGINE: &str = "no_engine";
 
+fn no_engine() -> ApiError {
+    library_error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "library_no_engine",
+        "No Juiced engine runs this model in this file format.",
+    )
+}
+
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
 /// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine, nor does a GGUF
 /// encoder no engine serves.
@@ -1972,13 +1980,7 @@ impl Library {
             .ok_or_else(|| invalid("Select files from exactly one quantization variant."))?;
         match variant.unsupported {
             None => {}
-            Some(NO_ENGINE) => {
-                return Err(library_error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "library_no_engine",
-                    "No Juiced engine runs this text-to-speech model.",
-                ));
-            }
+            Some(NO_ENGINE) => return Err(no_engine()),
             Some(_) => {
                 return Err(library_error(
                     StatusCode::UNPROCESSABLE_ENTITY,

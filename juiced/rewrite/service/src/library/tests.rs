@@ -286,7 +286,7 @@ async fn info_response(fake: &Fake, repo: &str, revision: Option<&str>) -> Respo
         if let Some(pipeline) = item.get("pipeline_tag") {
             body["pipeline_tag"] = pipeline.clone();
         }
-        if repo == ADAPTER_REPO {
+        if TEXT_ONLY.contains(&repo) {
             body["gguf"] = item["gguf"].clone();
         }
     }
@@ -501,6 +501,13 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             ],
         ),
         (ADAPTER_REPO, adapter_repo()),
+        (
+            "fixture/umt5-xxl-encoder-gguf",
+            vec![file(
+                "umt5-xxl-encoder-Q8_0.gguf",
+                model("t5encoder", "umt5-xxl", 3).file(53, 2_000),
+            )],
+        ),
         (
             "fixture/Wide-Base-Uncased",
             vec![
@@ -3621,4 +3628,20 @@ async fn a_gguf_encoder_is_listed_with_no_task_and_no_engine() {
         .await
         .unwrap();
     assert!(ids(&chat).is_empty(), "{:?}", ids(&chat));
+}
+
+#[tokio::test]
+async fn the_native_api_offers_no_build_an_engine_cannot_run() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let native = library
+        .native_variants("fixture/umt5-xxl-encoder-gguf")
+        .await
+        .unwrap();
+    assert_eq!(native["variants"], json!([]));
+    let error = library
+        .select_checkpoint("fixture/umt5-xxl-encoder-gguf", None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "library_no_engine");
 }
