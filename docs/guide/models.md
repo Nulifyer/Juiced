@@ -62,8 +62,9 @@ with the loading policy you want.
    precisions, such as BF16 and Q8_0, choose one there. The engine reads the
    table from disk, so it needs disk space but no GPU or system memory, and
    the quant's size and fit leave it out. **Download** shows the total. A build
-   that keeps the table inside its own file has its fit marked **(estimate)**,
-   because its size still counts the table.
+   that keeps the table inside its own file has its fit marked **(estimate)**:
+   its size still counts the table, and its fit leaves out a table sized from
+   the other builds' table files.
    If Hugging Face limits requests or a header can't be read, a note says the
    files are sorted by name only and when to retry.
 6. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.

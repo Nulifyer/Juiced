@@ -284,7 +284,9 @@ layouts first, then those checkpoints, add at most three rows beyond `limit`,
 after the GGUF results; they don't continue on later pages. When `q` is an
 `owner/name` identifier, that repository is looked up directly and listed first,
 one more row. A Transformers folder tagged for another pipeline, such as
-`fill-mask` or `image-classification`, is not listed as a vLLM checkpoint. Hugging Face
+`fill-mask`, `feature-extraction`, `any-to-any` or `image-classification`, or a
+Florence-2 model, is not a vLLM checkpoint: searches skip it, and a repository
+opened with `repo=` lists it with `unsupported: "no_engine"`. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, following the Hugging Face cursor for up to three pages to
 fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
@@ -298,15 +300,23 @@ machine are listed with `q`, or when Hugging Face can't be reached.
 A listed repository has `metadata: "listing"`. Hugging Face lists its file names
 but not their sizes or digests, so its quants have `bytes: null` and
 `pullable: false`. Juiced classifies its `task` from the pipeline tag, tags and
-GGUF header fields (a GGUF with a context length and no tag is `chat`), and adds
+GGUF header fields. An untagged GGUF of a BERT-family architecture llama.cpp
+embeds with (`bert`, `nomic-bert`, `jina-bert-v2` and similar) is `embeddings`.
+An encoder no Juiced engine serves (`t5encoder`, `deberta`, `roberta`, `clip`
+and similar) has no task and its quants are `unsupported: "no_engine"`. Any other
+untagged GGUF with a context length is `chat`. Juiced adds
 `parameters`, `architecture`, `context_length`, `trending_score`,
 `last_modified`, `created_at`, `base_models` and an `estimate`:
 `{"bytes": 4278750000, "label": "Q4_K_M", "basis": "parameters"}`. `basis` is
 `files` when the smallest complete variant's sizes are known, and `parameters`
 when the estimate is the parameter count times the bits per weight of the
-smallest listed quant. Estimates leave out n-gram tables. A parameter count less
-than a quarter of what the file names or known sizes state is ignored; the
-estimate then comes from the file sizes, or is null. Estimates undercount split and multi-file repositories.
+smallest listed quant. The parameter count is the larger of Hugging Face's and
+the one the repository or a file name states, such as the 35B total in
+`Qwen4-35B-A3B`, since Hugging Face may count one shard or an adapter. When the
+smallest known file is more than four times the estimate, the estimate comes
+from that file. Estimates leave out n-gram tables and GGUF files whose name
+states no quantization, which are often adapters. Estimates undercount split and
+multi-file repositories.
 A listing reads no GGUF headers, so it marks no `default` quant and can't tell
 whether a lone file fills a split's missing part: the split is listed with
 `complete: false` until the repository is opened with `repo=`.
@@ -342,15 +352,21 @@ A GGUF quant may also have:
 
 - `default: {"fits": true}` on the one quant Juiced would pick for this machine:
   the highest precision up to 8.5 bits per weight whose files plus 15% fit GPU
-  memory (RAM without a GPU). Juiced picks the plain build over an MTP build of
-  the same quant. `fits` is false when nothing fits and the smallest was picked.
+  memory (RAM without a GPU). Bits per weight use the parameter count the
+  estimate uses; a count under which even the smallest build measures over 34
+  bits per weight is ignored, and then only 16- and 32-bit names count as above
+  8.5. Juiced picks the plain build over an MTP build of the same quant. `fits`
+  is false when nothing fits and the smallest was picked.
 - `model_bytes`: the size that runs. It leaves out an n-gram table part, which
   the engine reads from disk without reserving GPU or system memory; `bytes`
   is the whole download. Fit and `default` use `model_bytes`.
 - `table_inside: true` when a sibling build has an n-gram table part and this
   one has none, so it likely holds the table inside its own files. Its
-  `model_bytes` then counts the table, and fit is an estimate. At load, Juiced
-  reads the table tensors' sizes from the file and reserves no memory for them.
+  `model_bytes` then counts the table. `resident_bytes` leaves out an estimate of
+  it: the sibling table nearest in precision, scaled to this build's bits per
+  weight but no lower than 4.5. Fit and `default` use `resident_bytes`, so fit
+  is an estimate. At load, Juiced reads the table tensors' sizes from the file
+  and reserves no memory for them.
 - `mtp: true` when the build carries multi-token prediction layers.
 - `projectors`: vision projectors that apply to it, best first. A pull adds the
   first one unless `files` names another or the request sets
