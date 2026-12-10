@@ -142,6 +142,7 @@ impl Library {
         variants.extend(checkpoint::variants(
             &info.files,
             info.summary.pipeline_tag.as_deref(),
+            &info.summary.tags,
         ));
         let bundles: Vec<_> = layouts::known()
             .sets(repo)
@@ -174,7 +175,9 @@ impl Library {
                 find_variant(std::slice::from_ref(variant), wanted).is_some()
                     || variant.primary.eq_ignore_ascii_case(wanted)
             }),
-            None if kind.is_some() => variants.iter().find(|variant| variant.complete),
+            None if kind.is_some() => variants
+                .iter()
+                .find(|variant| variant.complete && variant.unsupported.is_none()),
             Some(wanted) => find_variant(&variants, wanted),
             None if !settled => {
                 return Err(library_error(

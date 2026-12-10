@@ -369,10 +369,20 @@ fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
 
 /// Every checkpoint variant of a repository revision. ONNX graphs count as classifiers only
 /// when the hub tags the repository for text classification, since Kokoro and other ONNX
-/// exports share the layout.
-pub fn variants(files: &[FileMeta], pipeline: Option<&str>) -> Vec<Variant> {
+/// exports share the layout. A Transformers folder vLLM doesn't generate with stays listed,
+/// marked as having no engine.
+pub fn variants(files: &[FileMeta], pipeline: Option<&str>, tags: &[String]) -> Vec<Variant> {
+    let generates = pipeline.is_none_or(generative)
+        && !tags
+            .iter()
+            .any(|tag| NOT_GENERATIVE_TYPES.contains(&tag.as_str()));
     let mut found: Vec<Variant> = transformers(files)
-        .filter(|_| pipeline.is_none_or(generative))
+        .map(|mut variant| {
+            if !generates {
+                variant.unsupported = Some(super::NO_ENGINE);
+            }
+            variant
+        })
         .into_iter()
         .collect();
     if pipeline == Some("text-classification") {
@@ -383,13 +393,17 @@ pub fn variants(files: &[FileMeta], pipeline: Option<&str>) -> Vec<Variant> {
 }
 
 /// Pipeline tags vLLM serves as chat. A Transformers folder tagged for anything else (fill
-/// mask, image or time-series classification) is not a model it generates with.
+/// mask, embeddings, image or time-series classification, any-to-any) is not a model it
+/// generates with.
 fn generative(pipeline: &str) -> bool {
     matches!(
         pipeline,
         "text-generation" | "image-text-to-text" | "text2text-generation"
     )
 }
+
+/// Model types tagged for a generative pipeline that vLLM has no chat model for.
+const NOT_GENERATIVE_TYPES: &[&str] = &["florence2"];
 
 /// The member names a pull publishes for this variant's files, in file order.
 pub fn member_names(variant: &Variant) -> Option<&[String]> {
@@ -420,22 +434,37 @@ mod tests {
     }
 
     #[test]
-    fn only_generative_transformers_folders_are_vllm_checkpoints() {
+    fn transformers_folders_vllm_does_not_generate_with_have_no_engine() {
         let files = [
             file("config.json", 726, false),
             file("model.safetensors", 1_000, true),
             file("tokenizer.json", 100, true),
         ];
+        let unsupported = |pipeline: Option<&str>, tags: &[String]| {
+            let found = variants(&files, pipeline, tags);
+            assert_eq!(found.len(), 1, "{pipeline:?}");
+            found[0].unsupported
+        };
         for pipeline in [
             "fill-mask",
+            "feature-extraction",
+            "any-to-any",
             "image-classification",
             "time-series-forecasting",
         ] {
-            assert!(variants(&files, Some(pipeline)).is_empty(), "{pipeline}");
+            assert_eq!(
+                unsupported(Some(pipeline), &[]),
+                Some("no_engine"),
+                "{pipeline}"
+            );
         }
         for pipeline in [Some("text-generation"), Some("image-text-to-text"), None] {
-            assert_eq!(variants(&files, pipeline).len(), 1, "{pipeline:?}");
+            assert_eq!(unsupported(pipeline, &[]), None, "{pipeline:?}");
         }
+        assert_eq!(
+            unsupported(Some("image-text-to-text"), &["florence2".to_owned()]),
+            Some("no_engine")
+        );
     }
 
     #[test]
@@ -450,7 +479,7 @@ mod tests {
             file("vocab.json", 2_776_833, false),
             file("onnx/model.onnx", 10, true),
         ];
-        let found = variants(&files, Some("text-generation"));
+        let found = variants(&files, Some("text-generation"), &[]);
         assert_eq!(found.len(), 1);
         let checkpoint = &found[0];
         assert_eq!(checkpoint.checkpoint, Some(Kind::Transformers));
@@ -475,14 +504,14 @@ mod tests {
             file("model-00001-of-00002.safetensors", 100, true),
             file("model-00002-of-00002.safetensors", 100, true),
         ];
-        assert!(!variants(&files, None)[0].complete);
+        assert!(!variants(&files, None, &[])[0].complete);
         files.push(file(INDEX, 5, false));
-        let complete = &variants(&files, None)[0];
+        let complete = &variants(&files, None, &[])[0];
         assert!(complete.complete);
         assert_eq!(complete.parts, 2);
         assert!(complete.roles.contains(&ArtifactRole::WeightIndex));
         files.retain(|file| !file.path.starts_with("model-00002"));
-        assert!(!variants(&files, None)[0].complete);
+        assert!(!variants(&files, None, &[])[0].complete);
     }
 
     #[test]
@@ -495,8 +524,8 @@ mod tests {
             file("vocab.txt", 231_508, false),
             file("special_tokens_map.json", 732, false),
         ];
-        assert!(variants(&files, Some("text-to-speech")).is_empty());
-        let found = variants(&files, Some("text-classification"));
+        assert!(variants(&files, Some("text-to-speech"), &[]).is_empty());
+        let found = variants(&files, Some("text-classification"), &[]);
         let labels: Vec<_> = found
             .iter()
             .map(|found| found.label.clone().unwrap())
@@ -523,7 +552,7 @@ mod tests {
             file("split_files/vae/ae.safetensors", 3, true),
             file("split_files/text_encoders/qwen_3_4b.safetensors", 4, true),
         ];
-        let found = variants(&files, None);
+        let found = variants(&files, None, &[]);
         assert_eq!(found.len(), 2);
         assert!(
             found
@@ -545,7 +574,7 @@ mod tests {
             file("vae/two.safetensors", 3, true),
             file("text_encoders/t.safetensors", 4, true),
         ];
-        assert!(variants(&ambiguous, None).is_empty());
+        assert!(variants(&ambiguous, None, &[]).is_empty());
     }
 
     #[test]

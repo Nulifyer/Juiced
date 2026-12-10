@@ -1302,7 +1302,7 @@ impl Library {
         if let Some(variants) = &mut entry.variants {
             variants.retain(|variant| {
                 let kind = variant.checkpoint;
-                (!rows.checkpoints || kind.is_some())
+                (!rows.checkpoints || kind.is_some() && variant.unsupported.is_none())
                     && rows.wanted_kind.is_none_or(|wanted| kind == Some(wanted))
                     && kind.is_none_or(|kind| rows.task.is_none_or(|task| kind_task(kind) == task))
             });
@@ -1370,7 +1370,7 @@ impl Library {
             entry.variants = Some(grouped(
                 &repo.id,
                 &files,
-                Some(repo.pipeline_tag.as_deref()),
+                Some(repo),
                 &resolve::Headers::new(),
                 false,
             ));
@@ -1556,10 +1556,9 @@ impl Library {
                         break;
                     }
                     if let Some(entry) = self.admitted(store.as_deref(), repo, &rows)
-                        && entry
-                            .variants
-                            .as_ref()
-                            .is_some_and(|variants| !variants.is_empty())
+                        && entry.variants.as_ref().is_some_and(|variants| {
+                            variants.iter().any(|variant| variant.unsupported.is_none())
+                        })
                         && (entry.task.is_some() || layouts::known().repo(&entry.repo).is_some())
                     {
                         others.push(entry);
@@ -1906,6 +1905,7 @@ impl Library {
         variants.extend(checkpoint::variants(
             &info.files,
             info.summary.pipeline_tag.as_deref(),
+            &info.summary.tags,
         ));
         mark_engineless(
             &request.repo,
@@ -2690,7 +2690,7 @@ fn member_names(files: &[quant::FileMeta]) -> Vec<String> {
 fn grouped(
     repo: &str,
     files: &[quant::FileMeta],
-    pipeline: Option<Option<&str>>,
+    summary: Option<&RepoSummary>,
     headers: &resolve::Headers,
     settled: bool,
 ) -> Vec<quant::Variant> {
@@ -2701,8 +2701,12 @@ fn grouped(
         .collect();
     let sets = variants.len();
     variants.extend(resolve::variants(files, headers, settled));
-    if let Some(pipeline) = pipeline {
-        variants.extend(checkpoint::variants(files, pipeline));
+    if let Some(summary) = summary {
+        variants.extend(checkpoint::variants(
+            files,
+            summary.pipeline_tag.as_deref(),
+            &summary.tags,
+        ));
     }
     let primaries: Vec<String> = variants[..sets]
         .iter()
@@ -2732,7 +2736,7 @@ fn apply_info(
             entry.variants = Some(grouped(
                 &entry.repo,
                 &info.files,
-                Some(info.summary.pipeline_tag.as_deref()),
+                Some(&info.summary),
                 headers,
                 settled,
             ));

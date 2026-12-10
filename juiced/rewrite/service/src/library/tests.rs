@@ -499,6 +499,18 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         ),
         (ADAPTER_REPO, adapter_repo()),
         (
+            "fixture/Wide-Base-Uncased",
+            vec![
+                FakeFile {
+                    path: "config.json",
+                    bytes: br#"{"architectures":["BertForMaskedLM"]}"#.to_vec(),
+                    lfs: false,
+                },
+                file("model.safetensors", vec![4; 2_000]),
+                file("tokenizer.json", vec![5; 300]),
+            ],
+        ),
+        (
             "moonshine-ai/moonshine-streaming",
             vec![file("onnx/tiny/encoder.ort", vec![7; 2_000])],
         ),
@@ -3448,6 +3460,23 @@ async fn the_all_format_pass_adds_a_few_generative_checkpoints_only() {
             .all(|id| id.starts_with("fixture/Wide-Base-Chat-")),
         "{:?}",
         ids(&vllm)
+    );
+
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some("fixture/Wide-Base-Uncased".into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let checkpoint = &entry(&opened, "fixture/Wide-Base-Uncased")["quants"][0];
+    assert_eq!(
+        (&checkpoint["engine"], &checkpoint["unsupported"]),
+        (&json!("vllm"), &json!("no_engine")),
+        "a repository opened by name is listed with the reason nothing runs it"
     );
 }
 
