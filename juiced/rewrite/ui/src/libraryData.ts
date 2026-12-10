@@ -9,9 +9,10 @@ export type TableSlot = { part: number; parts: number; file: string | null; cand
  * `isDefault`: the service's host-rule pick, set only once sizes are known. `modelBytes` leaves out
  * an n-gram table, which runs from disk, so fit uses it; `bytes` is the whole download.
  * `tableInside`: the build likely holds its n-gram table in its own files, so `modelBytes`
- * counts it and the fit is an estimate.
+ * counts it. `fitBytes` is what fit uses: `modelBytes`, less the service's estimate of a table
+ * inside, so that fit is an estimate.
  */
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 /** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
 export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
 /**
@@ -53,7 +54,7 @@ export function parseSearch(value: unknown): SearchResult {
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
-          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
+          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), fitBytes: number(quant.resident_bytes) ?? number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
           unsupported: text(quant.unsupported), mtp: quant.mtp === true, table: tableSlot(quant.table), tableInside: quant.table_inside === true, projectors: list(quant.projectors, 16).map(companion).filter((file) => file.file),
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
@@ -166,7 +167,7 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
@@ -238,7 +239,7 @@ export function fitBudget(fit: FitFilter | null, machine: Machine): number | nul
   return null;
 }
 
-function fits(quant: Quant, machine: Machine) { if (quant.unsupported) return false; const fit = quantFit(quant.modelBytes, quant.engine, machine); return fit === "gpu" || fit === "memory" || fit === "npu"; }
+function fits(quant: Quant, machine: Machine) { if (quant.unsupported) return false; const fit = quantFit(quant.fitBytes, quant.engine, machine); return fit === "gpu" || fit === "memory" || fit === "npu"; }
 
 /**
  * The one quant a result row offers: what is on disk, then what is downloading, then the service's

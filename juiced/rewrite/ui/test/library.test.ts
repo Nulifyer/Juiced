@@ -24,7 +24,7 @@ test("a variant keeps its projectors, table slot, MTP head, model size and why i
       table: { part: 2, parts: 2, file: "ngram/t-BF16.gguf", candidates: [{ file: "ngram/t-BF16.gguf", bytes: 20, label: "BF16" }, { file: "ngram/t-Q8_0.gguf", bytes: 11, label: "Q8_0" }] },
       projectors: [{ file: "mmproj-F16.gguf", bytes: 4, label: "F16" }] },
     { label: "Q8_0", file: "speech-Q8_0.gguf", bytes: 5, unsupported: "no_engine", pullable: false },
-    { label: "IQ1_M", file: "m-IQ1_M.gguf", bytes: 7, table_inside: true, pullable: true },
+    { label: "IQ1_M", file: "m-IQ1_M.gguf", bytes: 7, table_inside: true, resident_bytes: 4, pullable: true },
   ] }] });
   const model = result.models[0]!, [table, speech] = model.quants;
   expect(model).toMatchObject({ metadataNote: "headers_rate_limited", retryAfter: 42 });
@@ -32,7 +32,8 @@ test("a variant keeps its projectors, table slot, MTP head, model size and why i
   expect(table!.table!.candidates.map((file) => file.label)).toEqual(["BF16", "Q8_0"]);
   expect(speech).toMatchObject({ modelBytes: 5, unsupported: "no_engine", table: null, projectors: [], mtp: false });
   expect(table!.tableInside).toBe(false);
-  expect(model.quants[2]).toMatchObject({ tableInside: true, modelBytes: 7 });
+  expect(model.quants[2]).toMatchObject({ tableInside: true, modelBytes: 7, fitBytes: 4 });
+  expect(table).toMatchObject({ fitBytes: 10 });
   expect(rowQuant(model.quants, { gpu: 12, ram: 16 }), "fit counts the model without its table").toBe(table);
   expect(metadataNoteText(model.metadataNote, model.retryAfter)).toContain("Retry in 42 seconds");
   expect(unsupportedText("no_engine")).toBe("No Juiced engine runs this model's files.");

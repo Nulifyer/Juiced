@@ -20,7 +20,7 @@ const fit = (size: number | null, machine: Machine, engine?: string | null) => f
 /** Where a hub quant would run; one no engine takes can't run anywhere. */
 function quantFitLabel(quant: Quant, machine: Machine): [string, FitTone] {
   if (quant.unsupported) return ["No engine runs this", "bad"];
-  const [label, tone] = fit(quant.modelBytes, machine, quant.engine);
+  const [label, tone] = fit(quant.fitBytes, machine, quant.engine);
   return [quant.tableInside && tone !== "quiet" ? `${label} (estimate)` : label, tone];
 }
 const companionName = (file: Companion) => file.label ?? file.file.split("/").pop() ?? file.file;
@@ -349,7 +349,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];
           const percent = entry ? progress(entry) : null;
           const estimate = entry && entry.modelBytes === null && item.estimate ? item.estimate : null;
-          const where = entry ? entry.unsupported ? "none" : quantFit(entry.modelBytes ?? estimate?.bytes ?? null, entry.engine, machine) : "unknown";
+          const where = entry ? entry.unsupported ? "none" : quantFit(entry.fitBytes ?? estimate?.bytes ?? null, entry.engine, machine) : "unknown";
           const [fitText, fitTone] = entry?.unsupported ? quantFitLabel(entry, machine) : fitLabel(where, entry?.engine, machine);
           const stored = (known: Quant) => known.present || !!diskQuant(inventory, item.repo, known);
           const have = entry && stored(entry) ? entry : item.quants.find(stored);
@@ -426,7 +426,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           {users.length > 0 && <div><dt>Used by</dt><dd><span className="used-by">{users.map((id) => <button key={id} className="link-button" onClick={() => onOpenModel(id)}>{id}</button>)}</span></dd></div>}
         </dl>
         {quant.unsupported && <p className="inline-warning">{unsupportedText(quant.unsupported)}</p>}
-        {quant.tableInside && !quant.unsupported && <p className="field-help">This build likely holds its n-gram table inside its files. The engine reads the table from disk, so the size and fit count more memory than it needs.</p>}
+        {quant.tableInside && !quant.unsupported && <p className="field-help">This build likely holds its n-gram table inside its files. The engine reads the table from disk, so the size counts more memory than it needs and the fit leaves out an estimate of the table.</p>}
         {checkpoint && <div className="checkpoint-files"><span className="field-label">Files <HelpTip label="Checkpoint files">The weights, config and tokenizer files the engine reads as one folder. READMEs, images and other formats are skipped.</HelpTip></span><ul aria-label="Checkpoint files">{quant.files.map((part) => <li key={part.file}><span className="break-word">{part.member ?? part.file}</span><span className="numeric muted">{bytes(part.bytes)}</span></li>)}</ul></div>}
         {onNpu && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
         {progress(quant) !== null && <><progress aria-label="Download progress" max={100} value={progress(quant)!} /><p className="field-help">{quantWords.downloading(progress(quant)!)}{thenPolicy ? ` · then installed as ${policyNames[thenPolicy as Policy] ?? thenPolicy}` : ""}</p></>}
