@@ -577,14 +577,11 @@ async fn search_lists_checkpoint_folders_with_their_engine_files_and_filters() {
     assert_eq!(row["metadata"], "listing");
     assert_eq!(row["quants"][0]["kind"], "checkpoint");
     assert_eq!(row["quants"][0]["engine"], "vllm");
-    let gguf = fixture.get("juiced/library/search?q=Tiny").await;
-    assert!(
-        gguf["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["repo"] != CHAT),
-        "without an engine, Discover lists GGUF repositories: {gguf}"
+    let any = fixture.get("juiced/library/search?q=Tiny").await;
+    let row = entry(&any, CHAT);
+    assert_eq!(
+        row["quants"][0]["engine"], "vllm",
+        "a text search without an engine also lists runnable checkpoints: {any}"
     );
     let result = fixture
         .get(&format!("juiced/library/search?repo={CHAT}"))
