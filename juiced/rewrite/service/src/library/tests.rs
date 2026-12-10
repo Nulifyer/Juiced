@@ -3250,3 +3250,68 @@ async fn a_pull_adds_the_best_matched_projector_unless_told_to_skip_it() {
         .collect();
     assert_eq!(roles, [ArtifactRole::Model, ArtifactRole::Projector]);
 }
+
+#[test]
+fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_files() {
+    use super::listing::estimate;
+    let meta = |path: &str, bytes: Option<u64>| quant::FileMeta {
+        path: path.into(),
+        bytes,
+        ..Default::default()
+    };
+    let table = meta("ngram/Qwen4-ngram-BF16.gguf", Some(40_000_000_000));
+    let tabled = quant::Variant {
+        label: Some("IQ2_S".into()),
+        primary: "Qwen4-35B-A3B-IQ2_S-00001-of-00002.gguf".into(),
+        files: vec![
+            meta(
+                "Qwen4-35B-A3B-IQ2_S-00001-of-00002.gguf",
+                Some(13_000_000_000),
+            ),
+            table.clone(),
+        ],
+        parts: 2,
+        complete: true,
+        table: Some(quant::TableSlot {
+            part: 2,
+            parts: 2,
+            candidates: vec![table],
+        }),
+        ..Default::default()
+    };
+    let opened = estimate(Some(35_000_000_000), std::slice::from_ref(&tabled)).unwrap();
+    assert_eq!(
+        (opened.basis, opened.bytes),
+        ("files", 13_000_000_000),
+        "the table is read from disk, so the fit filter leaves it out"
+    );
+
+    let listed = |path: &str, label: &str| quant::Variant {
+        label: Some(label.into()),
+        primary: path.into(),
+        files: vec![meta(path, None)],
+        parts: 1,
+        complete: true,
+        ..Default::default()
+    };
+    let named = [listed("Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf", "Q4_K_M")];
+    assert_eq!(
+        estimate(Some(26_817_024), &named),
+        None,
+        "35B in the name outweighs a hub count of 27M parameters"
+    );
+    assert_eq!(
+        estimate(Some(30_000_000_000), &named).map(|guess| guess.basis),
+        Some("parameters")
+    );
+    let mut sized = named.clone();
+    sized[0].complete = false;
+    sized[0].files[0].bytes = Some(21_000_000_000);
+    sized[0].primary = "model-Q4_K_M.gguf".into();
+    let guess = estimate(Some(26_817_024), &sized).unwrap();
+    assert_eq!(
+        (guess.basis, guess.bytes),
+        ("files", 21_000_000_000),
+        "a count far below the known sizes falls back to them"
+    );
+}

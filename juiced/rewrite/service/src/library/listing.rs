@@ -129,9 +129,14 @@ pub struct Estimate {
     pub basis: &'static str,
 }
 
-/// The smallest variant a row could download: exact when sizes are known, otherwise the
-/// parameter count at the lowest-precision quant the repository lists. A split missing a part
-/// counts toward the parameter estimate, since a listing can't tell a table slot from a gap.
+/// The smallest variant a row could run: exact when sizes are known, otherwise the parameter
+/// count at the lowest-precision quant the repository lists. A split missing a part counts
+/// toward the parameter estimate, since a listing can't tell a table slot from a gap. Sizes
+/// leave out n-gram tables, which run from disk.
+///
+/// A parameter count far below what the file names or sizes say (a hub `gguf.total` that
+/// counts one shard or tensor group) is ignored: the estimate then comes from the smallest
+/// known file size, or is unknown.
 pub fn estimate(parameters: Option<u64>, variants: &[quant::Variant]) -> Option<Estimate> {
     let models = || {
         variants
@@ -139,28 +144,75 @@ pub fn estimate(parameters: Option<u64>, variants: &[quant::Variant]) -> Option<
             .filter(|variant| variant.roles.is_empty() && variant.unsupported.is_none())
     };
     if let Some(variant) = models()
-        .filter(|variant| variant.complete && variant.bytes().is_some())
-        .min_by_key(|variant| variant.bytes())
+        .filter(|variant| variant.complete && variant.model_bytes().is_some())
+        .min_by_key(|variant| variant.model_bytes())
     {
         return Some(Estimate {
-            bytes: variant.bytes()?,
+            bytes: variant.model_bytes()?,
             label: variant.label.clone(),
             basis: "files",
         });
     }
-    let parameters = parameters.filter(|count| *count > 0)? as f64;
-    let (label, bits) = models()
+    let smallest_file = models()
+        .filter_map(|variant| Some((variant.model_bytes()?, variant)))
+        .min_by_key(|(bytes, _)| *bytes);
+    let from_files = || {
+        smallest_file.map(|(bytes, variant)| Estimate {
+            bytes,
+            label: variant.label.clone(),
+            basis: "files",
+        })
+    };
+    let Some(parameters) = parameters.filter(|count| *count > 0) else {
+        return from_files();
+    };
+    let named = models()
+        .filter_map(|variant| named_parameters(quant::basename(&variant.primary)))
+        .fold(0, u64::max);
+    if named > parameters.saturating_mul(PARAMETER_DOUBT) {
+        return from_files();
+    }
+    let parameters = parameters as f64;
+    let Some((label, bits)) = models()
         .filter(|variant| variant.checkpoint.is_none())
         .filter_map(|variant| {
             let label = variant.label.as_deref()?;
             Some((label, bits_per_weight(label)?))
         })
-        .min_by(|left, right| left.1.total_cmp(&right.1))?;
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+    else {
+        return from_files();
+    };
+    let bytes = (parameters * bits / 8.0).round() as u64;
+    if smallest_file.is_some_and(|(known, _)| known > bytes.saturating_mul(PARAMETER_DOUBT)) {
+        return from_files();
+    }
     Some(Estimate {
-        bytes: (parameters * bits / 8.0).round() as u64,
+        bytes,
         label: Some(label.to_owned()),
         basis: "parameters",
     })
+}
+
+/// How far a reported parameter count may fall below the file names or sizes before the
+/// estimate stops trusting it.
+const PARAMETER_DOUBT: u64 = 4;
+
+/// The parameter count a file name states as a word, such as `35B` in `Qwen4-35B-A3B`: the
+/// largest such word, so an active-parameter `A3B` never wins.
+fn named_parameters(name: &str) -> Option<u64> {
+    name.split(|character: char| !character.is_ascii_alphanumeric() && character != '.')
+        .filter_map(|word| {
+            let (count, unit) = word.split_at(word.len().checked_sub(1)?);
+            let scale = match unit {
+                "B" | "b" => 1e9,
+                "M" | "m" => 1e6,
+                _ => return None,
+            };
+            let count: f64 = count.parse().ok()?;
+            (count > 0.0).then_some((count * scale) as u64)
+        })
+        .max()
 }
 
 /// How well a repository name matches search text: 0 exact, 1 prefix, 2 a word starts with
