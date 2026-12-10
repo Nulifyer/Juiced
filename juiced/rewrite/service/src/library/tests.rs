@@ -23,6 +23,7 @@ const BROKEN_REPO: &str = "fixture/Broken-GGUF";
 /// finds it.
 const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
+const ADAPTER_REPO: &str = "fixture/Qwen4-35B-A3B-Uncensored-GGUF";
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 100;
 
@@ -142,6 +143,10 @@ fn listed() -> Vec<Value> {
         items.push(json!({"id": format!("fixture/Wide-Base-Chat-{index}"), "downloads": 50 - index, "pipeline_tag": "text-generation",
                           "tags": ["safetensors"], "siblings": checkpoint}));
     }
+    items.push(json!({"id": ADAPTER_REPO, "downloads": 40, "pipeline_tag": "image-text-to-text", "tags": ["gguf"],
+                      "gguf": gguf(26_817_024, None, "qwen4exp"),
+                      "siblings": [{"rfilename": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf"}, {"rfilename": "Qwen4-35B-A3B-Uncensored-Q8_0.gguf"},
+                                   {"rfilename": "Qwen4-35B-A3B-Uncensored-LoRA.gguf"}, {"rfilename": "recompute/Qwen4-35B-A3B-Uncensored-LoRA.gguf"}]}));
     items.push(json!({"id": "ggerganov/whisper.cpp", "downloads": 50, "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper"],
                       "siblings": [{"rfilename": "ggml-base.en.bin"}, {"rfilename": "ggml-tiny.bin"}]}));
     items
@@ -202,7 +207,9 @@ async fn search(
         .into_iter()
         .filter(|item| {
             let id = item["id"].as_str().unwrap().to_ascii_lowercase();
-            words.iter().all(|word| id.contains(word.as_str()))
+            // Only a text search lists the adapter repository, so other listings stay as tested.
+            (!words.is_empty() || item["id"] != ADAPTER_REPO)
+                && words.iter().all(|word| id.contains(word.as_str()))
                 && (low..high).contains(&parameters(item))
                 && query.get("filter").is_none_or(|filter| {
                     item["tags"]
@@ -272,12 +279,13 @@ async fn info_response(fake: &Fake, repo: &str, revision: Option<&str>) -> Respo
         "id": repo, "sha": REVISION, "downloads": 900, "likes": 12,
         "cardData": {"license": "apache-2.0"}, "gated": false, "siblings": siblings,
     });
-    if let Some(pipeline) = listed()
-        .into_iter()
-        .find(|item| item["id"] == repo)
-        .and_then(|item| item.get("pipeline_tag").cloned())
-    {
-        body["pipeline_tag"] = pipeline;
+    if let Some(item) = listed().into_iter().find(|item| item["id"] == repo) {
+        if let Some(pipeline) = item.get("pipeline_tag") {
+            body["pipeline_tag"] = pipeline.clone();
+        }
+        if repo == ADAPTER_REPO {
+            body["gguf"] = item["gguf"].clone();
+        }
     }
     axum::Json(body).into_response()
 }
@@ -489,6 +497,7 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                 file("imatrix-Incidental.gguf", b"not a gguf header".repeat(64)),
             ],
         ),
+        (ADAPTER_REPO, adapter_repo()),
         (
             "moonshine-ai/moonshine-streaming",
             vec![file("onnx/tiny/encoder.ort", vec![7; 2_000])],
@@ -510,6 +519,42 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             )],
         ),
     ])
+}
+
+/// Builds beside a LoRA adapter published twice, whose name states no quantization, as in
+/// `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`. The hub's parameter count is the adapter's.
+fn adapter_repo() -> Vec<FakeFile> {
+    use super::test_gguf::Gguf;
+    let file = |path, bytes| FakeFile {
+        path,
+        bytes,
+        lfs: true,
+    };
+    let model = || Gguf::model("qwen4exp", Some("Qwen4-35B-A3B-Uncensored"), 3).tokens(4);
+    let adapter = || {
+        Gguf::new(3)
+            .text("general.type", "adapter")
+            .text("general.architecture", "qwen4exp")
+            .text("adapter.type", "lora")
+    };
+    vec![
+        file(
+            "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf",
+            model().file(50, 6_000),
+        ),
+        file(
+            "Qwen4-35B-A3B-Uncensored-Q8_0.gguf",
+            model().file(51, 9_000),
+        ),
+        file(
+            "Qwen4-35B-A3B-Uncensored-LoRA.gguf",
+            adapter().file(52, 900),
+        ),
+        file(
+            "recompute/Qwen4-35B-A3B-Uncensored-LoRA.gguf",
+            adapter().file(53, 900),
+        ),
+    ]
 }
 
 /// A repository mid-upload: part 1 of a series, and more lone files than one opening reads.
@@ -919,10 +964,16 @@ fn ista_listing_rows_offer_every_build_until_the_repository_opens() {
             .all(|variant| !variant.complete && variant.table.is_none()),
         "a table slot needs headers, which only an opened repository reads"
     );
-    let guess = super::listing::estimate(moe.parameters, &variants).unwrap();
+    let guess = super::listing::estimate(&moe.id, moe.parameters, &variants).unwrap();
     assert_eq!(
         (guess.basis, guess.label.as_deref()),
         ("parameters", Some("IQ2_S"))
+    );
+    let part_one = super::listing::estimate(&moe.id, Some(20_480_458_752), &variants).unwrap();
+    assert_eq!(
+        part_one.bytes,
+        35_000_000_000 * 25 / 80,
+        "a hub count of part 1 only gives way to the 35B the name states, not its 3B active"
     );
     assert_eq!(
         super::resolve::default_variant(&variants, super::resolve::Host::default(), None),
@@ -953,7 +1004,7 @@ fn ista_listing_rows_offer_every_build_until_the_repository_opens() {
         4
     );
     assert_eq!(
-        super::listing::estimate(dense.parameters, &variants)
+        super::listing::estimate(&dense.id, dense.parameters, &variants)
             .unwrap()
             .label
             .as_deref(),
@@ -1005,7 +1056,7 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
         })
         .collect();
     let variants = super::resolve::variants(&files, &super::resolve::Headers::new(), false);
-    let guess = estimate(split.parameters, &variants).unwrap();
+    let guess = estimate("", split.parameters, &variants).unwrap();
     assert_eq!(guess.basis, "parameters");
     assert_eq!(
         guess.label.as_deref(),
@@ -1013,14 +1064,14 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
         "beside an incomplete split, the lone IQ4_NL file may be its table"
     );
     assert_eq!(guess.bytes, 4_890_000_000);
-    assert_eq!(estimate(None, &variants), None);
+    assert_eq!(estimate("", None, &variants), None);
     let mut sized = variants.clone();
     for variant in &mut sized {
         for file in &mut variant.files {
             file.bytes = Some(1_000);
         }
     }
-    let exact = estimate(split.parameters, &sized).unwrap();
+    let exact = estimate("", split.parameters, &sized).unwrap();
     assert_eq!(
         (exact.basis, exact.bytes),
         ("files", 3_000),
@@ -3305,7 +3356,7 @@ fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_f
         }),
         ..Default::default()
     };
-    let opened = estimate(Some(35_000_000_000), std::slice::from_ref(&tabled)).unwrap();
+    let opened = estimate("", Some(35_000_000_000), std::slice::from_ref(&tabled)).unwrap();
     assert_eq!(
         (opened.basis, opened.bytes),
         ("files", 13_000_000_000),
@@ -3321,20 +3372,42 @@ fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_f
         ..Default::default()
     };
     let named = [listed("Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf", "Q4_K_M")];
+    let stated = estimate("", Some(26_817_024), &named).unwrap();
     assert_eq!(
-        estimate(Some(26_817_024), &named),
-        None,
+        (stated.basis, stated.bytes),
+        ("parameters", 35_000_000_000 * 489 / 800),
         "35B in the name outweighs a hub count of 27M parameters"
     );
+    let unnamed = [listed("model-Q4_K_M.gguf", "Q4_K_M")];
     assert_eq!(
-        estimate(Some(30_000_000_000), &named).map(|guess| guess.basis),
-        Some("parameters")
+        estimate(
+            "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+            Some(26_817_024),
+            &unnamed
+        )
+        .map(|guess| guess.bytes),
+        Some(35_000_000_000 * 489 / 800),
+        "the repository name states the count too"
+    );
+    let adapter = quant::Variant {
+        label: None,
+        ..listed("Qwen4-35B-A3B-Uncensored-LoRA.gguf", "")
+    };
+    let mut sized_adapter = adapter.clone();
+    sized_adapter.files[0].bytes = Some(107_000_000);
+    let mut beside = named.to_vec();
+    beside[0].files[0].bytes = Some(21_000_000_000);
+    beside.push(sized_adapter);
+    assert_eq!(
+        estimate("", Some(26_817_024), &beside).map(|guess| guess.bytes),
+        Some(21_000_000_000),
+        "a GGUF whose name states no quantization is no build to size by"
     );
     let mut sized = named.clone();
     sized[0].complete = false;
     sized[0].files[0].bytes = Some(21_000_000_000);
     sized[0].primary = "model-Q4_K_M.gguf".into();
-    let guess = estimate(Some(26_817_024), &sized).unwrap();
+    let guess = estimate("", Some(26_817_024), &sized).unwrap();
     assert_eq!(
         (guess.basis, guess.bytes),
         ("files", 21_000_000_000),
@@ -3400,4 +3473,83 @@ async fn a_build_beside_a_table_part_says_its_size_counts_a_table_inside() {
     let single = quant(inside, "Inside-IQ1_M.gguf");
     assert_eq!(single["table_inside"], true);
     assert_eq!(single["model_bytes"], 5_000);
+    assert_eq!(
+        single["resident_bytes"],
+        5_000 - 844,
+        "the BF16 table part, scaled to 4.5 bits, is read from disk"
+    );
+}
+
+#[tokio::test]
+async fn an_adapter_is_never_a_build_its_default_or_its_size() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let fitting = library
+        .search(
+            None,
+            SearchQuery {
+                fit_bytes: Some(2_000_000_000),
+                ..query("Qwen4-35B")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        !ids(&fitting).contains(&ADAPTER_REPO),
+        "a listing sizes the 35B builds, not the adapter"
+    );
+
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(ADAPTER_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let repo = entry(&opened, ADAPTER_REPO);
+    assert_eq!(repo["metadata_note"], Value::Null);
+    let files: Vec<&str> = repo["quants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|quant| quant["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf",
+            "Qwen4-35B-A3B-Uncensored-Q8_0.gguf"
+        ],
+        "both adapter copies are read and left out"
+    );
+    assert_eq!(repo["estimate"]["bytes"], 6_000);
+    assert!(
+        repo["quants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|quant| quant["default"].is_object())
+    );
+
+    let selection = library
+        .select_checkpoint(ADAPTER_REPO, None, None, None)
+        .await
+        .unwrap();
+    assert!(
+        !selection.files[0].contains("LoRA"),
+        "{:?}",
+        selection.files
+    );
+    let native = library.native_variants(ADAPTER_REPO).await.unwrap();
+    assert!(
+        native["variants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|variant| !variant["primary_file"].as_str().unwrap().contains("LoRA")),
+        "{native}"
+    );
 }

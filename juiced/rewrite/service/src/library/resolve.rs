@@ -1,6 +1,7 @@
 //! One role for every GGUF file in a repository or folder, from its header when one was read
 //! and from its name and place otherwise, and the variants those roles make.
 
+use super::listing;
 use super::quant::{self, FileMeta, TableSlot, Variant};
 use crate::profiles::GgufEvidence;
 use serde::Serialize;
@@ -186,10 +187,10 @@ fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
 }
 
 /// The files whose headers settle what the repository offers, in the order they matter:
-/// names that say projector or MTP sidecar and the lone files that may fill a series'
-/// missing part, then the last part of each series, which may be a table read from disk,
-/// then inner parts, then names that say drafter or importance matrix. One opening reads at
-/// most [`MAXIMUM_HEADER_READS`] of them.
+/// names that say projector or MTP sidecar, lone files that may fill a series' missing part
+/// and lone files whose name states no quantization (often an adapter), then the last part
+/// of each series, which may be a table read from disk, then inner parts, then names that say
+/// drafter or importance matrix. One opening reads at most [`MAXIMUM_HEADER_READS`] of them.
 pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
     let incomplete = !missing_series(files).is_empty();
     let mut wanted: Vec<(u8, &FileMeta)> = files
@@ -203,7 +204,7 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
         .filter_map(|file| {
             let tier = match name_role(&file.path) {
                 Role::Projector | Role::MtpSidecar => 0,
-                Role::Model if incomplete => 0,
+                Role::Model if incomplete || label(&file.path).is_none() => 0,
                 Role::SplitPart => {
                     let (_, part, parts) = quant::split_part(&file.path)?;
                     match part {
@@ -559,11 +560,9 @@ pub struct DefaultPick {
     pub fits: bool,
 }
 
-/// Bits per weight from the published parameter count, or a 16- and 32-bit export by name.
-fn above_default_bits(variant: &Variant, parameters: Option<u64>) -> bool {
-    if let (Some(parameters), Some(bytes)) =
-        (parameters.filter(|count| *count > 0), variant.model_bytes())
-    {
+/// Bits per weight from the parameter count, or a 16- and 32-bit export by name.
+fn above_default_bits(bytes: u64, variant: &Variant, parameters: Option<u64>) -> bool {
+    if let Some(parameters) = parameters {
         return bytes as f64 * 8.0 / parameters as f64 > DEFAULT_MAXIMUM_BITS + MEASURED_SLACK_BITS;
     }
     matches!(
@@ -572,26 +571,66 @@ fn above_default_bits(variant: &Variant, parameters: Option<u64>) -> bool {
     )
 }
 
-/// Whether the model files plus a 15% context reserve fit the GPU, or system memory without
-/// one. A table part is read from disk, so it needs neither.
-fn fits(variant: &Variant, host: Host) -> bool {
-    let Some(capacity) = host.gpu_bytes.or(host.ram_bytes) else {
-        return false;
-    };
-    variant
-        .model_bytes()
-        .is_some_and(|model| model.saturating_add(model * 15 / 100) <= capacity)
+/// The table a build with no table part of its own most likely holds inside its files: the
+/// table a sibling build publishes as a part, at the nearest precision, scaled to the build's
+/// own precision but no lower than [`INSIDE_TABLE_MINIMUM_BITS`], and smaller than the build.
+pub fn inside_table_bytes(variant: &Variant, variants: &[Variant]) -> Option<u64> {
+    if variant.table.is_some() || variant.checkpoint.is_some() || !variant.roles.is_empty() {
+        return None;
+    }
+    let model = variant.model_bytes()?;
+    let bits = |label: Option<&str>| label.and_then(listing::bits_per_weight);
+    let own = bits(variant.label.as_deref())?.max(INSIDE_TABLE_MINIMUM_BITS);
+    variants
+        .iter()
+        .filter_map(|sibling| {
+            let slot = sibling.table.as_ref()?;
+            Some(slot.candidates.iter().map(move |file| (sibling, file)))
+        })
+        .flatten()
+        .filter_map(|(sibling, file)| {
+            let precision = bits(quant::label_for(&file.path).as_deref())
+                .or_else(|| bits(sibling.label.as_deref()))?;
+            let scaled = file.bytes? as f64 * (own / precision).min(1.0);
+            Some(((own - precision).abs(), scaled.round() as u64))
+        })
+        .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)))
+        .map(|(_, bytes)| bytes)
+        .filter(|bytes| *bytes < model)
+}
+
+/// llama.cpp keeps embedding tables at about 4.5 bits per weight or more in its lowest-bit
+/// builds: bartowski's single-file Qwen4-35B-A3B IQ1_M is about unsloth's IQ1_M plus its IQ4_NL
+/// table.
+const INSIDE_TABLE_MINIMUM_BITS: f64 = 4.5;
+
+/// The bytes a build holds in memory: its model files, less a table they likely hold inside,
+/// which is read from disk.
+pub fn resident_bytes(variant: &Variant, variants: &[Variant]) -> Option<u64> {
+    let model = variant.model_bytes()?;
+    Some(model - inside_table_bytes(variant, variants).unwrap_or(0))
+}
+
+/// Whether `bytes` plus a 15% context reserve fit the GPU, or system memory without one.
+fn fits(bytes: u64, host: Host) -> bool {
+    host.gpu_bytes
+        .or(host.ram_bytes)
+        .is_some_and(|capacity| bytes.saturating_add(bytes * 15 / 100) <= capacity)
 }
 
 /// The host rule: the highest-precision variant at or below about 8.5 bits per weight whose
-/// model files plus a 15% context reserve fit the GPU (system memory without one), the plain
-/// build of its quant before an MTP build, and when nothing fits, the smallest.
+/// resident bytes plus a 15% context reserve fit the GPU (system memory without one), the
+/// plain build of its quant before an MTP build, and when nothing fits, the smallest.
+///
+/// Bits per weight come from the larger of `parameters` and the count a file name states. A
+/// count under which even the smallest build would measure far above 16 bits per weight (a hub
+/// count of one adapter or shard) is ignored, and only 16- and 32-bit names are above the line.
 pub fn default_variant(
     variants: &[Variant],
     host: Host,
     parameters: Option<u64>,
 ) -> Option<DefaultPick> {
-    let eligible: Vec<(usize, &Variant)> = variants
+    let eligible: Vec<(usize, &Variant, u64)> = variants
         .iter()
         .enumerate()
         .filter(|(_, variant)| {
@@ -599,45 +638,63 @@ pub fn default_variant(
                 && variant.unsupported.is_none()
                 && variant.checkpoint.is_none()
                 && variant.roles.is_empty()
-                && variant.model_bytes().is_some()
         })
+        .filter_map(|(index, variant)| Some((index, variant, resident_bytes(variant, variants)?)))
         .collect();
+    let parameters = listing::stated_parameters(
+        parameters,
+        variants
+            .iter()
+            .map(|variant| quant::basename(&variant.primary)),
+    )
+    .filter(|count| {
+        eligible
+            .iter()
+            .map(|(_, _, bytes)| *bytes)
+            .min()
+            .is_none_or(|smallest| {
+                smallest as f64 * 8.0 / *count as f64
+                    <= DEFAULT_MAXIMUM_BITS * listing::PARAMETER_DOUBT as f64
+            })
+    });
     let extras = |variant: &Variant| usize::from(variant.table.is_some());
     let chosen = eligible
         .iter()
-        .filter(|(_, variant)| !above_default_bits(variant, parameters) && fits(variant, host))
-        .max_by(|(_, left), (_, right)| {
-            left.model_bytes()
-                .cmp(&right.model_bytes())
+        .filter(|(_, variant, bytes)| {
+            !above_default_bits(*bytes, variant, parameters) && fits(*bytes, host)
+        })
+        .max_by(|(_, left, left_bytes), (_, right, right_bytes)| {
+            left_bytes
+                .cmp(right_bytes)
                 .then(extras(right).cmp(&extras(left)))
                 .then(right.primary.cmp(&left.primary))
         });
-    if let Some((index, variant)) = chosen {
+    if let Some((index, variant, _)) = chosen {
         // Until engines report MTP support, an MTP build stays listed but not the default.
         let token = quant::label_for(&variant.primary);
         let sibling = (variant.mtp == Some(true))
             .then(|| {
-                eligible.iter().find(|(_, other)| {
+                eligible.iter().find(|(_, other, bytes)| {
                     other.mtp != Some(true)
                         && quant::label_for(&other.primary) == token
-                        && fits(other, host)
+                        && fits(*bytes, host)
                 })
             })
             .flatten();
         return Some(DefaultPick {
-            index: sibling.map_or(*index, |(index, _)| *index),
+            index: sibling.map_or(*index, |(index, _, _)| *index),
             fits: true,
         });
     }
     eligible
         .iter()
-        .min_by(|(_, left), (_, right)| {
-            left.model_bytes()
-                .cmp(&right.model_bytes())
+        .min_by(|(_, left, left_bytes), (_, right, right_bytes)| {
+            left_bytes
+                .cmp(right_bytes)
                 .then(extras(left).cmp(&extras(right)))
                 .then(left.primary.cmp(&right.primary))
         })
-        .map(|(index, _)| DefaultPick {
+        .map(|(index, _, _)| DefaultPick {
             index: *index,
             fits: false,
         })

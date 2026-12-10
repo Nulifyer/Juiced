@@ -832,3 +832,80 @@ fn last_parts_are_read_before_drafters_and_importance_matrices() {
     assert!(!settles_variants("dflash-Model-Q8_0.gguf"));
     assert!(settles_variants("Model-Q4_K_M-00003-of-00003.gguf"));
 }
+
+#[test]
+fn a_parameter_count_far_below_every_build_is_ignored_for_the_default() {
+    let files = vec![
+        file("Model-IQ2_XS.gguf", 9 * GIB),
+        file("Model-Q4_K_M.gguf", 18 * GIB),
+        file("Model-BF16.gguf", 60 * GIB),
+    ];
+    let variants = variants(&files, &Headers::new(), true);
+    let host = Host {
+        gpu_bytes: Some(24 * GIB),
+        ram_bytes: None,
+    };
+    assert_eq!(
+        picked(&variants, host, Some(26_817_024)),
+        ("Q4_K_M", true),
+        "an adapter's 27M parameters would put every build above 8.5 bits"
+    );
+    assert_eq!(
+        picked(&variants, host, Some(30_000_000_000)),
+        ("Q4_K_M", true)
+    );
+    let named: Vec<FileMeta> = files
+        .iter()
+        .map(|meta| FileMeta {
+            path: meta.path.replace("Model", "Model-35B-A3B"),
+            ..meta.clone()
+        })
+        .collect();
+    let named = variants_of(&named);
+    assert_eq!(
+        picked(&named, host, Some(2_000_000_000)),
+        ("Q4_K_M", true),
+        "the 35B the names state outweighs a 2B hub count"
+    );
+}
+
+fn variants_of(files: &[FileMeta]) -> Vec<Variant> {
+    variants(files, &Headers::new(), true)
+}
+
+#[test]
+fn a_build_holding_its_table_inside_is_sized_without_it() {
+    let table = file("Model-Q8_0-00002-of-00002.gguf", 20 * GIB);
+    let headers = Headers::from([(
+        table.path.clone(),
+        GgufEvidence {
+            table: true,
+            ..GgufEvidence::default()
+        },
+    )]);
+    let files = vec![
+        file("Model-Q8_0-00001-of-00002.gguf", 40 * GIB),
+        table,
+        file("Model-IQ1_M.gguf", 22 * GIB),
+    ];
+    let variants = variants(&files, &headers, true);
+    let inside = find(&variants, "IQ1_M");
+    let resident = resident_bytes(inside, &variants).unwrap();
+    assert_eq!(
+        resident,
+        22 * GIB - (20.0 * GIB as f64 * 4.5 / 8.5).round() as u64
+    );
+    assert_eq!(
+        resident_bytes(find(&variants, "Q8_0"), &variants),
+        Some(40 * GIB)
+    );
+    let host = Host {
+        gpu_bytes: Some(16 * GIB),
+        ram_bytes: None,
+    };
+    assert_eq!(
+        picked(&variants, host, None),
+        ("IQ1_M", true),
+        "counting the table inside would leave nothing that fits"
+    );
+}

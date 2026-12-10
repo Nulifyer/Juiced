@@ -80,7 +80,7 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
 
 /// Average bits per weight of llama.cpp's quantization presets, from `llama-quantize`'s
 /// published sizes. Files mix tensor types, so this only estimates.
-fn bits_per_weight(label: &str) -> Option<f64> {
+pub(super) fn bits_per_weight(label: &str) -> Option<f64> {
     let label = label.to_ascii_uppercase();
     let label = label.strip_prefix("UD-").unwrap_or(&label);
     let base = label
@@ -132,23 +132,32 @@ pub struct Estimate {
 /// The smallest variant a row could run: exact when sizes are known, otherwise the parameter
 /// count at the lowest-precision quant the repository lists. A split missing a part counts
 /// toward the parameter estimate, since a listing can't tell a table slot from a gap. Sizes
-/// leave out n-gram tables, which run from disk.
+/// leave out n-gram tables, which run from disk, and a GGUF whose name states no quantization,
+/// which is often an adapter.
 ///
-/// A parameter count far below what the file names or sizes say (a hub `gguf.total` that
-/// counts one shard or tensor group) is ignored: the estimate then comes from the smallest
-/// known file size, or is unknown.
-pub fn estimate(parameters: Option<u64>, variants: &[quant::Variant]) -> Option<Estimate> {
+/// The parameter count is the larger of the hub's and the one `repo` or a file name states,
+/// since the hub's `gguf.total` may count one shard or an adapter. When the smallest known
+/// file is still far above the estimate, the estimate comes from that file.
+pub fn estimate(
+    repo: &str,
+    parameters: Option<u64>,
+    variants: &[quant::Variant],
+) -> Option<Estimate> {
     let models = || {
-        variants
-            .iter()
-            .filter(|variant| variant.roles.is_empty() && variant.unsupported.is_none())
+        variants.iter().filter(|variant| {
+            variant.roles.is_empty()
+                && variant.unsupported.is_none()
+                && (variant.label.is_some() || variant.checkpoint.is_some())
+        })
     };
-    if let Some(variant) = models()
-        .filter(|variant| variant.complete && variant.model_bytes().is_some())
-        .min_by_key(|variant| variant.model_bytes())
+    let resident = |variant: &quant::Variant| super::resolve::resident_bytes(variant, variants);
+    if let Some((bytes, variant)) = models()
+        .filter(|variant| variant.complete)
+        .filter_map(|variant| Some((resident(variant)?, variant)))
+        .min_by_key(|(bytes, _)| *bytes)
     {
         return Some(Estimate {
-            bytes: variant.model_bytes()?,
+            bytes,
             label: variant.label.clone(),
             basis: "files",
         });
@@ -163,15 +172,11 @@ pub fn estimate(parameters: Option<u64>, variants: &[quant::Variant]) -> Option<
             basis: "files",
         })
     };
-    let Some(parameters) = parameters.filter(|count| *count > 0) else {
+    let names =
+        std::iter::once(repo).chain(models().map(|variant| quant::basename(&variant.primary)));
+    let Some(parameters) = stated_parameters(parameters, names) else {
         return from_files();
     };
-    let named = models()
-        .filter_map(|variant| named_parameters(quant::basename(&variant.primary)))
-        .fold(0, u64::max);
-    if named > parameters.saturating_mul(PARAMETER_DOUBT) {
-        return from_files();
-    }
     let parameters = parameters as f64;
     let Some((label, bits)) = models()
         .filter(|variant| variant.checkpoint.is_none())
@@ -194,12 +199,20 @@ pub fn estimate(parameters: Option<u64>, variants: &[quant::Variant]) -> Option<
     })
 }
 
-/// How far a reported parameter count may fall below the file names or sizes before the
-/// estimate stops trusting it.
-const PARAMETER_DOUBT: u64 = 4;
+/// How far a parameter count may fall below what the files measure before it stops being
+/// trusted.
+pub(super) const PARAMETER_DOUBT: u64 = 4;
 
-/// The parameter count a file name states as a word, such as `35B` in `Qwen4-35B-A3B`: the
-/// largest such word, so an active-parameter `A3B` never wins.
+/// The larger of the hub's parameter count and the largest count one of `names` states as a
+/// word, such as the 35B total of `Qwen4-35B-A3B`: an active-parameter `A3B` never wins.
+pub(super) fn stated_parameters<'a>(
+    parameters: Option<u64>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<u64> {
+    let named = names.into_iter().filter_map(named_parameters).max();
+    parameters.filter(|count| *count > 0).max(named)
+}
+
 fn named_parameters(name: &str) -> Option<u64> {
     name.split(|character: char| !character.is_ascii_alphanumeric() && character != '.')
         .filter_map(|word| {

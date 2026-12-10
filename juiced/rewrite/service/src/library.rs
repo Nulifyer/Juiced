@@ -1313,6 +1313,7 @@ impl Library {
             return None;
         }
         entry.estimate = listing::estimate(
+            &entry.repo,
             entry.parameters,
             entry.variants.as_deref().unwrap_or_default(),
         );
@@ -1617,6 +1618,7 @@ impl Library {
                 let headers = self.cached_headers(store.as_deref(), &info.files);
                 apply_info(&mut entry, infos.get(repo), &headers, false);
                 entry.estimate = listing::estimate(
+                    &entry.repo,
                     entry.parameters,
                     entry.variants.as_deref().unwrap_or_default(),
                 );
@@ -1656,6 +1658,7 @@ impl Library {
                         entry.retry_after = pass.rate_limited;
                     }
                     entry.estimate = listing::estimate(
+                        &entry.repo,
                         entry.parameters,
                         entry.variants.as_deref().unwrap_or_default(),
                     );
@@ -2819,7 +2822,7 @@ fn attach_local(
             metadata_note: None,
             retry_after: None,
             files_truncated: None,
-            estimate: listing::estimate(None, &variants),
+            estimate: listing::estimate(&repo, None, &variants),
             variants: Some(variants),
             parameters: None,
         });
@@ -2853,6 +2856,11 @@ fn entry_json(
                     && variants.iter().any(|sibling| sibling.table.is_some())
                 {
                     row["table_inside"] = json!(true);
+                    if let Some(resident) = resolve::inside_table_bytes(variant, variants)
+                        .and(resolve::resident_bytes(variant, variants))
+                    {
+                        row["resident_bytes"] = json!(resident);
+                    }
                 }
                 if let Some(pick) = preferred.filter(|pick| pick.index == index) {
                     row["default"] = json!({"fits": pick.fits});
