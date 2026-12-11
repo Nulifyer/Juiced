@@ -835,6 +835,8 @@ GPU and system memory:
 Each status carries a `reason`. `llama-fit-params` sizes the model alone, so
 Juiced raises its `--fit-target` margin (1024 MiB per device by default) by the
 bytes of the drafter, the adapter and, unless `vision` is off, the projector.
+It passes a `--ple` table at its stored path and leaves out the launch's own `-ot`
+patterns, which `llama-fit-params` refuses when it places layers.
 `GET /v1/models/{model}/fit` returns the same `placement` and estimates memory
 with it.
 

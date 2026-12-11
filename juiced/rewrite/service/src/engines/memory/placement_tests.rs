@@ -92,4 +92,17 @@ fn placement_arguments_leave_placement_to_the_tool() {
         args("-m /m.gguf -c 32768 -fa on --fit-target 1725"),
         "the drafter, adapter and projector widen the margin the tool leaves"
     );
+    let table = args(
+        "--model {model} -c 8192 --ple /store/table-Q8_0.gguf -ot per_layer_token_embd=CPU --lazy-mode on",
+    );
+    assert_eq!(
+        placement_arguments(&table, "/m.gguf", 0),
+        args("-m /m.gguf -c 8192 --ple /store/table-Q8_0.gguf"),
+        "the tool loads the table the launch loads"
+    );
+    assert_eq!(
+        placement_arguments(&args("-c 8192 --ple {member:table.gguf}"), "/m.gguf", 0),
+        args("-m /m.gguf -c 8192"),
+        "a table the probe cannot locate is left out instead of failing the probe"
+    );
 }
