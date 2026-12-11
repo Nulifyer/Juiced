@@ -330,26 +330,47 @@ than one stream lists comes from the first engine stream that keeps it, so no
 page repeats it, and `engine_note` says how the list was made. A stream that
 reaches its read cap sits out the rest of the request, so the merged order
 depends on where pages end: with a different `limit`, a row can land a few
-places earlier or later. Once every engine stream is exhausted, a page that reads
-its whole budget of the task's stream without reaching `limit` ends the list:
-`next_cursor` is null and `engine_note` adds how many more repositories Juiced
-read without finding a page of models it runs. A listing without
+places earlier or later. While a page holds no row yet, it reads up to nine
+pages of each engine stream instead of three. Once every engine stream is
+exhausted, a page that reads its whole budget of the task's stream without
+reaching `limit` ends the list, and so does a page that exhausts the engine
+streams and finds nothing: `next_cursor` is null and `engine_note` adds how
+many more repositories Juiced read without finding a page of models it runs. A
+listing without
 `q` leaves out repositories no Juiced engine runs, such as a text-to-speech GGUF
 outside a known layout; with `q` they stay, with `unsupported: "no_engine"` on
 their quants. A GGUF is judged by its own evidence before its repository's
 task: its header when read, else the Hugging Face summary when that describes a
 model file (a summary with architecture `clip` beside model files describes a
-projector and is ignored), else the task. A GGUF with
-`<architecture>.context_length` is a language model, which llama.cpp runs
-whatever the repository is tagged. For a speech-recognition repository (such as
-`ggml-org/Qwen3-ASR-1.7B-GGUF`) or a classifier, it chats: with its audio
-projector, llama.cpp takes audio input in `chat/completions`.
-`/v1/audio/transcriptions` doesn't route to such a model. A text-to-speech, audio
-generation or 3D repository's language model can't serve its task alone. A GGUF
-whose whole header names an architecture but no context length, such as an
-audio encoder beside a language model, is `unsupported: "no_engine"`: llama.cpp
-loads no model without one. A pull reads the header of each file it is asked for
-before deciding. On the first page of a search with `q` and no `engine`,
+projector and is ignored), else the task. Opening a repository with `repo=`
+reads one header from each name series of single-file GGUFs: the file names
+with the quantization token removed, so `X-Q4_K_M.gguf` and `X-Q8_0.gguf` share
+one read while `X-Encoder-F16.gguf` and `X-DFlash2-BF16.gguf` each get their
+own. The other files of a series take the role and evidence of the one read. A
+GGUF with `<architecture>.context_length` is a language model, which llama.cpp
+runs whatever the repository is tagged. For a speech-recognition repository
+(such as `ggml-org/Qwen3-ASR-1.7B-GGUF`) or a classifier, it chats. It takes
+audio input in `chat/completions` only beside a llama.cpp audio projector: a
+GGUF with `general.architecture` `clip`, `clip.has_audio_encoder` true and an
+audio `clip.projector_type` (such as `nemotron_transcribe` in
+`mradermacher/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF`). Such a projector
+pairs by its header, whatever its name says. The nvidia and Jmica Nemotron
+Transcribe repositories ship a nemo-speech encoder instead (architecture `pee`,
+no `clip.*` keys) that llama.cpp can't load, so their builds run as text-only
+chat. `/v1/audio/transcriptions` doesn't route to these
+models. A language model whose attention isn't causal
+(`<architecture>.attention.causal` false, or `causal: false` in the Hugging
+Face summary) writes no text, so it never chats: a cross-encoder reranker
+tagged `text-classification`, such as `gpustack/bge-reranker-v2-m3-GGUF`, is
+`unsupported: "no_engine"`. Run one by hand as described in the
+[llama.cpp API](llamacpp.md). A text-to-speech, audio generation or 3D
+repository's language model can't serve its task alone. A GGUF whose whole
+header names an architecture but no context length, beside language models,
+is their companion, such as a speech encoder: llama.cpp loads no model without
+one, so it is not listed as a quant, and pulling it returns 422
+`library_companion_file`. A GGUF whose header says architecture `dflash` is a
+drafter, whatever its name says. A pull reads the header of each file it is
+asked for before deciding. On the first page of a search with `q` and no `engine`,
 Juiced also asks Hugging Face for every format. Repositories whose file layouts
 Juiced knows (such as Kokoro, Moonshine and whisper.cpp) are found when every
 word of `q`, at least three characters long, starts a word of the repository,
@@ -533,8 +554,8 @@ A GGUF quant may also have:
 - `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
   can't be pulled; a pull returns 422 `library_needs_joining`.
 - `unsupported: "no_engine"` for a file no Juiced engine runs, such as a
-  text-to-speech GGUF outside a known layout or a companion without a context
-  length; a pull returns 422 `library_no_engine`.
+  text-to-speech GGUF outside a known layout or a reranker; a pull returns 422
+  `library_no_engine`.
 
 An opened repository also lists `adapters`, GGUF files whose header says
 `general.type` `adapter`. They are never quants. A repository with adapters and
@@ -698,7 +719,7 @@ restarts or needs its slot.
 | --- | --- |
 | `resume` | Starts a failed download again, as above. |
 | `retry` | Runs a failed `then` again on a finished download (409 `library_pull_not_failed` otherwise). |
-| `remove` | Cancels the transfers, deletes the partial files and the finished files nothing else uses, and forgets the pull. Returns `{pull, removed, freed_bytes}`. 409 `library_pull_active` while a finished pull is still registering its model. |
+| `remove` | Cancels the transfers, deletes the partial files and the finished files nothing else uses, and forgets the pull. A part still waiting for a download slot never starts. Returns `{pull, removed, freed_bytes}`. 409 `library_pull_active` while a finished pull is still registering its model. |
 | `dismiss` | Forgets a finished or failed pull and keeps its files. Kept for existing clients; the console no longer uses it. |
 
 `POST /v1/juiced/models/add` registers files by hand, for example a linked file

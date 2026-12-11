@@ -91,9 +91,14 @@ with the loading policy you want.
    runs, such as a text-to-speech GGUF, says so and can't be downloaded. So
    does a vision or OCR checkpoint that ships no chat format, such as
    Florence-2: vLLM can't chat with it, so Discover never offers it as chat.
-   A speech-recognition GGUF language model, such as Qwen3-ASR, downloads with
-   its audio projector and runs on llama.cpp as a chat model that takes audio
-   input; Juiced's transcription endpoint doesn't use it.
+   A speech-recognition GGUF language model, such as Qwen3-ASR, runs on
+   llama.cpp as a chat model; Juiced's transcription endpoint doesn't use it. It
+   takes audio input only when the repository has a llama.cpp audio projector,
+   which downloads with it. Some Nemotron Transcribe repositories ship a
+   nemo-speech encoder instead, which llama.cpp can't load: Juiced doesn't list
+   that encoder, and their builds chat in text only. A reranker GGUF, such as
+   bge-reranker-v2-m3, is never offered as chat; Discover can't add it as a
+   model.
 
    Opening a GGUF quant reads its tensor table from Hugging Face. **Weights**
    then shows its bits per weight, its main type and its output type, for
@@ -271,8 +276,9 @@ under **Installed**.
 - **Retry** starts a failed transfer again from the beginning. On a row that
   reads **Not installed**, it tries to make the model again.
 - **Cancel** stops a running download and deletes its partial files.
-  **Remove** does the same for a paused or failed one, and also deletes its
-  finished files when no model uses them.
+  **Remove** does the same for a queued, paused or failed one, and also deletes
+  its finished files when no model uses them. A removed download that was
+  waiting for its turn never starts.
 - A split download is one row. It shows how many parts are on disk.
 - A finished download shows **Installing** while Juiced makes its model.
 
