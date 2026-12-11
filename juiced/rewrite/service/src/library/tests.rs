@@ -614,6 +614,13 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                     model("qwen3vl", "Speech-ASR", 3).file(31, 6_000),
                 ),
                 file(
+                    "Speech-ASR-Encoder-F16.gguf",
+                    Gguf::new(2)
+                        .text("general.architecture", "pee")
+                        .tensor_names(&["asr.enc.0.weight", "asr.enc.1.weight"])
+                        .file(37, 3_000),
+                ),
+                file(
                     "mmproj-Speech-ASR-Q8_0.gguf",
                     Gguf::new(4)
                         .text("general.architecture", "clip")
@@ -2751,7 +2758,9 @@ async fn gguf_language_models_run_on_llama_cpp_whatever_the_hub_tags_or_summaris
         let builds = runnable(row);
         assert!(!builds.is_empty(), "{row}");
         assert!(
-            builds.iter().all(|quant| quant["engines"][0] == "llama.cpp"),
+            builds
+                .iter()
+                .all(|quant| quant["engines"][0] == "llama.cpp"),
             "{row}"
         );
     }
@@ -2800,7 +2809,10 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
     let build = quant(row, "Speech-ASR-Q8_0.gguf");
     assert!(build["unsupported"].is_null(), "{row}");
     assert_eq!(build["engines"][0], "llama.cpp");
-    assert_eq!(build["projectors"][0]["file"], "mmproj-Speech-ASR-Q8_0.gguf");
+    assert_eq!(
+        build["projectors"][0]["file"],
+        "mmproj-Speech-ASR-Q8_0.gguf"
+    );
     let vision = opened(CLIP_SUMMARY_REPO).await;
     let row = entry(&vision, CLIP_SUMMARY_REPO);
     assert_eq!(row["task"], "chat");
@@ -2827,6 +2839,27 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
         )
         .await;
     assert!(pulled.is_ok(), "{pulled:?}");
+    // Only its name says this file is a build until a download reads its header: an audio
+    // encoder of an architecture without a context length, which llama.cpp can't load.
+    assert!(
+        quant(entry(&speech, ASR_REPO), "Speech-ASR-Encoder-F16.gguf")["unsupported"].is_null()
+    );
+    let refused = library
+        .pull(
+            store.clone(),
+            PullRequest {
+                repo: ASR_REPO.into(),
+                file: Some("Speech-ASR-Encoder-F16.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: 0,
+                then: None,
+                skip_projector: false,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "library_no_engine");
     let update = library
         .update_files(
             &store,
@@ -2875,7 +2908,11 @@ async fn an_adapter_only_repository_has_no_task_when_opened_or_named() {
             .search(Some(store.clone()), query(text))
             .await
             .unwrap();
-        assert_eq!(entry(&named, LORA_ONLY_REPO)["task"], Value::Null, "{named}");
+        assert_eq!(
+            entry(&named, LORA_ONLY_REPO)["task"],
+            Value::Null,
+            "{named}"
+        );
     }
 }
 

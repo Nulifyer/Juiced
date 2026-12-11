@@ -659,8 +659,9 @@ fn model_summary<'a>(
 /// language model, which llama.cpp runs whatever the repository is tagged, chatting for a
 /// task whose answer is text (a speech-recognition model takes audio input beside its
 /// projector); a task whose answer is media it can't serve alone. A complete header without
-/// one is a companion, such as an audio encoder, that llama.cpp can't load. Until the header
-/// is read, the hub's summary of a model file stands in for it, then the task.
+/// one is a diffusion image model or a companion, such as an audio encoder, that llama.cpp
+/// can't load. Until the header is read, the hub's summary of a model file stands in for it,
+/// then the task.
 fn gguf_engines(
     repo: &str,
     task: Option<Task>,
@@ -691,6 +692,11 @@ fn gguf_engines(
             runs_on(task, None, None, Some(architecture))
         }
         Some((architecture, false)) => {
+            let task = if listing::image_architecture(architecture) {
+                Some(Task::Image)
+            } else {
+                task
+            };
             let engines = runs_on(task, None, None, Some(architecture));
             let unclaimed = engines.iter().all(|engine| {
                 engine
@@ -833,7 +839,10 @@ fn repo_entry(repo: &str, info: &RepoInfo) -> Entry {
             .split_once('/')
             .map_or(repo, |(_, name)| name)
             .to_owned(),
-        task: listing::classify_files(&info.summary, info.files.iter().map(|file| file.path.as_str())),
+        task: listing::classify_files(
+            &info.summary,
+            info.files.iter().map(|file| file.path.as_str()),
+        ),
         source: "huggingface",
         summary: None,
         revision: None,
@@ -2907,12 +2916,14 @@ impl Library {
     }
 
     /// The repository at `revision` (the current commit when `None`) and its variants, as a
-    /// pull resolves them.
+    /// pull resolves them. The headers of the `chosen` files are read too, so the files about
+    /// to download are judged by their own evidence.
     async fn revision_variants(
         self: &Arc<Self>,
         store: &Arc<ArtifactStore>,
         repo: &str,
         revision: Option<&str>,
+        chosen: &[String],
     ) -> Result<(Arc<RepoInfo>, String, resolve::Headers, Vec<quant::Variant>), ApiError> {
         if let Some(error) = self.hub.blocked() {
             return Err(hub_api_error(error));
@@ -2929,9 +2940,27 @@ impl Library {
                 "The hub did not report the commit for this repository.",
             )
         })?;
-        let pass = self.opened_headers(Some(store), &info).await;
+        let mut pass = self.opened_headers(Some(store), &info).await;
         if let Some(wait) = pass.rate_limited {
             return Err(rate_limited(wait));
+        }
+        let unread: Vec<(quant::FileMeta, bool)> = info
+            .files
+            .iter()
+            .filter(|file| {
+                chosen.contains(&file.path)
+                    && !pass.headers.contains_key(&file.path)
+                    && quant::basename(&file.path)
+                        .to_ascii_lowercase()
+                        .ends_with(".gguf")
+            })
+            .map(|file| (file.clone(), false))
+            .collect();
+        if !unread.is_empty() {
+            let read = self
+                .read_headers(Some(store), &info.id, &commit, unread)
+                .await;
+            pass.headers.extend(read.headers);
         }
         let mut variants = resolve::variants(&info.files, &pass.headers, true);
         let bundles = layouts::known().bundles(repo, &info.files);
@@ -2941,7 +2970,10 @@ impl Library {
         variants.extend(checkpoint::variants(&info.files, &info.summary));
         mark_engineless(
             repo,
-            listing::classify_files(&info.summary, info.files.iter().map(|file| file.path.as_str())),
+            listing::classify_files(
+                &info.summary,
+                info.files.iter().map(|file| file.path.as_str()),
+            ),
             Some(&info.summary),
             &mut variants,
         );
@@ -2962,7 +2994,9 @@ impl Library {
         let gone = |code: &'static str, message: String| {
             library_error(StatusCode::CONFLICT, code, &message)
         };
-        let (_, _, _, variants) = self.revision_variants(store, repo, None).await?;
+        let (_, _, _, variants) = self
+            .revision_variants(store, repo, None, &[main.to_owned()])
+            .await?;
         let variant = variants
             .iter()
             .find(|variant| variant.primary == main)
@@ -3086,7 +3120,12 @@ impl Library {
             return Err(ArtifactError::Offline.into());
         }
         let (info, revision, headers, mut variants) = self
-            .revision_variants(&store, &request.repo, request.revision.as_deref())
+            .revision_variants(
+                &store,
+                &request.repo,
+                request.revision.as_deref(),
+                &requested,
+            )
             .await?;
         if let [file] = requested.as_slice()
             && let Some(adapter) = resolve::adapters(&info.files, &headers)

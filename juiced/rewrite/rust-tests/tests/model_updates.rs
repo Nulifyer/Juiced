@@ -270,6 +270,7 @@ mod companions {
             build(&[
                 ("general.architecture", Entry::Text("llama")),
                 ("general.type", Entry::Text("model")),
+                ("llama.context_length", Entry::U32(4096)),
             ]),
             seed,
             20_000,
@@ -280,6 +281,7 @@ mod companions {
         let mut entries = Vec::new();
         if number == 1 {
             entries.push(("general.architecture", Entry::Text("llama")));
+            entries.push(("llama.context_length", Entry::U32(4096)));
         }
         entries.extend([
             ("split.no", Entry::U32(number - 1)),
@@ -669,6 +671,7 @@ mod companions {
             build(&[
                 ("general.architecture", Entry::Text("qwen3")),
                 ("general.type", Entry::Text("model")),
+                ("qwen3.context_length", Entry::U32(4096)),
             ]),
             62,
             20_000,

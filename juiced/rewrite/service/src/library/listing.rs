@@ -176,6 +176,11 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
         .is_some_and(encoder_architecture)
 }
 
+/// Whether a GGUF architecture is a diffusion image model's.
+pub fn image_architecture(architecture: &str) -> bool {
+    IMAGE_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+}
+
 /// Whether a GGUF architecture is an encoder no Juiced engine serves.
 pub fn encoder_architecture(architecture: &str) -> bool {
     ENCODER_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
@@ -197,7 +202,10 @@ pub fn summarises_projector<'a>(
     }
     let (mut projector, mut model) = (false, false);
     for file in files {
-        if !quant::basename(file).to_ascii_lowercase().ends_with(".gguf") {
+        if !quant::basename(file)
+            .to_ascii_lowercase()
+            .ends_with(".gguf")
+        {
             continue;
         }
         match resolve::name_role(file) {
