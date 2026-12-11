@@ -1,15 +1,15 @@
 /** Juiced's launch defaults for one llama.cpp model, as `GET /models/{id}/options` reports them. */
-export type DefaultSource = "juiced" | "family" | "model-file" | "recipe" | "tuned";
+export type DefaultSource = "juiced" | "family" | "model-file" | "repo" | "recipe" | "tuned";
 export type DefaultState = "applied" | "overridden" | "shadowed" | "off";
 export type DefaultEntry = { flag: string; value: string | null; source: DefaultSource; reason: string; state: DefaultState };
 export type SamplerValue = { value: string | number; source: "saved" | "juiced" | "model-file" };
 export type ModelDefaults = { available: boolean; enabled: boolean; tunedStale: boolean; tunedTrial: boolean; entries: DefaultEntry[]; sampler: Record<string, SamplerValue | null> };
 
-const sources: DefaultSource[] = ["juiced", "family", "model-file", "recipe", "tuned"];
+const sources: DefaultSource[] = ["juiced", "family", "model-file", "repo", "recipe", "tuned"];
 const states: DefaultState[] = ["applied", "overridden", "shadowed", "off"];
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
-export const sourceLabels: Record<DefaultSource, string> = { juiced: "Juiced", family: "Model family", "model-file": "Model file", recipe: "Tested recipe", tuned: "Measured here" };
+export const sourceLabels: Record<DefaultSource, string> = { juiced: "Juiced", family: "Model family", "model-file": "Model file", repo: "Model repository", recipe: "Tested recipe", tuned: "Measured here" };
 
 export type TuneSpeed = { prefill_tps: number; decode_tps: number; rewrite_tps: number };
 export type TuneView = { state: "idle" | "running" | "done" | "failed"; step?: string; error?: string; candidates: { label: string; speed: TuneSpeed; wrong: string[] }[]; arguments?: string[]; warning?: string };

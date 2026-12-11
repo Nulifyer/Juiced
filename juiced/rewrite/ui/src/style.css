@@ -886,6 +886,23 @@ html, body { height: 100%; overflow: hidden; }
 .defaults-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .8rem; }
 .defaults-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .defaults-list code { overflow-wrap: anywhere; }
+.launch-arguments { list-style: none; margin: 10px 0 0; padding: 0; display: grid; font-size: .8rem; }
+.launch-arguments li { display: grid; gap: 2px; padding: 6px 0; min-width: 0; }
+.launch-arguments li + li { border-top: 1px solid var(--divider); }
+.launch-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.launch-line code, .card-command code { overflow-wrap: anywhere; }
+.launch-source { flex-shrink: 0; font-size: .72rem; color: var(--muted); }
+.launch-source.source-operator, .launch-source.source-hardware, .launch-source.source-tune { color: var(--foreground); }
+.launch-reason { color: var(--muted); font-size: .75rem; }
+.launch-overridden { color: var(--muted); font-size: .72rem; }
+.placement-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.card-suggestions { margin-top: 14px; }
+.card-command { display: grid; gap: 4px; font-size: .8rem; }
+.card-command + .card-command { margin-top: 10px; }
+.card-command ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.card-command li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.card-command li > .muted { font-size: .72rem; }
+.card-command li.card-differs > .muted { color: var(--warning); }
 .check-steps { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 3px; font-size: .8rem; }
 .check-steps li { display: grid; grid-template-columns: 14px auto minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .check-steps .muted { overflow-wrap: anywhere; }
