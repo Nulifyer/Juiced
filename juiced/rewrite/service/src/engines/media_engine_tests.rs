@@ -78,11 +78,11 @@ fn generation_engines_resolve_pinned_releases_per_backend() {
         Unresolved::NoMatchingGpu
     );
     let noise = resolve(Engine::TheNoise, "rocm", &strix).unwrap();
-    assert_eq!(noise.asset, "thenoise-0.18.0-rocm10.1.0-gfx1150-x64.tar.gz");
+    assert_eq!(noise.asset, "thenoise-0.20.0-rocm10.3.0-gfx1150-x64.tar.gz");
     assert!(noise.runtime.is_none(), "TheNoise bundles its ROCm runtime");
     assert_eq!(
         resolve(Engine::TheNoise, "rocm", &gfx1151()).unwrap().asset,
-        "thenoise-0.18.0-rocm10.1.0-gfx1151-x64.tar.gz"
+        "thenoise-0.20.0-rocm10.3.0-gfx1151-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::TheNoise, "rocm", &rtx).unwrap_err(),

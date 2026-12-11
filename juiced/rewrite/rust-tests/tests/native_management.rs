@@ -17,7 +17,7 @@ use tokio::{
 
 const REPO: &str = "fixture/Tiny-GGUF";
 const FILE: &str = "Tiny-Q4_0.gguf";
-const ASSET: &str = "llama-b13046-bin-ubuntu-x64.tar.gz";
+const ASSET: &str = "llama-b13171-bin-ubuntu-x64.tar.gz";
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -27,8 +27,8 @@ fn llama_release() -> Vec<u8> {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
     let mut builder = tar::Builder::new(Vec::new());
     for (path, mode, data) in [
-        ("llama-b13046/llama-server", 0o755, worker.as_slice()),
-        ("llama-b13046/LICENSE", 0o644, b"MIT fixture".as_slice()),
+        ("llama-b13171/llama-server", 0o755, worker.as_slice()),
+        ("llama-b13171/LICENSE", 0o644, b"MIT fixture".as_slice()),
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_size(data.len() as u64);
@@ -60,16 +60,16 @@ async fn fake_github(archive: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) 
                 let text = String::from_utf8_lossy(&request);
                 let path = text.split_whitespace().nth(1).unwrap_or("/");
                 let (status, body) = if path
-                    == "/api/repos/Nulifyer/engine-builds/releases/tags/llama.cpp-b13046"
+                    == "/api/repos/Nulifyer/engine-builds/releases/tags/llama.cpp-b13171"
                 {
                     (
                         "200 OK",
-                        json!({"tag_name":"llama.cpp-b13046","assets":[{"name":ASSET,"size":archive.len(),"digest":format!("sha256:{}", digest(&archive))}]})
+                        json!({"tag_name":"llama.cpp-b13171","assets":[{"name":ASSET,"size":archive.len(),"digest":format!("sha256:{}", digest(&archive))}]})
                             .to_string()
                             .into_bytes(),
                     )
                 } else if path
-                    == format!("/Nulifyer/engine-builds/releases/download/llama.cpp-b13046/{ASSET}")
+                    == format!("/Nulifyer/engine-builds/releases/download/llama.cpp-b13171/{ASSET}")
                 {
                     ("200 OK", archive.to_vec())
                 } else {
@@ -279,7 +279,7 @@ async fn v092_install_pull_load_pin_alias_unload_delete_and_uninstall_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "{dry}");
     assert_eq!(dry["filename"], ASSET);
-    assert_eq!(dry["version"], "llama.cpp-b13046");
+    assert_eq!(dry["version"], "llama.cpp-b13171");
     assert_eq!(dry["supported"], true);
     let (status, missing) = admin(
         server,
@@ -308,7 +308,7 @@ async fn v092_install_pull_load_pin_alias_unload_delete_and_uninstall_flow() {
     );
     assert_eq!(
         info["recipes"]["llamacpp"]["backends"]["cpu"]["version"],
-        "llama.cpp-b13046"
+        "llama.cpp-b13171"
     );
 
     let (status, variants) = admin(

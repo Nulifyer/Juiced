@@ -22,10 +22,10 @@ use tokio::{
 };
 
 const LLAMA_CPU_REPOSITORY: &str = "Nulifyer/engine-builds";
-const LLAMA_CPU_TAG: &str = "llama.cpp-b13046";
-const LLAMA_CPU_ASSET: &str = "llama-b13046-bin-ubuntu-x64.tar.gz";
-const LLAMA_NEWER_TAG: &str = "llama.cpp-b13100";
-const LLAMA_NEWER_ASSET: &str = "llama-b13100-bin-ubuntu-x64.tar.gz";
+const LLAMA_CPU_TAG: &str = "llama.cpp-b13171";
+const LLAMA_CPU_ASSET: &str = "llama-b13171-bin-ubuntu-x64.tar.gz";
+const LLAMA_NEWER_TAG: &str = "llama.cpp-b13200";
+const LLAMA_NEWER_ASSET: &str = "llama-b13200-bin-ubuntu-x64.tar.gz";
 const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
 const IK_CPU_TAG: &str = "cpu-server-5325";
 const IK_NEWER_TAG: &str = "cpu-server-5400";
@@ -403,9 +403,9 @@ async fn engine_server_from(
     edit: impl FnOnce(&mut Value),
 ) -> EngineServer {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
-    let llama = release_archive_with("llama-b13046", &worker, extra);
+    let llama = release_archive_with("llama-b13171", &worker, extra);
     let whisper = release_archive("whisper-v1.9.6-linux-cpu-x86_64", b"not published");
-    let newer = release_archive_with("llama-b13100", &worker, extra);
+    let newer = release_archive_with("llama-b13200", &worker, extra);
     let mut releases = BTreeMap::new();
     releases.insert(
         (

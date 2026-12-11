@@ -74,13 +74,13 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
         (rocm.repository, rocm.tag, rocm.gpu_target),
-        (catalog::ENGINE_BUILDS, "llama.cpp-b13046", Some("gfx1150"))
+        (catalog::ENGINE_BUILDS, "llama.cpp-b13171", Some("gfx1150"))
     );
-    assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1150.tar.gz");
-    assert_eq!(rocm.archive_bytes, 177852346);
+    assert_eq!(rocm.asset, "llama-b13171-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(rocm.archive_bytes, 178221131);
     assert_eq!(
         rocm.sha256,
-        Some("39f2e43e9ffcf2952da6a2bb84d31fd2f95d4bdb9a355aa14f6e8178367668f2")
+        Some("01da3b5b13b82d7b5b5141ad0f21de8e595a5c64ae756df8e3d83780b6563674")
     );
     assert!(rocm.runtime.is_none());
 
@@ -88,13 +88,13 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
         let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
         assert_eq!(
             (build.repository, build.tag),
-            (catalog::ENGINE_BUILDS, "llama.cpp-b13046")
+            (catalog::ENGINE_BUILDS, "llama.cpp-b13171")
         );
         assert!(build.runtime.is_none());
     }
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
-        Some("7fc9ba213d93dabd4f5d353f684e01c4f8fb0818978e29a8fd42760ed9bb09c0")
+        Some("40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0")
     );
 
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
@@ -152,7 +152,7 @@ fn other_rocm_targets_resolve_their_own_build_without_a_separate_runtime() {
     );
     let host = report(&tree);
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
-    assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1151.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13171-linux-rocm-gfx1151.tar.gz");
     assert!(rocm.runtime.is_none());
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
     assert_eq!(sd.asset, "sd-master-1203-da1c031-linux-rocm-gfx1151.tar.gz");

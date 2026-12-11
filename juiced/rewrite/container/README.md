@@ -191,7 +191,7 @@ The image ships Mesa's RADV (AMD) and ANV (Intel) drivers. It removes lavapipe, 
 
 Two engines use the XDNA 2 NPU in Ryzen AI 300-series and Strix Halo processors:
 
-- **FastFlowLM** (`fastflowlm`, backend `npu`) runs chat models on the NPU alone. Release `ROCm/FastFlowLM` v1.0.14 is pinned by digest.
+- **FastFlowLM** (`fastflowlm`, backend `npu`) runs chat models on the NPU alone. Release `ROCm/FastFlowLM` v1.0.15 is pinned by digest.
 - **llama.cpp hybrid** (`llama.cpp`, backend `hybrid-rocm`) runs llama.cpp on a gfx1150 GPU (Radeon 880M/890M) and moves eligible prefill matrices to the NPU. Release `Nulifyer/llama-xdna-hybrid` rocm-v0.3.2 is pinned by digest. It is experimental, so Juiced never selects it automatically. Name it with `"backend":"hybrid-rocm"` in `POST /juiced/models/add`.
 
 The host needs the in-kernel `amdxdna` driver and its NPU firmware. Both engines bring their own XRT userspace. The hybrid engine also brings its own ROCm runtime, so the archive is about 1.1 GB and unpacks to 3.9 GB. Pass the NPU node, raise the locked-memory limit, and add the GPU nodes for the hybrid engine:

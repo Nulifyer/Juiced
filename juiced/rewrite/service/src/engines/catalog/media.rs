@@ -17,7 +17,7 @@ const ACESTEP: (&str, &str) = (super::ENGINE_BUILDS, "acestep.cpp-v0.1.2");
 const THINKSOUND: (&str, &str) = (super::ENGINE_BUILDS, "thinksound.cpp-v0.1.2");
 const TRELLIS: (&str, &str) = (super::ENGINE_BUILDS, "trellis.cpp-v0.8.1");
 const OPENMOSS: (&str, &str) = (super::ENGINE_BUILDS, "openmoss-v0.3.0");
-const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.18.0-rocm10.1.0");
+const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.20.0-rocm10.3.0");
 
 macro_rules! whisper_rocm {
     ($target:literal, $bytes:literal, $sha:literal) => {
@@ -604,9 +604,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1150"),
         THENOISE,
         (
-            "thenoise-0.18.0-rocm10.1.0-gfx1150-x64.tar.gz",
-            1839322901,
-            "0e1747a91155d467f075ab97852c34012424ba47de1ac40f4034b2488b39e1f5",
+            "thenoise-0.20.0-rocm10.3.0-gfx1150-x64.tar.gz",
+            1761356558,
+            "75bd0a39f3146829963ef63eaf678b62b42a2c5356ef01d0782f47abc304ec0e",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -616,9 +616,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1151"),
         THENOISE,
         (
-            "thenoise-0.18.0-rocm10.1.0-gfx1151-x64.tar.gz",
-            1861830718,
-            "fc2896d622f89174a931996765a39a222678c4705fb6d0a73f00e0616fb2963f",
+            "thenoise-0.20.0-rocm10.3.0-gfx1151-x64.tar.gz",
+            1784044413,
+            "3492e7342d2e97723a76296ff23072865b347657caf14e12e3440130df66ed48",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -628,9 +628,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1152"),
         THENOISE,
         (
-            "thenoise-0.18.0-rocm10.1.0-gfx1152-x64.tar.gz",
-            1839196453,
-            "02f1e1808c287e152ba37f809679419d700d5d1baf0755c5f09a09df08f70a5e",
+            "thenoise-0.20.0-rocm10.3.0-gfx1152-x64.tar.gz",
+            1759127119,
+            "04284e41b93f58646675ed4a42c509d35f92e74599c899661bd06529e9869eb5",
         ),
         ArchiveFormat::TarGz,
     ),
