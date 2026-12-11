@@ -24,8 +24,8 @@ const LLAMA: (&str, &str, &str) = (
 );
 const SD: (&str, &str, &str) = (
     "Nulifyer/engine-builds",
-    "stable-diffusion.cpp-master-1203-da1c031",
-    "sd-master-1203-da1c031-linux-cpu-x86_64.tar.gz",
+    "stable-diffusion.cpp-master-1221-9e2415c",
+    "sd-master-1221-9e2415c-linux-cpu-x86_64.tar.gz",
 );
 const KOKOROS: (&str, &str, &str) = (
     "Nulifyer/engine-builds",
@@ -188,12 +188,12 @@ async fn releases(worker: &[u8]) -> Releases {
         SD,
         tar_gz(&[
             (
-                "sd-master-1203-da1c031-linux-cpu-x86_64/sd-server",
+                "sd-master-1221-9e2415c-linux-cpu-x86_64/sd-server",
                 0o755,
                 worker,
             ),
             (
-                "sd-master-1203-da1c031-linux-cpu-x86_64/licenses/LICENSE",
+                "sd-master-1221-9e2415c-linux-cpu-x86_64/licenses/LICENSE",
                 0o644,
                 b"MIT",
             ),

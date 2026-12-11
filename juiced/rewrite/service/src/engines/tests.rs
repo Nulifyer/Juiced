@@ -1481,14 +1481,14 @@ fn image_and_speech_engines_resolve_pinned_linux_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::StableDiffusionCpp, "cuda", &host).unwrap();
     assert_eq!(cuda.repository, "Nulifyer/engine-builds");
-    assert_eq!(cuda.tag, "stable-diffusion.cpp-master-1203-da1c031");
+    assert_eq!(cuda.tag, "stable-diffusion.cpp-master-1221-9e2415c");
     assert_eq!(
         cuda.asset,
-        "sd-master-1203-da1c031-linux-cuda-sm_120.tar.gz"
+        "sd-master-1221-9e2415c-linux-cuda-sm_120.tar.gz"
     );
     assert_eq!(
         cuda.sha256,
-        Some("0664b2c82b42e25e903d58574db90eef8a507131f5d35472ae77b1d4149ae58b")
+        Some("bce9cce90a5aaccab43785fac89a7434f91a327cdf831f92fa4b62376abb8782")
     );
     let cpu = report(&cpu_only_host());
     assert_eq!(
