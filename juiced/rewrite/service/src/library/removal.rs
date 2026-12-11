@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 /// What removing models does to a download that touches them or their files.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RemovalTouch {
-    /// Fetches files for a model being removed, such as its update: cancelled.
+    /// Fetches files for a model being removed, such as its update or an adapter for it:
+    /// cancelled.
     Cancel,
     /// Finished, and would otherwise make a model of files being deleted: forgotten.
     Forget,
@@ -31,7 +32,7 @@ impl PullRecord {
             return None;
         }
         let owner = match self.follow_up.as_ref().map(|saved| &saved.then) {
-            Some(FollowUp::Update { model, .. }) => Some(model),
+            Some(FollowUp::Update { model, .. } | FollowUp::Attach { model, .. }) => Some(model),
             Some(FollowUp::Add { id: Some(id), .. }) => Some(id),
             _ => None,
         };
@@ -266,6 +267,39 @@ mod tests {
         library.forget_pull("finished");
         assert!(library.pull_view("finished").is_err());
         assert!(library.pull_view("update").is_ok());
+    }
+
+    #[test]
+    fn an_adapter_download_for_a_removed_model_is_cancelled_even_once_fetched() {
+        let library = library();
+        let attach = |model: &str| {
+            Some(FollowUp::Attach {
+                model: model.into(),
+                architecture: "llama".into(),
+                scale: None,
+            })
+        };
+        library.insert_test_pull("fetching", "a1", true, attach("one"));
+        library.insert_test_pull("fetched", "a2", false, attach("one"));
+        library.with_pull("fetched", |record| {
+            record.follow_up.as_mut().unwrap().outcome =
+                super::super::FollowUpOutcome::failed("worker_busy", "busy");
+        });
+        library.insert_test_pull("other", "a3", true, attach("two"));
+        let mut pulls = library.removal_pulls(&set(&["one"]), &set(&[]));
+        pulls.sort_by(|left, right| left.id.cmp(&right.id));
+        let touches: Vec<(&str, &RemovalTouch, &[String])> = pulls
+            .iter()
+            .map(|pull| (pull.id.as_str(), &pull.touch, pull.models.as_slice()))
+            .collect();
+        let one = ["one".to_owned()];
+        assert_eq!(
+            touches,
+            [
+                ("fetched", &RemovalTouch::Cancel, &one[..]),
+                ("fetching", &RemovalTouch::Cancel, &one[..]),
+            ]
+        );
     }
 
     #[test]
