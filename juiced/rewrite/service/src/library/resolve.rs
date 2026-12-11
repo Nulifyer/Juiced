@@ -148,10 +148,20 @@ pub fn role(path: &str, header: Option<&GgufEvidence>) -> Role {
 /// pass has `settled` the repository; a file that pass could not read is then taken by its name.
 pub fn roles(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Role> {
     let incomplete = !settled && !missing_series(files).is_empty();
+    let kin = kin_headers(files, headers);
     files
         .iter()
         .map(|file| {
             let header = headers.get(&file.path);
+            let borrowed = header
+                .is_none()
+                .then(|| kin_header(&file.path, &kin))
+                .flatten()
+                .map(|kin| role(&file.path, Some(kin)))
+                .filter(|role| matches!(role, Role::Projector | Role::Drafter | Role::Imatrix));
+            if let Some(borrowed) = borrowed {
+                return borrowed;
+            }
             match role(&file.path, header) {
                 Role::Model
                     if header.is_none()
@@ -186,13 +196,53 @@ fn missing_series(files: &[FileMeta]) -> Vec<(String, u32)> {
         .collect()
 }
 
+/// The name series of a lone model-named GGUF: its folder and stem without the quantization
+/// token, so `X-Q4_K_M.gguf` and `X-Q8_0.gguf` share one while `X-Encoder-F16.gguf` and
+/// `X-DFlash2-BF16.gguf` each have their own. `None` for any other file.
+fn lone_series(path: &str) -> Option<String> {
+    if name_role(path) != Role::Model
+        || !quant::basename(path)
+            .to_ascii_lowercase()
+            .ends_with(".gguf")
+    {
+        return None;
+    }
+    let stem = series_stem(quant::basename(path));
+    let stem = match quant::quant_span(stem) {
+        Some((start, end)) => format!("{}\u{0}{}", &stem[..start], &stem[end..]),
+        None => stem.to_owned(),
+    };
+    Some(format!("{}/{}", directory(path), stem).to_ascii_lowercase())
+}
+
+/// One read header per lone name series. Files of one series are one model's quantizations or
+/// one companion's precisions, so the first header read stands for the series' unread files.
+fn kin_headers<'a>(files: &[FileMeta], headers: &'a Headers) -> BTreeMap<String, &'a GgufEvidence> {
+    let mut kin = BTreeMap::new();
+    for file in files {
+        if let (Some(series), Some(header)) = (lone_series(&file.path), headers.get(&file.path)) {
+            kin.entry(series).or_insert(header);
+        }
+    }
+    kin
+}
+
+fn kin_header<'a>(
+    path: &str,
+    kin: &BTreeMap<String, &'a GgufEvidence>,
+) -> Option<&'a GgufEvidence> {
+    kin.get(&lone_series(path)?).copied()
+}
+
 /// The files whose headers settle what the repository offers, in the order they matter:
-/// names that say projector or MTP sidecar, lone files that may fill a series' missing part
-/// and lone files whose name states no quantization (often an adapter), then the last part
+/// names that say projector or MTP sidecar, lone files that may fill a series' missing part,
+/// lone files whose name states no quantization (often an adapter) and one file of each other
+/// lone name series, then the last part
 /// of each series, which may be a table read from disk, then inner parts, then names that say
 /// drafter or importance matrix. One opening reads at most [`MAXIMUM_HEADER_READS`] of them.
 pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
     let incomplete = !missing_series(files).is_empty();
+    let mut represented: BTreeSet<String> = kin_headers(files, headers).into_keys().collect();
     let mut wanted: Vec<(u8, &FileMeta)> = files
         .iter()
         .filter(|file| {
@@ -209,6 +259,9 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
                 {
                     0
                 }
+                // A lone build's header, not the repository's task or the hub's summary of
+                // one file, tells a language model from an encoder or a drafter.
+                Role::Model if represented.insert(lone_series(&file.path)?) => 0,
                 Role::SplitPart => {
                     let (_, part, parts) = quant::split_part(&file.path)?;
                     match part {
@@ -580,14 +633,17 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
             ..Variant::default()
         });
     }
+    let kin = kin_headers(files, headers);
     for variant in &mut variants {
         let header = headers.get(&variant.primary);
-        variant.header = header.and_then(|header| {
+        let evidence = header.or_else(|| kin_header(&variant.primary, &kin));
+        variant.header = evidence.and_then(|header| {
             let language = header.context_length.is_some();
             let architecture = header.architecture.clone()?;
             (language || header.complete).then_some(quant::ModelHeader {
                 architecture,
                 language,
+                encoder: header.causal == Some(false),
             })
         });
         variant.label = label(&variant.primary);

@@ -45,11 +45,13 @@ pub struct Variant {
 }
 
 /// A model file's architecture and whether it is a language model: llama.cpp loads a model
-/// only when its header carries `<architecture>.context_length`.
+/// only when its header carries `<architecture>.context_length`. An `encoder` (attention not
+/// causal) reads text but writes none, as a reranker or an embedding model does.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelHeader {
     pub architecture: String,
     pub language: bool,
+    pub encoder: bool,
 }
 
 /// How llama.cpp drafts with a separate drafter file: the `--spec-type` it needs.

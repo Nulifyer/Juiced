@@ -1369,6 +1369,9 @@ pub struct GgufEvidence {
     pub context_length: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nextn_predict_layers: Option<u64>,
+    /// `<architecture>.attention.causal`, which converters write only for encoders, as false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub causal: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_layer_table: bool,
     /// Every metadata entry was read, so a key it lacks is absent from the file.
@@ -1493,6 +1496,9 @@ fn gguf_evidence<R: Read + Seek>(
                 }
                 if integer && matches!(rest, "context_length" | "nextn_predict_layers") {
                     scoped.push((prefix.to_owned(), rest.to_owned(), input.integer(kind)?));
+                } else if kind == 7 && rest == "attention.causal" {
+                    let causal = input.bytes::<1>()?[0] != 0;
+                    scoped.push((prefix.to_owned(), rest.to_owned(), Some(u64::from(causal))));
                 } else {
                     input.skip_value(kind)?;
                 }
@@ -1552,6 +1558,7 @@ fn gguf_evidence<R: Read + Seek>(
             }
             match name.as_str() {
                 "context_length" => evidence.context_length = value,
+                "attention.causal" => evidence.causal = value.map(|value| value != 0),
                 _ => evidence.nextn_predict_layers = value,
             }
         }

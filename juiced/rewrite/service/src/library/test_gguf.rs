@@ -49,6 +49,12 @@ impl Gguf {
         self
     }
 
+    pub fn bool(mut self, key: &str, value: bool) -> Self {
+        self.entries
+            .push((key.to_owned(), 7, vec![u8::from(value)]));
+        self
+    }
+
     pub fn u32(mut self, key: &str, value: u32) -> Self {
         self.entries
             .push((key.to_owned(), 4, value.to_le_bytes().to_vec()));

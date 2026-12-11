@@ -182,6 +182,8 @@ pub struct RepoSummary {
     pub parameters: Option<u64>,
     pub architecture: Option<String>,
     pub context_length: Option<u64>,
+    /// `false` when the summarised file's attention isn't causal: an encoder.
+    pub causal: Option<bool>,
     pub base_models: Vec<String>,
     /// How the repository relates to its base models: `adapter`, `quantized`, `finetune`…
     pub base_relation: Option<String>,
@@ -1065,6 +1067,7 @@ fn summary(item: &Value) -> Option<RepoSummary> {
         parameters: count(&gguf["total"]),
         architecture: short_text(&gguf["architecture"], 64),
         context_length: count(&gguf["context_length"]).filter(|length| *length > 0),
+        causal: gguf["causal"].as_bool(),
         base_models: item["baseModels"]["models"]
             .as_array()
             .into_iter()

@@ -549,6 +549,19 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
         ),
         (ADAPTER_REPO, adapter_repo()),
         (
+            RERANKER_REPO,
+            vec![file(
+                "bge-reranker-v2-m3-Q8_0.gguf",
+                Gguf::model("bert", Some("Bge M3"), 3)
+                    .bool("bert.attention.causal", false)
+                    .tokens(4)
+                    .file(83, 6_000),
+            )],
+        ),
+        (NEMOTRON_REPOS[0], nemotron_nvidia()),
+        (NEMOTRON_REPOS[1], nemotron_jmica()),
+        (NEMOTRON_REPOS[2], nemotron_rocmfpx()),
+        (
             DRAFT_REPO,
             vec![
                 file(
@@ -677,6 +690,122 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             ],
         ),
     ])
+}
+
+/// Speech-recognition language models published beside a nemo-speech encoder (architecture
+/// `pee`, no context length, not a llama.cpp projector), recorded in
+/// `fixtures/nemotron-transcribe-gguf.json`: the nvidia repository with an unprefixed DFlash
+/// drafter the hub summarises, Jmica's with no hub summary and the encoder named `mmproj-`,
+/// and Harsha001's whose hub summary is the encoder's.
+/// A cross-encoder reranker GGUF the hub tags text-classification, as in
+/// `gpustack/bge-reranker-v2-m3-GGUF`: `bert` with non-causal attention and a classifier head.
+const RERANKER_REPO: &str = "fixture/bge-reranker-v2-m3-GGUF";
+
+const NEMOTRON_REPOS: [&str; 3] = [
+    "nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF",
+    "Jmica/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF",
+    "Harsha001/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-ROCmFPX",
+];
+
+fn nemo_encoder() -> super::test_gguf::Gguf {
+    super::test_gguf::Gguf::new(2)
+        .text("general.architecture", "pee")
+        .u32("pee.asr.d_model", 1280)
+        .text(
+            "general.name",
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B Encoder F16",
+        )
+        .tensor_names(&["asr.enc.0.weight", "asr.enc.1.weight"])
+}
+
+fn nemotron(basename: &str) -> super::test_gguf::Gguf {
+    super::test_gguf::Gguf::model("nemotron_h_moe", Some(basename), 3)
+        .u32("nemotron_h_moe.nextn_predict_layers", 1)
+        .tokens(4)
+}
+
+fn nemotron_nvidia() -> Vec<FakeFile> {
+    let file = |path, bytes| FakeFile {
+        path,
+        bytes,
+        lfs: true,
+    };
+    vec![
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-DFlash2-BF16.gguf",
+            super::test_gguf::Gguf::model("dflash", None, 3)
+                .tokens(4)
+                .file(70, 1_500),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Encoder-F16.gguf",
+            nemo_encoder().file(71, 2_000),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-IQ4_NL.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(72, 20_000),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-NVFP4.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(73, 22_000),
+        ),
+    ]
+}
+
+fn nemotron_jmica() -> Vec<FakeFile> {
+    let file = |path, bytes| FakeFile {
+        path,
+        bytes,
+        lfs: true,
+    };
+    vec![
+        file(
+            "mmproj-NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Encoder-F16.gguf",
+            nemo_encoder().file(74, 2_000),
+        ),
+        file(
+            "nemotron-transcribe-30b-a4b-experts-IQ4_NL.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(75, 20_000),
+        ),
+        file(
+            "nemotron-transcribe-30b-a4b-experts-Q2_K.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(76, 14_000),
+        ),
+        file(
+            "nemotron-transcribe-30b-a4b-experts-Q3_K_S.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(77, 17_000),
+        ),
+        file(
+            "nemotron-transcribe-30b-a4b-experts-Q4_K_S.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(78, 21_000),
+        ),
+    ]
+}
+
+fn nemotron_rocmfpx() -> Vec<FakeFile> {
+    let file = |path, bytes| FakeFile {
+        path,
+        bytes,
+        lfs: true,
+    };
+    vec![
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Encoder-F16.gguf",
+            nemo_encoder().file(79, 2_000),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Q4_0_ROCMFP4_STRIX.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(80, 18_000),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Q6_K_ROCMFPX.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(81, 27_000),
+        ),
+        file(
+            "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Q8_0_ROCMFPX.gguf",
+            nemotron("NVIDIA-Nemotron-3.5-Transcribe").file(82, 33_000),
+        ),
+    ]
 }
 
 /// A single-file build that holds its per-layer table inside, as bartowski publishes them:
@@ -1651,8 +1780,8 @@ async fn search_lists_the_hub_without_text_and_fills_each_page_from_the_next_ups
     assert_eq!(opened_split["quants"].as_array().unwrap().len(), 4);
     assert_eq!(
         fixture.fake.header_requests.load(Ordering::Acquire),
-        5,
-        "the projector, two lone files and the series' later parts"
+        6,
+        "the single repository's lone build, then the projector, two lone files and the series' later parts"
     );
     assert!(
         fixture
@@ -1688,7 +1817,7 @@ async fn search_lists_the_hub_without_text_and_fills_each_page_from_the_next_ups
         4
     );
     // Only Split-F16.gguf, which has no published digest to cache its header under, is read again.
-    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 6);
+    assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 7);
     let missing = library
         .search(
             Some(store.clone()),
@@ -2693,7 +2822,7 @@ async fn a_task_browse_merges_the_listings_of_the_engines_that_serve_it() {
 }
 
 #[tokio::test]
-async fn a_companion_gguf_without_a_context_length_has_no_engine() {
+async fn a_companion_gguf_without_a_context_length_is_no_build() {
     let fixture = fixture().await;
     let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
     let result = library
@@ -2707,9 +2836,14 @@ async fn a_companion_gguf_without_a_context_length_has_no_engine() {
         .await
         .unwrap();
     let row = entry(&result, COMPANION_REPO);
-    let encoder = quant(row, "audio.gguf");
-    assert_eq!(encoder["unsupported"], "no_engine", "{row}");
-    assert_eq!(encoder["engines"], json!([]));
+    assert!(
+        row["quants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|quant| quant["file"] != "audio.gguf"),
+        "{row}"
+    );
     let language = quant(row, "language-Q8_0.gguf");
     assert!(language["unsupported"].is_null(), "{row}");
     assert_eq!(language["engines"][0], "llama.cpp");
@@ -2839,10 +2973,15 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
         )
         .await;
     assert!(pulled.is_ok(), "{pulled:?}");
-    // Only its name says this file is a build until a download reads its header: an audio
-    // encoder of an architecture without a context length, which llama.cpp can't load.
+    // Its own series' header, read on opening, says this file is an audio encoder of an
+    // architecture without a context length, which llama.cpp can't load.
     assert!(
-        quant(entry(&speech, ASR_REPO), "Speech-ASR-Encoder-F16.gguf")["unsupported"].is_null()
+        entry(&speech, ASR_REPO)["quants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|quant| quant["file"] != "Speech-ASR-Encoder-F16.gguf"),
+        "{speech}"
     );
     let refused = library
         .pull(
@@ -2859,7 +2998,7 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
         )
         .await
         .unwrap_err();
-    assert_eq!(refused.code, "library_no_engine");
+    assert_eq!(refused.code, "library_companion_file");
     let update = library
         .update_files(
             &store,
@@ -2876,6 +3015,125 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
         update.files,
         ["Speech-ASR-Q8_0.gguf", "mmproj-Speech-ASR-Q8_0.gguf"]
     );
+}
+
+#[tokio::test]
+async fn an_opened_repository_reads_one_header_per_name_series_before_choosing_its_builds() {
+    let fixture = fixture().await;
+    let recorded: Value =
+        serde_json::from_str(include_str!("fixtures/nemotron-transcribe-gguf.json")).unwrap();
+    *fixture.fake.listing.lock().unwrap() = Some(recorded["rows"].as_array().unwrap().clone());
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let mut opened = Vec::new();
+    for repo in NEMOTRON_REPOS {
+        let before = fixture.fake.header_requests.load(Ordering::Acquire);
+        let result = library
+            .search(
+                Some(store.clone()),
+                SearchQuery {
+                    repo: Some(repo.into()),
+                    ..query("")
+                },
+            )
+            .await
+            .unwrap();
+        let row = entry(&result, repo).clone();
+        let reads = fixture.fake.header_requests.load(Ordering::Acquire) - before;
+        let builds: Vec<&str> = row["quants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|quant| quant["file"].as_str().unwrap())
+            .collect();
+        assert!(
+            builds.iter().all(|file| !file.contains("Encoder")),
+            "an encoder is no build: {row}"
+        );
+        for quant in row["quants"].as_array().unwrap() {
+            assert_eq!(quant["engines"][0], "llama.cpp", "{row}");
+            assert_eq!(quant["pullable"], true, "{row}");
+            assert_eq!(
+                quant["projectors"],
+                json!([]),
+                "a nemo-speech encoder is no projector"
+            );
+        }
+        opened.push((builds.len(), reads, row));
+    }
+    let (count, reads, nvidia) = &opened[0];
+    assert_eq!(*count, 2, "{nvidia}");
+    assert_eq!(
+        *reads, 3,
+        "one header each for the drafter, the encoder and the builds"
+    );
+    assert_eq!(nvidia["estimate"]["label"], "IQ4_NL", "{nvidia}");
+    let build = quant(nvidia, "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-IQ4_NL.gguf");
+    assert_eq!(
+        build["drafters"][0]["file"],
+        "NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-DFlash2-BF16.gguf"
+    );
+    assert_eq!(build["drafters"][0]["kind"], "dflash");
+    let (count, reads, jmica) = &opened[1];
+    assert_eq!(*count, 4, "{jmica}");
+    assert_eq!(*reads, 2, "the encoder and one build of the series");
+    let (count, _, rocmfpx) = &opened[2];
+    assert_eq!(*count, 3, "{rocmfpx}");
+
+    let refused = library
+        .pull(
+            store.clone(),
+            PullRequest {
+                repo: NEMOTRON_REPOS[0].into(),
+                file: Some("NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-Encoder-F16.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: 0,
+                then: None,
+                skip_projector: false,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "library_companion_file");
+}
+
+#[tokio::test]
+async fn a_reranker_tagged_text_classification_is_never_chat() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(vec![
+        json!({"id": RERANKER_REPO, "pipeline_tag": "text-classification", "tags": ["gguf"],
+               "gguf": {"total": 567_753_729, "architecture": "bert", "context_length": 8192, "causal": false},
+               "siblings": [{"rfilename": "bge-reranker-v2-m3-Q8_0.gguf"}]}),
+    ]);
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let listed = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Classify),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!ids(&listed).contains(&RERANKER_REPO), "{listed}");
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(RERANKER_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let row = entry(&opened, RERANKER_REPO);
+    assert_eq!(row["task"], "classify");
+    let build = quant(row, "bge-reranker-v2-m3-Q8_0.gguf");
+    assert_eq!(build["unsupported"], "no_engine", "{row}");
+    assert_eq!(build["engines"], json!([]));
 }
 
 #[tokio::test]

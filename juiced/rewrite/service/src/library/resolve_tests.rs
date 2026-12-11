@@ -216,7 +216,12 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
     let none = Headers::new();
     assert_eq!(
         paths(&wanted_headers(&info.files, &none)),
-        ["mmproj-Qwen3.8-27B-BF16.gguf", "imatrix-qwen3.8-27b.gguf"]
+        [
+            "Qwen3.8-27B-GSQ-RCO-IQ2_S-mtp.gguf",
+            "Qwen3.8-27B-GSQ-RCO-IQ2_S.gguf",
+            "mmproj-Qwen3.8-27B-BF16.gguf",
+            "imatrix-qwen3.8-27b.gguf"
+        ]
     );
     let headers = Headers::from([
         (
@@ -228,7 +233,14 @@ fn ista_dense_repository_lists_plain_and_mtp_builds_per_quant() {
             projector().evidence(false),
         ),
     ]);
-    assert!(wanted_headers(&info.files, &headers).is_empty());
+    assert_eq!(
+        paths(&wanted_headers(&info.files, &headers)),
+        [
+            "Qwen3.8-27B-GSQ-RCO-IQ2_S-mtp.gguf",
+            "Qwen3.8-27B-GSQ-RCO-IQ2_S.gguf"
+        ],
+        "one build of each name series"
+    );
     let roles = roles(&info.files, &headers, false);
     let role_of = |path: &str| {
         roles[info
@@ -755,7 +767,10 @@ fn a_lone_model_beside_an_incomplete_series_waits_for_its_header() {
     );
     let complete = vec![file("Model-IQ4_NL.gguf", 90)];
     assert_eq!(roles(&complete, &none, false), [Role::Model]);
-    assert!(wanted_headers(&complete, &none).is_empty());
+    assert_eq!(
+        paths(&wanted_headers(&complete, &none)),
+        ["Model-IQ4_NL.gguf"]
+    );
 }
 
 #[test]
@@ -1182,4 +1197,65 @@ fn an_adapter_repository_offers_no_variant_and_reads_its_base_model() {
             base_model: Some("https://huggingface.co/Qwen/Qwen4-35B-A3B".into()),
         }]
     );
+}
+
+#[test]
+fn one_header_per_lone_name_series_gives_its_unread_files_their_roles() {
+    let files = vec![
+        file("Speech-Audio-F16.gguf", 30),
+        file("Speech-Audio-Q8_0.gguf", 20),
+        file("Speech-Draft-BF16.gguf", 10),
+        file("Speech-Q4_K_M.gguf", 100),
+        file("Speech-Q8_0.gguf", 200),
+    ];
+    let none = Headers::new();
+    assert_eq!(
+        paths(&wanted_headers(&files, &none)),
+        [
+            "Speech-Audio-F16.gguf",
+            "Speech-Draft-BF16.gguf",
+            "Speech-Q4_K_M.gguf"
+        ]
+    );
+    let audio = Gguf::new(4)
+        .text("general.architecture", "clip")
+        .text("general.type", "mmproj");
+    let headers = Headers::from([
+        ("Speech-Audio-F16.gguf".to_owned(), audio.evidence(false)),
+        (
+            "Speech-Draft-BF16.gguf".to_owned(),
+            Gguf::model("dflash", None, 3).evidence(false),
+        ),
+        (
+            "Speech-Q4_K_M.gguf".to_owned(),
+            Gguf::model("qwen3", None, 3).evidence(false),
+        ),
+    ]);
+    assert!(wanted_headers(&files, &headers).is_empty());
+    assert_eq!(
+        roles(&files, &headers, true),
+        [
+            Role::Projector,
+            Role::Projector,
+            Role::Drafter,
+            Role::Model,
+            Role::Model
+        ]
+    );
+    let variants = variants(&files, &headers, true);
+    assert_eq!(
+        variants
+            .iter()
+            .map(|variant| variant.primary.as_str())
+            .collect::<Vec<_>>(),
+        ["Speech-Q4_K_M.gguf", "Speech-Q8_0.gguf"]
+    );
+    for variant in &variants {
+        assert_eq!(
+            variant.header.as_ref().map(|header| header.language),
+            Some(true)
+        );
+        assert_eq!(paths(&variant.projectors)[0], "Speech-Audio-F16.gguf");
+        assert_eq!(variant.drafters[0].file.path, "Speech-Draft-BF16.gguf");
+    }
 }

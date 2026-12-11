@@ -609,6 +609,9 @@ pub(crate) fn adapter_mismatch(adapter: Option<&str>, model: &str) -> ApiError {
 
 /// Why a variant can't run: no engine takes its task in this file format.
 const NO_ENGINE: &str = "no_engine";
+/// Why a file is no build at all: a companion of the repository's language models, such as a
+/// speech encoder, that no engine loads alone.
+const COMPANION: &str = "companion";
 
 fn no_engine() -> ApiError {
     library_error(
@@ -620,7 +623,8 @@ fn no_engine() -> ApiError {
 
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
 /// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine. Any other GGUF build
-/// runs where [`gguf_engines`] finds an engine.
+/// runs where [`gguf_engines`] finds an engine. A file no engine finds whose whole header has
+/// no context length, beside language-model builds by header, is their [`COMPANION`].
 fn mark_engineless(
     repo: &str,
     task: Option<Task>,
@@ -629,11 +633,27 @@ fn mark_engineless(
 ) {
     let speech = task == Some(Task::Tts) && layouts::known().repo(repo).is_none();
     let summary = model_summary(summary, variants);
+    let language = variants.iter().any(|variant| {
+        variant
+            .header
+            .as_ref()
+            .is_some_and(|header| header.language)
+    });
     for variant in variants {
         if variant.checkpoint.is_some() || !variant.roles.is_empty() {
             continue;
         }
-        if speech || gguf_engines(repo, task, summary, variant).is_empty() {
+        let engines = gguf_engines(repo, task, summary, variant);
+        if engines.is_empty()
+            && language
+            && variant.unsupported.is_none()
+            && variant
+                .header
+                .as_ref()
+                .is_some_and(|header| !header.language)
+        {
+            variant.unsupported = Some(COMPANION);
+        } else if speech || engines.is_empty() {
             variant.unsupported.get_or_insert(NO_ENGINE);
         }
     }
@@ -658,7 +678,8 @@ fn model_summary<'a>(
 /// repository's task. A file whose header carries `<architecture>.context_length` is a
 /// language model, which llama.cpp runs whatever the repository is tagged, chatting for a
 /// task whose answer is text (a speech-recognition model takes audio input beside its
-/// projector); a task whose answer is media it can't serve alone. A complete header without
+/// projector); a task whose answer is media it can't serve alone. An encoder (attention not
+/// causal, such as a reranker with a classifier head) writes no text, so it never chats. A complete header without
 /// one is a diffusion image model or a companion, such as an audio encoder, that llama.cpp
 /// can't load. Until the header is read, the hub's summary of a model file stands in for it,
 /// then the task.
@@ -675,23 +696,32 @@ fn gguf_engines(
     if pinned.is_some() {
         return runs_on(task, pinned, None, summarised);
     }
-    let header = variant
-        .header
-        .as_ref()
-        .map(|header| (header.architecture.as_str(), header.language));
+    let header = variant.header.as_ref().map(|header| {
+        (
+            header.architecture.as_str(),
+            header.language,
+            header.encoder,
+        )
+    });
     let stated = summary
         .filter(|summary| summary.context_length.is_some())
-        .and_then(|summary| Some((summary.architecture.as_deref()?, true)));
+        .and_then(|summary| {
+            Some((
+                summary.architecture.as_deref()?,
+                true,
+                summary.causal == Some(false),
+            ))
+        });
     match header.or(stated) {
-        Some((architecture, true)) if listing::encoder_architecture(architecture) => Vec::new(),
-        Some((architecture, true)) => {
+        Some((architecture, true, _)) if listing::encoder_architecture(architecture) => Vec::new(),
+        Some((architecture, true, encoder)) => {
             let task = match task {
-                Some(Task::Transcription | Task::Classify) => Some(Task::Chat),
+                Some(Task::Transcription | Task::Classify) if !encoder => Some(Task::Chat),
                 task => task,
             };
             runs_on(task, None, None, Some(architecture))
         }
-        Some((architecture, false)) => {
+        Some((architecture, false, _)) => {
             let task = if listing::image_architecture(architecture) {
                 Some(Task::Image)
             } else {
@@ -3208,6 +3238,13 @@ impl Library {
         match variant.unsupported {
             None => {}
             Some(NO_ENGINE) => return Err(no_engine()),
+            Some(COMPANION) => {
+                return Err(library_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "library_companion_file",
+                    "This file is a companion, such as a speech encoder, that no Juiced engine loads on its own. Select a model file.",
+                ));
+            }
             Some(_) => {
                 return Err(library_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -4047,6 +4084,7 @@ fn apply_info(
                 entry.summary.as_ref().or(Some(&info.summary)),
                 &mut variants,
             );
+            variants.retain(|variant| variant.unsupported != Some(COMPANION));
             // An adapter-only repository runs no task of its own; its adapters attach to a model.
             entry.adapters = resolve::adapters(&info.files, headers);
             if variants.is_empty() && !entry.adapters.is_empty() {
