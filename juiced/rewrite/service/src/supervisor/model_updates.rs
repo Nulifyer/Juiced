@@ -496,13 +496,14 @@ impl Manager {
                 from_artifact,
             } => {
                 let repo = view["repo"].as_str().unwrap_or_default().to_owned();
+                let replaced = self.replaced_files(&model, &from_artifact).await;
                 let outcome = self
                     .switch_downloaded(&model, &from_artifact, first, set, &repo)
                     .await;
                 if outcome.state == crate::library::FollowUpState::Done {
                     self.library()
                         .record_updates(BTreeMap::from([(model, false)]));
-                    self.delete_superseded(&from_artifact).await;
+                    self.delete_superseded(&replaced).await;
                 }
                 outcome
             }
@@ -599,24 +600,47 @@ impl Manager {
         }
     }
 
-    /// Deletes the files an update replaced, unless a model still uses them; otherwise they
-    /// would come back as a second model.
-    async fn delete_superseded(self: &Arc<Self>, artifact: &str) {
-        let Ok(inventory) = self.local_library(true).await else {
-            return;
-        };
-        let id = format!("artifact:{artifact}");
-        // A projector the new files share stays: deleting skips each file still in use.
-        let files: Vec<String> = inventory
-            .groups
-            .iter()
-            .flat_map(|group| &group.quants)
-            .find(|quant| quant.files.contains(&id))
-            .map(|quant| quant.files.clone())
+    /// The files the model runs from before an update: its main file and the members of its
+    /// set, except an adapter, which the operator brought and may attach elsewhere. Once the
+    /// model has moved (a follow-up resumed after a restart), only the replaced main file is known.
+    async fn replaced_files(self: &Arc<Self>, model: &str, from: &str) -> Vec<String> {
+        let current = self.worker(model).ok().and_then(|worker| {
+            (worker.spec.artifact.as_deref() == Some(from))
+                .then(|| worker.spec.artifact_set.clone())
+                .flatten()
+        });
+        let mut files = vec![from.to_owned()];
+        if let (Some(set), Ok(store)) = (current, self.artifacts()) {
+            let members = tokio::task::spawn_blocking(move || {
+                store.artifact_set(&set).ok().map(|view| {
+                    view.specification
+                        .members
+                        .iter()
+                        .filter(|member| member.role != ArtifactRole::Adapter)
+                        .map(|member| member.artifact.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .await
+            .ok()
+            .flatten()
             .unwrap_or_default();
-        if !files.is_empty() {
-            let _ = self.delete_unused(&files).await;
+            files.extend(members);
         }
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Deletes the files an update replaced, unless a model still uses them; otherwise they
+    /// would come back as a second model. Other files of the same download, such as a drafter
+    /// the model no longer binds, stay.
+    async fn delete_superseded(self: &Arc<Self>, replaced: &[String]) {
+        let ids: Vec<String> = replaced
+            .iter()
+            .map(|artifact| format!("artifact:{artifact}"))
+            .collect();
+        let _ = self.delete_unused(&ids).await;
     }
 
     /// Adds to the downloaded files what the model keeps across an update: its adapter while

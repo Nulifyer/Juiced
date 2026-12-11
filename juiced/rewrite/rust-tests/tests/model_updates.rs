@@ -577,6 +577,34 @@ mod companions {
         );
     }
 
+    async fn listed(server: &Server, artifact: &str) -> bool {
+        server.get("juiced/artifacts?limit=64").await["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|known| known["id"] == artifact)
+    }
+
+    #[tokio::test]
+    async fn an_update_keeps_a_drafter_of_the_same_download_the_model_does_not_bind() {
+        let hub = hub().await;
+        let server = server(&hub).await;
+        let pull = pulled(&server, &[MAIN, DRAFTER]).await;
+        assert!(pull["set"].is_string(), "{pull}");
+        let unbound = json!({"files": [pull["files"][0].clone()], "set": null});
+        let revision = registered(&server, "plain", &unbound, &[]).await;
+        let old = digest(&weights(11));
+        let fresh = weights(71);
+        hub.replace(VISION, MAIN, fresh.clone());
+        updated(&server, "plain", revision).await;
+        assert_eq!(saved(&server, "plain")["artifact"], digest(&fresh));
+        assert!(!listed(&server, &old).await, "the replaced file is deleted");
+        assert!(
+            listed(&server, &digest(&drafter())).await,
+            "a drafter the model never bound stays"
+        );
+    }
+
     #[tokio::test]
     async fn an_adapter_stays_attached_while_the_architecture_matches() {
         let hub = hub().await;
@@ -656,5 +684,9 @@ mod companions {
         let companions = server.get("models/adapted/options").await["companions"].clone();
         assert_eq!(companions["adapter"], Value::Null, "{companions}");
         assert_eq!(saved(&server, "adapted")["resident_bytes"], 16);
+        assert!(
+            listed(&server, artifact.as_str().unwrap()).await,
+            "a detached adapter stays for other models"
+        );
     }
 }
