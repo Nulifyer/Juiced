@@ -2,7 +2,7 @@
 //! and from its name and place otherwise, and the variants those roles make.
 
 use super::listing;
-use super::quant::{self, FileMeta, TableSlot, Variant};
+use super::quant::{self, DraftKind, Drafter, FileMeta, TableSlot, Variant};
 use crate::profiles::GgufEvidence;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -204,7 +204,11 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
         .filter_map(|file| {
             let tier = match name_role(&file.path) {
                 Role::Projector | Role::MtpSidecar => 0,
-                Role::Model if incomplete || label(&file.path).is_none() => 0,
+                Role::Model
+                    if incomplete || label(&file.path).is_none() || adapter_name(&file.path) =>
+                {
+                    0
+                }
                 Role::SplitPart => {
                     let (_, part, parts) = quant::split_part(&file.path)?;
                     match part {
@@ -221,6 +225,14 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
         .collect();
     wanted.sort_by_key(|(tier, _)| *tier);
     wanted.into_iter().map(|(_, file)| file.clone()).collect()
+}
+
+/// The GGUF naming convention's `LoRA` type token, or an `adapter` name: only a header read
+/// tells whether such a file is an adapter or a model.
+fn adapter_name(path: &str) -> bool {
+    let name = quant::basename(path).to_ascii_lowercase();
+    name.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| token == "lora" || token == "adapter")
 }
 
 /// Whether a file's role can change which variants a repository offers. A drafter or an
@@ -322,12 +334,117 @@ fn projectors_for(primary: &str, projectors: &[&FileMeta], headers: &Headers) ->
         .collect()
 }
 
+/// The drafting kind of a drafter file: DFlash by its architecture (llama.cpp's `draft-dflash`
+/// also runs DFlash2, DSpark and LiliCorr heads), EAGLE-3 by name, an MTP sidecar by name or
+/// folder. `None` for every other file.
+pub fn draft_kind(path: &str, header: Option<&GgufEvidence>) -> Option<DraftKind> {
+    let architecture = header.and_then(|header| header.architecture.as_deref());
+    match role(path, header) {
+        Role::Drafter | Role::MtpSidecar if architecture == Some("dflash") => {
+            Some(DraftKind::Dflash)
+        }
+        Role::MtpSidecar => Some(DraftKind::Mtp),
+        Role::Drafter
+            if quant::basename(path)
+                .to_ascii_lowercase()
+                .starts_with("eagle3-")
+                || architecture.is_some_and(|name| name.contains("eagle3")) =>
+        {
+            Some(DraftKind::Eagle3)
+        }
+        Role::Drafter => Some(DraftKind::Dflash),
+        _ => None,
+    }
+}
+
+fn shared_depth(left: &str, right: &str) -> usize {
+    let folders = |path: &str| -> Vec<String> {
+        directory(path)
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    folders(left)
+        .iter()
+        .zip(folders(right).iter())
+        .take_while(|(left, right)| left == right)
+        .count()
+}
+
+/// Every drafter for a model, ranked as llama.cpp's `-hf` sidecar search ranks them: the
+/// deepest folder shared with the model, then the model's exact quantization, then the nearest
+/// bits per weight, then the path. The best is the default only when all drafters are one kind,
+/// since choosing between MTP and DFlash drafting is the user's call, and an MTP sidecar is
+/// the default only beside a model known to have no MTP head of its own.
+fn drafters_for(
+    primary: &str,
+    mtp: Option<bool>,
+    drafters: &[Drafter],
+) -> (Vec<Drafter>, Option<usize>) {
+    // A bare K-quant label such as `Q4_K` names the medium mix.
+    let bits = |label: &str| {
+        listing::bits_per_weight(label).or_else(|| {
+            label
+                .to_ascii_uppercase()
+                .ends_with("_K")
+                .then(|| listing::bits_per_weight(&format!("{label}_M")))
+                .flatten()
+        })
+    };
+    let target = quant::label_for(primary);
+    let target_bits = target.as_deref().and_then(bits);
+    let mut ranked: Vec<(usize, bool, f64, &Drafter)> = drafters
+        .iter()
+        .map(|drafter| {
+            let label = quant::label_for(&drafter.file.path);
+            let exact = target.is_some() && label == target;
+            let distance = match (target_bits, label.as_deref().and_then(bits)) {
+                (None, _) => 0.0,
+                (Some(target), Some(bits)) => (target - bits).abs(),
+                (Some(_), None) => f64::INFINITY,
+            };
+            (
+                shared_depth(primary, &drafter.file.path),
+                exact,
+                distance,
+                drafter,
+            )
+        })
+        .collect();
+    ranked.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then(right.1.cmp(&left.1))
+            .then(left.2.total_cmp(&right.2))
+            .then(left.3.file.path.cmp(&right.3.file.path))
+    });
+    let ranked: Vec<Drafter> = ranked
+        .into_iter()
+        .map(|(_, _, _, drafter)| drafter.clone())
+        .collect();
+    let kinds: BTreeSet<DraftKind> = ranked.iter().map(|drafter| drafter.kind).collect();
+    let default = match kinds.iter().collect::<Vec<_>>().as_slice() {
+        [DraftKind::Mtp] if mtp != Some(false) => None,
+        [_] => Some(0),
+        _ => None,
+    };
+    (ranked, default)
+}
+
 fn mtp(path: &str, header: Option<&GgufEvidence>) -> Option<bool> {
     if let Some(layers) = header.and_then(|header| header.nextn_predict_layers) {
         return Some(layers > 0);
     }
     let stem = series_stem(quant::basename(path)).to_ascii_lowercase();
-    (stem.ends_with("-mtp") || stem.ends_with(".mtp")).then_some(true)
+    if stem.ends_with("-mtp") || stem.ends_with(".mtp") {
+        return Some(true);
+    }
+    // A header read to its end without the key has no MTP head.
+    header
+        .is_some_and(|header| header.complete && header.architecture.is_some())
+        .then_some(false)
 }
 
 /// The variants `files` offer: one per model file or complete name series, a series missing a
@@ -345,6 +462,24 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
         .zip(&roles)
         .filter(|(_, role)| **role == Role::TablePart)
         .map(|(file, _)| file)
+        .collect();
+    // A drafter published in parts would need every part; llama.cpp's `-md` takes one file.
+    let drafters: Vec<Drafter> = files
+        .iter()
+        .zip(&roles)
+        .filter(|(file, role)| {
+            matches!(role, Role::MtpSidecar | Role::Drafter)
+                && quant::split_part(&file.path).is_none()
+                && quant::basename(&file.path)
+                    .to_ascii_lowercase()
+                    .ends_with(".gguf")
+        })
+        .filter_map(|(file, _)| {
+            Some(Drafter {
+                kind: draft_kind(&file.path, headers.get(&file.path))?,
+                file: file.clone(),
+            })
+        })
         .collect();
     let mut series: BTreeMap<(String, u32), BTreeMap<u32, FileMeta>> = BTreeMap::new();
     let mut byte_splits: BTreeMap<String, BTreeMap<u32, (u32, FileMeta)>> = BTreeMap::new();
@@ -456,6 +591,10 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
         variant.mtp = mtp(&variant.primary, header);
         variant.projectors = projectors_for(&variant.primary, &projectors, headers);
         variant.tensors = model_tensors(variant, headers);
+        if variant.unsupported.is_none() {
+            (variant.drafters, variant.default_drafter) =
+                drafters_for(&variant.primary, variant.mtp, &drafters);
+        }
     }
     distinct_labels(&mut variants);
     variants.sort_by(|left, right| left.primary.cmp(&right.primary));
@@ -476,6 +615,34 @@ fn model_tensors(variant: &Variant, headers: &Headers) -> Option<crate::tensors:
         .map(|file| headers.get(&file.path)?.tensors.as_ref())
         .collect::<Option<_>>()?;
     Some(crate::tensors::TensorStats::merge(&read))
+}
+
+/// A LoRA or other adapter GGUF: never a variant, attached to an installed model of the same
+/// architecture instead.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Adapter {
+    pub file: FileMeta,
+    pub architecture: Option<String>,
+    pub adapter_type: Option<String>,
+    pub alpha: Option<String>,
+    pub base_model: Option<String>,
+}
+
+/// The files whose headers say they are adapters.
+pub fn adapters(files: &[FileMeta], headers: &Headers) -> Vec<Adapter> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let header = headers.get(&file.path)?;
+            (role(&file.path, Some(header)) == Role::Adapter).then(|| Adapter {
+                file: file.clone(),
+                architecture: header.architecture.clone(),
+                adapter_type: header.adapter_type.clone(),
+                alpha: header.lora_alpha.clone(),
+                base_model: header.base_model.clone(),
+            })
+        })
+        .collect()
 }
 
 /// Table files whose headers say they are part `part` of `parts` with no architecture of

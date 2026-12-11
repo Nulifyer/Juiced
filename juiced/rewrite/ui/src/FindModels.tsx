@@ -13,6 +13,8 @@ import { splitPart } from "./localFilesData";
 import { parsePulls, type LocalInventory, type LocalQuant, type PullView } from "./localLibraryData";
 import { plainError, thenFailure } from "./modelErrors";
 import { RemoveModel } from "./RemoveModel";
+import { AdapterAttach } from "./ModelCompanions";
+import { companionHelp, draftKindNames } from "./companionsData";
 import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { notify } from "./toast";
 import { useResource } from "./useResource";
@@ -108,8 +110,8 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const [loading, setLoading] = useState(false);
   const [hubPending, setHubPending] = useState(false);
   const [selected, setSelected] = useState<{ id: string; repo: string; quant: string } | null>(null);
-  /** The companions picked for one quant: `projector` "" leaves the projector out. */
-  const [companions, setCompanions] = useState<{ key: string; projector?: string; table?: string }>({ key: "" });
+  /** The companions picked for one quant: `projector` "" leaves the projector out, `drafter` "" takes none. */
+  const [companions, setCompanions] = useState<{ key: string; projector?: string; table?: string; drafter?: string }>({ key: "" });
   const wanted = useRef(initial);
   const [notice, setNotice] = useState("");
   const local = useLocalFile(client);
@@ -349,12 +351,13 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const ready = file ? !!target && !file.error : !!quant?.present;
   const resetKey = file ? `file:${file.name}` : `${selected?.repo}:${selected?.quant}`;
   const chosen = companions.key === resetKey ? companions : { key: resetKey };
-  const pickCompanion = (change: { projector?: string; table?: string }) => setCompanions({ ...chosen, ...change });
+  const pickCompanion = (change: { projector?: string; table?: string; drafter?: string }) => setCompanions({ ...chosen, ...change });
   const projector = quant?.projectors.find((item) => item.file === (chosen.projector ?? quant.projectors[0]?.file));
   const tableSlot = quant?.table ?? null;
   const tableFile = tableSlot ? tableSlot.candidates.find((item) => item.file === (chosen.table ?? tableSlot.file)) ?? tableSlot.candidates[0]! : null;
-  const companionFiles = [...(tableSlot && tableSlot.candidates.length > 1 && chosen.table ? [chosen.table] : []), ...(projector && chosen.projector ? [projector.file] : [])];
-  const downloadBytes = quant && (projector || tableFile) && quant.modelBytes !== null ? quant.modelBytes + (tableFile?.bytes ?? 0) + (projector?.bytes ?? 0) : null;
+  const drafter = quant?.drafters.find((item) => item.file === (chosen.drafter ?? quant.defaultDrafter ?? ""));
+  const companionFiles = [...(tableSlot && tableSlot.candidates.length > 1 && chosen.table ? [chosen.table] : []), ...(projector && chosen.projector ? [projector.file] : []), ...(drafter ? [drafter.file] : [])];
+  const downloadBytes = quant && (projector || tableFile || drafter) && quant.modelBytes !== null ? quant.modelBytes + (tableFile?.bytes ?? 0) + (projector?.bytes ?? 0) + (drafter?.bytes ?? 0) : null;
   const metadataNote = model ? metadataNoteText(model.metadataNote, model.retryAfter) : null;
   const thenPolicy = pendingAdd?.policy ?? (job?.state === "pulling" ? job.then?.policy : undefined);
   const settling = (!!pendingAdd && !!quant && progress(quant) === null) || (job?.state === "complete" && job.then?.state === "pending");
@@ -371,7 +374,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const hubNote = npuOnly || !result ? null : hubPending ? "Searching Hugging Face…" : result.hub !== "ok" && result.hub !== "skipped" ? result.offline ? "Offline mode. Only downloaded models are listed." : "Hugging Face is unreachable. Only downloaded models are listed." : null;
   const status = [!result && !npuOnly ? "Searching…" : more ? result?.partial ? `${rows.length} ${rows.length === 1 ? "match" : "matches"} so far` : `First ${count}` : count, hubNote].filter(Boolean).join(" · ");
   const hardwareTitle = machineKnown ? undefined : "Reading this machine's memory…";
-  return <div className={`find-models ${(model && quant) || file ? "has-detail" : ""}`}>
+  return <div className={`find-models ${model || file ? "has-detail" : ""}`}>
     <div className="find-head">
       <div className="find-filters" role="search">
         <input type="search" aria-label="Search models" placeholder="Search Hugging Face models" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} />
@@ -416,10 +419,10 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           const direct = !!entry && !entry.present && entry.presentFiles === 0 && entry.pullable && !(item.gated && !result?.authenticated) && where !== "none";
           const name = `${item.name}${entry ? ` ${label(entry)}` : ""}`;
           const branched = !entry && !!item.branches?.length;
-          const open = () => branched ? setOpening(item.repo) : pick(item, entry);
+          const open = () => branched ? setOpening(item.repo) : entry ? pick(item, entry) : choose({ id: item.id, repo: item.repo, quant: "" });
           return <li key={`${item.source}:${item.id}`} className={`model-result ${item.id === selected?.id ? "selected" : ""}`}>
             <div className="result-name">
-              <button className="result-open" disabled={!entry && !branched} onClick={open}><strong className="break-word">{item.name}</strong></button>
+              <button className="result-open" disabled={!entry && !branched && item.source !== "huggingface"} onClick={open}><strong className="break-word">{item.name}</strong></button>
               {have && <Badge tone="good">{have === entry ? "✓ On disk" : `✓ ${label(have)} on disk`}</Badge>}
             </div>
             <div className="result-facts">
@@ -486,6 +489,8 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
               : `${bytes(tableFile.bytes)} · read from disk`}</dd></div>}
           {quant.projectors.length > 0 && !quant.present && <div className="fact-control"><dt>Vision projector</dt>
             <dd><select aria-label="Vision projector" value={projector?.file ?? ""} onChange={(event) => pickCompanion({ projector: event.target.value })}>{quant.projectors.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {bytes(item.bytes)}</option>)}<option value="">None (text only)</option></select></dd></div>}
+          {quant.drafters.length > 0 && !quant.present && <div className="fact-control"><dt>Drafter <HelpTip label="Drafter">{companionHelp.drafter} It runs on llama.cpp while one request runs at a time.{quant.mtp ? " This build already drafts with its own MTP head; a drafter replaces it." : ""}</HelpTip></dt>
+            <dd><select aria-label="Drafter" value={drafter?.file ?? ""} onChange={(event) => pickCompanion({ drafter: event.target.value })}>{quant.drafters.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {draftKindNames[item.kind]} · {bytes(item.bytes)}</option>)}<option value="">None</option></select></dd></div>}
           {downloadBytes !== null && !quant.present && <div><dt>Download</dt><dd>{bytes(downloadBytes)}</dd></div>}
           {(checkpoint || quant.parts > 1) && <div><dt>Files</dt><dd>{checkpoint ? quant.files.length : partial ? `${quantWords.parts(quant.presentFiles, quant.parts)} on disk` : `${quant.parts} parts`}</dd></div>}
           {quant.present && <div><dt>Stored</dt><dd>{quant.localPath ? `Hugging Face cache${quant.readOnly ? " · read-only" : ""}` : "Juiced storage"}</dd></div>}
@@ -516,6 +521,18 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} baseEngine={quant.engines.length > 1 ? quant.engines[0] : ggufChat(model, quant) ? "llama.cpp" : undefined} preferred={engine} architecture={model.architecture} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
         {!onNpu && /\.gguf$/i.test(quant.file) && <DiscoverCard client={client} repo={model.repo} />}
+        {model.adapters.length > 0 && <AdapterAttach key={model.repo} client={client} online={online} repo={model.repo} adapters={model.adapters} onOpenModel={onOpenModel} />}
+      </div>
+    </aside>}
+    {model && !quant && selected && !file && <aside className="inspector find-detail" aria-label="Model detail">
+      <div className="inspector-top"><Button variant="ghost" className="back-button" onClick={() => choose(null)}><Icon name="back" /> Back to results</Button><Button variant="ghost" className="close-inspector" aria-label="Close detail" onClick={() => choose(null)}><Icon name="close" /></Button></div>
+      <div className="inspector-body">
+        <div className="inspector-title"><h2 className="break-word">{model.name}</h2></div>
+        <p className="field-help">{[model.publisher, model.license, model.gated ? "Gated" : null].filter(Boolean).join(" · ")}</p>
+        {model.adapters.length > 0 ? <><p className="field-help">{model.adapters.length > 1 ? "These files are adapters" : "This file is an adapter"}, not a model. {model.adapters.length > 1 ? "Each attaches" : "It attaches"} to an installed model{model.adapters[0]?.baseModel ? ` such as its base model, ${model.adapters[0].baseModel}` : ""}.</p>
+          <AdapterAttach key={model.repo} client={client} online={online} repo={model.repo} adapters={model.adapters} onOpenModel={onOpenModel} /></>
+          : details[repoKey(model.repo)] ? <p className="field-help">Juiced runs none of this repository's files.</p>
+          : <p className="muted" role="status">Reading the repository…</p>}
       </div>
     </aside>}
   </div>;

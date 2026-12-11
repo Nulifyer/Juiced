@@ -334,6 +334,7 @@ pub(crate) fn model_defaults(
     model: &Path,
     arguments: &[String],
     effective: Option<&crate::profiles::LaunchOptions>,
+    drafter: Option<crate::library::quant::DraftKind>,
 ) -> ModelDefaults {
     let profile = &spec.execution_profile;
     let llama = profile.adapter.llama_server();
@@ -371,6 +372,7 @@ pub(crate) fn model_defaults(
         declared.architecture.as_deref(),
         slots,
     )
+    .with_drafter(drafter)
     .with_tuned(spec.current_tuning());
     let mut applied = defaults.apply(&mut arguments.to_vec());
     let mut shadowed: Vec<_> = defaults
@@ -395,6 +397,7 @@ pub(crate) fn plan_rows(
     spec: &ModelSpec,
     template: &[String],
     defaults: &ModelDefaults,
+    companions: &crate::companions::Launch,
     alias: Option<&str>,
     managed_cache: bool,
     managed_prompt_cache: bool,
@@ -410,6 +413,7 @@ pub(crate) fn plan_rows(
             trained_context: defaults.trained,
         },
     );
+    companion_rows(&mut rows, template, companions);
     let mut tail = Vec::new();
     for entry in &defaults.applied {
         tail.push(entry.flag.clone());
@@ -455,11 +459,68 @@ pub(crate) fn plan_rows(
     (rows, tail)
 }
 
+/// Rows for what Juiced binds from the attached companions: the drafter and adapter it appends,
+/// and the projector it leaves out when image input is off.
+fn companion_rows(
+    rows: &mut crate::launch_provenance::Provenance,
+    template: &[String],
+    companions: &crate::companions::Launch,
+) {
+    use crate::launch_provenance::Source;
+    if companions.drop_projector {
+        let flag = if crate::engines::memory::has_flag(template, crate::companions::TEXT_ONLY) {
+            crate::companions::TEXT_ONLY
+        } else {
+            "--no-mmproj-auto"
+        };
+        rows.exclude(
+            flag,
+            &["--mmproj", "-mm"],
+            Source::Operator,
+            "Image input is off, so the model runs text only and its projector stays out of memory.",
+        );
+    }
+    for appended in &companions.appended {
+        let value = format!("{{member:{}}}{}", appended.member, appended.suffix);
+        let (source, reason) = match appended.flag {
+            "-md" => (
+                Source::Repo,
+                format!(
+                    "Drafter {}, chosen from the repository. It guesses the next tokens for the model to check, which speeds up replies.",
+                    appended.member
+                ),
+            ),
+            _ if appended.suffix.is_empty() => (
+                Source::Operator,
+                format!("Adapter {}, which you attached.", appended.member),
+            ),
+            _ => (
+                Source::Operator,
+                format!(
+                    "Adapter {}, which you attached, at scale {}.",
+                    appended.member,
+                    appended.suffix.trim_start_matches(':')
+                ),
+            ),
+        };
+        rows.push(appended.flag, Some(value), source, reason);
+    }
+    if let Some(kind) = companions.replaced_kind {
+        rows.overridden(
+            "--spec-type",
+            Some(kind.spec_type().to_owned()),
+            Source::Repo,
+            "The attached drafter's own kind; your saved setting decides how it drafts.",
+        );
+    }
+}
+
 /// The launch command Juiced would build for `spec` now, with each argument's provenance.
 /// Values the worker gets at each start (port, paths) stay as placeholders.
 pub(crate) fn preview(
     spec: &ModelSpec,
     placement: &crate::launch_provenance::Placement,
+    companions: &crate::companions::Launch,
 ) -> Result<crate::launch_provenance::Provenance, Error> {
     let profile = &spec.execution_profile;
     let (template, effective) = profile
@@ -470,12 +531,14 @@ pub(crate) fn preview(
         &spec.model_file,
         template.arguments(),
         effective.as_ref(),
+        companions.draft_kind,
     );
     let llama = profile.adapter.llama_server();
     let (mut rows, tail) = plan_rows(
         spec,
         template.arguments(),
         &defaults,
+        companions,
         llama.then_some(spec.id.as_str()),
         llama && !template.has_cache_binding(),
         llama && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram"),
@@ -642,11 +705,35 @@ impl LaunchPlan {
         } else {
             None
         };
+        let slots = effective
+            .as_ref()
+            .and_then(|options| options.parallel_slots)
+            .map_or(u64::from(spec.max_inflight), u64::from);
+        let attached = bindings
+            .artifact
+            .as_ref()
+            .map(|artifact| artifact.companions())
+            .unwrap_or_default();
+        let target_architecture = attached
+            .iter()
+            .any(|(_, role, _)| *role == crate::artifacts::ArtifactRole::DraftModel)
+            .then(|| crate::companions::read_header(bindings.model.path()))
+            .flatten()
+            .and_then(|header| header.architecture);
+        let companion_launch = crate::companions::launch(
+            profile.adapter,
+            template.arguments(),
+            slots,
+            &attached,
+            target_architecture.as_deref(),
+            spec.adapter_scale,
+        );
         let defaults = model_defaults(
             spec,
             bindings.model.path(),
             template.arguments(),
             effective.as_ref(),
+            companion_launch.draft_kind,
         );
         let model_defaults = &defaults.applied;
         let managed_cache = profile.adapter.llama_server() && !template.has_cache_binding();
@@ -706,6 +793,16 @@ impl LaunchPlan {
         {
             digest.update(b"\0juiced-launch-placement-v1\0");
             digest.update(serde_json::to_vec(placement).unwrap_or_default());
+        }
+        if companion_launch.drop_projector {
+            digest.update(b"\0juiced-launch-text-only-v1\0");
+        }
+        for appended in &companion_launch.appended {
+            digest.update(b"\0juiced-launch-companion-v1\0");
+            digest.update(appended.flag.as_bytes());
+            digest.update(b"=");
+            digest.update(appended.member.as_bytes());
+            digest.update(appended.suffix.as_bytes());
         }
         for companion in &spec.companions {
             let metadata = std::fs::metadata(&companion.path)
@@ -920,10 +1017,29 @@ impl LaunchPlan {
                 members: &members,
             })
             .map_err(|error| Error::new(error.code, error.message))?;
+        if companion_launch.drop_projector {
+            args = crate::companions::without_projector(args);
+        }
+        for appended in &companion_launch.appended {
+            let member = members
+                .iter()
+                .find(|member| member.name == appended.member)
+                .ok_or_else(|| {
+                    Error::new(
+                        "artifact_set_binding_mismatch",
+                        "An attached companion is missing from the retained artifact set.",
+                    )
+                })?;
+            args.extend([
+                appended.flag.to_owned(),
+                format!("{}{}", member.path, appended.suffix),
+            ]);
+        }
         let (mut provenance, tail) = plan_rows(
             spec,
             template.arguments(),
             &defaults,
+            &companion_launch,
             public_alias,
             managed_cache,
             managed_prompt_cache,

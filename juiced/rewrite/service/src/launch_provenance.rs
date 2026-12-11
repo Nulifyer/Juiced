@@ -173,6 +173,48 @@ impl Provenance {
         });
     }
 
+    /// Drops the arguments naming any of `options` and lists them under `flag`'s argument, for
+    /// a switch that keeps them out of the command.
+    pub fn exclude(
+        &mut self,
+        flag: &str,
+        options: &[&str],
+        source: Source,
+        reason: impl Into<String>,
+    ) {
+        let mut removed = Vec::new();
+        self.0.retain(|argument| {
+            if options
+                .iter()
+                .any(|option| same_option(&argument.flag, option))
+            {
+                removed.push(Layer {
+                    value: argument.value.clone(),
+                    source: argument.source,
+                    reason: argument.reason.clone(),
+                });
+                false
+            } else {
+                true
+            }
+        });
+        let reason = reason.into();
+        match self.0.iter_mut().find(|argument| argument.flag == flag) {
+            Some(argument) => {
+                argument.source = source;
+                argument.reason = reason;
+                argument.overridden.extend(removed);
+            }
+            None => self.0.push(Argument {
+                flag: flag.to_owned(),
+                value: None,
+                source,
+                reason,
+                overridden: removed,
+            }),
+        }
+    }
+
     pub fn find(&self, flag: &str) -> Option<&Argument> {
         self.0
             .iter()
@@ -580,6 +622,12 @@ impl Placement {
 pub fn display(value: &str, model: &str) -> String {
     if let Some(name) = member(value) {
         return name.to_owned();
+    }
+    if let Some((name, suffix)) = value
+        .strip_prefix("{member:")
+        .and_then(|rest| rest.split_once('}'))
+    {
+        return format!("{name}{suffix}");
     }
     value
         .replace("{model}", model)

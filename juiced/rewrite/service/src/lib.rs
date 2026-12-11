@@ -10,6 +10,7 @@ mod bounded_json;
 pub mod cache;
 pub mod catalog;
 mod classify;
+pub(crate) mod companions;
 pub mod compat;
 pub mod config;
 pub mod connect;

@@ -84,7 +84,12 @@ fn placement_arguments_leave_placement_to_the_tool() {
         "--model {model} -c 32768 -ngl 41 -ot per_layer_token_embd=CPU --n-cpu-moe 4 -cmoe -fa on --top-k 20",
     );
     assert_eq!(
-        placement_arguments(&launch, "/m.gguf"),
+        placement_arguments(&launch, "/m.gguf", 0),
         args("-m /m.gguf -c 32768 -fa on")
+    );
+    assert_eq!(
+        placement_arguments(&launch, "/m.gguf", 700 * 1024 * 1024 + 1),
+        args("-m /m.gguf -c 32768 -fa on --fit-target 1725"),
+        "the drafter, adapter and projector widen the margin the tool leaves"
     );
 }

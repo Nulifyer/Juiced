@@ -9,6 +9,8 @@ import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
 import { useResource } from "./useResource";
 import { EngineSettings } from "./EngineSettings";
+import { parseCompanions, type Companions } from "./companionsData";
+import { CompanionList } from "./ModelCompanions";
 
 const emptyDraft: LaunchDraft = { context: "", threads: "", gpu: "", slots: "" };
 const emptyTuned = tunedDraft({}, []);
@@ -17,7 +19,7 @@ const tokens = (value: number | null | undefined) => value == null ? "—" : val
 type Breakdown = { weights_bytes: number; context_bytes: number; compute_bytes: number; projector_bytes: number; draft_bytes: number; other_bytes: number };
 export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; trained_context: number | null; breakdown: Breakdown; warnings: string[] };
 type Field = { saved: unknown; launched: unknown; effective: unknown; source: string; restart_needed: boolean };
-type Extras = { fields: Record<string, Field> | null; mtp: { acceptance_rate: number | null; accepted_per_draft: number | null } | null; defaults: ModelDefaults | null };
+type Extras = { fields: Record<string, Field> | null; mtp: { acceptance_rate: number | null; accepted_per_draft: number | null } | null; defaults: ModelDefaults | null; companions: Companions | null };
 
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -39,6 +41,7 @@ function parseExtras(value: unknown): Extras {
     fields: body.fields ? Object.fromEntries(Object.entries(fields).map(([key, item]) => { const field = record(item); return [key, { saved: field.saved, launched: field.launched, effective: field.effective, source: typeof field.source === "string" ? field.source : "", restart_needed: field.restart_needed === true }]; })) : null,
     mtp: body.mtp_metrics ? { acceptance_rate: number(metrics.acceptance_rate), accepted_per_draft: number(metrics.accepted_per_draft) } : null,
     defaults: parseModelDefaults(body.model_defaults),
+    companions: parseCompanions(body.companions),
   };
 }
 
@@ -163,6 +166,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {llama && dirty && <div className="action-row wrap"><Button disabled={busy || !online || options.loading} onClick={() => void cancel()}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked || (fit !== null && !fit.fits)}>{reload ? "Save and reload" : "Save"}</Button></div>}
     </form>}
     {view && view.engine_settings !== undefined && !imported && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty || dirty} advanced={advanced} onDirty={setSettingsDirty} mutate={mutate} />}
+    {view && extras.data?.companions && <CompanionList client={client} model={model.id} companions={extras.data.companions} disabled={!online || busy || dirty || settingsDirty} onChanged={loaded.reload} />}
     {advanced && fields && <div className="data-table provenance" role="table" aria-label="Setting sources">
       <div className="data-head" role="row"><span role="columnheader">Setting</span><span role="columnheader">Saved</span><span role="columnheader">Running</span><span role="columnheader">From</span></div>
       {fieldNames.filter(([key]) => fields[key]).map(([key, label]) => { const field = fields[key]!; return <div className="data-row" role="row" key={key}><span role="cell">{label}</span><span role="cell">{show(field.saved)}</span><span role="cell">{show(field.launched ?? field.effective)}{field.restart_needed && <span className="muted"> · restart</span>}</span><span role="cell" className="muted">{sourceNames[field.source] ?? field.source}</span></div>; })}

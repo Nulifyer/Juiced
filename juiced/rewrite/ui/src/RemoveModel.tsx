@@ -47,7 +47,7 @@ export function removalSummary(plan: Pick<RemovalPlan, "deletes" | "freedBytes">
 }
 
 /** Why a file stays on disk after its model is removed. */
-const SHARED_KINDS: Record<string, string> = { table: "n-gram table", projector: "vision projector" };
+const SHARED_KINDS: Record<string, string> = { table: "n-gram table", projector: "vision projector", drafter: "drafter", adapter: "adapter" };
 
 export function keepNote(keep: RemovalKeep): string {
   const kind = SHARED_KINDS[keep.role];

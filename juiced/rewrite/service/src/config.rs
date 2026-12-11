@@ -500,6 +500,9 @@ pub struct ModelSpec {
     /// Launch arguments Tune measured as faster on this host, applied before recipes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned: Option<TunedLaunch>,
+    /// The attached LoRA adapter's scale; unset runs it at full strength.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_scale: Option<f64>,
     /// The launch arguments as Juiced chose them when it added the model, so later views can
     /// tell its choices from settings saved since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -712,6 +715,7 @@ impl From<LegacyModelSpec> for ModelSpec {
             juiced_defaults: true,
             tuned: None,
             launch_origin: None,
+            adapter_scale: None,
         }
     }
 }

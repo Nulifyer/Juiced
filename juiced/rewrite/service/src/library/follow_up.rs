@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 /// What the console asked for when it started a pull: register the files, or move a model to
 /// them. It is journaled with the pull, so the intent outlives a page reload or a restart.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FollowUp {
     Add {
@@ -18,6 +18,13 @@ pub enum FollowUp {
     Update {
         model: String,
         from_artifact: String,
+    },
+    /// Attach the downloaded adapter to an installed model of this architecture.
+    Attach {
+        model: String,
+        architecture: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<f64>,
     },
 }
 

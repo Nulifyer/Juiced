@@ -909,3 +909,196 @@ fn a_build_holding_its_table_inside_is_sized_without_it() {
         "counting the table inside would leave nothing that fits"
     );
 }
+
+fn drafter_paths(variant: &Variant) -> Vec<(&str, DraftKind)> {
+    variant
+        .drafters
+        .iter()
+        .map(|drafter| (drafter.file.path.as_str(), drafter.kind))
+        .collect()
+}
+
+fn default_drafter(variant: &Variant) -> Option<&str> {
+    variant
+        .default_drafter
+        .map(|index| variant.drafters[index].file.path.as_str())
+}
+
+#[test]
+fn drafters_beside_the_model_rank_by_exact_quant_then_nearest_bits_and_two_kinds_leave_the_choice()
+{
+    let files = [
+        file("Qwen3.8-27B-Q4_K_M.gguf", 16 * GIB),
+        file("Qwen3.8-27B-Q8_0.gguf", 28 * GIB),
+        file("Qwen3.8-27B-BF16-00001-of-00002.gguf", 27 * GIB),
+        file("Qwen3.8-27B-BF16-00002-of-00002.gguf", 27 * GIB),
+        file("mtp-Qwen3.8-27B-Q8_0.gguf", 900 << 20),
+        file("mtp-Qwen3.8-27B-Q4_K_M.gguf", 500 << 20),
+        file("dflash-Qwen3.8-27B-Q8_0.gguf", 1 << 30),
+        file("mmproj-Qwen3.8-27B-F16.gguf", 900 << 20),
+    ];
+    let none = Headers::new();
+    let variants = variants(&files, &none, false);
+    assert_eq!(labels(&variants), ["BF16", "Q4_K_M", "Q8_0"]);
+    assert_eq!(
+        drafter_paths(find(&variants, "Q4_K_M")),
+        [
+            ("mtp-Qwen3.8-27B-Q4_K_M.gguf", DraftKind::Mtp),
+            ("dflash-Qwen3.8-27B-Q8_0.gguf", DraftKind::Dflash),
+            ("mtp-Qwen3.8-27B-Q8_0.gguf", DraftKind::Mtp),
+        ]
+    );
+    assert_eq!(
+        drafter_paths(find(&variants, "Q8_0")),
+        [
+            ("dflash-Qwen3.8-27B-Q8_0.gguf", DraftKind::Dflash),
+            ("mtp-Qwen3.8-27B-Q8_0.gguf", DraftKind::Mtp),
+            ("mtp-Qwen3.8-27B-Q4_K_M.gguf", DraftKind::Mtp),
+        ]
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|variant| variant.default_drafter.is_none()),
+        "MTP and DFlash drafters leave the choice to the user"
+    );
+    assert!(
+        variants.iter().all(|variant| variant
+            .files
+            .iter()
+            .all(|file| !file.path.contains("mtp-") && !file.path.contains("dflash-"))),
+        "a drafter joins a variant's files only when a pull picks it"
+    );
+}
+
+#[test]
+fn a_repository_with_only_dflash_drafters_defaults_to_the_nearest_one() {
+    let files = [
+        file("Model-Q4_K_M.gguf", 16 * GIB),
+        file("Model-Q8_0.gguf", 28 * GIB),
+        file("dflash-Model-Q4_K_M.gguf", 600 << 20),
+        file("dflash-Model-Q8_0.gguf", 1 << 30),
+        file("dflash-Model-BF16.gguf", 2 << 30),
+    ];
+    let headers = Headers::from([(
+        "dflash-Model-Q8_0.gguf".to_owned(),
+        Gguf::model("dflash", Some("Model"), 40).evidence(false),
+    )]);
+    let variants = variants(&files, &headers, true);
+    assert_eq!(
+        default_drafter(find(&variants, "Q4_K_M")),
+        Some("dflash-Model-Q4_K_M.gguf")
+    );
+    assert_eq!(
+        default_drafter(find(&variants, "Q8_0")),
+        Some("dflash-Model-Q8_0.gguf")
+    );
+    assert_eq!(
+        drafter_paths(find(&variants, "Q8_0"))[1..],
+        [
+            ("dflash-Model-Q4_K_M.gguf", DraftKind::Dflash),
+            ("dflash-Model-BF16.gguf", DraftKind::Dflash),
+        ],
+        "after the exact quant, the nearest bits per weight"
+    );
+    assert_eq!(
+        draft_kind("eagle3-Model-F16.gguf", None),
+        Some(DraftKind::Eagle3)
+    );
+    assert_eq!(
+        draft_kind(
+            "speculator.gguf",
+            Some(&Gguf::model("dflash", None, 40).evidence(false))
+        ),
+        Some(DraftKind::Dflash),
+        "the dflash architecture names a DFlash drafter whatever the file is called"
+    );
+    assert_eq!(draft_kind("Model-Q8_0.gguf", None), None);
+}
+
+#[test]
+fn unsloth_mtp_folder_pairs_with_every_quant_but_never_replaces_an_embedded_head() {
+    let info = unsloth_35b();
+    let none = Headers::new();
+    let variants = variants(&info.files, &none, false);
+    let q4 = find(&variants, "UD-Q4_K_XL");
+    assert_eq!(
+        drafter_paths(q4),
+        [
+            ("MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf", DraftKind::Dflash),
+            ("MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf", DraftKind::Mtp),
+            ("MTP/mtp-Qwen4-35B-A3B-Q5_K.gguf", DraftKind::Mtp),
+            ("MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf", DraftKind::Mtp),
+            ("MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf", DraftKind::Dflash),
+            ("MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", DraftKind::Mtp),
+            ("MTP/mtp-Qwen4-35B-A3B-BF16.gguf", DraftKind::Mtp),
+        ]
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|variant| variant.default_drafter.is_none()),
+        "both kinds: the user picks"
+    );
+
+    let info = unsloth_27b();
+    let variants = super::variants(&info.files, &none, false);
+    let q4 = find(&variants, "Q4_0");
+    assert_eq!(
+        drafter_paths(q4),
+        [("MTP/mtp-Qwen3.8-27B-Q4_0.gguf", DraftKind::Mtp)]
+    );
+    assert_eq!(
+        default_drafter(q4),
+        None,
+        "until the header says otherwise the quant may carry its own MTP head"
+    );
+    let head = |layers: u32| {
+        Headers::from([(
+            q4.primary.clone(),
+            Gguf::model("qwen35", Some("Qwen3.8-27B"), 900)
+                .u32("qwen35.nextn_predict_layers", layers)
+                .evidence(true),
+        )])
+    };
+    let embedded = super::variants(&info.files, &head(1), false);
+    assert_eq!(default_drafter(find(&embedded, "Q4_0")), None);
+    let stripped = super::variants(&info.files, &head(0), false);
+    assert_eq!(
+        default_drafter(find(&stripped, "Q4_0")),
+        Some("MTP/mtp-Qwen3.8-27B-Q4_0.gguf"),
+        "a build without its own head drafts with the sidecar"
+    );
+}
+
+#[test]
+fn an_adapter_repository_offers_no_variant_and_reads_its_base_model() {
+    let files = [file("Qwen4-35B-A3B-Coder-LoRA-F16.gguf", 120 << 20)];
+    let adapter = Gguf::new(200)
+        .text("general.type", "adapter")
+        .text("general.architecture", "qwen4exp")
+        .text(
+            "general.base_model.0.repo_url",
+            "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+        )
+        .text("adapter.type", "lora")
+        .evidence(false);
+    assert_eq!(adapter.adapter_type.as_deref(), Some("lora"));
+    assert_eq!(
+        adapter.base_model.as_deref(),
+        Some("https://huggingface.co/Qwen/Qwen4-35B-A3B")
+    );
+    let headers = Headers::from([(files[0].path.clone(), adapter)]);
+    assert_eq!(roles(&files, &headers, true), [Role::Adapter]);
+    assert!(variants(&files, &headers, true).is_empty());
+    assert_eq!(
+        adapters(&files, &headers),
+        [Adapter {
+            file: files[0].clone(),
+            architecture: Some("qwen4exp".into()),
+            adapter_type: Some("lora".into()),
+            alpha: None,
+            base_model: Some("https://huggingface.co/Qwen/Qwen4-35B-A3B".into()),
+        }]
+    );
+}

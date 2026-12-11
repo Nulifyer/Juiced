@@ -1,6 +1,7 @@
 use super::{Manager, Worker};
 use crate::{
     ApiError,
+    artifacts::ArtifactRole,
     config::{ModelSpec, Policy},
     engines::{
         memory::{self, Breakdown, CacheType, FitDevice, Plan},
@@ -67,12 +68,14 @@ pub(super) fn with_model_defaults(
     mut args: Vec<String>,
     shape: &(DeclaredContext, ModelShape),
     options: Option<&LaunchOptions>,
+    companions: &crate::companions::Launch,
 ) -> Vec<String> {
     if spec.juiced_defaults && spec.execution_profile.native_model_id().is_none() {
         let slots = options
             .and_then(|options| options.parallel_slots)
             .map_or(u64::from(spec.max_inflight), u64::from);
         memory::LlamaDefaults::for_model(&shape.1, shape.0.architecture.as_deref(), slots)
+            .with_drafter(companions.draft_kind)
             .with_tuned(spec.current_tuning())
             .apply(&mut args);
     }
@@ -124,8 +127,87 @@ fn companion_bytes(
     in_place.saturating_add(managed)
 }
 
-fn projector_bytes(spec: &ModelSpec, worker: Option<&Worker>) -> u64 {
+fn projector_bytes(spec: &ModelSpec, worker: Option<&Worker>, saved: &[String]) -> u64 {
+    if crate::companions::text_only(saved) {
+        return 0;
+    }
     companion_bytes(spec, worker, crate::artifacts::ArtifactRole::Projector)
+}
+
+fn managed_companions(worker: Option<&Worker>) -> Vec<(String, ArtifactRole, PathBuf)> {
+    worker
+        .and_then(|worker| worker._artifact.as_ref())
+        .map(|artifact| {
+            artifact
+                .companions()
+                .into_iter()
+                .map(|(name, role, path)| (name.to_owned(), role, path.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What the launch does with the attached drafter and adapter, decided as the launch plan
+/// decides it.
+pub(super) fn companion_launch(
+    spec: &ModelSpec,
+    worker: Option<&Worker>,
+    saved: &[String],
+    options: Option<&LaunchOptions>,
+) -> crate::companions::Launch {
+    let members = managed_companions(worker);
+    let slots = options
+        .and_then(|options| options.parallel_slots)
+        .map_or(u64::from(spec.max_inflight), u64::from);
+    let target = members
+        .iter()
+        .any(|(_, role, _)| *role == ArtifactRole::DraftModel)
+        .then(|| crate::companions::read_header(&spec.model_file))
+        .flatten()
+        .and_then(|header| header.architecture);
+    let borrowed: Vec<(&str, ArtifactRole, &Path)> = members
+        .iter()
+        .map(|(name, role, path)| (name.as_str(), *role, path.as_path()))
+        .collect();
+    crate::companions::launch(
+        spec.execution_profile.adapter,
+        saved,
+        slots,
+        &borrowed,
+        target.as_deref(),
+        spec.adapter_scale,
+    )
+}
+
+fn companion_reserve(
+    worker: Option<&Worker>,
+    companions: &crate::companions::Launch,
+    plan: &Plan,
+) -> (u64, u64) {
+    let members = managed_companions(worker);
+    let path = |flag: &str| {
+        let appended = companions
+            .appended
+            .iter()
+            .find(|appended| appended.flag.starts_with(flag))?;
+        members
+            .iter()
+            .find(|(name, _, _)| *name == appended.member)
+            .map(|(_, _, path)| path.clone())
+    };
+    let draft = path("-md").map_or(0, |path: PathBuf| {
+        let read = read_shape(&path);
+        memory::drafter_bytes(
+            read.as_ref().map(|(_, shape)| shape),
+            read.as_ref()
+                .and_then(|(declared, _)| declared.architecture.as_deref()),
+            file_bytes(&path),
+            companions.draft_kind == Some(crate::library::quant::DraftKind::Mtp),
+            plan,
+        )
+    });
+    let adapter = path("--lora").map_or(0, |path: PathBuf| file_bytes(&path));
+    (draft, adapter)
 }
 
 /// The model file plus the other parts of a split model and a per-layer table file.
@@ -193,15 +275,23 @@ pub(super) fn formula_reservation(spec: &ModelSpec, worker: Option<&Worker>) -> 
     let (template, options) = spec.execution_profile.resolved_arguments().ok()?;
     let options = options?;
     let read = read_shape(&spec.model_file)?;
-    let args = with_model_defaults(spec, template.arguments().to_vec(), &read, Some(&options));
+    let companions = companion_launch(spec, worker, template.arguments(), Some(&options));
+    let args = with_model_defaults(
+        spec,
+        template.arguments().to_vec(),
+        &read,
+        Some(&options),
+        &companions,
+    );
     let (declared, shape) = read;
     let format = ModelFormat::Gguf {
         declared: declared.clone(),
         shape: Box::new(shape),
     };
-    let model = weight_bytes(spec, worker);
-    let projector = projector_bytes(spec, worker);
+    let projector = projector_bytes(spec, worker, template.arguments());
     let plan = launch_plan(spec, &args, &options, &declared);
+    let (draft, adapter) = companion_reserve(worker, &companions, &plan);
+    let model = weight_bytes(spec, worker).saturating_add(adapter);
     let legacy = models::legacy_resident_bytes(
         &format,
         model.saturating_add(projector),
@@ -211,7 +301,7 @@ pub(super) fn formula_reservation(spec: &ModelSpec, worker: Option<&Worker>) -> 
     let estimate = models::estimate_with(&format, model, projector, table, Some(&plan));
     estimate
         .breakdown
-        .map(|_| (legacy, estimate.resident_bytes))
+        .map(|_| (legacy, estimate.resident_bytes.saturating_add(draft)))
 }
 
 /// Replaces a reservation that earlier releases generated with the old formula, so existing
@@ -393,10 +483,11 @@ pub(super) async fn placement_probe(
     bundle: &BundleSpec,
     model: &Path,
     launch_args: &[String],
+    companion_bytes: u64,
 ) -> Result<memory::FitPlacement, &'static str> {
     fit_executable(bundle).ok_or("fit_params_unavailable")?;
     let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
-    let args = memory::placement_arguments(launch_args, model_text);
+    let args = memory::placement_arguments(launch_args, model_text, companion_bytes);
     let key = fit_key(bundle, model, &args);
     if let Some((stored, placement)) = placement_cache()
         .lock()
@@ -425,6 +516,7 @@ pub(super) enum PlacementPlan {
     Probe {
         args: Vec<String>,
         layers: Option<u64>,
+        companion_bytes: u64,
     },
 }
 
@@ -432,6 +524,7 @@ pub(super) enum PlacementPlan {
 /// builds ship `llama-fit-params`; ik_llama.cpp keeps its launch as registered.
 pub(super) fn placement_plan(
     spec: &ModelSpec,
+    worker: Option<&Worker>,
     read: &(DeclaredContext, ModelShape),
     gpu: bool,
 ) -> PlacementPlan {
@@ -486,7 +579,9 @@ pub(super) fn placement_plan(
         .as_ref()
         .and_then(|options| options.parallel_slots)
         .map_or(u64::from(spec.max_inflight), u64::from);
+    let companions = companion_launch(spec, worker, template.arguments(), options.as_ref());
     let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref(), slots)
+        .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     for entry in defaults.entries() {
         let flag = entry.flag.as_str();
@@ -505,10 +600,34 @@ pub(super) fn placement_plan(
             });
         }
     }
+    let args = with_model_defaults(
+        spec,
+        template.arguments().to_vec(),
+        read,
+        options.as_ref(),
+        &companions,
+    );
+    let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
     PlacementPlan::Probe {
-        args: with_model_defaults(spec, template.arguments().to_vec(), read, options.as_ref()),
+        companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan),
+        args,
         layers: read.1.engine_layers(),
     }
+}
+
+/// What the launch's companions hold beside the model's layers, which `llama-fit-params`
+/// does not see: the drafter, the adapter and, unless image input is off, the projector.
+fn companion_margin(
+    spec: &ModelSpec,
+    worker: Option<&Worker>,
+    companions: &crate::companions::Launch,
+    saved: &[String],
+    plan: &Plan,
+) -> u64 {
+    let (draft, adapter) = companion_reserve(worker, companions, plan);
+    draft
+        .saturating_add(adapter)
+        .saturating_add(projector_bytes(spec, worker, saved))
 }
 
 /// Recipe and Tune tensor overrides (such as keeping a per-layer table on the CPU) combine with
@@ -557,7 +676,7 @@ pub(super) fn placement_outcome(
 }
 
 /// The placement a launch of `spec` uses now.
-pub(super) async fn moe_placement(spec: &ModelSpec) -> Placement {
+pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> Placement {
     let model_file = spec.model_file.clone();
     let Some(read) = tokio::task::spawn_blocking(move || read_shape(&model_file))
         .await
@@ -568,11 +687,18 @@ pub(super) async fn moe_placement(spec: &ModelSpec) -> Placement {
     };
     let bundle = spec.execution_profile.runtime_bundle();
     let gpu = bundle_gpu(bundle).unwrap_or(false);
-    match (placement_plan(spec, &read, gpu), bundle) {
+    match (placement_plan(spec, worker, &read, gpu), bundle) {
         (PlacementPlan::Skip(placement), _) => placement,
         (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
-        (PlacementPlan::Probe { args, layers }, Some(bundle)) => placement_outcome(
-            placement_probe(bundle, &spec.model_file, &args).await,
+        (
+            PlacementPlan::Probe {
+                args,
+                layers,
+                companion_bytes,
+            },
+            Some(bundle),
+        ) => placement_outcome(
+            placement_probe(bundle, &spec.model_file, &args, companion_bytes).await,
             layers,
         ),
     }
@@ -709,17 +835,26 @@ impl Manager {
                     "The model file is not a readable GGUF, so no memory layout is available.",
                 )
             })?;
-        let mut args = with_model_defaults(spec, args, &read, Some(&resolved.applied));
+        let companions = companion_launch(spec, Some(&worker), &args, Some(&resolved.applied));
+        let projector = projector_bytes(spec, Some(&worker), &args);
+        let mut args = with_model_defaults(spec, args, &read, Some(&resolved.applied), &companions);
         let gpu = resolved.applied.gpu_layers != Some(0)
             && bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(false);
+        let margin = companion_margin(
+            spec,
+            Some(&worker),
+            &companions,
+            &args,
+            &launch_plan(spec, &args, &resolved.applied, &read.0),
+        );
         let placement = match (
-            placement_plan(spec, &read, gpu),
+            placement_plan(spec, Some(&worker), &read, gpu),
             spec.execution_profile.runtime_bundle(),
         ) {
             _ if query.gpu_layers.is_some() => Placement::NotApplicable,
             (PlacementPlan::Skip(placement), _) => placement,
             (PlacementPlan::Probe { layers, .. }, Some(bundle)) => placement_outcome(
-                placement_probe(bundle, &spec.model_file, &args).await,
+                placement_probe(bundle, &spec.model_file, &args, margin).await,
                 layers,
             ),
             (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
@@ -729,21 +864,25 @@ impl Manager {
             &mut crate::launch_provenance::Provenance::default(),
         );
         let (declared, shape) = read;
-        let model_bytes = weight_bytes(spec, Some(&worker));
-        let projector = projector_bytes(spec, Some(&worker));
         let table = table_bytes(spec, Some(&worker));
         let plan = launch_plan(spec, &args, &resolved.applied, &declared);
+        let (_, adapter) = companion_reserve(Some(&worker), &companions, &plan);
+        let model_bytes = weight_bytes(spec, Some(&worker)).saturating_add(adapter);
         let architecture = declared.architecture.as_deref();
         let formula = |plan: &Plan| {
-            memory::llama(&shape, architecture, model_bytes, projector, table, plan).unwrap_or(
-                Breakdown {
-                    weights_bytes: model_bytes,
-                    context_bytes: model_bytes / 4,
-                    compute_bytes: models::WORKSPACE_ALLOWANCE_BYTES,
-                    projector_bytes: projector,
-                    ..Breakdown::default()
-                },
-            )
+            let (draft, _) = companion_reserve(Some(&worker), &companions, plan);
+            let mut breakdown =
+                memory::llama(&shape, architecture, model_bytes, projector, table, plan).unwrap_or(
+                    Breakdown {
+                        weights_bytes: model_bytes,
+                        context_bytes: model_bytes / 4,
+                        compute_bytes: models::WORKSPACE_ALLOWANCE_BYTES,
+                        projector_bytes: projector,
+                        ..Breakdown::default()
+                    },
+                );
+            breakdown.draft_bytes = breakdown.draft_bytes.saturating_add(draft);
+            breakdown
         };
         let estimate = formula(&plan);
         let mut warnings = Vec::new();
@@ -779,7 +918,7 @@ impl Manager {
         if plan.mtp && plan.slots > 1 {
             warnings.push(json!({"code": "mtp_requires_single_slot", "message": "MTP drafting is meant for one slot; with more slots it can slow decoding."}));
         }
-        if plan.mtp && !memory::has_mtp_head(&shape) {
+        if plan.mtp && !memory::has_mtp_head(&shape) && companions.draft_kind.is_none() {
             warnings.push(json!({"code": "mtp_head_missing", "message": "--spec-type draft-mtp is set but the GGUF has no MTP head."}));
         }
         if !matches!(
@@ -988,12 +1127,14 @@ fn defaults_view(
     planned: &[String],
     (declared, shape): &(DeclaredContext, ModelShape),
     options: Option<&LaunchOptions>,
+    companions: &crate::companions::Launch,
 ) -> Value {
     let native = spec.execution_profile.native_model_id().is_some();
     let slots = options
         .and_then(|options| options.parallel_slots)
         .map_or(u64::from(spec.max_inflight), u64::from);
     let defaults = memory::LlamaDefaults::for_model(shape, declared.architecture.as_deref(), slots)
+        .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     let mut seen: Vec<String> = Vec::new();
     let entries: Vec<Value> = defaults
@@ -1106,10 +1247,16 @@ impl Manager {
             .await
             .ok()
             .flatten();
+        let companions =
+            companion_launch(spec, Some(&worker), template.arguments(), options.as_ref());
         let planned = match &shape {
-            Some(read) => {
-                with_model_defaults(spec, template.arguments().to_vec(), read, options.as_ref())
-            }
+            Some(read) => with_model_defaults(
+                spec,
+                template.arguments().to_vec(),
+                read,
+                options.as_ref(),
+                &companions,
+            ),
             None => template.arguments().to_vec(),
         };
         let saved = Settings::read(&planned, options.as_ref());
@@ -1125,8 +1272,10 @@ impl Manager {
         };
         let automatic = match &shape {
             Some((declared, shape)) => {
-                let model = weight_bytes(spec, Some(&worker));
-                let projector = projector_bytes(spec, Some(&worker));
+                let base_plan = Plan::from_arguments(&planned, 1, saved.slots.unwrap_or(1), true);
+                let (_, adapter) = companion_reserve(Some(&worker), &companions, &base_plan);
+                let model = weight_bytes(spec, Some(&worker)).saturating_add(adapter);
+                let projector = projector_bytes(spec, Some(&worker), &planned);
                 let table = table_bytes(spec, Some(&worker));
                 let gpu = bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(true);
                 let slots = saved.slots.unwrap_or(1);
@@ -1138,6 +1287,7 @@ impl Manager {
                             context_tokens: context,
                             ..base.clone()
                         };
+                        let (draft, _) = companion_reserve(Some(&worker), &companions, &plan);
                         memory::llama(
                             shape,
                             declared.architecture.as_deref(),
@@ -1146,7 +1296,7 @@ impl Manager {
                             table,
                             &plan,
                         )
-                        .map(|breakdown| breakdown.total())
+                        .map(|breakdown| breakdown.total().saturating_add(draft))
                     });
                 Automatic {
                     blocks: shape.engine_layers(),
@@ -1187,7 +1337,14 @@ impl Manager {
             None => ((None, None), None),
         };
         let defaults = shape.as_ref().map_or(Value::Null, |read| {
-            defaults_view(spec, template.arguments(), &planned, read, options.as_ref())
+            defaults_view(
+                spec,
+                template.arguments(),
+                &planned,
+                read,
+                options.as_ref(),
+                &companions,
+            )
         });
         Some((
             settings_fields(

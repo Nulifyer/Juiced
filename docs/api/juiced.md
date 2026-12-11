@@ -474,10 +474,26 @@ A GGUF quant may also have:
   and `label`; name one in `files` to choose it, or Juiced takes the first that
   fits on disk. A series whose own later part holds only `per_layer_token_embd`
   has that part as its single candidate.
+- `drafters`: separate drafters for speculative decoding that apply to it, best
+  first, each with `file`, `bytes`, `sha256`, `label`, `kind` (`mtp`, `dflash`
+  or `eagle3`) and `spec_type` (the llama.cpp `--spec-type` it drafts with).
+  They rank by how close their folder is to the build's, then an exact quant
+  match, then the nearest bits per weight. `default_drafter` names the one the
+  console preselects: null when the repository mixes kinds, or when every
+  drafter is an MTP sidecar and the build has its own MTP head. A pull adds a
+  drafter only when `files` names it, and at most one.
 - `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
   can't be pulled; a pull returns 422 `library_needs_joining`.
 - `unsupported: "no_engine"` for a text-to-speech file outside a known layout,
   which no Juiced engine runs; a pull returns 422 `library_no_engine`.
+
+An opened repository also lists `adapters`, GGUF files whose header says
+`general.type` `adapter`. They are never quants. Each has `file`, `bytes`,
+`sha256`, `architecture`, `adapter_type` (such as `lora`), `alpha`,
+`base_model` and `targets`, the installed llama.cpp models with the same
+architecture it can attach to. Pull one through
+[`POST /v1/models/{model}/adapter`](#attach-an-adapter); a library pull of an
+adapter alone returns 422 `library_adapter_needs_model`.
 
 Opening one repository (`repo=`) reads the GGUF headers of small or ambiguous
 files and of every later split part, up to 96 headers, to tell models from
@@ -551,6 +567,49 @@ are returned. `status` is `ok`, `none` (no README or no commands) or
 cached for an hour, and a Hugging Face rate limit is respected. The token is
 sent only to the Hugging Face origin. A malformed `repo` returns 400
 `invalid_repo`. Juiced never applies these flags.
+
+### Attach an adapter
+
+`POST /v1/models/{model}/adapter` attaches a LoRA adapter to an installed
+llama.cpp model. Send one of:
+
+- `{"repo": "owner/name", "file": "Model-LoRA-F16.gguf", "scale": 0.8}` to
+  download the adapter first; `revision` and `expected_generation` are
+  optional. The reply is the library pull, and the adapter attaches when it
+  finishes.
+- `{"artifact": "<sha256>", "scale": 0.8}` to attach a stored adapter at once.
+- `{"scale": 1.5}` to change the attached adapter's scale.
+
+`scale` is optional: a number from -4 to 4 other than 0 (400
+`invalid_adapter_scale`), and `1` applies the adapter as trained. Juiced
+starts llama.cpp with `--lora` or, for another scale, `--lora-scaled
+PATH:SCALE`. The model's reservation grows by the adapter's bytes.
+
+Refusals are 422: `adapter_architecture_mismatch` when the adapter's
+`general.architecture` differs from the model's, `adapter_invalid` for a file
+that isn't an adapter GGUF, `adapter_engine_unsupported` for a model on another
+engine, `adapter_model_unsupported` for a model Juiced doesn't store, and
+`model_metadata_unavailable` when the model's header can't be read.
+`DELETE /v1/models/{model}/adapter` detaches it (422 `adapter_not_attached`
+when none is). Both need the admin key when access keys are on.
+
+`GET /v1/models/{model}/options` reports a llama.cpp model's `companions`:
+
+```json
+{"projector": {"name": "projector", "bytes": 851000000, "in_use": true},
+ "drafter": {"name": "dflash-Model-Q8_0.gguf", "bytes": 700000000, "kind": "dflash",
+             "spec_type": "draft-dflash", "in_use": false, "idle_reason": "parallel_slots",
+             "support": "supported"},
+ "adapter": {"name": "adapter.gguf", "bytes": 90000000, "scale": 0.8, "in_use": true}}
+```
+
+Each is null when the model has none. A projector is not `in_use` when the
+`vision` engine setting is false. A drafter's `idle_reason` is
+`parallel_slots`, `engine` or `operator_spec_type`. Its `support` is
+`supported`, `needs_engine_update` (a llama.cpp build older than b11393) or
+`unsupported`. The `vision` engine setting appears only for models with a
+projector; `false` writes `--no-mmproj`, leaves the projector out of the
+launch and removes its bytes from the reservation.
 
 ### A download becomes a model
 

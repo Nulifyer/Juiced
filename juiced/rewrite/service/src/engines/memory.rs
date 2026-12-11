@@ -504,6 +504,37 @@ pub fn llama(
     })
 }
 
+/// What a separate drafter adds beside its target: its weights, a KV cache for the launch
+/// context (llama.cpp sizes the draft context like the target's) and a draft workspace. An MTP
+/// sidecar holds only its head layers; without an attention shape the KV is a quarter of the
+/// weights.
+pub fn drafter_bytes(
+    shape: Option<&ModelShape>,
+    architecture: Option<&str>,
+    file_bytes: u64,
+    mtp: bool,
+    plan: &Plan,
+) -> u64 {
+    let cells = plan.streams().saturating_mul(plan.context_per_stream());
+    let context = shape
+        .and_then(|shape| layout(shape, architecture))
+        .map(|layout| {
+            let layers = if mtp {
+                layer_bytes(&layout.draft, cells, plan)
+            } else {
+                layer_bytes(&layout.full, cells, plan)
+                    + layer_bytes(&layout.sliding, cells, plan)
+                    + layer_bytes(&layout.draft, cells, plan)
+            };
+            clamp(layers)
+        })
+        .filter(|bytes| *bytes > 0)
+        .unwrap_or(file_bytes / 4);
+    file_bytes
+        .saturating_add(context)
+        .saturating_add(DRAFT_WORKSPACE)
+}
+
 pub fn has_mtp_head(shape: &ModelShape) -> bool {
     shape.nextn_predict_layers.is_some_and(|layers| layers > 0)
 }
@@ -695,9 +726,13 @@ pub const PLACEMENT_FLAGS: &[&str] = &[
     "--cpu-moe",
 ];
 
+/// llama.cpp's own `--fit-target` margin per device.
+const FIT_TARGET_MIB: u64 = 1024;
+
 /// The arguments for `llama-fit-params` to choose a placement for the planned launch: the
-/// memory-relevant flags without any placement, so the tool fills it in.
-pub fn placement_arguments(args: &[String], model: &str) -> Vec<String> {
+/// memory-relevant flags without any placement, so the tool fills it in. The tool sizes the
+/// model alone, so `companion_bytes` (drafter, adapter, projector) widen its margin.
+pub fn placement_arguments(args: &[String], model: &str, companion_bytes: u64) -> Vec<String> {
     let mut selected = fit_arguments(args, model);
     selected.truncate(selected.len() - 2);
     let mut kept = Vec::with_capacity(selected.len());
@@ -714,6 +749,10 @@ pub fn placement_arguments(args: &[String], model: &str) -> Vec<String> {
             kept.push(selected[position].clone());
             position += 1;
         }
+    }
+    if companion_bytes > 0 {
+        let margin = FIT_TARGET_MIB.saturating_add(companion_bytes.div_ceil(1024 * 1024));
+        kept.extend(["--fit-target".to_owned(), margin.to_string()]);
     }
     kept
 }
@@ -984,6 +1023,8 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlamaDefaults {
     pub mtp: bool,
+    /// The kind of the attached drafter Juiced binds; it sets `--spec-type` over a recipe's.
+    pub drafter: Option<crate::library::quant::DraftKind>,
     pub architecture: Vec<String>,
     pub recipe: Vec<String>,
     recipe_reason: String,
@@ -1005,6 +1046,7 @@ impl LlamaDefaults {
             recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
         Self {
             mtp: has_mtp_head(shape) && slots == 1 && !speculative_recipe,
+            drafter: None,
             architecture: family,
             recipe: recipe
                 .map(|recipe| recipe.arguments.clone())
@@ -1025,6 +1067,28 @@ impl LlamaDefaults {
         self
     }
 
+    /// Drafts with the attached drafter: its kind's `--spec-type` replaces an MTP head's and a
+    /// recipe's, whose draft length was measured for another drafter. Tune still wins.
+    pub fn with_drafter(mut self, kind: Option<crate::library::quant::DraftKind>) -> Self {
+        let Some(kind) = kind else {
+            return self;
+        };
+        self.mtp = false;
+        self.drafter = Some(kind);
+        let recipe_kind = pairs(&self.recipe)
+            .into_iter()
+            .find(|(flag, _)| flag == "--spec-type")
+            .and_then(|(_, value)| value);
+        if recipe_kind.is_some_and(|value| value != kind.spec_type()) {
+            self.recipe = pairs(&self.recipe)
+                .into_iter()
+                .filter(|(flag, _)| !flag.starts_with("--spec-"))
+                .flat_map(|(flag, value)| std::iter::once(flag).chain(value))
+                .collect();
+        }
+        self
+    }
+
     /// The defaults in precedence order: an earlier entry wins over a later one for the same
     /// flag.
     pub fn entries(&self) -> Vec<DefaultEntry> {
@@ -1037,6 +1101,14 @@ impl LlamaDefaults {
                 reason: "Tune measured this as faster for this model on this machine.".into(),
             })
             .collect();
+        if let Some(kind) = self.drafter {
+            entries.push(DefaultEntry {
+                flag: "--spec-type".into(),
+                value: Some(kind.spec_type().into()),
+                source: DefaultSource::Repo,
+                reason: "The attached drafter drafts tokens the model then checks, which speeds up decoding.".into(),
+            });
+        }
         entries.extend(
             pairs(&self.recipe)
                 .into_iter()

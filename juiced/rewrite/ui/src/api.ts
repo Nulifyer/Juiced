@@ -102,17 +102,21 @@ export class Client {
     return blob;
   }
 
+  async remove<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.exchange(path, undefined, undefined, signal, undefined, "DELETE");
+  }
+
   async multipart<T>(path: string, body: FormData, signal?: AbortSignal): Promise<T> {
     multipartPayloadBytes(body);
     return this.exchange(path, body, undefined, signal);
   }
 
-  private async exchange<T>(path: string, body: BodyInit | undefined, contentType?: string, signal?: AbortSignal, session?: string): Promise<T> {
+  private async exchange<T>(path: string, body: BodyInit | undefined, contentType?: string, signal?: AbortSignal, session?: string, method?: "DELETE"): Promise<T> {
     const headers: Record<string, string> = {};
     if (this.key) headers.Authorization = `Bearer ${this.key}`;
     if (session) headers["X-Juiced-Session"] = session;
     if (contentType) headers["Content-Type"] = contentType;
-    const response = await fetch(`${this.base}/v1/${path}`, { method: body === undefined ? "GET" : "POST", headers, body, signal, cache: "no-store", redirect: "error" });
+    const response = await fetch(`${this.base}/v1/${path}`, { method: method ?? (body === undefined ? "GET" : "POST"), headers, body, signal, cache: "no-store", redirect: "error" });
     const maximum = 8 * 1024 * 1024;
     const parts: Uint8Array[] = []; let size = 0;
     if (response.body) {

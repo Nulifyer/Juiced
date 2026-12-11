@@ -213,6 +213,54 @@ pub(super) fn with_projector(
     publish(store, primary, members, origin)
 }
 
+/// The model's set with `role` replaced: by the stored `artifact` under its own file name, or
+/// left out when `artifact` is `None`. A model kept as one file becomes a set of its own.
+pub(super) fn with_member(
+    store: &Arc<ArtifactStore>,
+    model: &str,
+    set: Option<&str>,
+    role: ArtifactRole,
+    artifact: Option<&str>,
+    fallback: &str,
+) -> Result<String, ApiError> {
+    let (primary, mut members, origin) = match set {
+        Some(id) => {
+            let view = store.artifact_set(id).map_err(ApiError::from)?;
+            let specification = &view.specification;
+            (
+                specification.primary.clone(),
+                specification.members.clone(),
+                Some(specification.origin.clone()),
+            )
+        }
+        None => {
+            let lease = reserve(store, model)?;
+            let name = stored_name(store, model, "model.gguf");
+            let member = ArtifactSetMember {
+                name: name.clone(),
+                role: ArtifactRole::Model,
+                artifact: model.to_owned(),
+                bytes: lease.artifact().bytes,
+            };
+            (name, vec![member], None)
+        }
+    };
+    members.retain(|member| member.role != role);
+    if let Some(digest) = artifact {
+        let lease = reserve(store, digest)?;
+        let name = Some(stored_name(store, digest, fallback))
+            .filter(|name| !members.iter().any(|member| member.name == *name))
+            .unwrap_or_else(|| fallback.to_owned());
+        members.push(ArtifactSetMember {
+            name,
+            role,
+            artifact: digest.to_owned(),
+            bytes: lease.artifact().bytes,
+        });
+    }
+    publish(store, primary, members, origin)
+}
+
 fn projector_member(
     store: &Arc<ArtifactStore>,
     digest: &str,

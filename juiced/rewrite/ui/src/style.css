@@ -956,3 +956,18 @@ html, body { height: 100%; overflow: hidden; }
 .engine-settings-group > legend { padding: 0; }
 .engine-chip.failed { border-color: var(--bad-border); }
 .engine-failed { font-size: .7rem; font-weight: 600; color: var(--bad); }
+.companion-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.companion-list li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.companion-list .field-help, .companion-list .inline-warning { margin: 4px 0 0; }
+.companion-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: .8rem; }
+.companion-head strong { font-weight: 500; }
+.companion-head .numeric { flex: none; }
+.companion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.companion-actions .field-label { margin: 0; }
+.scale-input { width: 64px; flex: 0 0 64px; }
+.adapter-attach { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.adapter-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 8px; }
+.adapter-form .fact-control { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.adapter-form select { max-width: 100%; min-height: 32px; padding-block: 3px; font-size: .78rem; }
+.adapter-form .scale-input { flex: none; height: 32px; }
+.adapter-form .action-row { margin: 0; }

@@ -705,6 +705,12 @@ impl ArgumentTemplate {
             if self.adapter.llama_server() && role == ArtifactRole::WeightShard {
                 continue;
             }
+            // No template placeholder binds these; the launch plan appends them for engines that load them.
+            if (self.adapter.llama_server() || self.adapter == Provider::MistralRs)
+                && matches!(role, ArtifactRole::DraftModel | ArtifactRole::Adapter)
+            {
+                continue;
+            }
             if available.insert(name, role).is_some() {
                 return Err(mismatch());
             }
