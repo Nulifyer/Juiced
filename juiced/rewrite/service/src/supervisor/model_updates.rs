@@ -255,7 +255,7 @@ fn conflict(code: &'static str, message: &'static str) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, code, message)
 }
 
-fn interrupted() -> ApiError {
+pub(super) fn interrupted() -> ApiError {
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         "artifact_operation_interrupted",
@@ -402,6 +402,24 @@ impl Manager {
         Some(match then {
             FollowUp::Add { id, policy, engine } => {
                 self.add_downloaded(first, set, id, policy, engine).await
+            }
+            FollowUp::Attach { model, scale, .. } => {
+                for _ in 0..BUSY_ATTEMPTS {
+                    match self.attach_adapter(&model, &first, scale).await {
+                        Ok(_) => return Some(FollowUpOutcome::done(&model)),
+                        Err(error)
+                            if matches!(error.code, "worker_busy" | "preparation_pending")
+                                && !self.shutting_down.load(Ordering::Acquire) =>
+                        {
+                            tokio::time::sleep(BUSY_RETRY).await;
+                        }
+                        Err(error) => return Some(failed(error)),
+                    }
+                }
+                FollowUpOutcome::failed(
+                    "worker_busy",
+                    "The model stayed busy, so the adapter was downloaded but not attached. Attach it again later.",
+                )
             }
             FollowUp::Update {
                 model,
@@ -566,7 +584,7 @@ impl Manager {
         }
         for _ in 0..BUSY_ATTEMPTS {
             match self
-                .switch_model_files(model, from, artifact.clone(), set.clone())
+                .switch_model_files(model, from, artifact.clone(), set.clone(), None)
                 .await
             {
                 Ok(()) => return FollowUpOutcome::done(model),
@@ -587,12 +605,14 @@ impl Manager {
 
     /// Points a stored model at other files and keeps its saved settings. A loaded worker
     /// stops first and starts again on the new files; on failure the model keeps the old ones.
-    async fn switch_model_files(
+    /// `adapter` replaces the attached adapter's scale and moves the reservation by its bytes.
+    pub(super) async fn switch_model_files(
         self: &Arc<Self>,
         id: &str,
         from: &str,
         artifact: String,
         set: Option<String>,
+        adapter: Option<(Option<f64>, i64)>,
     ) -> Result<(), ApiError> {
         let worker = self.worker(id)?;
         let mut state = worker.state.clone().lock_owned().await;
@@ -670,6 +690,10 @@ impl Manager {
             spec.artifact_set = set.clone();
             spec.previous_artifact_set = None;
             spec.model_file = held.path().to_owned();
+            if let Some((scale, bytes)) = adapter {
+                spec.adapter_scale = scale;
+                spec.resident_bytes = spec.resident_bytes.saturating_add_signed(bytes);
+            }
             spec.policy = policy;
             spec.revision = next.generation;
             next.validate().map_err(|_| {

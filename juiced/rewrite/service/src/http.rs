@@ -291,6 +291,8 @@ define_routes! {
     (post, "/models/register", register, "operator"),
     (post, "/models/check-updates", model_check_updates, "operator"),
     (post, "/models/{model}/update", model_update, "operator"),
+    (post, "/models/{model}/adapter", model_adapter_change, "operator"),
+    (delete, "/models/{model}/adapter", model_adapter_detach, "operator"),
     (post, "/delete", unregister, "operator"),
     (post, "/pull", native_pull, "operator"),
     (get, "/pull/variants", native_pull_variants, "operator"),
@@ -1492,6 +1494,19 @@ async fn model_update(
     ApiJson(request): ApiJson<crate::supervisor::ModelUpdate>,
 ) -> Result<Json<Value>, ApiError> {
     state.manager.update_model(&id, request).await.map(Json)
+}
+async fn model_adapter_change(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<crate::supervisor::AdapterChange>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.change_adapter(&id, request).await.map(Json)
+}
+async fn model_adapter_detach(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.detach_adapter(&id).await.map(Json)
 }
 async fn model_check_updates(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     state.manager.check_model_updates().await.map(Json)

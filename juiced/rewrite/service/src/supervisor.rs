@@ -22,6 +22,8 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard, watch};
 
 mod access;
+mod model_companions;
+pub use model_companions::AdapterChange;
 mod aliases;
 mod barista;
 pub use aliases::AliasChange;
@@ -2671,6 +2673,12 @@ impl Manager {
         view["tuned"] = serde_json::to_value(&spec.tuned).unwrap_or(serde_json::Value::Null);
         view["juiced_defaults"] = serde_json::Value::Bool(spec.juiced_defaults);
         drop(config);
+        view["companions"] = self.companions_view(id).await;
+        if view["companions"]["projector"].is_null()
+            && let Some(fields) = view["engine_settings"]["schema"]["fields"].as_array_mut()
+        {
+            fields.retain(|field| field["key"] != "vision");
+        }
         if let Some((fields, metrics, defaults)) = self.launch_provenance(id).await {
             view["fields"] = fields;
             view["mtp_metrics"] = metrics;

@@ -1,0 +1,344 @@
+//! A model's optional companions: what the attached projector, drafter and adapter do at its
+//! next launch, and attaching a LoRA adapter from a Hugging Face file (downloaded first) or a
+//! stored artifact, with an optional scale, and detaching it again.
+
+use super::{Manager, Worker, companion_sets};
+use crate::{ApiError, artifacts::ArtifactRole, companions, library::FollowUp};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const ADAPTER_NAME: &str = "adapter.gguf";
+/// llama.cpp takes any scale; past this an adapter swamps the model it adjusts.
+const MAXIMUM_SCALE: f64 = 4.0;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterChange {
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub artifact: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub expected_generation: Option<u64>,
+}
+
+fn invalid(code: &'static str, message: &str) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, code, message.to_owned())
+}
+
+fn unprocessable(code: &'static str, message: &str) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, message.to_owned())
+}
+
+fn checked_scale(scale: Option<f64>) -> Result<Option<f64>, ApiError> {
+    match scale {
+        Some(scale) if !scale.is_finite() || scale == 0.0 || scale.abs() > MAXIMUM_SCALE => {
+            Err(invalid(
+                "invalid_adapter_scale",
+                "The adapter scale must be a number from -4 to 4 other than 0; 1 applies the adapter as trained.",
+            ))
+        }
+        other => Ok(other),
+    }
+}
+
+impl Manager {
+    fn adapter_target(&self, id: &str) -> Result<(Arc<Worker>, String), ApiError> {
+        let worker = self.worker(id)?;
+        let spec = &worker.spec;
+        if companions::adapter_support(spec.execution_profile.adapter)
+            != companions::Support::Supported
+        {
+            return Err(unprocessable(
+                "adapter_engine_unsupported",
+                "Only models that run on llama.cpp take an adapter.",
+            ));
+        }
+        if spec.artifact.is_none()
+            || spec.execution_profile.native_model_id().is_some()
+            || spec.resource_profile.is_some()
+        {
+            return Err(unprocessable(
+                "adapter_model_unsupported",
+                "Adapters attach to models Juiced stores. Add this model through Discover or Add model first.",
+            ));
+        }
+        let architecture = companions::read_header(&spec.model_file)
+            .and_then(|header| header.architecture)
+            .ok_or_else(|| {
+                unprocessable(
+                    "model_metadata_unavailable",
+                    "The model file is not a readable GGUF, so its architecture is unknown.",
+                )
+            })?;
+        Ok((worker, architecture))
+    }
+
+    /// Attaches an adapter from Hugging Face (downloading it first), attaches a stored one,
+    /// or changes the attached adapter's scale.
+    pub async fn change_adapter(
+        self: &Arc<Self>,
+        id: &str,
+        change: AdapterChange,
+    ) -> Result<Value, ApiError> {
+        let scale = checked_scale(change.scale)?;
+        match (change.repo, change.file, change.artifact) {
+            (Some(repo), Some(file), None) => {
+                let (_, architecture) = self.adapter_target(id)?;
+                let store = self.artifacts()?;
+                let request = crate::library::PullRequest {
+                    repo,
+                    file: Some(file),
+                    files: None,
+                    revision: change.revision,
+                    expected_generation: change.expected_generation.unwrap_or(store.generation()),
+                    then: None,
+                    skip_projector: true,
+                };
+                let then = FollowUp::Attach {
+                    model: id.to_owned(),
+                    architecture,
+                    scale,
+                };
+                let view = self.library().pull_with(store, request, Some(then)).await?;
+                if let Some(pull) = view["pull"].as_str() {
+                    self.follow_pull(pull.to_owned());
+                }
+                Ok(view)
+            }
+            (None, None, Some(artifact)) => self.attach_adapter(id, &artifact, scale).await,
+            (None, None, None) if scale.is_some() => self.set_adapter_scale(id, scale).await,
+            _ => Err(invalid(
+                "invalid_adapter_change",
+                "Send repo and file to download an adapter, artifact to attach a stored one, or scale alone to change the attached adapter's scale.",
+            )),
+        }
+    }
+
+    pub(super) async fn attach_adapter(
+        self: &Arc<Self>,
+        id: &str,
+        artifact: &str,
+        scale: Option<f64>,
+    ) -> Result<Value, ApiError> {
+        let (worker, architecture) = self.adapter_target(id)?;
+        let store = self.artifacts()?;
+        let model = worker.spec.artifact.clone().unwrap_or_default();
+        let set = worker.spec.artifact_set.clone();
+        let digest = artifact.to_owned();
+        let (next, added, removed) = {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
+                let lease = store.reserve_lease(&digest).map_err(ApiError::from)?;
+                let header = companions::read_header(lease.path());
+                if header
+                    .as_ref()
+                    .and_then(|header| header.general_type.as_deref())
+                    != Some("adapter")
+                {
+                    return Err(unprocessable(
+                        "adapter_invalid",
+                        "This file is not an adapter GGUF (general.type adapter).",
+                    ));
+                }
+                let found = header.and_then(|header| header.architecture);
+                if found.as_deref() != Some(architecture.as_str()) {
+                    return Err(crate::library::adapter_mismatch(
+                        found.as_deref(),
+                        &architecture,
+                    ));
+                }
+                let removed = attached_bytes(&store, set.as_deref());
+                let next = companion_sets::with_member(
+                    &store,
+                    &model,
+                    set.as_deref(),
+                    ArtifactRole::Adapter,
+                    Some(&digest),
+                    ADAPTER_NAME,
+                )?;
+                Ok((next, lease.artifact().bytes, removed))
+            })
+            .await
+            .map_err(|_| super::model_updates::interrupted())??
+        };
+        let from = worker.spec.artifact.clone().unwrap_or_default();
+        let delta =
+            i64::try_from(added).unwrap_or(i64::MAX) - i64::try_from(removed).unwrap_or(i64::MAX);
+        self.switch_model_files(id, &from, from.clone(), Some(next), Some((scale, delta)))
+            .await?;
+        Ok(json!({"model": id, "adapter": {"artifact": artifact, "bytes": added, "scale": scale}}))
+    }
+
+    pub async fn detach_adapter(self: &Arc<Self>, id: &str) -> Result<Value, ApiError> {
+        let worker = self.worker(id)?;
+        let Some(set) = worker.spec.artifact_set.clone() else {
+            return Err(unprocessable(
+                "adapter_not_attached",
+                "This model has no adapter attached.",
+            ));
+        };
+        let model = worker.spec.artifact.clone().unwrap_or_default();
+        let store = self.artifacts()?;
+        let (next, removed) = {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
+                let removed = attached_bytes(&store, Some(&set));
+                if removed == 0 {
+                    return Err(unprocessable(
+                        "adapter_not_attached",
+                        "This model has no adapter attached.",
+                    ));
+                }
+                let next = companion_sets::with_member(
+                    &store,
+                    &model,
+                    Some(&set),
+                    ArtifactRole::Adapter,
+                    None,
+                    ADAPTER_NAME,
+                )?;
+                Ok((next, removed))
+            })
+            .await
+            .map_err(|_| super::model_updates::interrupted())??
+        };
+        let from = worker.spec.artifact.clone().unwrap_or_default();
+        let delta = -i64::try_from(removed).unwrap_or(i64::MAX);
+        self.switch_model_files(id, &from, from.clone(), Some(next), Some((None, delta)))
+            .await?;
+        Ok(json!({"model": id, "adapter": null}))
+    }
+
+    async fn set_adapter_scale(
+        self: &Arc<Self>,
+        id: &str,
+        scale: Option<f64>,
+    ) -> Result<Value, ApiError> {
+        let worker = self.worker(id)?;
+        let store = self.artifacts()?;
+        let set = worker.spec.artifact_set.clone();
+        let attached = tokio::task::spawn_blocking(move || attached_bytes(&store, set.as_deref()))
+            .await
+            .map_err(|_| super::model_updates::interrupted())?;
+        if attached == 0 {
+            return Err(unprocessable(
+                "adapter_not_attached",
+                "This model has no adapter attached.",
+            ));
+        }
+        let from = worker.spec.artifact.clone().unwrap_or_default();
+        self.switch_model_files(
+            id,
+            &from,
+            from.clone(),
+            worker.spec.artifact_set.clone(),
+            Some((scale.filter(|scale| *scale != 1.0), 0)),
+        )
+        .await?;
+        Ok(json!({"model": id, "adapter": {"scale": scale}}))
+    }
+}
+
+impl Manager {
+    /// The attached projector, drafter and adapter, each with its size and whether the next
+    /// launch uses it.
+    pub(super) async fn companions_view(&self, id: &str) -> Value {
+        let Ok(worker) = self.worker(id) else {
+            return Value::Null;
+        };
+        let spec = &worker.spec;
+        let provider = spec.execution_profile.adapter;
+        let Ok((template, options)) = spec.execution_profile.resolved_arguments() else {
+            return Value::Null;
+        };
+        let launch = super::fit::companion_launch(
+            spec,
+            Some(&worker),
+            template.arguments(),
+            options.as_ref(),
+        );
+        let build = match spec.execution_profile.runtime_package() {
+            Some(package) => self.package_inventory().await.ok().and_then(|inventory| {
+                inventory["packages"]
+                    .as_array()?
+                    .iter()
+                    .find(|entry| entry["id"] == package)?["provenance"]["release"]["tag"]
+                    .as_str()
+                    .and_then(companions::build_number)
+            }),
+            None => None,
+        };
+        let members: Vec<(String, ArtifactRole, u64)> = worker
+            ._artifact
+            .as_ref()
+            .map(|artifact| {
+                artifact
+                    .companions()
+                    .into_iter()
+                    .map(|(name, role, path)| {
+                        let bytes = std::fs::metadata(path).map_or(0, |metadata| metadata.len());
+                        (name.to_owned(), role, bytes)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let in_place = spec.companions.iter().map(|companion| {
+            let bytes = std::fs::metadata(&companion.path).map_or(0, |metadata| metadata.len());
+            (companion.name.clone(), companion.role, bytes)
+        });
+        let all: Vec<(String, ArtifactRole, u64)> = members.into_iter().chain(in_place).collect();
+        let find = |wanted: ArtifactRole| all.iter().find(|(_, role, _)| *role == wanted);
+        let projector = find(ArtifactRole::Projector).map(|(name, _, bytes)| {
+            json!({"name": name, "bytes": bytes, "in_use": !launch.drop_projector})
+        });
+        let slots = options
+            .as_ref()
+            .and_then(|options| options.parallel_slots)
+            .map_or(u64::from(spec.max_inflight), u64::from);
+        let drafter = find(ArtifactRole::DraftModel).map(|(name, _, bytes)| {
+            let support = companions::drafter_support(provider, build);
+            let idle = match companions::drafter_use(provider, template.arguments(), slots) {
+                companions::DrafterUse::Idle(reason) => Some(reason),
+                companions::DrafterUse::Bound { .. } => None,
+            };
+            let kind = launch
+                .draft_kind
+                .or_else(|| companions::stored_draft_kind(name, None, None));
+            json!({
+                "name": name, "bytes": bytes,
+                "kind": kind, "spec_type": kind.map(|kind| kind.spec_type()),
+                "in_use": idle.is_none() && support == companions::Support::Supported,
+                "idle_reason": idle, "support": support,
+            })
+        });
+        let adapter = find(ArtifactRole::Adapter).map(|(name, _, bytes)| {
+            json!({
+                "name": name, "bytes": bytes, "scale": spec.adapter_scale.unwrap_or(1.0),
+                "in_use": companions::adapter_support(provider) == companions::Support::Supported,
+            })
+        });
+        json!({"projector": projector, "drafter": drafter, "adapter": adapter})
+    }
+}
+
+fn attached_bytes(store: &crate::artifacts::ArtifactStore, set: Option<&str>) -> u64 {
+    set.and_then(|set| store.artifact_set(set).ok())
+        .map(|view| {
+            view.specification
+                .members
+                .iter()
+                .filter(|member| member.role == ArtifactRole::Adapter)
+                .map(|member| member.bytes)
+                .sum()
+        })
+        .unwrap_or(0)
+}
