@@ -516,7 +516,7 @@ fn scan_store(store: &StoreListing, read_only: bool, parse: &ResolveUrl<'_>, dra
             id: format!("artifact:{}", file.id),
             quant: label_for(&path),
             role: match (gguf_role(&path, &file.path), member) {
-                (Some("table"), _) => "table",
+                (Some(role @ ("table" | "drafter" | "adapter")), _) => role,
                 (_, Some((_, role, _))) => role_name(*role),
                 (Some(role), None) => role,
                 (None, None) => role_of(&path),

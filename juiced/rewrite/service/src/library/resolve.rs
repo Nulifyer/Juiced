@@ -204,7 +204,11 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
         .filter_map(|file| {
             let tier = match name_role(&file.path) {
                 Role::Projector | Role::MtpSidecar => 0,
-                Role::Model if incomplete || label(&file.path).is_none() => 0,
+                Role::Model
+                    if incomplete || label(&file.path).is_none() || adapter_name(&file.path) =>
+                {
+                    0
+                }
                 Role::SplitPart => {
                     let (_, part, parts) = quant::split_part(&file.path)?;
                     match part {
@@ -221,6 +225,14 @@ pub fn wanted_headers(files: &[FileMeta], headers: &Headers) -> Vec<FileMeta> {
         .collect();
     wanted.sort_by_key(|(tier, _)| *tier);
     wanted.into_iter().map(|(_, file)| file.clone()).collect()
+}
+
+/// The GGUF naming convention's `LoRA` type token, or an `adapter` name: only a header read
+/// tells whether such a file is an adapter or a model.
+fn adapter_name(path: &str) -> bool {
+    let name = quant::basename(path).to_ascii_lowercase();
+    name.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| token == "lora" || token == "adapter")
 }
 
 /// Whether a file's role can change which variants a repository offers. A drafter or an

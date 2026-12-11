@@ -24,7 +24,8 @@ const BROKEN_REPO: &str = "fixture/Broken-GGUF";
 const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
 const ADAPTER_REPO: &str = "fixture/Qwen4-35B-A3B-Uncensored-GGUF";
-const TEXT_ONLY: &[&str] = &[ADAPTER_REPO, "fixture/umt5-xxl-encoder-gguf"];
+const DRAFT_REPO: &str = "fixture/Draft-GGUF";
+const TEXT_ONLY: &[&str] = &[ADAPTER_REPO, DRAFT_REPO, "fixture/umt5-xxl-encoder-gguf"];
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 100;
 
@@ -150,6 +151,9 @@ fn listed() -> Vec<Value> {
                       "gguf": gguf(26_817_024, None, "qwen4exp"),
                       "siblings": [{"rfilename": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf"}, {"rfilename": "Qwen4-35B-A3B-Uncensored-Q8_0.gguf"},
                                    {"rfilename": "Qwen4-35B-A3B-Uncensored-LoRA.gguf"}, {"rfilename": "recompute/Qwen4-35B-A3B-Uncensored-LoRA.gguf"}]}));
+    items.push(json!({"id": DRAFT_REPO, "downloads": 10, "pipeline_tag": "text-generation", "tags": ["gguf"],
+                      "gguf": gguf(4_000_000_000, Some(4096), "qwen3"),
+                      "siblings": [{"rfilename": "Draft-Q4_K_M.gguf"}, {"rfilename": "Draft-Q8_0.gguf"}, {"rfilename": "dflash-Draft-Q8_0.gguf"}]}));
     items.push(json!({"id": "ggerganov/whisper.cpp", "downloads": 50, "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper"],
                       "siblings": [{"rfilename": "ggml-base.en.bin"}, {"rfilename": "ggml-tiny.bin"}]}));
     items
@@ -501,6 +505,25 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             ],
         ),
         (ADAPTER_REPO, adapter_repo()),
+        (
+            DRAFT_REPO,
+            vec![
+                file(
+                    "Draft-Q4_K_M.gguf",
+                    model("qwen3", "Draft", 3).file(60, 8_000),
+                ),
+                file(
+                    "Draft-Q8_0.gguf",
+                    model("qwen3", "Draft", 3).file(61, 9_000),
+                ),
+                file(
+                    "dflash-Draft-Q8_0.gguf",
+                    Gguf::new(3)
+                        .text("general.architecture", "dflash")
+                        .file(62, 700),
+                ),
+            ],
+        ),
         (
             "fixture/umt5-xxl-encoder-gguf",
             vec![file(
@@ -3709,6 +3732,15 @@ async fn an_adapter_is_never_a_build_its_default_or_its_size() {
         .unwrap();
     let repo = entry(&opened, ADAPTER_REPO);
     assert_eq!(repo["metadata_note"], Value::Null);
+    let adapters = repo["adapters"].as_array().unwrap();
+    assert_eq!(adapters.len(), 2, "{repo}");
+    assert!(
+        adapters
+            .iter()
+            .all(|adapter| adapter["architecture"] == "qwen4exp"
+                && adapter["adapter_type"] == "lora"
+                && adapter["bytes"] == 900)
+    );
     let files: Vec<&str> = repo["quants"]
         .as_array()
         .unwrap()
@@ -3854,5 +3886,82 @@ fn exl3_branches_list_one_variant_per_bitrate_with_its_commit() {
     assert_eq!(
         entry.revision.as_deref(),
         Some("ae608a6054100aa0a60ec63f7cabb45d44a35a3a")
+    );
+}
+
+#[tokio::test]
+async fn a_requested_drafter_joins_the_set_as_a_draft_model_and_detail_lists_it() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let opened = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(DRAFT_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let repo = entry(&opened, DRAFT_REPO);
+    let q4 = quant(repo, "Draft-Q4_K_M.gguf");
+    assert_eq!(q4["drafters"][0]["file"], "dflash-Draft-Q8_0.gguf");
+    assert_eq!(q4["drafters"][0]["kind"], "dflash");
+    assert_eq!(q4["drafters"][0]["spec_type"], "draft-dflash");
+    assert_eq!(q4["drafters"][0]["bytes"], 700);
+    assert_eq!(q4["default_drafter"], "dflash-Draft-Q8_0.gguf");
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let pull_from = |repo: &str, files: Vec<&str>| PullRequest {
+        repo: repo.into(),
+        file: None,
+        files: Some(files.into_iter().map(str::to_owned).collect()),
+        revision: None,
+        expected_generation: store.generation(),
+        then: None,
+        skip_projector: false,
+    };
+    let plain = library
+        .pull(
+            store.clone(),
+            pull_from(DRAFT_REPO, vec!["Draft-Q4_K_M.gguf"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        plain["files"].as_array().unwrap().len(),
+        1,
+        "a drafter is opt-in"
+    );
+    wait_for_pull(&library, plain["pull"].as_str().unwrap()).await;
+    let started = library
+        .pull(
+            store.clone(),
+            pull_from(
+                DRAFT_REPO,
+                vec!["Draft-Q4_K_M.gguf", "dflash-Draft-Q8_0.gguf"],
+            ),
+        )
+        .await
+        .unwrap();
+    assert_ne!(started["pull"], plain["pull"]);
+    let finished = wait_for_pull(&library, started["pull"].as_str().unwrap()).await;
+    assert_eq!(finished["state"], "complete", "{finished}");
+    let set = store
+        .artifact_set(finished["set"].as_str().unwrap())
+        .unwrap();
+    let members: Vec<_> = set
+        .specification
+        .members
+        .iter()
+        .map(|member| (member.name.as_str(), member.role))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            ("Draft-Q4_K_M.gguf", ArtifactRole::Model),
+            ("dflash-Draft-Q8_0.gguf", ArtifactRole::DraftModel),
+        ]
     );
 }

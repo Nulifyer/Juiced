@@ -6,7 +6,7 @@ mod layouts;
 mod listing;
 mod local;
 pub(crate) mod native;
-mod quant;
+pub(crate) mod quant;
 mod removal;
 pub(crate) mod resolve;
 #[cfg(test)]
@@ -356,6 +356,7 @@ struct Entry {
     retry_after: Option<Duration>,
     files_truncated: Option<bool>,
     variants: Option<Vec<quant::Variant>>,
+    adapters: Vec<resolve::Adapter>,
     parameters: Option<u64>,
     estimate: Option<listing::Estimate>,
 }
@@ -365,6 +366,17 @@ impl Entry {
     fn architecture(&self) -> Option<&str> {
         self.summary.as_ref()?.architecture.as_deref()
     }
+}
+
+pub(crate) fn adapter_mismatch(adapter: Option<&str>, model: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "adapter_architecture_mismatch",
+        format!(
+            "This adapter was trained for the {} architecture, but the model is {model}. An adapter only works on a model of its own architecture.",
+            adapter.unwrap_or("an unknown")
+        ),
+    )
 }
 
 /// Why a variant can't run: no engine takes its task in this file format.
@@ -459,6 +471,7 @@ fn repo_entry(repo: &str, info: &RepoInfo) -> Entry {
         variants: None,
         parameters: None,
         estimate: None,
+        adapters: Vec::new(),
     }
 }
 
@@ -1533,6 +1546,7 @@ impl Library {
             variants: None,
             parameters: repo.parameters,
             estimate: None,
+            adapters: Vec::new(),
         };
         if let Some(info) = self.hub.cached_info(&repo.id) {
             let headers = self.cached_headers(store, &info.files);
@@ -2125,6 +2139,33 @@ impl Library {
             .collect();
         variants.splice(0..0, bundles);
         variants.extend(checkpoint::variants(&info.files, &info.summary));
+        if let [file] = requested.as_slice()
+            && let Some(adapter) = resolve::adapters(&info.files, &pass.headers)
+                .into_iter()
+                .find(|adapter| &adapter.file.path == file)
+        {
+            let Some(FollowUp::Attach { architecture, .. }) = &then else {
+                return Err(library_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "library_adapter_needs_model",
+                    "This file is an adapter. Attach it to an installed model with the same architecture instead of adding it as a model.",
+                ));
+            };
+            if adapter.architecture.as_deref() != Some(architecture.as_str()) {
+                return Err(adapter_mismatch(
+                    adapter.architecture.as_deref(),
+                    architecture,
+                ));
+            }
+            variants.push(quant::Variant {
+                label: Some("adapter".into()),
+                primary: file.clone(),
+                files: vec![adapter.file],
+                parts: 1,
+                complete: true,
+                ..quant::Variant::default()
+            });
+        }
         mark_engineless(
             &request.repo,
             listing::classify(&info.summary),
@@ -2136,6 +2177,7 @@ impl Library {
                 .files
                 .iter()
                 .chain(variant.projectors.iter())
+                .chain(variant.drafters.iter().map(|drafter| &drafter.file))
                 .chain(variant.table.iter().flat_map(|slot| &slot.candidates))
                 .any(|known| &known.path == file)
         };
@@ -2172,7 +2214,7 @@ impl Library {
             return Err(library_error(
                 StatusCode::NOT_FOUND,
                 "library_file_not_found",
-                "Select a model file. A projector or table downloads with the model it belongs to.",
+                "Select a model file. A projector, drafter or table downloads with the model it belongs to.",
             ));
         }
         let variant = holding
@@ -2223,10 +2265,13 @@ impl Library {
             .await?;
         let variant = &variant;
         let mut key = format!("{}@{revision}:{}", request.repo, variant.primary);
-        let projector = (variant.roles.last() == Some(&ArtifactRole::Projector))
-            .then(|| variant.files.last())
-            .flatten();
-        for companion in variant.table_file().into_iter().chain(projector) {
+        let companions = variant
+            .files
+            .iter()
+            .zip(&variant.roles)
+            .filter(|(_, role)| matches!(role, ArtifactRole::Projector | ArtifactRole::DraftModel))
+            .map(|(file, _)| file);
+        for companion in variant.table_file().into_iter().chain(companions) {
             key.push('+');
             key.push_str(&companion.path);
         }
@@ -2582,20 +2627,7 @@ impl Library {
         match projectors.as_slice() {
             [] => {}
             [projector] => {
-                if chosen.names.len() != chosen.files.len() {
-                    chosen.names = member_names(&chosen.files);
-                }
-                if chosen.roles.len() != chosen.files.len() {
-                    chosen.roles = (0..chosen.files.len())
-                        .map(|index| {
-                            if index == 0 {
-                                ArtifactRole::Model
-                            } else {
-                                ArtifactRole::WeightShard
-                            }
-                        })
-                        .collect();
-                }
+                companion_slots(&mut chosen);
                 let name = quant::basename(&projector.path);
                 let name = if crate::runtime_arguments::valid_member_name(name)
                     && !chosen.names.iter().any(|known| known == name)
@@ -2609,6 +2641,30 @@ impl Library {
                 chosen.names.push(name);
             }
             _ => return Err(invalid("Select at most one projector for this model.")),
+        }
+        let drafters: Vec<&quant::FileMeta> = variant
+            .drafters
+            .iter()
+            .map(|drafter| &drafter.file)
+            .filter(|file| requested.contains(&file.path))
+            .collect();
+        match drafters.as_slice() {
+            [] => {}
+            [drafter] => {
+                companion_slots(&mut chosen);
+                let name = quant::basename(&drafter.path);
+                let name = if crate::runtime_arguments::valid_member_name(name)
+                    && !chosen.names.iter().any(|known| known == name)
+                {
+                    name.to_owned()
+                } else {
+                    "draft.gguf".to_owned()
+                };
+                chosen.files.push((*drafter).clone());
+                chosen.roles.push(ArtifactRole::DraftModel);
+                chosen.names.push(name);
+            }
+            _ => return Err(invalid("Select at most one drafter for this model.")),
         }
         Ok(chosen)
     }
@@ -2889,6 +2945,24 @@ async fn publish_set(store: &Arc<ArtifactStore>, specification: ArtifactSetSpec)
     .unwrap_or(SetState::Failed("artifact_operation_interrupted"))
 }
 
+/// Gives a variant explicit member names and roles before a companion joins its files.
+fn companion_slots(variant: &mut quant::Variant) {
+    if variant.names.len() != variant.files.len() {
+        variant.names = member_names(&variant.files);
+    }
+    if variant.roles.len() != variant.files.len() {
+        variant.roles = (0..variant.files.len())
+            .map(|index| {
+                if index == 0 {
+                    ArtifactRole::Model
+                } else {
+                    ArtifactRole::WeightShard
+                }
+            })
+            .collect();
+    }
+}
+
 fn member_names(files: &[quant::FileMeta]) -> Vec<String> {
     let label = |value: &str| {
         !value.is_empty()
@@ -2976,6 +3050,7 @@ fn apply_info(
                 );
             }
             entry.variants = Some(variants);
+            entry.adapters = resolve::adapters(&info.files, headers);
             if entry.summary.is_none() {
                 entry.summary = Some(info.summary.clone());
             } else if let Some(summary) = &mut entry.summary {
@@ -3017,6 +3092,7 @@ fn attach_local(
                         .files
                         .into_iter()
                         .chain(variant.projectors)
+                        .chain(variant.drafters.into_iter().map(|drafter| drafter.file))
                         .chain(tables)
                 })
                 .collect();
@@ -3064,6 +3140,7 @@ fn attach_local(
             files_truncated: None,
             estimate: listing::estimate(&repo, None, &variants),
             variants: Some(variants),
+            adapters: Vec::new(),
             parameters: None,
         });
     }
@@ -3139,6 +3216,11 @@ fn entry_json(
         "retry_after": entry.retry_after.map(|wait| wait.as_secs().max(1)),
         "files_truncated": entry.files_truncated,
         "quants": variants,
+        "adapters": entry.adapters.iter().map(|adapter| json!({
+            "file": adapter.file.path, "bytes": adapter.file.bytes, "sha256": adapter.file.sha256,
+            "architecture": adapter.architecture, "adapter_type": adapter.adapter_type,
+            "alpha": adapter.alpha, "base_model": adapter.base_model,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -3293,6 +3375,15 @@ fn variant_json(
             "file": file.path, "bytes": file.bytes, "sha256": file.sha256,
             "label": quant::label_for(&file.path),
         })).collect::<Vec<_>>(),
+        "drafters": variant.drafters.iter().map(|drafter| json!({
+            "file": drafter.file.path, "bytes": drafter.file.bytes, "sha256": drafter.file.sha256,
+            "label": quant::label_for(&drafter.file.path), "kind": drafter.kind,
+            "spec_type": drafter.kind.spec_type(),
+        })).collect::<Vec<_>>(),
+        "default_drafter": variant
+            .default_drafter
+            .and_then(|index| variant.drafters.get(index))
+            .map(|drafter| drafter.file.path.as_str()),
         "local": local,
         "jobs": jobs,
     })
