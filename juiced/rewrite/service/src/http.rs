@@ -234,6 +234,10 @@ macro_rules! define_routes {
         fn native_routes() -> Router<AppState> {
             let router = Router::new();
             $(let router = router.route($path, $method($handler).layer(DefaultBodyLimit::max(if $path == "/juiced/library/upload" { usize::MAX } else if $path == "/audio/transcriptions" || crate::media::upload_route($path) { crate::admission::SPEECH_INGRESS_BYTES } else { crate::admission::JSON_INGRESS_BYTES })));)*
+            // Engines install only from their upstream releases; importing a prepared bundle
+            // stays a test seam for the package store.
+            #[cfg(feature = "test-fixture")]
+            let router = router.route("/juiced/runtime-packages/import", post(runtime_import));
             router
         }
     };
@@ -273,9 +277,11 @@ define_routes! {
     (get, "/models/{model}/runtime", model_runtime, "operator"),
     (post, "/models/{model}/runtime", model_runtime_set, "operator"),
     (get, "/juiced/runtime-packages", runtime_packages, "operator"),
-    (post, "/juiced/runtime-packages/import", runtime_import, "operator"),
     (get, "/juiced/engines", engines, "operator"),
     (post, "/juiced/engines/install", engine_install, "operator"),
+    (post, "/juiced/engines/updates", engine_updates, "operator"),
+    (post, "/juiced/engines/remove", engine_remove, "operator"),
+    (post, "/juiced/engines/switch", engine_switch, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
     (get, "/juiced/models/removal", model_removal_plan, "operator"),
     (post, "/juiced/models/removal", model_removal_plans, "operator"),
@@ -1284,12 +1290,14 @@ async fn runtime_packages(State(state): State<AppState>) -> Result<Response, Api
         .into_response()
         .await
 }
+#[cfg(feature = "test-fixture")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RuntimeImportRequest {
     specification_file: PathBuf,
     expected_generation: u64,
 }
+#[cfg(feature = "test-fixture")]
 async fn runtime_import(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<RuntimeImportRequest>,
@@ -1302,10 +1310,17 @@ async fn runtime_import(
         .await
 }
 async fn engines(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    state.manager.refresh_engine_updates().await;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(state.manager.engines().await?),
     ))
+}
+async fn engine_updates(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineUpdateCheck>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.check_engine_updates(request).await.map(Json)
 }
 async fn engine_install(
     State(state): State<AppState>,
@@ -1313,6 +1328,29 @@ async fn engine_install(
 ) -> Result<Response, ApiError> {
     let (status, body) = state.manager.install_engine(request).await?;
     Ok((status, Json(body)).into_response())
+}
+async fn engine_remove(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineRemove>,
+) -> Result<Json<Value>, ApiError> {
+    let engine = crate::engines::catalog::Engine::parse(&request.engine).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "unknown_engine",
+            format!("{} is not a Juiced engine.", request.engine),
+        )
+    })?;
+    state
+        .manager
+        .remove_engine_builds(engine, &request.backend, request.package.as_deref())
+        .await
+        .map(Json)
+}
+async fn engine_switch(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineSwitch>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.switch_engine_models(request).await.map(Json)
 }
 async fn model_add(
     State(state): State<AppState>,
@@ -2132,6 +2170,7 @@ pub(crate) async fn forward_prioritized(
         body
     };
     let model = request_model(&original_body)?;
+    let requested = model.to_string();
     let (base, mut lease, body) = if manager.memory_protected() {
         let prepared = manager.prepare_protected_request(&model, operation, &original_body)?;
         let (base, lease, normalized) = manager.begin_protected_request(prepared).await?;
@@ -2170,13 +2209,18 @@ pub(crate) async fn forward_prioritized(
             )
         })?;
     }
-    if lease.adapter() == crate::config::Provider::Vllm
+    let context_flag = match lease.adapter() {
+        crate::config::Provider::Vllm => Some("--max-model-len"),
+        crate::config::Provider::Sglang => Some("--context-length"),
+        _ => None,
+    };
+    if let Some(flag) = context_flag
         && let Some(prepared) = crate::vllm::prepare_request(
             &manager.client,
             &base,
             &body,
             matches!(operation, Operation::Chat | Operation::Completion),
-            crate::vllm::max_model_len(lease.worker_arguments()),
+            crate::vllm::context_argument(lease.worker_arguments(), flag),
         )
         .await
     {
@@ -2244,13 +2288,19 @@ pub(crate) async fn forward_prioritized(
             Operation::Chat | Operation::Completion | Operation::Responses
         ))
     .then(crate::engine_usage::Tail::default);
+    let rename = matches!(
+        lease.adapter(),
+        crate::config::Provider::MistralRs | crate::config::Provider::ExLlamaV3
+    )
+    .then(|| crate::model_rename::ModelRename::new(&requested));
     let tracked = stream::unfold(
-        (upstream.bytes_stream(), lease, false, tail),
-        move |(mut upstream, mut lease, failed, mut tail): (
+        (upstream.bytes_stream(), lease, false, tail, rename),
+        move |(mut upstream, mut lease, failed, mut tail, mut rename): (
             _,
             RequestLease,
             bool,
             Option<crate::engine_usage::Tail>,
+            Option<crate::model_rename::ModelRename>,
         )| async move {
             if failed {
                 return None;
@@ -2270,9 +2320,13 @@ pub(crate) async fn forward_prioritized(
                     if let Some(tail) = tail.as_mut() {
                         tail.push(&bytes);
                     }
+                    let bytes = match rename.as_mut() {
+                        Some(rename) => Bytes::from(rename.push(&bytes)),
+                        None => bytes,
+                    };
                     Some((
                         Ok::<_, std::io::Error>(bytes),
-                        (upstream, lease, false, tail),
+                        (upstream, lease, false, tail, rename),
                     ))
                 }
                 Some(Err(timed_out)) => {
@@ -2286,7 +2340,7 @@ pub(crate) async fn forward_prioritized(
                     );
                     Some((
                         Err(std::io::Error::other("The engine response was interrupted")),
-                        (upstream, lease, true, None),
+                        (upstream, lease, true, None, None),
                     ))
                 }
                 None => {
@@ -2302,7 +2356,9 @@ pub(crate) async fn forward_prioritized(
                         },
                         Some(status.as_u16()),
                     );
-                    None
+                    let held = rename.map(crate::model_rename::ModelRename::finish)?;
+                    (!held.is_empty())
+                        .then(|| (Ok(Bytes::from(held)), (upstream, lease, true, None, None)))
                 }
             }
         },

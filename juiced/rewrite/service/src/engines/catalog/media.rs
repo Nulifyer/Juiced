@@ -1,23 +1,23 @@
 use super::{ArchiveFormat, Build, Engine, EngineInfo, THEROCK_GFX1150, linux, with_runtime};
 use crate::config::Provider;
 
-const WHISPER: &str = "lemonade-sdk/whisper.cpp-rocm";
-const WHISPER_TAG: &str = "v1.8.4";
+const WHISPER: &str = super::ENGINE_BUILDS;
+const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
 const SD: &str = "lemonade-sdk/stable-diffusion.cpp";
-const SD_TAG: &str = "master-957-90e86d1";
-const KOKOROS: &str = "lemonade-sdk/Kokoros";
-const KOKOROS_TAG: &str = "b21";
-const PARAKEET: &str = "mudler/parakeet.cpp";
-const PARAKEET_TAG: &str = "v0.6.1";
-const MOONSHINE: &str = "lemonade-sdk/moonshine-server-rocm";
-const MOONSHINE_TAG: &str = "moonshine0.0.62";
-const FUTO: &str = "Nulifyer/Juiced";
-const FUTO_TAG: &str = "engine-futo-26d75933c16b";
-const ACESTEP: (&str, &str) = ("pwilkin/acestep.cpp", "v0.1.1");
-const THINKSOUND: (&str, &str) = ("pwilkin/thinksound.cpp", "v0.1.2");
-const TRELLIS: (&str, &str) = ("pwilkin/trellis.cpp", "v0.4.3");
-const OPENMOSS: (&str, &str) = ("pwilkin/openmoss", "v0.3.0");
-const THENOISE: (&str, &str) = ("lemonade-sdk/thenoise", "thenoise-0.10.1-rocm10.1.0");
+const SD_TAG: &str = "master-1202-711e3f3";
+const KOKOROS: &str = super::ENGINE_BUILDS;
+const KOKOROS_TAG: &str = "kokoros-b21";
+const PARAKEET: &str = super::ENGINE_BUILDS;
+const PARAKEET_TAG: &str = "parakeet.cpp-v0.6.1";
+const MOONSHINE: &str = super::ENGINE_BUILDS;
+const MOONSHINE_TAG: &str = "moonshine-server-moonshine0.1.5";
+const FUTO: &str = "Nulifyer/futo-transcribe";
+const FUTO_TAG: &str = "2026.11.12-2763a3e277ce";
+const ACESTEP: (&str, &str) = (super::ENGINE_BUILDS, "acestep.cpp-v0.1.2");
+const THINKSOUND: (&str, &str) = (super::ENGINE_BUILDS, "thinksound.cpp-v0.1.2");
+const TRELLIS: (&str, &str) = (super::ENGINE_BUILDS, "trellis.cpp-v0.8.1");
+const OPENMOSS: (&str, &str) = (super::ENGINE_BUILDS, "openmoss-v0.3.0");
+const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.18.0-rocm10.1.0");
 
 macro_rules! whisper_rocm {
     ($target:literal, $bytes:literal, $sha:literal) => {
@@ -27,7 +27,7 @@ macro_rules! whisper_rocm {
             Some($target),
             (WHISPER, WHISPER_TAG),
             (
-                concat!("whisper-v1.8.4-linux-rocm-", $target, ".tar.gz"),
+                concat!("whisper-v1.9.6-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -44,7 +44,7 @@ macro_rules! sd_cuda {
             Some($sm),
             (SD, SD_TAG),
             (
-                concat!("sd-master-90e86d1-ubuntu-cuda-", $sm, "-x64.tar.xz"),
+                concat!("sd-master-711e3f3-ubuntu-cuda-", $sm, "-x64.tar.xz"),
                 $bytes,
                 $sha,
             ),
@@ -78,6 +78,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "whisper-server",
         accepts_experimental: false,
         licenses: &["MIT"],
+        display: "whisper.cpp",
+        purpose: "Speech to text",
+        tasks: &["transcription"],
+        formats: &["whisper GGML"],
+        upstream: "https://github.com/ggml-org/whisper.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::StableDiffusionCpp,
@@ -93,6 +99,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "sd-server",
         accepts_experimental: false,
         licenses: &["MIT"],
+        display: "sd.cpp",
+        purpose: "Images",
+        tasks: &["images"],
+        formats: &["GGUF", "safetensors"],
+        upstream: "https://github.com/leejet/stable-diffusion.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Kokoros,
@@ -103,6 +115,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "koko",
         accepts_experimental: false,
         licenses: &["Apache-2.0", "GPL-3.0-or-later"],
+        display: "Kokoro",
+        purpose: "Text to speech",
+        tasks: &["speech"],
+        formats: &["ONNX"],
+        upstream: "https://github.com/lucasjinreal/Kokoros",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Parakeet,
@@ -113,6 +131,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "parakeet-server",
         accepts_experimental: true,
         licenses: &["MIT"],
+        display: "Parakeet",
+        purpose: "Speech to text",
+        tasks: &["transcription"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/mudler/parakeet.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Moonshine,
@@ -123,6 +147,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "moonshine-server",
         accepts_experimental: false,
         licenses: &["BSD-3-Clause", "MIT", "PSF-2.0"],
+        display: "Moonshine",
+        purpose: "Speech to text",
+        tasks: &["transcription"],
+        formats: &["ONNX folder"],
+        upstream: "https://github.com/moonshine-ai/moonshine",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Asr4all,
@@ -133,6 +163,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "futo-server",
         accepts_experimental: true,
         licenses: &["MIT"],
+        display: "FUTO transcribe",
+        purpose: "Speech to text, English only",
+        tasks: &["transcription"],
+        formats: &["GGUF"],
+        upstream: "https://gitlab.futo.org/keyboard/transcribe.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::AceStep,
@@ -143,6 +179,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "ace-server",
         accepts_experimental: true,
         licenses: &["MIT"],
+        display: "ACE-Step",
+        purpose: "Music",
+        tasks: &["music"],
+        formats: &["GGUF folder"],
+        upstream: "https://github.com/pwilkin/acestep.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::ThinkSound,
@@ -154,6 +196,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         accepts_experimental: true,
         // The repository declares no license.
         licenses: &["NOASSERTION"],
+        display: "ThinkSound",
+        purpose: "Sound effects",
+        tasks: &["sound"],
+        formats: &["GGUF folder"],
+        upstream: "https://github.com/pwilkin/thinksound.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Trellis,
@@ -164,6 +212,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "trellis-server",
         accepts_experimental: true,
         licenses: &["MIT"],
+        display: "TRELLIS",
+        purpose: "Image to 3D mesh",
+        tasks: &["3d"],
+        formats: &["GGUF folder"],
+        upstream: "https://github.com/pwilkin/trellis.cpp",
+        note: None,
     },
     EngineInfo {
         engine: Engine::OpenMoss,
@@ -174,6 +228,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "moss-tts-server",
         accepts_experimental: true,
         licenses: &["Apache-2.0"],
+        display: "OpenMOSS",
+        purpose: "Text to speech and sound effects",
+        tasks: &["speech", "sound"],
+        formats: &["GGUF folder"],
+        upstream: "https://github.com/pwilkin/openmoss",
+        note: None,
     },
     EngineInfo {
         engine: Engine::TheNoise,
@@ -184,6 +244,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "thenoise",
         accepts_experimental: false,
         licenses: &["Apache-2.0"],
+        display: "TheNoise",
+        purpose: "Images from split diffusion safetensors",
+        tasks: &["images"],
+        formats: &["safetensors folder"],
+        upstream: "https://github.com/lemonade-sdk/thenoise",
+        note: Some("The first image after loading is slow while PyTorch compiles kernels."),
     },
 ];
 
@@ -195,9 +261,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (WHISPER, WHISPER_TAG),
         (
-            "whisper-v1.8.4-linux-cpu-x86_64.tar.gz",
-            4365860,
-            "88df3f571d58871cd3f43e4a028df5dfe1463b24f8fd7df5dc4b7a2fb068ea0d",
+            "whisper-v1.9.6-linux-cpu-x86_64.tar.gz",
+            8263738,
+            "6675032670f7d45de970b62f293f266ff9784d03364379556abaa53416c7b8ee",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -207,31 +273,46 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (WHISPER, WHISPER_TAG),
         (
-            "whisper-v1.8.4-linux-vulkan-x86_64.tar.gz",
-            43770408,
-            "55d0bdf9be7092ed8148b27d26353f5755446381eb9e1e5b6b00d5c761d813b1",
+            "whisper-v1.9.6-linux-vulkan-x86_64.tar.gz",
+            18759039,
+            "f822d430290c50de13af0a37fed90fc55d753cbf76b0fce05f15680f90796bee",
         ),
         ArchiveFormat::TarGz,
     ),
     whisper_rocm!(
         "gfx110X",
-        242211592,
-        "16a57d2a735ef795e91764b7531f68ce3b9a2cd83d83fbe0bf33a72d842627ef"
+        291099959,
+        "6665f98e07ccadc238e5561cb928eaa74bbde0f390c45f1eef8e2227305f25e7"
     ),
     whisper_rocm!(
         "gfx1150",
-        163015148,
-        "6fc0c151031bcbcf41469a531d585da8c63a6e782c33276404131f73da67a13a"
+        165021721,
+        "04f31ace90b5e381999e5dee5e73238dcc765d23b12f26e819254c0cf2c98f26"
     ),
     whisper_rocm!(
         "gfx1151",
-        165015634,
-        "efe7690aa11557309df727b9a4663c1e5e9910f26f6755b9226fcdaa92657e74"
+        168687521,
+        "68503fde7503ed9f0fdc81d969b647a47c39c98cb00513de74b3013c7f023b43"
     ),
     whisper_rocm!(
         "gfx120X",
-        551429010,
-        "9d136701ceff188a6727ec7e80b005d77a464e1bc7dc4c2ea2815bebe3788290"
+        592779467,
+        "7d974d20c4cb0a06bf2b2f7182a394ef035fd87f7e0117350377f1837dc93dcf"
+    ),
+    whisper_rocm!(
+        "gfx103X",
+        321192911,
+        "2912bb02f5e2c2d918156437d0bd02430b0d57aa05ecf7cf63ad5b1caead0fd1"
+    ),
+    whisper_rocm!(
+        "gfx908",
+        168514110,
+        "ce838aa96419147598b24d3b2632755a8cbb432aa89aad5460cb581385f9799a"
+    ),
+    whisper_rocm!(
+        "gfx90a",
+        283850639,
+        "ede3a13c6cd14d9b770dbc93943e35be2c6c4304fca3eb29f0bee6763e7d7a34"
     ),
     linux(
         Engine::StableDiffusionCpp,
@@ -239,9 +320,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64.zip",
-            26130363,
-            "763058cdf90250c0cd9d351b3c3c71d36962150d2e02d85948ac9bb40038527e",
+            "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip",
+            30465042,
+            "b11b76777b8a0d8ec1655a35e14b824eb7d0edc3cee66972374a26759924cb4b",
         ),
         ArchiveFormat::Zip,
     ),
@@ -252,9 +333,9 @@ pub(super) const BUILDS: &[Build] = &[
             Some("gfx1150"),
             (SD, SD_TAG),
             (
-                "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
-                236552254,
-                "8c5605c92fc2605f1c96653d76e1ccb6c1a6aa998ba63d581de41143071ac720",
+                "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
+                306864969,
+                "a68d77dc7540957e962147ed9de50317a4e5ceb27b5f6a333c97de7cafe9c816",
             ),
             ArchiveFormat::Zip,
         ),
@@ -266,51 +347,51 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
-            36995490,
-            "9af42e767d12b149648b9bdc44390921a91ac138c0873f8823296f3856cea965",
+            "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+            41082115,
+            "e461cf8d122ed01b00602ba1458fff69ec10d816d1283838201f6ed150970faf",
         ),
         ArchiveFormat::Zip,
     ),
     sd_cuda!(
         "sm_75",
-        584578272,
-        "2f9f669e599152beac04f78b47fb06a9334bf1e6ddfef60766207d53d69a0c06"
+        592350596,
+        "439802c972d4e80e8b0c9e6211547dd63af6060ef742a6f843654eb94d25b518"
     ),
     sd_cuda!(
         "sm_80",
-        583804924,
-        "13fd656d22ee87d895712b55368d480293e7fa5036ca0eadd88c15f15b480d7d"
+        591852412,
+        "ef869d2a13d9f53aa3812cffc0c0060ea66989f022fdf587fff9fb8f3ef27b07"
     ),
     sd_cuda!(
         "sm_86",
-        582930992,
-        "4d9a4c4ba92c8cd2062170e51c589ce4cfb2f5826e5ea95f9bc60b36d37ff358"
+        590796168,
+        "9bf5d627b597542d57268519d402c3e372d5b466bb8be0282ecb02e3b614854d"
     ),
     sd_cuda!(
         "sm_89",
-        582907468,
-        "bd395f10cfb1dd8b401bac4c00dcd8fdffa09b68c1f0fe2b76a6e7d799e087c4"
+        590510392,
+        "293abe86b826b2e30fa69baa62b874893648089c170e15f4d2b3ae704ad0ae68"
     ),
     sd_cuda!(
         "sm_90",
-        584185972,
-        "8ac73c3d35e545f6811a9ff5e6acc2a74043cbb30c24965e1c04f19a54137ad1"
+        591845852,
+        "c79fd606d33b5b8428df963bee69f3898ba505299ad37e2ead492f552bbfcf8f"
     ),
     sd_cuda!(
         "sm_100",
-        585864468,
-        "50dba32391c64701fde3c365bc972966877cab847ca2b366fee8b9312223ef90"
+        592850608,
+        "3f094cd1b257f64e9026dd9cab236414da2c55cd24d8a8abbe85da6e94b6fb03"
     ),
     sd_cuda!(
         "sm_120",
-        585048376,
-        "20b6e9136bf93b484c63340f3fca8f2256d5509f206d67ff67818df217b8612b"
+        593382052,
+        "8a752e1b016e593d25923839e44b2f8698224cb9cbdb0235f303be4fdfc5630e"
     ),
     sd_cuda!(
         "sm_121",
-        585213856,
-        "216202b21427afa4b747f9d25ff79ebfa195f04a84aa1599ba8653985ecd2bbd"
+        593472116,
+        "bdf840665cce566a9a96a2fdd7d173f016098d8ecf2df0ef57f4e6536e8cc38f"
     ),
     linux(
         Engine::Kokoros,
@@ -338,16 +419,16 @@ pub(super) const BUILDS: &[Build] = &[
         ),
         ArchiveFormat::TarGz,
     ),
-    // FUTO publishes no builds; Juiced's engine release workflow builds the pinned source.
+    // FUTO publishes source only; Nulifyer/futo-transcribe builds each new commit.
     linux(
         Engine::Asr4all,
         "cpu",
         None,
         (FUTO, FUTO_TAG),
         (
-            "engine-futo-26d75933c16b-linux-x86_64.tar.gz",
-            2167861,
-            "17202f6584a42ad428cd7217f94a9adfdecd30bb75046e1fe4a267bcd126b1f4",
+            "futo-transcribe-2026.11.12-2763a3e277ce-linux-x86_64.tar.gz",
+            2167801,
+            "7fc8ecf774433f71f8534fe1369257f77f12e26dd92c7054d39a313b490e84e8",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -357,9 +438,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (MOONSHINE, MOONSHINE_TAG),
         (
-            "moonshine-server-moonshine0.0.62-linux-x64.tar.gz",
-            132320778,
-            "c19d6f333002af3209ee029be0e4f5967926edf29395de7401c83b5f9fc21191",
+            "moonshine-server-moonshine0.1.5-linux-x64.tar.gz",
+            63011055,
+            "21d1657317cc81e4503cc6aaf44d75b627bdbf75cb847484fa8049c8d915d9d5",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -374,8 +455,8 @@ pub(super) const BUILDS: &[Build] = &[
         ACESTEP,
         (
             "acestep-cuda-linux-x64.tar.gz",
-            649102497,
-            "1b94e862a09b76583ba314a6f49c7cb599a234d6fbf3950adf67c3965af5e1a8",
+            633239878,
+            "2f06f56d5fb0ab1a5eaa59f02133d5b9f83205cb4d36db11cc66fa2367c2d33d",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -386,8 +467,8 @@ pub(super) const BUILDS: &[Build] = &[
         ACESTEP,
         (
             "acestep-vulkan-linux-x64.tar.gz",
-            24657417,
-            "398520b322058c1a6d7303849354b9d0afffc99b33870a94b50680932e6b2e41",
+            14530999,
+            "fc9c4e4b6c9a31cf4844d1e05ee56bd68655fb3f70b8fe65049a5926a09672ff",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -422,8 +503,8 @@ pub(super) const BUILDS: &[Build] = &[
         TRELLIS,
         (
             "trellis-cuda-linux-x64.tar.gz",
-            727022028,
-            "454c161b2179551db5e80786bba16ae81eaf28ab8fdb685d371b30d58769fbaa",
+            715328705,
+            "5257d222a7a4becb9a125aa80b24328f91da22987777d86b312bad4ab237edae",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -435,8 +516,8 @@ pub(super) const BUILDS: &[Build] = &[
             TRELLIS,
             (
                 "trellis-rocm-linux-x64.tar.gz",
-                167709000,
-                "e8c2fb16cd3ac5e620af1e07a3c002f845c189485dc988b316f469734fbfbc17",
+                194792838,
+                "128ec2abd7364186ca9b079855f3f4564d7589cef88ee0f62c380c644b4be884",
             ),
             ArchiveFormat::TarGz,
         ),
@@ -449,8 +530,8 @@ pub(super) const BUILDS: &[Build] = &[
         TRELLIS,
         (
             "trellis-vulkan-linux-x64.tar.gz",
-            24501893,
-            "a614549056da47950d7506d73ba923298a85859024b6a2ca782a0f7c9604f602",
+            16128213,
+            "8c2ed7f76ab9f09d3e24dae82b1a52a75d308e853bdfd289e26d57b1f422f33b",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -486,9 +567,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1150"),
         THENOISE,
         (
-            "thenoise-0.10.1-rocm10.1.0-gfx1150-x64.tar.gz",
-            1776558343,
-            "31f166eec1ce4d95ccb8484f38537114a503fff689760fb97a19e184fea5c3d7",
+            "thenoise-0.18.0-rocm10.1.0-gfx1150-x64.tar.gz",
+            1839322901,
+            "0e1747a91155d467f075ab97852c34012424ba47de1ac40f4034b2488b39e1f5",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -498,9 +579,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1151"),
         THENOISE,
         (
-            "thenoise-0.10.1-rocm10.1.0-gfx1151-x64.tar.gz",
-            1799006517,
-            "7c64ed264f442c1e899e6996115bbaa78a740ce464f01b0ad00d5eb0fde7c63e",
+            "thenoise-0.18.0-rocm10.1.0-gfx1151-x64.tar.gz",
+            1861830718,
+            "fc2896d622f89174a931996765a39a222678c4705fb6d0a73f00e0616fb2963f",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -510,9 +591,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1152"),
         THENOISE,
         (
-            "thenoise-0.10.1-rocm10.1.0-gfx1152-x64.tar.gz",
-            1776377795,
-            "c9f1ffc63cdd29299027502d41933cb305a46397582ac6bb565b3c145fb45332",
+            "thenoise-0.18.0-rocm10.1.0-gfx1152-x64.tar.gz",
+            1839196453,
+            "02f1e1808c287e152ba37f809679419d700d5d1baf0755c5f09a09df08f70a5e",
         ),
         ArchiveFormat::TarGz,
     ),

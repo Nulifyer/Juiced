@@ -8,7 +8,6 @@ import { Downloading, useActiveDownloads } from "./Downloading";
 import { useLocalFiles } from "./LocalModels";
 import { Cache } from "./Cache";
 import { ServiceApis, type ConnectTab } from "./ServiceApis";
-import { InstalledRuntimes } from "./InstalledRuntimes";
 import { Dashboard } from "./Dashboard";
 import { Engines } from "./Backends";
 import { Storage } from "./Storage";
@@ -62,6 +61,7 @@ export function App() {
   const [modelsTab, setModelsTab] = useState<"installed" | "discover" | "downloads" | "aliases">("installed");
   const [discoverTarget, setDiscoverTarget] = useState<DiscoverTarget | undefined>();
   const [backendTab, setBackendTab] = useState<"engines" | "storage">("engines");
+  const [engineFocus, setEngineFocus] = useState<string | null>(null);
   const client = useMemo(() => new Client(base, key), [base, key]);
   const toasts = useToasts();
   const live = useSystemStats(client, online);
@@ -144,6 +144,7 @@ export function App() {
   const openModel = (id: string) => leave(() => { setScreen("models"); setModelsTab("installed"); setSelected(id); });
   const modelsView = (tab: typeof modelsTab) => leave(() => { setDiscoverTarget(undefined); setScreen("models"); setModelsTab(tab); setSelected(""); });
   const openDiscover = (target: DiscoverTarget) => leave(() => { setDiscoverTarget(target); setScreen("models"); setModelsTab("discover"); setSelected(""); });
+  const openEngine = (engine: string) => leave(() => { setEngineFocus(engine); setBackendTab("engines"); setScreen("backend"); setSelected(""); });
   const changed = async () => { await refresh(); await local.reload(); };
   const status = !online ? "Offline" : resources?.paused ? "Paused" : "Online";
   const gpu = live.stats?.gpus[0];
@@ -184,7 +185,7 @@ export function App() {
       {!snapshot ? <Empty title={refreshing ? "Connecting to Juiced" : "Service unavailable"}>{refreshing ? "Reading models and service state…" : "Check the address and API key in Connection settings."}</Empty> : <>
         {screen === "dashboard" && <Dashboard client={client} snapshot={snapshot} stats={live.stats} onOpenModel={openModel} onOpenRequests={() => { setDiagnosticsTab("requests"); setScreen("diagnostics"); }} onOpenConnect={() => { setConnectTab("protocols"); setScreen("connect"); }} onOpenKeys={() => { setConnectTab("keys"); setScreen("connect"); }} onOpenStorage={() => { setBackendTab("storage"); setScreen("backend"); }} />}
         {modelScreen && <div className="model-workspace"><ModelList models={snapshot.models} selected={selected} onSelect={(id) => leave(() => setSelected(id))} mode={screen as "models" | "policy"} mutate={mutate} busy={busy} online={online} idleControl={screen === "policy" ? <IdleDefault client={client} online={online} /> : undefined} budgetControl={screen === "policy" ? <MemoryBudget client={client} online={online} /> : undefined} inventory={installed ? local.data : undefined} onDiscover={() => modelsView("discover")} onEngines={() => leave(() => { setBackendTab("engines"); setScreen("backend"); setSelected(""); })} client={client} resources={snapshot.resources} onRemoved={async (ids) => { if (ids.includes(selected)) setSelected(""); await changed(); }} />
-          {hasInspector && model && <Inspector key={`${model.id}:${epoch}`} model={model} models={snapshot.models} resources={snapshot.resources} busy={busy} online={online} onClose={() => leave(() => setSelected(""))} onDirty={setDirty} mutate={mutate} client={client} stopLoad={loadingModel === model.id ? stopLoad : undefined} inventory={local.data} onRemoved={async () => { setSelected(""); await changed(); }} onChanged={changed} onOpenModel={openModel} onDiscover={openDiscover} />}</div>}
+          {hasInspector && model && <Inspector key={`${model.id}:${epoch}`} model={model} models={snapshot.models} resources={snapshot.resources} busy={busy} online={online} onClose={() => leave(() => setSelected(""))} onDirty={setDirty} mutate={mutate} client={client} stopLoad={loadingModel === model.id ? stopLoad : undefined} inventory={local.data} onRemoved={async () => { setSelected(""); await changed(); }} onChanged={changed} onOpenModel={openModel} onDiscover={openDiscover} onOpenEngine={openEngine} />}</div>}
         {screen === "models" && modelsTab === "discover" && <FindModels key={`${epoch}:${discoverTarget?.repo ?? ""}:${discoverTarget?.file ?? ""}`} initial={discoverTarget} client={client} online={online} onRegistered={changed} onOpenModel={openModel} onDownloads={() => modelsView("downloads")} local={local.data} models={snapshot.models} />}
         {screen === "models" && modelsTab === "downloads" && <Downloading key={epoch} client={client} online={online} onSearch={() => modelsView("discover")} onChanged={() => void changed()} />}
         {screen === "models" && modelsTab === "aliases" && <Aliases key={epoch} client={client} models={snapshot.models} online={online} onOpenModel={openModel} />}
@@ -192,7 +193,7 @@ export function App() {
         {screen === "test" && <ServiceTest key={`${epoch}:${testMode}`} mode={testMode} models={snapshot.models} client={client} online={online} />}
         {screen === "connect" && <ServiceApis key={epoch} base={base} client={client} tab={connectTab} models={snapshot.models} online={online} consoleKey={key} onAdoptKey={(next) => { adoptingKey.current = true; setKey(next); }} />}
         {screen === "backend" && backendTab === "storage" && <Storage key={epoch} client={client} online={online} />}
-        {screen === "backend" && backendTab === "engines" && <Engines key={epoch} client={client} online={online} importer={<InstalledRuntimes client={client} online={online} paused={resources?.paused === true} />} />}
+        {screen === "backend" && backendTab === "engines" && <Engines key={`${epoch}:${engineFocus ?? ""}`} initial={engineFocus} onOpenModel={openModel} client={client} online={online} />}
         {screen === "cache" && <Cache key={epoch} client={client} online={online} models={snapshot.models} />}
       </>}
     </main>

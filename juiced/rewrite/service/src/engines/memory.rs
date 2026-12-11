@@ -5,7 +5,7 @@ use crate::profiles::ModelShape;
 use serde::Serialize;
 
 const MIB: u64 = 1024 * 1024;
-/// llama-server's `--cache-ram` default at b11580 and b12032.
+/// llama-server's `--cache-ram` default from b11580 through b13032.
 pub const ENGINE_CACHE_RAM_MIB: u64 = 8192;
 /// The prompt cache Juiced passes to every llama.cpp launch whose profile leaves
 /// `--cache-ram` unset. Juiced's own session cache keeps long-lived conversation state on

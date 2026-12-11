@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 16);
+    assert_eq!(Engine::all().count(), 21);
 }
 
 #[test]
@@ -66,14 +66,23 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                     &format!("{:x}", Sha256::digest(lock.as_bytes())),
                     lock_sha256
                 );
-                assert!(lock.contains("vllm==0.33.0 \\"));
+                assert!(lock.contains(match build.engine {
+                    Engine::ExLlamaV3 => "exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.0/",
+                    Engine::Sglang => "sglang==1.0.0 \\",
+                    _ => "vllm==0.34.0 \\",
+                }));
                 assert!(lock.contains("ziglang==0.17.1 \\"));
                 for requirement in lock
                     .lines()
                     .filter(|line| !line.starts_with([' ', '#']) && !line.is_empty())
                 {
+                    // A wheel only its project's own release publishes is pinned by URL.
+                    let release_wheel = requirement.contains(" @ https://github.com/")
+                        && requirement.contains("/releases/download/")
+                        && requirement.ends_with(".whl \\");
                     assert!(
-                        requirement.contains("==") && requirement.ends_with(" \\"),
+                        (requirement.contains("==") || release_wheel)
+                            && requirement.ends_with(" \\"),
                         "{requirement}"
                     );
                 }
@@ -90,10 +99,15 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                 assert_eq!(parts[0].bytes, build.archive_bytes);
                 assert!(parts.iter().all(|part| part.asset.starts_with(build.tag)));
             }
+            EnvironmentSource::Vendor { path, sha256 } => {
+                assert!(!path.is_empty() && !path.starts_with('/'));
+                assert_eq!(Some(*sha256), build.sha256);
+                assert_eq!(build.asset, format!("{}.tar.gz", build.tag));
+            }
         }
         assert!(environment.pin().len() > 10);
     }
-    assert_eq!(environments, 5);
+    assert_eq!(environments, 9);
 }
 
 #[test]
@@ -149,7 +163,7 @@ fn rtx_host_offers_vllm_cuda_and_onnxruntime_and_refuses_amd_only_engines() {
     assert!(choice.gpu);
     assert_eq!(choice.package, installed[0].package);
     let onnx = resolve(Engine::OnnxRuntime, "cpu", &host).unwrap();
-    assert_eq!(onnx.asset, "ort-server-0.3.7-linux-x64.tar.gz");
+    assert_eq!(onnx.asset, "ort-server-0.4.0-linux-x64.tar.gz");
     assert_eq!(
         variant(&inventory, "onnxruntime", "cpu").state,
         Availability::Available
@@ -161,10 +175,17 @@ fn strix_point_offers_vllm_rocm_and_hybrid_but_not_gfx1151_only_engines() {
     let host = report(&strix_host(true));
     let inventory = inventory(&host);
     let vllm = resolve(Engine::Vllm, "rocm", &host).unwrap();
-    assert_eq!(vllm.tag, "vllm0.20.1-rocm7.12.0-gfx1150");
+    assert_eq!(vllm.gpu_target, Some("gfx1150"));
     assert_eq!(
         vllm.asset,
-        "vllm0.20.1-rocm7.12.0-gfx1150-x64.part01-of-02.tar.gz"
+        "vllm-portable-rocm-device-all-0.34.1.dev0_g62d4bc3c7.d20261202.rocm103-py314-x64.tar.gz"
+    );
+    assert_eq!(
+        crate::engines::ReleaseEndpoints::from_environment().archive_url(&vllm),
+        format!(
+            "https://rocm.frameworks-nightlies.amd.com/whl-multi-arch-staging/vllm/tarball/{}",
+            vllm.asset
+        )
     );
     assert_eq!(
         variant(&inventory, "vllm", "rocm").state,
@@ -200,14 +221,26 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
     let host = strix_halo();
     let inventory = inventory(&host);
     let ds4 = resolve(Engine::Ds4, "rocm", &host).unwrap();
-    assert_eq!(ds4.asset, "ds4-b0001-linux-rocm-gfx1151-x64.tar.gz");
+    assert_eq!(ds4.asset, "ds4-b0012-linux-rocm-gfx1151-x64.tar.gz");
     assert_eq!(
         variant(&inventory, "ds4", "rocm").state,
         Availability::Available
     );
     assert_eq!(
-        resolve(Engine::Vllm, "rocm", &host).unwrap().tag,
-        "vllm0.20.1-rocm7.12.0-gfx1151"
+        resolve(Engine::Vllm, "rocm", &host).unwrap().gpu_target,
+        Some("gfx1151")
+    );
+    let exl3 = resolve(Engine::ExLlamaV3, "rocm", &host).unwrap();
+    assert_eq!(exl3.gpu_target, Some("gfx1151"));
+    assert!(
+        exl3.environment
+            .unwrap()
+            .pin()
+            .ends_with("https://stable.repo.amd.com/rocm/pytorch/whl-next/,https://stable.repo.amd.com/rocm/core/whl-next/,https://pypi.org/simple")
+    );
+    assert_eq!(
+        variant(&inventory, "exllamav3", "rocm").state,
+        Availability::Available
     );
     assert_eq!(
         variant(&inventory, "llamacpp-hrx", "hrx").state,
@@ -215,14 +248,14 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "hrx", &host).unwrap().asset,
-        "llama-hrx-b99-bin-manylinux-hrx-x64.tar.gz"
+        "llama-hrx-b148-bin-manylinux-hrx-x64.tar.gz"
     );
     let hrx = Installed {
         package: format!("package-{}", "c".repeat(64)),
         engine: Some(Engine::LlamaCpp),
         backend: Some("hrx".into()),
         gpu_target: None,
-        tag: Some("hrx-b99".into()),
+        tag: Some("hrx-b148".into()),
         installed: true,
         declared_host_match: true,
     };
@@ -233,7 +266,7 @@ fn strix_halo_resolves_ds4_hrx_and_its_vllm_build() {
         engine: Some(Engine::Ds4),
         backend: Some("rocm".into()),
         gpu_target: Some("gfx1151".into()),
-        tag: Some("b0001".into()),
+        tag: Some("b0012".into()),
         installed: true,
         declared_host_match: true,
     };
@@ -265,6 +298,65 @@ fn cpu_only_hosts_get_onnxruntime_and_reasons_for_every_gpu_engine() {
 }
 
 #[test]
+fn exl3_checkpoints_register_on_exllamav3_with_a_paged_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.json");
+    std::fs::write(
+        &config,
+        r#"{"architectures":["Qwen3ForCausalLM"],"max_position_embeddings":40960,"num_hidden_layers":28,"num_attention_heads":16,"num_key_value_heads":8,"head_dim":128,"quantization_config":{"quant_method":"exl3","bits":4.0}}"#,
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("model.safetensors"), vec![0; 1024]).unwrap();
+    let (format, bytes) = models::detect(&config).unwrap();
+    assert_eq!(format.engines(), [Engine::ExLlamaV3]);
+    let estimate = models::estimate(&format, bytes, models::context_tokens(&format));
+    assert_eq!(estimate.basis, "exllamav3-cache");
+    assert_eq!(estimate.kv_bytes, 2 * 2 * 28 * 8 * 128 * 8192);
+    let mut registration = models::registration(&models::ProfileInputs {
+        id: "Qwen3-0.6B-exl3",
+        model_file: &config,
+        artifact: None,
+        artifact_set: None,
+        package: "unused",
+        backend: "cuda",
+        gpu: true,
+        cpu_threads: None,
+        format: &format,
+        estimate: &estimate,
+        companion_arguments: &[],
+    });
+    assert_eq!(registration["execution_profile"]["adapter"], "exllamav3");
+    crate::exllamav3::registration(&mut registration, 8192, crate::exllamav3::PARALLEL);
+    let args: Vec<String> =
+        serde_json::from_value(registration["execution_profile"]["args"].clone()).unwrap();
+    let template =
+        crate::runtime_arguments::validate(crate::config::Provider::ExLlamaV3, &args).unwrap();
+    assert_eq!(
+        crate::exllamav3::registered_cache_bytes(&config, &args),
+        Some(estimate.kv_bytes)
+    );
+    let values = crate::engine_settings::values(crate::config::Provider::ExLlamaV3, &args);
+    assert_eq!(values["kv_cache_tokens"], 8192);
+    assert_eq!(values["parallel_slots"], 4);
+    let quarter = crate::engine_settings::apply(
+        crate::config::Provider::ExLlamaV3,
+        &args,
+        serde_json::json!({"kv_cache_type": "Q4", "kv_cache_tokens": 16384})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        crate::runtime_arguments::validate(crate::config::Provider::ExLlamaV3, &quarter).is_ok()
+    );
+    assert_eq!(
+        crate::exllamav3::registered_cache_bytes(&config, &quarter),
+        Some(estimate.kv_bytes / 2)
+    );
+    drop(template);
+}
+
+#[test]
 fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -277,7 +369,7 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     let (format, bytes) = models::detect(&config).unwrap();
     assert_eq!(bytes, 1024);
     assert_eq!(format.engine(), Engine::Vllm);
-    assert_eq!(format.engines(), [Engine::Vllm]);
+    assert_eq!(format.engines(), [Engine::Vllm, Engine::Sglang]);
     let estimate = models::estimate(&format, bytes, models::context_tokens(&format));
     assert_eq!(estimate.context_tokens, Some(8192));
     let registration = models::registration(&models::ProfileInputs {
@@ -297,7 +389,10 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(profile["adapter"], "vllm");
     let args: Vec<String> = serde_json::from_value(profile["args"].clone()).unwrap();
     assert!(crate::vllm::validate(&args).is_ok(), "{args:?}");
-    assert_eq!(crate::vllm::max_model_len(&args), Some(8192));
+    assert_eq!(
+        crate::vllm::context_argument(&args, "--max-model-len"),
+        Some(8192)
+    );
     assert_eq!(registration["max_inflight"], 4);
     assert_eq!(
         registration["operations"],
@@ -339,4 +434,91 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(ds4["execution_profile"]["adapter"], "ds4");
     assert_eq!(ds4["resident_bytes"], (81u64 << 30) / 5);
     assert!(crate::runtime_arguments::validate(crate::config::Provider::Ds4, &args).is_ok());
+}
+
+#[test]
+fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
+    let rtx = report(&rtx_host());
+    let build = resolve(Engine::Strata, "cuda", &rtx).unwrap();
+    assert_eq!(
+        build.asset,
+        "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
+    );
+    let control = build.runtime.unwrap();
+    assert_eq!(control.directory, "control");
+    assert_eq!(control.host, catalog::RuntimeHost::Github);
+    let releases = crate::engines::ReleaseEndpoints {
+        downloads: crate::engines::GITHUB.into(),
+        api: crate::engines::GITHUB_API.into(),
+        runtimes: catalog::THEROCK_HOST.into(),
+        vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
+        pypi: crate::engines::PYPI.into(),
+        registry: crate::engines::REGISTRY.into(),
+        engine_index: catalog::ENGINE_BUILDS_INDEX.into(),
+        pinned_digests: true,
+    };
+    assert_eq!(
+        releases.runtime_url(control),
+        "https://github.com/Niko1221/Strata/releases/download/v0.2.28/strata-control-0.1.75.2-linux-x86_64.tar.gz"
+    );
+    assert!(control.keeps(std::path::Path::new("serve/server.py")));
+    assert!(control.keeps(std::path::Path::new("python/bin/python3.12")));
+    assert!(!control.keeps(std::path::Path::new("python/share/terminfo/x/xterm")));
+    assert_eq!(Engine::Strata.alternative_to(), Some(Engine::LlamaCpp));
+    let strix = report(&strix_host(true));
+    assert_eq!(
+        variant(&inventory(&strix), "strata", "cuda").state,
+        Availability::Unavailable
+    );
+}
+
+#[test]
+fn mistralrs_runs_on_cuda_where_published_and_on_cpu_everywhere_else() {
+    let rtx = report(&rtx_host());
+    let nvidia = inventory(&rtx);
+    let cuda = resolve(Engine::MistralRs, "cuda", &rtx).unwrap();
+    assert_eq!(
+        cuda.asset,
+        "mistralrs-cuda130-sm120-x86_64-unknown-linux-gnu.tar.gz"
+    );
+    let package = |backend: &str, target: Option<&str>| Installed {
+        package: format!("package-{}", "e".repeat(64)),
+        engine: Some(Engine::MistralRs),
+        backend: Some(backend.into()),
+        gpu_target: target.map(str::to_owned),
+        tag: Some("v0.9.5".into()),
+        installed: true,
+        declared_host_match: true,
+    };
+    let choice = choose(
+        Engine::MistralRs,
+        &nvidia,
+        &rtx,
+        &[package("cuda", Some("sm_120"))],
+        None,
+    )
+    .unwrap();
+    assert_eq!(choice.backend, "cuda");
+    assert!(choice.gpu);
+
+    let strix = report(&strix_host(true));
+    let amd = inventory(&strix);
+    assert_eq!(
+        variant(&amd, "mistralrs", "cuda").state,
+        Availability::Unavailable
+    );
+    assert_eq!(
+        resolve(Engine::MistralRs, "cpu", &strix).unwrap().asset,
+        "mistralrs-cpu-x86_64-unknown-linux-gnu.tar.gz"
+    );
+    let choice = choose(
+        Engine::MistralRs,
+        &amd,
+        &strix,
+        &[package("cpu", None)],
+        None,
+    )
+    .unwrap();
+    assert_eq!(choice.backend, "cpu");
+    assert!(!choice.gpu);
 }

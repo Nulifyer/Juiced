@@ -1117,6 +1117,10 @@ pub struct ModelShape {
     pub shared_kv_layers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nextn_predict_layers: Option<u64>,
+    /// Extra layers a looped model builds: llama.cpp gives every repeat of the looped span
+    /// (`loop.start..loop.end`, run `loop.count` times) layers of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub looped_layers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssm_conv_kernel: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1141,7 +1145,8 @@ pub struct ModelShape {
     pub publisher_sampling: bool,
     #[serde(skip_serializing_if = "PublisherSampling::is_empty")]
     pub sampling: PublisherSampling,
-    /// `general.basename`, the model name without quant or publisher, for curated recipes.
+    /// `general.basename`, the model name without quant or publisher, for curated recipes;
+    /// `general.name` when the file has no basename, as Unsloth's Qwen4 GGUFs do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basename: Option<String>,
     /// The file declares a per-layer embedding table (`<arch>.ple.*`), which llama.cpp keeps
@@ -1195,6 +1200,15 @@ const SHAPE_KEYS: [&str; 18] = [
     "vocab_size",
 ];
 const SHORTCONV_KEY: &str = "shortconv.l_cache";
+const LOOP_KEYS: [&str; 3] = ["loop.start", "loop.end", "loop.count"];
+
+impl ModelShape {
+    /// The layers llama.cpp builds and `--gpu-layers` counts, before the output layer.
+    pub fn engine_layers(&self) -> Option<u64> {
+        self.block_count
+            .map(|blocks| blocks.saturating_add(self.looped_layers.unwrap_or(0)))
+    }
+}
 const MAX_LAYER_ARRAY: u64 = 65_536;
 
 fn architecture_suffix<'a>(key: &'a str, suffixes: &[&str]) -> Option<&'a str> {
@@ -1576,6 +1590,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
     let mut sampling = PublisherSampling::default();
     let mut basename = None;
     let mut table_prefixes = Vec::new();
+    let mut general_name = None;
     for _ in 0..entries {
         let key = input.string(1024)?;
         if let Some((prefix, rest)) = key.split_once('.')
@@ -1614,6 +1629,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
         } else if matches!(kind, 0..=5 | 7 | 10 | 11)
             && architecture_suffix(&key, &SHAPE_KEYS)
                 .or_else(|| architecture_suffix(&key, &[SHORTCONV_KEY]))
+                .or_else(|| architecture_suffix(&key, &LOOP_KEYS))
                 .is_some()
         {
             let kind = if kind == 7 { 0 } else { kind };
@@ -1628,6 +1644,10 @@ pub fn read_gguf_shape<R: Read + Seek>(
             alignment = input.integer(kind)?;
         } else if key == "general.basename" && kind == 8 {
             basename = input
+                .lenient_string(256)?
+                .filter(|name| !name.trim().is_empty());
+        } else if key == "general.name" && kind == 8 {
+            general_name = input
                 .lenient_string(256)?
                 .filter(|name| !name.trim().is_empty());
         } else if let Some(name) = key.strip_prefix("general.sampling.") {
@@ -1695,6 +1715,12 @@ pub fn read_gguf_shape<R: Read + Seek>(
         value_length_swa: shape_value(SHAPE_KEYS[10]),
         shared_kv_layers: shape_value(SHAPE_KEYS[11]),
         nextn_predict_layers: shape_value(SHAPE_KEYS[12]),
+        looped_layers: match LOOP_KEYS.map(shape_value) {
+            [Some(start), Some(end), Some(count)] if end > start && count > 1 => {
+                (end - start).checked_mul(count - 1)
+            }
+            _ => None,
+        },
         ssm_conv_kernel: shape_value(SHAPE_KEYS[13]),
         ssm_inner_size: shape_value(SHAPE_KEYS[14]),
         ssm_state_size: shape_value(SHAPE_KEYS[15]),
@@ -1705,7 +1731,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
         per_layer_table_bytes: sizes.per_layer_table,
         publisher_sampling,
         sampling,
-        basename,
+        basename: basename.or(general_name),
         per_layer_table: architecture
             .as_deref()
             .is_some_and(|architecture| table_prefixes.iter().any(|prefix| prefix == architecture)),
@@ -1853,6 +1879,68 @@ mod tests {
         };
         assert!(shape(true).unwrap().publisher_sampling);
         assert!(!shape(false).unwrap().publisher_sampling);
+    }
+
+    #[test]
+    fn the_recipe_name_falls_back_to_general_name_without_a_basename() {
+        let shape = |entries: &[(&str, u32, Vec<u8>)]| {
+            read_gguf_shape(&mut Cursor::new(gguf(3, entries)))
+                .unwrap()
+                .1
+                .basename
+        };
+        let architecture = ("general.architecture", 8, text("qwen4exp"));
+        assert_eq!(
+            shape(&[
+                architecture.clone(),
+                ("general.name", 8, text("Qwen4-35B-A3B"))
+            ])
+            .as_deref(),
+            Some("Qwen4-35B-A3B")
+        );
+        assert_eq!(
+            shape(&[
+                architecture.clone(),
+                ("general.name", 8, text("Qwen3 Coder Next")),
+                ("general.basename", 8, text("Qwen3-Coder-Next")),
+            ])
+            .as_deref(),
+            Some("Qwen3-Coder-Next")
+        );
+        assert_eq!(shape(&[architecture]), None);
+    }
+
+    #[test]
+    fn a_looped_model_counts_every_repeat_of_its_looped_span() {
+        let number = |value: u32| value.to_le_bytes().to_vec();
+        let shape = |entries: &[(&str, u32, Vec<u8>)]| {
+            read_gguf_shape(&mut Cursor::new(gguf(3, entries)))
+                .unwrap()
+                .1
+        };
+        let looped = shape(&[
+            ("general.architecture", 8, text("inkling2_loop")),
+            ("inkling2_loop.block_count", 4, number(24)),
+            ("inkling2_loop.loop.count", 4, number(3)),
+            ("inkling2_loop.loop.start", 4, number(6)),
+            ("inkling2_loop.loop.end", 4, number(18)),
+        ]);
+        assert_eq!(looped.looped_layers, Some(24));
+        assert_eq!(looped.engine_layers(), Some(48));
+        let single = shape(&[
+            ("general.architecture", 8, text("inkling2_loop")),
+            ("inkling2_loop.block_count", 4, number(24)),
+            ("inkling2_loop.loop.count", 4, number(1)),
+            ("inkling2_loop.loop.start", 4, number(6)),
+            ("inkling2_loop.loop.end", 4, number(18)),
+        ]);
+        assert_eq!(single.engine_layers(), Some(24));
+        let plain = shape(&[
+            ("general.architecture", 8, text("qwen3")),
+            ("qwen3.block_count", 4, number(28)),
+        ]);
+        assert_eq!(plain.looped_layers, None);
+        assert_eq!(plain.engine_layers(), Some(28));
     }
 
     #[test]

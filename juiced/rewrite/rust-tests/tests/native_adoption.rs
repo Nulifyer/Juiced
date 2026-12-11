@@ -18,16 +18,20 @@ use tokio::{
 };
 
 const LLAMA: (&str, &str, &str) = (
-    "ggml-org/llama.cpp",
-    "b12032",
-    "llama-b12032-bin-ubuntu-x64.tar.gz",
+    "Nulifyer/engine-builds",
+    "llama.cpp-b13046",
+    "llama-b13046-bin-ubuntu-x64.tar.gz",
 );
 const SD: (&str, &str, &str) = (
     "lemonade-sdk/stable-diffusion.cpp",
-    "master-957-90e86d1",
-    "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64.zip",
+    "master-1202-711e3f3",
+    "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64.zip",
 );
-const KOKOROS: (&str, &str, &str) = ("lemonade-sdk/Kokoros", "b21", "kokoros-linux-x86_64.tar.gz");
+const KOKOROS: (&str, &str, &str) = (
+    "Nulifyer/engine-builds",
+    "kokoros-b21",
+    "kokoros-linux-x86_64.tar.gz",
+);
 const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OLDER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -176,8 +180,8 @@ async fn releases(worker: &[u8]) -> Releases {
     assets.insert(
         LLAMA,
         tar_gz(&[
-            ("llama-b12032/llama-server", 0o755, worker),
-            ("llama-b12032/LICENSE", 0o644, b"MIT"),
+            ("llama-b13046/llama-server", 0o755, worker),
+            ("llama-b13046/LICENSE", 0o644, b"MIT"),
         ]),
     );
     assets.insert(

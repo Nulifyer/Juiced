@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseRuntimeImportReceipt, parseRuntimeInventory, parseRuntimeSelection, runtimeCandidate, runtimeImportRequest } from "../src/runtimePackages";
+import { parseRuntimeInventory, parseRuntimeSelection, runtimeCandidate } from "../src/runtimePackages";
 const packageId = `package-${"a".repeat(64)}`;
 const previous = `package-${"b".repeat(64)}`;
 function inventory() {
@@ -50,21 +50,9 @@ describe("managed runtime observations", () => {
     expect(runtimeCandidate(item, { ...view, supported: false })).toBe(false);
     expect(parseRuntimeInventory({ ...inventory(), packages: [{ ...item, declared_host_match: false }] }).packages[0]!.compatibility).toBe("unqualified");
   });
-  test("imports keep exact host paths and require current generation plus known idle ownership", () => {
-    const view = parseRuntimeInventory(inventory());
-    expect(runtimeImportRequest(view, "/host folder/import.json", 2)).toEqual({ specification_file: "/host folder/import.json", expected_generation: 2 });
-    for (const generation of [null, 0, 3]) expect(() => runtimeImportRequest(view, "/host/import.json", generation)).toThrow("changed");
-    for (const path of ["", "relative.json", "https://example.invalid/import.json", "C:\\import.json", "/host/\u0000import.json", "/host/\nimport.json", "/" + "é".repeat(2048), "/" + "a/".repeat(128)]) expect(() => runtimeImportRequest(view, path, 2)).toThrow("absolute");
-    for (const installation_active of [true, undefined]) expect(() => runtimeImportRequest({ ...view, installation_active }, "/host/import.json", 2)).toThrow("Refresh installed");
+  test("inventories refuse an invalid installation state or binding count", () => {
     expect(() => parseRuntimeInventory({ ...inventory(), installation_active: "false" })).toThrow("installation state");
     expect(() => parseRuntimeInventory({ ...inventory(), packages: [{ ...inventory().packages[0], binding_leases: -1 }] })).toThrow("binding count");
     expect(parseRuntimeInventory({ ...inventory(), packages: [{ ...inventory().packages[0], binding_leases: 0 }] }).packages[0]!.binding_leases).toBe(0);
   });
-  test("only confirmed installed receipts become UI success and do not infer qualification", () => {
-    const receipt = { schema_version: 1, package: packageId, installed: true, newly_installed: true, reserved_bytes: 42, reused_files: 0, bundle_digest: "c".repeat(64), compatibility: "unqualified" };
-    expect(parseRuntimeImportReceipt(receipt).newly_installed).toBe(true);
-    expect(parseRuntimeImportReceipt({ ...receipt, newly_installed: false, reused_files: 1 }).newly_installed).toBe(false);
-    for (const mutation of [{ installed: false }, { package: "../package" }, { newly_installed: null }, { reserved_bytes: 0 }, { reserved_bytes: 64 * 1024 ** 3 + 1 }, { reused_files: 2049 }, { bundle_digest: "short" }, { compatibility: "qualified" }]) expect(() => parseRuntimeImportReceipt({ ...receipt, ...mutation })).toThrow("could not be verified");
-  });
-
 });

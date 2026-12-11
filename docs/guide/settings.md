@@ -108,6 +108,23 @@ loaded model. With access keys on, `POST` needs the admin key.
 
 Settings of models adopted into a native settings store edit only the context.
 
+### Prompt caching
+
+llama.cpp models also show **Prompt caching** below the launch settings, saved
+with their own **Save** button:
+
+- **Prompt cache memory** (MiB) keeps recent prompts' KV cache in memory, so a
+  returning conversation doesn't re-read its start. `0` turns it off. Empty uses
+  Juiced's default of 1024 MiB.
+- With **Advanced** on, **Cache reuse chunk** reuses cached pieces of at least
+  that many tokens after earlier text changed, and **Context checkpoints** sets
+  how many snapshots sliding-window and hybrid models keep per request.
+
+These flags have their own settings, so **Extra arguments** refuses them. Scripts
+send them as `engine_settings`, for example
+`{"expected_revision":7,"engine_settings":{"cache_ram_mib":2048,"cache_reuse":256}}`.
+**Other quants** doesn't copy them.
+
 ### Copy settings to other quants
 
 **Other quants** in **Settings** copies context, threads, GPU layers, slots,
@@ -144,6 +161,126 @@ recipe options here.
 asr4all (FUTO) models have **Threads**, **Commit** and **Right context** in
 **Settings**. From a script, send `asr_options` the same way as `image_defaults`:
 `{"expected_revision":7,"asr_options":{"threads":4,"commit":null}}`.
+
+whisper.cpp models show **Threads**, **Flash attention**, **Beam size** and
+**Best of**. Parakeet models show **Parallel requests** and **Threads**. Scripts
+send these as `engine_settings`, like the vLLM settings below.
+
+ds4 models show **Context**, **Threads** and, with **Advanced** on, **Prefill
+chunk**.
+
+## Set ik_llama.cpp launch settings
+
+ik_llama.cpp models show llama.cpp's settings without **Cache reuse chunk**, and:
+
+- **Repack weights at load:** rearranges weights for faster CPU math. The model
+  then loads into RAM instead of being mapped from disk.
+- **MLA mode** (with **Advanced** on): `1` to `3` for DeepSeek models, trading KV
+  cache size against speed. Other models ignore it.
+- **Attention batch limit** (with **Advanced** on): MiB the attention step may
+  use at once, which caps its buffer on long contexts.
+
+Scripts send `engine_settings` such as `{"run_time_repack":true,"mla":3}`.
+
+## Set mistral.rs launch settings
+
+mistral.rs models show:
+
+- **Context and requests:** **Context** and **Parallel requests**.
+- **KV cache:** **Paged attention** (Auto turns it on for CUDA builds),
+  **KV cache size** in GiB, and **KV cache precision** (`f8e4m3` halves its
+  memory). The size applies only with paged attention, so leave it empty on
+  the CPU build.
+- **Prompt caching:** **Cached prefixes**, the number of earlier prompts whose
+  KV cache is kept for reuse. `0` turns prefix caching off.
+- **Batching** (with **Advanced** on): **Batch tokens** and **Prefill chunk**.
+
+On CUDA, Juiced sets the KV cache size to its memory estimate when the model is
+added, so the engine does not claim the rest of the GPU. Changing **KV cache
+size** moves the model's memory reservation by the same amount. Scripts send
+`engine_settings` such as `{"kv_cache_bytes":1073741824,"kv_cache_type":"f8e4m3"}`.
+
+## Set ExLlamaV3 launch settings
+
+ExLlamaV3 models show:
+
+- **Context and requests:** **Context** and **Parallel requests**. Parallel
+  requests share one cache.
+- **KV cache:** **KV cache size** in tokens and **KV cache precision**. The size
+  must be a multiple of 256 and at least the context. `Q8` halves cache memory;
+  `Q6` and `Q4` save more.
+- **Batching** (with **Advanced** on): **Prefill chunk**.
+
+Juiced sizes the cache to one full context when the model is added. Changing the
+cache size or precision moves the model's memory reservation with it. Scripts
+send `engine_settings` such as `{"kv_cache_tokens":16384,"kv_cache_type":"Q8"}`.
+
+## Set SGLang launch settings
+
+SGLang models show:
+
+- **Context and requests:** **Context** and **Parallel requests**. Parallel
+  requests share one KV cache.
+- **KV cache:** **KV cache size** in tokens, at least the context, and **KV cache
+  precision** (`fp8_e4m3` and `fp8_e5m2` halve its memory).
+- **Prompt caching:** **Prefix caching**, on by default, keeps finished requests'
+  KV cache for reuse; turn it off to free that memory for running requests.
+  **Host memory cache** moves prefixes evicted from GPU memory to host memory;
+  with **Advanced** on, **Host memory cache size** sets its GiB.
+- **Batching** and **Execution** (with **Advanced** on): prefill chunk, mixing
+  prefill with decoding, eager mode and torch compile.
+- **Sampling defaults:** temperature, top P, top K (`-1` for no limit), min P
+  and repetition penalty, for requests that don't set their own.
+
+Changing the KV cache size or precision moves the model's memory reservation
+with it. Scripts send `engine_settings` such as
+`{"kv_cache_tokens":32768,"kv_cache_type":"fp8_e4m3","hierarchical_cache":true}`.
+
+## Set Strata launch settings
+
+Strata models show:
+
+- **Context and requests:** **Context**, whose KV cache the engine reserves at
+  start, and **Parallel requests**. Empty decodes one request at a time; 2 to 8
+  decode together, each with its own KV cache in VRAM.
+- **KV cache:** **KV cache precision**. `fp16`, `fp8` and `fp4` leave more VRAM
+  for experts; empty keeps FP32.
+- **Prompt caching:** **Prompt checkpoints**, conversation checkpoints of about
+  118 MB of RAM each that save re-reading a follow-up turn (`0` turns them off).
+  With **Advanced** on, **Parked conversations** sets the MiB of RAM that keep
+  conversations another request displaced.
+- **Decoding** (with **Advanced** on): **MTP drafts**, the tokens the MTP layer
+  drafts per step. Empty starts without the MTP layer.
+
+Scripts send `engine_settings` such as
+`{"context_tokens":16384,"kv_cache_type":"fp8","prefix_cache_count":2}`.
+
+## Set vLLM launch settings
+
+vLLM models show their launch settings in groups:
+
+- **Context and requests:** **Context** (longest prompt plus reply) and
+  **Parallel requests**.
+- **KV cache:** **KV cache size** in GiB and **KV cache precision** (`fp8`
+  halves its memory).
+- **Prompt caching:** **Prefix caching** reuses the cache of a shared prompt
+  start such as a system prompt.
+- **Batching** and **Execution** (with **Advanced** on): batch tokens, chunked
+  prefill and eager mode.
+- **Sampling defaults:** temperature, top P, top K, min P and repetition
+  penalty, for requests that don't set their own.
+
+A switch's **Default** leaves the choice to vLLM. Changing the KV cache size
+changes the model's memory reservation, and Juiced refuses a size that would
+exceed the resident budget. From a script, send `engine_settings` the same way as
+`image_defaults`:
+
+```json
+{"expected_revision":7,"engine_settings":{"kv_cache_type":"fp8","prefix_caching":true,"kv_cache_bytes":4294967296}}
+```
+
+`GET` returns `engine_settings` with a `schema` (groups and fields, with limits
+and choices) and the current `values`.
 
 ## Return to defaults
 

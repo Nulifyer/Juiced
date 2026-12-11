@@ -1164,7 +1164,7 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     );
     let sha = "AB".repeat(32);
     let body = json!({
-        "id": "a/b", "sha": REVISION,
+        "id": "a/b", "sha": REVISION, "gguf": {"architecture": "qwen35moe", "total": 1},
         "siblings": [
             {"rfilename": "m-Q4_K_M.gguf", "size": 10, "lfs": {"sha256": sha, "size": 10}},
             {"rfilename": "m-Q8_0.gguf", "size": 11, "lfs": {"sha256": sha, "size": 12}},
@@ -1177,6 +1177,7 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
     });
     let info = super::hub::parse_info(body.to_string().as_bytes(), 4).unwrap();
     assert_eq!(info.revision.as_deref(), Some(REVISION));
+    assert_eq!(info.summary.architecture.as_deref(), Some("qwen35moe"));
     assert_eq!(info.files.len(), 4);
     assert!(info.files_truncated);
     assert_eq!(info.files[0].bytes, Some(10));
@@ -1194,12 +1195,9 @@ fn hub_metadata_parsing_keeps_unknown_values_null_and_extracts_lfs_digests() {
         (None, None)
     );
     let unpinned = json!({"id":"a/b","sha":"main","siblings":[]});
-    assert_eq!(
-        super::hub::parse_info(unpinned.to_string().as_bytes(), 4)
-            .unwrap()
-            .revision,
-        None
-    );
+    let unpinned = super::hub::parse_info(unpinned.to_string().as_bytes(), 4).unwrap();
+    assert_eq!(unpinned.revision, None);
+    assert_eq!(unpinned.summary.architecture, None);
     assert_eq!(
         super::hub::parse_info(br#"{"id":"a/b"}"#, 4).err(),
         Some(HubError::Malformed)
@@ -1568,6 +1566,115 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
     ] {
         let error = library.search(None, invalid).await.unwrap_err();
         assert_eq!(error.code, "invalid_library_query");
+    }
+}
+
+#[test]
+fn search_results_list_every_engine_that_runs_them() {
+    let names = |engines: Vec<Engine>| engines.into_iter().map(Engine::name).collect::<Vec<_>>();
+    assert_eq!(
+        names(runs_on(Some(Task::Chat), None, None, Some("llama"))),
+        ["llama.cpp", "ik_llama.cpp", "mistralrs"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Chat), None, None, Some("qwen35moe"))),
+        ["llama.cpp", "ik_llama.cpp", "mistralrs", "strata"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Embeddings), None, None, None)),
+        ["llama.cpp"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Chat),
+            None,
+            Some(checkpoint::Kind::Transformers),
+            None
+        )),
+        ["vllm", "sglang"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Chat),
+            None,
+            Some(checkpoint::Kind::Exl3),
+            None
+        )),
+        ["exllamav3"]
+    );
+    assert_eq!(
+        names(runs_on(
+            Some(Task::Transcription),
+            Some(Engine::WhisperCpp),
+            None,
+            None
+        )),
+        ["whisper.cpp"]
+    );
+    assert_eq!(
+        names(runs_on(Some(Task::Image), None, None, None)),
+        ["sd.cpp"]
+    );
+    assert!(runs_on(Some(Task::Tts), None, None, None).is_empty());
+    assert_eq!(
+        Task::of_engine(Engine::WhisperCpp),
+        Some(Task::Transcription)
+    );
+    assert_eq!(Task::of_engine(Engine::LlamaCpp), None);
+}
+
+#[tokio::test]
+async fn an_engine_search_lists_only_files_that_engine_runs() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let search = |engine: &str| {
+        let library = library.clone();
+        let store = store.clone();
+        let engine = engine.to_owned();
+        async move {
+            library
+                .search(
+                    Some(store),
+                    SearchQuery {
+                        engine: Some(engine),
+                        ..query("fixture")
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let mistral = search("mistralrs").await;
+    let split = entry(&mistral, SPLIT_REPO);
+    assert_eq!(
+        quant(split, "Split-Q4_K_M-00001-of-00003.gguf")["engines"],
+        json!(["llama.cpp", "ik_llama.cpp", "mistralrs"])
+    );
+    let repos = |result: &Value| -> Vec<String> {
+        result["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["repo"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(!repos(&mistral).contains(&"fixture/Embed-GGUF".to_owned()));
+    // The fixture's GGUFs declare no architecture, so Strata runs none of them.
+    assert!(
+        !repos(&search("strata").await)
+            .iter()
+            .any(|repo| repo.starts_with("fixture/"))
+    );
+    let whisper = search("whisper.cpp").await;
+    assert!(
+        !repos(&whisper)
+            .iter()
+            .any(|repo| repo.starts_with("fixture/"))
+    );
+    for entry in whisper["data"].as_array().unwrap() {
+        assert_eq!(entry["task"], "transcription", "{entry}");
     }
 }
 
@@ -3644,4 +3751,72 @@ async fn the_native_api_offers_no_build_an_engine_cannot_run() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "library_no_engine");
+}
+
+#[test]
+fn exl3_branches_list_one_variant_per_bitrate_with_its_commit() {
+    let branches = hub::parse_branches(
+        br#"{"branches":[
+            {"name":"main","targetCommit":"ae608a6054100aa0a60ec63f7cabb45d44a35a3a"},
+            {"name":"4.0bpw","targetCommit":"c24eb896c739f9dea5801dea865866d940d139e6"},
+            {"name":"../evil","targetCommit":"c24eb896c739f9dea5801dea865866d940d139e6"},
+            {"name":"short","targetCommit":"c24eb8"}],"tags":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        branches,
+        [
+            hub::Branch {
+                name: "main".into(),
+                commit: "ae608a6054100aa0a60ec63f7cabb45d44a35a3a".into()
+            },
+            hub::Branch {
+                name: "4.0bpw".into(),
+                commit: "c24eb896c739f9dea5801dea865866d940d139e6".into()
+            },
+        ]
+    );
+    let summary = hub::parse_info(
+        br#"{"id":"turboderp/Qwen3-0.6B-exl3","sha":"ae608a6054100aa0a60ec63f7cabb45d44a35a3a","tags":["exl3"],"siblings":[{"rfilename":"README.md"}]}"#,
+        64,
+    )
+    .unwrap();
+    let file = |path: &str, lfs: bool| {
+        json!({"rfilename": path, "size": 100, "blobId": "b".repeat(40),
+               "lfs": if lfs { json!({"sha256": "a".repeat(64), "size": 100}) } else { Value::Null }})
+    };
+    let branch = hub::parse_info(
+        serde_json::to_vec(&json!({
+            "id": "turboderp/Qwen3-0.6B-exl3", "sha": "c24eb896c739f9dea5801dea865866d940d139e6",
+            "tags": ["safetensors", "exl3"], "pipeline_tag": "text-generation",
+            "siblings": [file("config.json", false), file("model.safetensors", true),
+                file("quantization_config.json", false), file("tokenizer.json", true)],
+        }))
+        .unwrap()
+        .as_slice(),
+        64,
+    )
+    .unwrap();
+    assert!(summary.summary.formats.unwrap().exl3);
+    let summary = Arc::new(summary);
+    let mut entry = super::repo_entry("turboderp/Qwen3-0.6B-exl3", &summary);
+    apply_info(
+        &mut entry,
+        Some(&Ok(summary)),
+        &super::resolve::Headers::new(),
+        true,
+        Some(&[(branches[1].clone(), Arc::new(branch))]),
+    );
+    let variants = entry.variants.unwrap();
+    assert_eq!(variants.len(), 1);
+    assert_eq!(variants[0].label.as_deref(), Some("4.0bpw"));
+    assert_eq!(variants[0].checkpoint, Some(checkpoint::Kind::Exl3));
+    assert_eq!(
+        variants[0].revision.as_deref(),
+        Some("c24eb896c739f9dea5801dea865866d940d139e6")
+    );
+    assert_eq!(
+        entry.revision.as_deref(),
+        Some("ae608a6054100aa0a60ec63f7cabb45d44a35a3a")
+    );
 }

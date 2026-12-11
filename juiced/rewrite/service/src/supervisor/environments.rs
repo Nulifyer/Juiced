@@ -29,29 +29,36 @@ impl Manager {
             .unwrap_or_default()
     }
 
-    /// The engine inventory rows for installed environments. An environment installed from
-    /// a pin the catalog no longer carries keeps no tag, so it is never reported current.
+    /// The engine release an installed environment provides: its catalog build's release
+    /// while the catalog still pins it, the release it locked when it came from upstream, and
+    /// none for a pin the catalog no longer carries, so it is never reported current.
+    fn environment_release(record: &Record) -> Option<String> {
+        if record.pin.starts_with("uv-compiled:") {
+            return Some(record.tag.clone());
+        }
+        catalog::builds()
+            .find(|build| {
+                build.engine == record.engine
+                    && build.backend == record.backend
+                    && build.gpu_target == record.gpu_target.as_deref()
+                    && build
+                        .environment
+                        .is_some_and(|environment| environment.pin() == record.pin)
+            })
+            .map(|build| catalog::release_tag(build).to_owned())
+    }
+
     pub(super) fn environment_packages(records: &[Record]) -> Vec<Installed> {
         records
             .iter()
-            .map(|record| {
-                let current = catalog::builds().any(|build| {
-                    build.engine == record.engine
-                        && build.backend == record.backend
-                        && build.gpu_target == record.gpu_target.as_deref()
-                        && build
-                            .environment
-                            .is_some_and(|environment| environment.pin() == record.pin)
-                });
-                Installed {
-                    package: record.id.clone(),
-                    engine: Some(record.engine),
-                    backend: Some(record.backend.clone()),
-                    gpu_target: record.gpu_target.clone(),
-                    tag: current.then(|| record.tag.clone()),
-                    installed: true,
-                    declared_host_match: true,
-                }
+            .map(|record| Installed {
+                package: record.id.clone(),
+                engine: Some(record.engine),
+                backend: Some(record.backend.clone()),
+                gpu_target: record.gpu_target.clone(),
+                tag: Self::environment_release(record),
+                installed: true,
+                declared_host_match: true,
             })
             .collect()
     }
@@ -75,8 +82,8 @@ impl Manager {
                     "release": {
                         "engine": record.engine, "backend": record.backend,
                         "gpu_target": record.gpu_target, "repository": record.repository,
-                        "tag": record.tag, "version": record.version,
-                        "digest_source": "pinned",
+                        "tag": Self::environment_release(record), "version": record.version,
+                        "digest_source": if record.pin.starts_with("uv-compiled:") { "upstream-lock" } else { "pinned" },
                     },
                     "declared_host_match": true,
                     "reserved_bytes": record.bytes,
@@ -98,6 +105,7 @@ impl Manager {
             catalog::EnvironmentSource::Parts { parts } => {
                 parts.iter().map(|part| part.bytes).sum()
             }
+            catalog::EnvironmentSource::Vendor { .. } => build.archive_bytes,
             catalog::EnvironmentSource::Uv { .. } => environment.installed_bytes / 2,
         };
         let needed = environment.installed_bytes.saturating_add(downloads);
@@ -145,12 +153,29 @@ impl Manager {
                     )
                 })
                 .collect(),
-            catalog::EnvironmentSource::Uv { .. } => vec![(
-                build.download_url(&self.engine_releases.downloads),
+            catalog::EnvironmentSource::Vendor { .. } => vec![(
+                self.engine_releases.archive_url(&build),
                 build.sha256.ok_or("engine_digest_unavailable")?,
                 build.archive_bytes,
-                staging.join("archive"),
+                staging.join("part-0"),
             )],
+            catalog::EnvironmentSource::Uv { source, .. } => {
+                let mut downloads = vec![(
+                    self.engine_releases.archive_url(&build),
+                    build.sha256.ok_or("engine_digest_unavailable")?,
+                    build.archive_bytes,
+                    staging.join("archive"),
+                )];
+                if let Some(source) = source {
+                    downloads.push((
+                        source.download_url(&self.engine_releases.downloads),
+                        source.sha256,
+                        source.bytes,
+                        staging.join("source"),
+                    ));
+                }
+                downloads
+            }
         };
         job.update(|status| {
             status.state = "downloading";
@@ -258,12 +283,17 @@ impl Manager {
         &self,
         engine: Engine,
         backend: &str,
+        only: Option<&str>,
     ) -> Option<Result<Value, ApiError>> {
         let records: Vec<Record> = self
             .environment_records()
             .await
             .into_iter()
-            .filter(|record| record.engine == engine && record.backend == backend)
+            .filter(|record| {
+                record.engine == engine
+                    && record.backend == backend
+                    && only.is_none_or(|only| record.id == only)
+            })
             .collect();
         if records.is_empty() {
             return None;

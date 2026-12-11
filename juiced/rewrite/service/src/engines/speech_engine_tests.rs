@@ -48,8 +48,8 @@ fn gguf_with_architecture(architecture: &str) -> Vec<u8> {
 fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() {
     let host = report(&cpu_only_host());
     let parakeet = resolve(Engine::Parakeet, "cpu", &host).unwrap();
-    assert_eq!(parakeet.repository, "mudler/parakeet.cpp");
-    assert_eq!(parakeet.tag, "v0.6.1");
+    assert_eq!(parakeet.repository, "Nulifyer/engine-builds");
+    assert_eq!(parakeet.tag, "parakeet.cpp-v0.6.1");
     assert_eq!(parakeet.asset, "parakeet-v0.6.1-bin-linux-cpu-x64.tar.gz");
     assert_eq!(parakeet.archive_bytes, 2727511);
     assert_eq!(
@@ -57,19 +57,19 @@ fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() 
         Some("cce60d122ab72e1068cd0d164e54a21655a0b83f1b9c21befc20124f5a972c10")
     );
     let moonshine = resolve(Engine::Moonshine, "cpu", &host).unwrap();
-    assert_eq!(moonshine.repository, "lemonade-sdk/moonshine-server-rocm");
-    assert_eq!(moonshine.tag, "moonshine0.0.62");
+    assert_eq!(moonshine.repository, "Nulifyer/engine-builds");
+    assert_eq!(moonshine.tag, "moonshine-server-moonshine0.1.5");
     assert_eq!(moonshine.format, ArchiveFormat::TarGz);
     assert_eq!(
         moonshine.sha256,
-        Some("c19d6f333002af3209ee029be0e4f5967926edf29395de7401c83b5f9fc21191")
+        Some("21d1657317cc81e4503cc6aaf44d75b627bdbf75cb847484fa8049c8d915d9d5")
     );
     let futo = resolve(Engine::Asr4all, "cpu", &host).unwrap();
-    assert_eq!(futo.repository, "Nulifyer/Juiced");
-    assert_eq!(futo.tag, "engine-futo-26d75933c16b");
+    assert_eq!(futo.repository, "Nulifyer/futo-transcribe");
+    assert_eq!(futo.tag, "2026.11.12-2763a3e277ce");
     assert_eq!(
         futo.sha256,
-        Some("17202f6584a42ad428cd7217f94a9adfdecd30bb75046e1fe4a267bcd126b1f4")
+        Some("7fc8ecf774433f71f8534fe1369257f77f12e26dd92c7054d39a313b490e84e8")
     );
     assert_eq!(
         resolve(Engine::Parakeet, "cuda", &host).unwrap_err(),
@@ -113,7 +113,7 @@ fn parakeet_and_moonshine_resolve_pinned_cpu_releases_and_futo_is_unpublished() 
 fn installable_rows_list_the_futo_engine_release() {
     let host = report(&cpu_only_host());
     let inventory = inventory(&host);
-    let imported = package("package-futo", Engine::Asr4all, "26d75933");
+    let imported = package("package-futo", Engine::Asr4all, "2026.11.12-2763a3e277ce");
     let rows = installable(&inventory, &host, &[imported]);
     let futo = rows
         .iter()
@@ -121,7 +121,7 @@ fn installable_rows_list_the_futo_engine_release() {
         .unwrap();
     assert_eq!(
         futo.build.map(|build| build.tag),
-        Some("engine-futo-26d75933c16b")
+        Some("2026.11.12-2763a3e277ce")
     );
     assert!(futo.unresolved.is_none());
     let parakeet = rows
@@ -151,8 +151,8 @@ fn experimental_only_speech_engines_are_chosen_without_changing_whisper_recommen
     );
     let installed = [
         package("package-parakeet", Engine::Parakeet, "v0.6.1"),
-        package("package-futo", Engine::Asr4all, "26d75933"),
-        package("package-moonshine", Engine::Moonshine, "moonshine0.0.62"),
+        package("package-futo", Engine::Asr4all, "2026.11.12-2763a3e277ce"),
+        package("package-moonshine", Engine::Moonshine, "moonshine0.1.5"),
     ];
     let parakeet = choose(Engine::Parakeet, &inventory, &host, &installed, None).unwrap();
     assert_eq!(parakeet.backend, "cpu");

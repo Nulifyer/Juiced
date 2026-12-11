@@ -22,8 +22,47 @@ other builds and switch a model to one of them.
 A detected device, an installed engine, and a compatible model are separate
 requirements. Complete an inference test after all three are available.
 
-To install an engine bundle that is already on the server, use
-**Import a local engine bundle** at the bottom of the **Engines** tab.
+## Update an engine
+
+Engines download from GitHub releases or PyPI, not from Juiced, and each
+download is checked against the SHA-256 digest its release publishes. Python
+engines come from PyPI (vLLM, SGLang) or from the project's GitHub release wheel
+(ExLlamaV3). Juiced locks every package of a new release with its hash when it
+installs it. Juiced looks for newer releases every 6 hours while the Engines
+list is open, so engines update without a new Juiced version.
+
+Most binary engines come from
+[engine-builds](https://github.com/Nulifyer/engine-builds). Within a day of each
+upstream release, it either builds the release from source or copies upstream's
+own files unchanged. Each GPU build targets one CUDA architecture or ROCm GPU
+family, so downloads stay small. Juiced reads the repository's `index.json` to find new releases.
+FUTO transcribe still comes from its own repository,
+[futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
+each new FUTO commit the same way. ik_llama.cpp comes from its project's
+container images.
+Strata is the exception: a newer Strata build arrives only with a Juiced
+release.
+
+1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
+   Select **Check for updates** to check now.
+2. A build with a newer release shows **Update** and the new version. Select the
+   engine to see the release date, a link to its release notes, and the version
+   this Juiced release was tested with.
+3. Select **Update**. Juiced installs the new release beside the old one and moves
+   the models on the old build to it. Models that are serving a request stay
+   where they are; move them later from the engine's details.
+4. If the new release misbehaves, select **Move models** on the old build in the
+   engine's details, or **Install tested** to install the tested version.
+   Remove the build you no longer want once no model uses it.
+
+The check reads `https://api.github.com`, `https://raw.githubusercontent.com`
+and `https://pypi.org`. GitHub allows
+60 anonymous requests an hour. Set `JUICED_GITHUB_TOKEN` to a read-only GitHub token to raise that limit.
+Set `JUICED_ENGINE_UPDATE_CHECKS=manual` to check only when you select **Check for
+updates**. The offline artifact source policy turns checks off.
+
+The vLLM ROCm environment does not check for updates yet: its build pins AMD's
+own packages, so it updates with Juiced releases.
 
 ## Text engines
 
@@ -33,7 +72,12 @@ To install an engine bundle that is already on the server, use
 | llama.cpp HRX | HRX | GGUF | Radeon gfx1100 or gfx1151 (Linux) |
 | llama.cpp hybrid | XDNA2 + ROCm | GGUF | gfx1150 iGPU and XDNA2 NPU |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
+| SGLang | CUDA | Transformers checkpoint folders, chosen in place of vLLM | NVIDIA sm_80 or newer |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
+| ik_llama.cpp | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | An x86_64 CPU with AVX2; NVIDIA sm_75 or newer |
+| mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
+| Strata | CUDA | Qwen3.6-35B-A3B GGUFs, chosen in place of llama.cpp | NVIDIA sm_75 or newer, driver 580.65 or newer |
+| ExLlamaV3 | CUDA, ROCm | EXL3-quantized checkpoint folders | NVIDIA sm_75 or newer; Radeon gfx1150, gfx1151 |
 | FastFlowLM | NPU | FLM checkpoints | XDNA2 NPU |
 | ONNX Runtime | CPU | Exported encoder classifiers | Any x86_64 or arm64 CPU |
 
@@ -116,7 +160,117 @@ A successful llama.cpp load does not mean the same file works on vLLM or
 FastFlowLM. vLLM runs original checkpoint folders, not GGUF. DwarfStar4 runs only
 its own GGUFs. Choose it with the `engine` field of `POST /v1/juiced/models/add`.
 
+## Run a checkpoint on SGLang
+
+SGLang is a second engine for Transformers checkpoint folders. Juiced never picks
+it on its own. It keeps finished requests in a radix-tree prefix cache, so a
+shared system prompt or an earlier turn is not read again, and it can move
+evicted prefixes to host memory instead of dropping them. Upstream publishes no
+ROCm wheels, so SGLang runs on NVIDIA GPUs only.
+
+1. Download the checkpoint from **Models → Discover**, or pick a checkpoint
+   folder's `config.json` on the server, as for vLLM.
+2. Under **Engine**, select **SGLang**.
+3. Select **Download** or **Install**. Juiced offers to install SGLang when it is
+   missing.
+
+SGLang installs as a Python environment of about 11 GB. The first load compiles
+its kernels for the GPU and can take several minutes; later loads reuse the
+compiled kernels. On an RTX 5080 with an 8-core CPU, the first load of
+Qwen3-0.6B took about 3 minutes and later loads under a minute. From a script, send `"engine": "sglang"` to
+`POST /v1/juiced/models/add`.
+
+Juiced sizes the KV cache to one full context, shared by up to 4 parallel
+requests, and picks the same reasoning and tool-call parsers as for vLLM, under
+SGLang's names. SGLang models show **Prefix caching**, **Host memory cache**, the
+KV cache size and precision, and sampling defaults. Extra arguments accept
+reviewed `launch_server` flags, such as `--schedule-policy` and
+`--speculative-algorithm`.
+
+## Run a GGUF on ik_llama.cpp
+
+ik_llama.cpp is a llama.cpp fork that is often faster on the CPU and when a large
+MoE model is split between the CPU and the GPU. It also runs its own IQ_K
+quantizations. Juiced never picks it on its own. Upstream publishes it only as
+container images, so Juiced downloads the image layers that hold the engine and
+checks each one against its SHA-256 digest. AMD hosts get its CPU build only.
+
+1. In **Models → Discover**, select a GGUF chat quant, or pick a `.gguf` file from
+   the server or this computer.
+2. Under **Engine**, select **ik_llama.cpp**.
+3. Select **Download** or **Install**. Juiced offers to install the ik_llama.cpp
+   build for this machine when it is missing.
+
+The CUDA build downloads about 2 GB, because it includes the CUDA runtime and
+cuBLAS. Its kernels are built for RTX 30 and RTX 40 GPUs. On other NVIDIA GPUs,
+the first load compiles them, which took about 30 seconds on an RTX 5080. From a
+script, send `"engine": "ik_llama.cpp"` to `POST /v1/juiced/models/add`.
+
+ik_llama.cpp models show the llama.cpp settings except **Cache reuse chunk**,
+plus **Repack weights at load** and, with **Advanced** on, **MLA mode** and
+**Attention batch limit**. Extra arguments accept its own flags, such as `-ser`
+and `-ot`, and refuse llama.cpp flags it does not have.
+
+## Run a GGUF on mistral.rs
+
+mistral.rs is a second engine for GGUF chat models. Juiced never picks it on its
+own. On NVIDIA it uses paged attention, which shares one KV cache across
+parallel requests. AMD hosts get its CPU build only, because upstream publishes
+no ROCm or Vulkan build.
+
+1. In **Models → Discover**, select a GGUF chat quant, or pick a `.gguf` file from
+   the server or this computer.
+2. Under **Engine**, select **mistral.rs**.
+3. Select **Download** or **Install**. Juiced offers to install the mistral.rs
+   build for this machine when it is missing.
+
+The same file can be added again under another name on llama.cpp. From a script,
+send `"engine": "mistralrs"` to `POST /v1/juiced/models/add` or in the `then`
+object of `POST /v1/juiced/library/pull`. mistral.rs loads one GGUF file, so
+split GGUFs stay on llama.cpp.
+
 Use [published variants](variants.md) when another format or quant is needed.
+
+## Run Qwen3.6-35B-A3B on Strata
+
+Strata runs one model family, Qwen3.6-35B-A3B and fine-tunes of it such as
+Ornith-1.5-35B-A3B, from GGUF files that carry the MTP layer. It keeps the
+experts that do not fit in VRAM in RAM and uses the MTP layer to draft tokens.
+The 4-bit file is about 23 GB, so plan for that much RAM beside the GPU. Juiced
+never picks Strata on its own, and Discover hides it for GGUFs of other
+architectures. Adding another GGUF on Strata is refused.
+
+1. In **Models → Discover**, search for `Qwen3.6-35B-A3B-MTP-GGUF` and select a
+   quant, or pick a `.gguf` file from the server.
+2. Under **Engine**, select **Strata**.
+3. Select **Download** or **Install**. Juiced offers to install Strata when it is
+   missing.
+
+Strata installs from two GitHub release assets: its CUDA engine package and its
+Control bundle, which carries its own Python and the server that drives the
+engine. The first load reads the whole file; on an RTX 5080 with 32 GB of RAM,
+Qwen3.6-35B-A3B UD-Q4_K_XL loaded in about 2 minutes and decoded at about
+100 tokens per second. A request that sets no temperature runs greedy, so the
+MTP drafts can be used. From a script, send `"engine": "strata"` to
+`POST /v1/juiced/models/add`.
+
+## Run an EXL3 model on ExLlamaV3
+
+ExLlamaV3 runs EXL3 quants: checkpoint folders whose `config.json` names the
+`exl3` quantization method. Juiced serves them through TabbyAPI, which is part of
+the ExLlamaV3 engine. It installs as a Python environment: about 9 GB on NVIDIA
+and 7 GB on Radeon gfx1150 or gfx1151. Its ROCm port is new upstream, so
+expect rough edges on Radeon.
+
+1. In **Models → Discover**, set **Any engine** to **ExLlamaV3** and search for
+   a model, such as `Qwen3 exl3`.
+2. Pick a bitrate. Some publishers keep each bitrate on its own branch, such as
+   `4.0bpw` or `6.0bpw`. Discover lists each branch as its own choice.
+3. Select **Download**. Juiced offers to install ExLlamaV3 when it is missing.
+
+An EXL3 folder already on the server is added like any checkpoint folder: pick
+its `config.json`. vLLM cannot run EXL3 folders, so Juiced always chooses
+ExLlamaV3 for them. The first load compiles kernels and can take a few minutes.
 
 ## Speech, audio, image and 3D engines
 

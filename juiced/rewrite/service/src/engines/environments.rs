@@ -47,7 +47,7 @@ pub struct Record {
     pub pin: String,
     pub interpreter: PathBuf,
     pub library_directories: Vec<PathBuf>,
-    /// Values may start with `{root}`, the environment root at launch.
+    /// `{root}` in a value is the environment root at launch.
     pub variables: BTreeMap<String, String>,
     pub files: u64,
     pub bytes: u64,
@@ -311,10 +311,7 @@ pub fn verify(entry: &Path) -> Result<Verified, Error> {
 }
 
 fn resolve(root: &Path, value: &str) -> String {
-    match value.strip_prefix(ROOT_PLACEHOLDER) {
-        Some(rest) => format!("{}{rest}", root.display()),
-        None => value.to_owned(),
-    }
+    value.replace(ROOT_PLACEHOLDER, &root.display().to_string())
 }
 
 /// `libcuda.so.1` from the driver the container runtime injected. Triton links its
@@ -413,6 +410,9 @@ pub fn launch_for(executable: &Path, workspace: &Path) -> Result<Vec<(String, St
 pub fn reserved_variable(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     name.starts_with("VLLM_")
+        || name.starts_with("SGLANG_")
+        || name.starts_with("SGL_")
+        || name.starts_with("FLASHINFER_")
         || name.starts_with("PYTHON")
         || name.starts_with("TORCH")
         || name.starts_with("TRITON_")
@@ -483,9 +483,22 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
             python,
             torch_backend,
             lock,
+            source,
+            indexes,
+            compile,
             ..
-        } => uv(&request, &root, python, torch_backend, lock)?,
-        EnvironmentSource::Parts { .. } => parts(&request, &root)?,
+        } => uv(
+            &request,
+            &root,
+            python,
+            torch_backend,
+            Lock::from(lock, *compile),
+            *source,
+            indexes,
+        )?,
+        EnvironmentSource::Parts { .. } | EnvironmentSource::Vendor { .. } => {
+            parts(&request, &root)?
+        }
     };
     variables.retain(|key, _| !key.is_empty());
     seal(&root)?;
@@ -509,7 +522,7 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
         backend: request.build.backend.to_owned(),
         gpu_target: request.build.gpu_target.map(str::to_owned),
         repository: request.build.repository.to_owned(),
-        tag: request.build.tag.to_owned(),
+        tag: super::catalog::release_tag(&request.build).to_owned(),
         version: request.environment.version.to_owned(),
         pin: request.environment.pin(),
         interpreter,
@@ -619,16 +632,48 @@ type Layout = (PathBuf, Vec<PathBuf>, BTreeMap<String, String>);
 const ZIG_CC: &str =
     "#!/bin/sh\nexec \"${0%/*}/../lib/python3.12/site-packages/ziglang/zig\" cc \"$@\"\n";
 
+/// The hash-locked requirements an environment installs: pinned in the catalog, or locked
+/// at install time for a newer upstream release.
+enum Lock {
+    Pinned(&'static str),
+    Compile(&'static str),
+}
+
+impl Lock {
+    fn from(lock: &'static str, compile: Option<&'static str>) -> Self {
+        compile.map_or(Self::Pinned(lock), Self::Compile)
+    }
+}
+
+/// How uv finds PyTorch: its own backend selection, or a vendor's indexes before PyPI.
+fn index_arguments<'a>(torch_backend: &'a str, indexes: &[&'a str]) -> Vec<&'a str> {
+    match indexes {
+        [] => vec!["--torch-backend", torch_backend],
+        [primary, extra @ ..] => {
+            let mut arguments = vec!["--index-url", *primary];
+            for index in extra {
+                arguments.extend(["--extra-index-url", *index]);
+            }
+            arguments.extend(["--index-strategy", "unsafe-best-match"]);
+            arguments
+        }
+    }
+}
+
 fn uv(
     request: &InstallRequest<'_>,
     root: &Path,
     python: &str,
     torch_backend: &str,
-    lock: &str,
+    lock: Lock,
+    source: Option<&super::catalog::SourceTree>,
+    indexes: &[&str],
 ) -> Result<Layout, Error> {
     let tools = request.staging.join("uv");
-    let [archive] = request.archives.as_slice() else {
-        return Err(Error::Layout);
+    let (archive, tree) = match (request.archives.as_slice(), source) {
+        ([archive], None) => (archive, None),
+        ([archive, tree], Some(source)) => (archive, Some((tree, source))),
+        _ => return Err(Error::Layout),
     };
     fs::create_dir_all(&tools)?;
     super::archive::extract(
@@ -685,27 +730,49 @@ fn uv(
     let minor = python.rsplit_once('.').map_or(python, |(minor, _)| minor);
     let interpreter = PathBuf::from("python/bin").join(format!("python{minor}"));
     let requirements = request.staging.join("requirements.txt");
-    fs::write(&requirements, lock)?;
+    match lock {
+        Lock::Pinned(lock) => fs::write(&requirements, lock)?,
+        Lock::Compile(wanted) => {
+            let input = request.staging.join("requirements.in");
+            fs::write(&input, wanted)?;
+            (request.log)(format!("Locking {}", request.environment.version));
+            let input = input.to_string_lossy().into_owned();
+            let output = requirements.to_string_lossy().into_owned();
+            let minor = python.rsplit_once('.').map_or(python, |(minor, _)| minor);
+            let mut arguments = vec![
+                "pip",
+                "compile",
+                &input,
+                "--python-version",
+                minor,
+                "--python-platform",
+                "x86_64-manylinux_2_28",
+                "--generate-hashes",
+                "--no-header",
+                "--no-annotate",
+                "-o",
+                &output,
+            ];
+            arguments.extend(index_arguments(torch_backend, indexes));
+            run(request, &uv, &arguments, &environment)?;
+        }
+    }
     (request.log)(format!("Installing {} wheels", request.environment.version));
-    run(
-        request,
-        &uv,
-        &[
-            "pip",
-            "install",
-            "--python",
-            &root.join(&interpreter).to_string_lossy(),
-            "--break-system-packages",
-            "--require-hashes",
-            "--no-deps",
-            "--compile-bytecode",
-            "--torch-backend",
-            torch_backend,
-            "-r",
-            &requirements.to_string_lossy(),
-        ],
-        &environment,
-    )?;
+    let python_path = root.join(&interpreter).to_string_lossy().into_owned();
+    let requirements_path = requirements.to_string_lossy().into_owned();
+    let mut arguments = vec![
+        "pip",
+        "install",
+        "--python",
+        &python_path,
+        "--break-system-packages",
+        "--require-hashes",
+        "--no-deps",
+        "--compile-bytecode",
+    ];
+    arguments.extend(index_arguments(torch_backend, indexes));
+    arguments.extend(["-r", &requirements_path]);
+    run(request, &uv, &arguments, &environment)?;
     let compiler = prefix.join("bin/juiced-cc");
     fs::write(&compiler, ZIG_CC)?;
     #[cfg(unix)]
@@ -722,7 +789,59 @@ fn uv(
         "CC".into(),
         format!("{ROOT_PLACEHOLDER}/python/bin/juiced-cc"),
     );
-    variables.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), "0".into());
+    // Kernel JITs (FlashInfer, DeepGEMM, SGLang's own) run `ninja` from the environment,
+    // find nvcc through CUDA_HOME, which NVIDIA's nvcc wheel provides, and link
+    // `-L$CUDA_HOME/lib64 -lcudart`, names the wheels' toolkit layout lacks.
+    let mut path = format!("{ROOT_PLACEHOLDER}/python/bin");
+    let toolkit = format!("python/lib/python{minor}/site-packages/nvidia/cu13");
+    if root.join(&toolkit).join("bin/nvcc").is_file() {
+        #[cfg(unix)]
+        {
+            let lib = root.join(&toolkit).join("lib");
+            if !root.join(&toolkit).join("lib64").exists() {
+                std::os::unix::fs::symlink("lib", root.join(&toolkit).join("lib64"))?;
+            }
+            if lib.join("libcudart.so.13").is_file() && !lib.join("libcudart.so").exists() {
+                std::os::unix::fs::symlink("libcudart.so.13", lib.join("libcudart.so"))?;
+            }
+        }
+        variables.insert("CUDA_HOME".into(), format!("{ROOT_PLACEHOLDER}/{toolkit}"));
+        path.push_str(&format!(":{ROOT_PLACEHOLDER}/{toolkit}/bin"));
+        // FlashInfer hands `CC` to nvcc as its host compiler, which must be the system
+        // C++ compiler: nvcc rejects zig's clang.
+        variables.remove("CC");
+    }
+    variables.insert("PATH".into(), path);
+    if let Some((tree, source)) = tree {
+        let unpacked = request.staging.join("source-tree");
+        fs::create_dir_all(&unpacked)?;
+        super::archive::extract(
+            tree,
+            super::catalog::ArchiveFormat::TarGz,
+            &unpacked,
+            &super::archive::LIMITS,
+            request.cancelled,
+        )
+        .map_err(|error| {
+            (request.log)(format!(
+                "The {} source could not be extracted: {}",
+                source.directory,
+                error.code()
+            ));
+            Error::Layout
+        })?;
+        let top = unpacked.join(source.top());
+        if !top.is_dir() {
+            return Err(Error::Layout);
+        }
+        fs::rename(&top, root.join(source.directory))?;
+        variables.insert(
+            "PYTHONPATH".into(),
+            format!("{ROOT_PLACEHOLDER}/{}", source.directory),
+        );
+    } else {
+        variables.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), "0".into());
+    }
     Ok((interpreter, Vec::new(), variables))
 }
 
@@ -763,10 +882,26 @@ fn parts(request: &InstallRequest<'_>, root: &Path) -> Result<Layout, Error> {
     for archive in &request.archives {
         let _ = fs::remove_file(archive);
     }
-    let site = Path::new("lib/python3.12/site-packages");
-    if !root.join("bin/python3").is_file() || !root.join(site).join("vllm").is_dir() {
+    // Lemonade's builds carry CPython 3.12 and AMD's portable environments 3.14.
+    let Some(minor) = fs::read_dir(root.join("lib"))?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("python3."))
+        .find(|name| {
+            root.join("lib")
+                .join(name)
+                .join("site-packages/vllm")
+                .is_dir()
+        })
+    else {
         return Err(Error::Layout);
-    }
+    };
+    let site = PathBuf::from("lib").join(&minor).join("site-packages");
+    let site = site.as_path();
+    let interpreter = ["bin/python3".to_owned(), format!("bin/{minor}")]
+        .into_iter()
+        .find(|candidate| root.join(candidate).is_file())
+        .ok_or(Error::Layout)?;
     let mut library_directories = Vec::new();
     for entry in fs::read_dir(root.join(site))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -802,7 +937,7 @@ fn parts(request: &InstallRequest<'_>, root: &Path) -> Result<Layout, Error> {
             format!("{ROOT_PLACEHOLDER}/{}", clang.display()),
         );
     }
-    Ok(("bin/python3".into(), library_directories, variables))
+    Ok((interpreter.into(), library_directories, variables))
 }
 
 /// The native ROCm startup shim: vLLM probes NVML before ROCm and the probe fails on hosts
@@ -955,7 +1090,7 @@ mod tests {
             backend: "cuda".into(),
             gpu_target: None,
             repository: "astral-sh/uv".into(),
-            tag: "0.13.7".into(),
+            tag: "0.13.13".into(),
             version: "vllm test".into(),
             pin: "uv:test".into(),
             interpreter: "python/bin/python3.12".into(),

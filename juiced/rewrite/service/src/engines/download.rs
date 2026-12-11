@@ -55,20 +55,32 @@ impl From<ArtifactError> for DownloadError {
     }
 }
 
-async fn open(
+/// A bearer token and the URL prefix it is sent to. It never follows a redirect elsewhere.
+#[derive(Clone, Copy)]
+pub struct Auth<'a> {
+    pub prefix: &'a str,
+    pub token: &'a str,
+}
+
+async fn open_with(
     url: &str,
     policy: SourcePolicy,
     accept: &'static str,
+    auth: Option<Auth<'_>>,
+    query: bool,
 ) -> Result<reqwest::Response, DownloadError> {
-    let mut url = source_url(url, policy, false)?;
+    let mut url = source_url(url, policy, query)?;
     for _ in 0..=MAX_REDIRECTS {
         let client = policy_client(&url, policy).await?;
-        let request = client
+        let mut request = client
             .get(url.clone())
             .header(header::ACCEPT, accept)
             .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::USER_AGENT, USER_AGENT)
-            .send();
+            .header(header::USER_AGENT, USER_AGENT);
+        if let Some(auth) = auth.filter(|auth| url.as_str().starts_with(auth.prefix)) {
+            request = request.bearer_auth(auth.token);
+        }
+        let request = request.send();
         let response = tokio::time::timeout(IDLE_TIMEOUT, request)
             .await
             .map_err(|_| DownloadError::Network)?
@@ -100,15 +112,42 @@ async fn open(
     Err(DownloadError::SourcePolicy)
 }
 
-pub async fn published_digest(
-    release_url: &str,
-    asset: &str,
+const GITHUB_API_PREFIX: &str = "https://api.github.com/";
+const RELEASE_LISTING_BYTES: usize = 16 * 1024 * 1024;
+
+async fn document(
+    url: &str,
     policy: SourcePolicy,
-) -> Result<(String, u64), DownloadError> {
-    let mut response = open(release_url, policy, "application/vnd.github+json").await?;
+    limit: usize,
+    token: Option<&str>,
+) -> Result<Vec<u8>, DownloadError> {
+    let auth = token.map(|token| Auth {
+        prefix: GITHUB_API_PREFIX,
+        token,
+    });
+    read_document(
+        url,
+        policy,
+        "application/vnd.github+json",
+        limit,
+        auth,
+        false,
+    )
+    .await
+}
+
+async fn read_document(
+    url: &str,
+    policy: SourcePolicy,
+    accept: &'static str,
+    limit: usize,
+    auth: Option<Auth<'_>>,
+    query: bool,
+) -> Result<Vec<u8>, DownloadError> {
+    let mut response = open_with(url, policy, accept, auth, query).await?;
     if response
         .content_length()
-        .is_some_and(|length| length > RELEASE_DOCUMENT_BYTES as u64)
+        .is_some_and(|length| length > limit as u64)
     {
         return Err(DownloadError::DigestUnavailable);
     }
@@ -118,11 +157,130 @@ pub async fn published_digest(
         .map_err(|_| DownloadError::Network)?
         .map_err(|_| DownloadError::Network)?
     {
-        if body.len() + chunk.len() > RELEASE_DOCUMENT_BYTES {
+        if body.len() + chunk.len() > limit {
             return Err(DownloadError::DigestUnavailable);
         }
         body.extend_from_slice(&chunk);
     }
+    Ok(body)
+}
+
+/// The newest releases of a GitHub repository. `JUICED_GITHUB_TOKEN`, when set, raises
+/// GitHub's limit of 60 anonymous API requests an hour.
+pub async fn releases(
+    url: &str,
+    policy: SourcePolicy,
+) -> Result<Vec<super::upstream::Release>, DownloadError> {
+    let token = std::env::var("JUICED_GITHUB_TOKEN").ok();
+    let body = document(url, policy, RELEASE_LISTING_BYTES, token.as_deref()).await?;
+    super::upstream::parse_releases(&body).ok_or(DownloadError::DigestUnavailable)
+}
+
+/// The newest release of a PyPI package.
+pub async fn pypi(
+    url: &str,
+    policy: SourcePolicy,
+) -> Result<super::upstream::PypiRelease, DownloadError> {
+    let body = document(url, policy, RELEASE_LISTING_BYTES, None).await?;
+    super::upstream::parse_pypi(&body).ok_or(DownloadError::DigestUnavailable)
+}
+
+const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/// An anonymous pull token for one repository of an OCI registry.
+pub async fn registry_token(
+    base: &str,
+    repository: &str,
+    policy: SourcePolicy,
+) -> Result<String, DownloadError> {
+    let url = format!(
+        "{}/token?scope=repository:{repository}:pull",
+        base.trim_end_matches('/')
+    );
+    let body = read_document(
+        &url,
+        policy,
+        "application/json",
+        RELEASE_DOCUMENT_BYTES,
+        None,
+        true,
+    )
+    .await?;
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|document| document["token"].as_str().map(str::to_owned))
+        .ok_or(DownloadError::DigestUnavailable)
+}
+
+fn registry_auth<'a>(base: &'a str, token: &'a str) -> Auth<'a> {
+    Auth {
+        prefix: base.trim_end_matches('/'),
+        token,
+    }
+}
+
+/// The tags of an image repository.
+pub async fn image_tags(
+    base: &str,
+    repository: &str,
+    policy: SourcePolicy,
+) -> Result<Vec<String>, DownloadError> {
+    let token = registry_token(base, repository, policy).await?;
+    let url = format!(
+        "{}/v2/{repository}/tags/list?n=10000",
+        base.trim_end_matches('/')
+    );
+    let body = read_document(
+        &url,
+        policy,
+        "application/json",
+        RELEASE_LISTING_BYTES,
+        Some(registry_auth(base, &token)),
+        true,
+    )
+    .await?;
+    super::upstream::parse_tags(&body).ok_or(DownloadError::DigestUnavailable)
+}
+
+/// The linux/amd64 manifest of an image tag: its digest and its layers' digests and sizes.
+pub async fn image_manifest(
+    base: &str,
+    repository: &str,
+    tag: &str,
+    policy: SourcePolicy,
+) -> Result<super::upstream::Manifest, DownloadError> {
+    let token = registry_token(base, repository, policy).await?;
+    let auth = Some(registry_auth(base, &token));
+    let base = base.trim_end_matches('/');
+    let mut reference = tag.to_owned();
+    for _ in 0..2 {
+        let url = format!("{base}/v2/{repository}/manifests/{reference}");
+        let body = read_document(
+            &url,
+            policy,
+            MANIFEST_TYPES,
+            RELEASE_DOCUMENT_BYTES,
+            auth,
+            false,
+        )
+        .await?;
+        match super::upstream::parse_manifest(&body).ok_or(DownloadError::DigestUnavailable)? {
+            super::upstream::Parsed::Index(digest) => reference = format!("sha256:{digest}"),
+            super::upstream::Parsed::Manifest(layers) => {
+                let digest = format!("{:x}", Sha256::digest(&body));
+                return Ok(super::upstream::Manifest { digest, layers });
+            }
+        }
+    }
+    Err(DownloadError::DigestUnavailable)
+}
+
+pub async fn published_digest(
+    release_url: &str,
+    asset: &str,
+    policy: SourcePolicy,
+) -> Result<(String, u64), DownloadError> {
+    let body = document(release_url, policy, RELEASE_DOCUMENT_BYTES, None).await?;
     digest_from_release(&body, asset)
 }
 
@@ -161,8 +319,51 @@ pub async fn fetch(
     progress: &AtomicU64,
     stopped: impl Fn() -> bool,
 ) -> Result<(), DownloadError> {
+    fetch_with(
+        url,
+        None,
+        policy,
+        (expected_sha256, expected_bytes),
+        target,
+        progress,
+        stopped,
+    )
+    .await
+}
+
+/// Fetches one image layer blob; `progress` counts this layer's bytes only.
+pub async fn fetch_layer(
+    (base, token): (&str, &str),
+    url: &str,
+    policy: SourcePolicy,
+    expected: (&str, u64),
+    target: &Path,
+    progress: &AtomicU64,
+    stopped: impl Fn() -> bool,
+) -> Result<(), DownloadError> {
+    fetch_with(
+        url,
+        Some(registry_auth(base, token)),
+        policy,
+        expected,
+        target,
+        progress,
+        stopped,
+    )
+    .await
+}
+
+async fn fetch_with(
+    url: &str,
+    auth: Option<Auth<'_>>,
+    policy: SourcePolicy,
+    (expected_sha256, expected_bytes): (&str, u64),
+    target: &Path,
+    progress: &AtomicU64,
+    stopped: impl Fn() -> bool,
+) -> Result<(), DownloadError> {
     let deadline = Instant::now() + TRANSFER_DEADLINE;
-    let mut response = open(url, policy, "application/octet-stream").await?;
+    let mut response = open_with(url, policy, "application/octet-stream", auth, false).await?;
     if response
         .content_length()
         .is_some_and(|length| length != expected_bytes)

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { effectiveSort, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine, parseFlm, parseSearch, progress, quantFit, rowQuant, searchPath, sorts, unsupportedText, type Search } from "../src/libraryData";
+import { effectiveSort, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine, parseFlm, parseSearch, progress, quantFit, quantKey, rowQuant, searchEngineOptions, searchPath, sorts, unsupportedText, type Search } from "../src/libraryData";
 
 test("checkpoint variants keep their engine, member files and hub credential state", () => {
   const result = parseSearch({
@@ -37,6 +37,15 @@ test("a variant keeps its projectors, table slot, MTP head, model size and why i
   expect(rowQuant(model.quants, { gpu: 12, ram: 16 }), "fit counts the model without its table").toBe(table);
   expect(metadataNoteText(model.metadataNote, model.retryAfter)).toContain("Retry in 42 seconds");
   expect(unsupportedText("no_engine")).toBe("No Juiced engine runs this model's files.");
+});
+
+test("EXL3 bitrates on their own branches stay distinct and keep their commit", () => {
+  const branch = (label: string, revision: string) => ({ label, kind: "checkpoint", format: "exl3", engine: "exllamav3", revision, file: "config.json", parts: 1, bytes: 10, pullable: true, files: [] });
+  const result = parseSearch({ data: [{ repo: "turboderp/Qwen3-0.6B-exl3", quants: [branch("4.0bpw", "c".repeat(40)), branch("6.0bpw", "d".repeat(40))] }] });
+  const [four, six] = result.models[0]!.quants;
+  expect(four).toMatchObject({ engine: "exllamav3", revision: "c".repeat(40) });
+  expect(quantKey(four!)).not.toBe(quantKey(six!));
+  expect(parseSearch({ data: [{ repo: "a/b", quants: [{ label: "Q4", file: "q.gguf" }] }] }).models[0]!.quants[0]!.revision).toBeNull();
 });
 
 const flm = parseFlm({
@@ -161,4 +170,17 @@ test("pages of one search merge in order and list a repository once", () => {
   expect(merged.models.map((item) => item.id)).toEqual(["ggerganov/whisper.cpp", "a/one", "a/two", "a/three"]);
   expect([merged.generation, merged.next, merged.partial], "the first page's state and the last page's cursor").toEqual([7, null, true]);
   expect(mergePages([])).toBeNull();
+});
+
+test("the engine filter lists every engine and each file names the engines that run it", () => {
+  const listed = parseSearch({ data: [{ repo: "a/b", quants: [{ label: "Q4", file: "q.gguf", engines: ["llama.cpp", "mistralrs", 7] }] }] });
+  expect(listed.models[0]!.quants[0]!.engines).toEqual(["llama.cpp", "mistralrs"]);
+  expect(parseSearch({ data: [{ repo: "a/b", quants: [{ label: "Q4", file: "q.gguf" }] }] }).models[0]!.quants[0]!.engines).toEqual([]);
+  expect(searchEngineOptions(null)[0]).toEqual(["llama.cpp", "llama.cpp (GGUF)"]);
+  const engines = { descriptors: [
+    { engine: "llama.cpp", display: "llama.cpp", formats: ["GGUF"] },
+    { engine: "fastflowlm", display: "FastFlowLM", formats: ["FLM"] },
+    { engine: "whisper.cpp", display: "whisper.cpp", formats: ["whisper GGML"] },
+  ], installed: [{ engine: "llama.cpp" }] };
+  expect(searchEngineOptions(engines)).toEqual([["llama.cpp", "llama.cpp (GGUF)"], ["whisper.cpp", "whisper.cpp (whisper GGML) · not installed"]]);
 });

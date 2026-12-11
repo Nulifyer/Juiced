@@ -21,6 +21,8 @@ pub struct Variant {
     /// Artifact-set member names when they differ from the repository basenames.
     pub names: Vec<String>,
     pub checkpoint: Option<super::checkpoint::Kind>,
+    /// The commit of a variant published on another branch than the repository default.
+    pub revision: Option<String>,
     /// A missing part of the name series that a separate table file fills; its chosen file is
     /// in `files`.
     pub table: Option<TableSlot>,

@@ -31,7 +31,7 @@ reply also lists them in `warnings`; a stream lists them in `message_delta`.
 supports it.
 
 `POST /v1/messages/count_tokens` requires backend-native message token counting.
-The bundled llama.cpp b12032 contract supplies that capability. Do not assume
+The pinned llama.cpp b13046 builds supply that capability. Do not assume
 another engine implements it.
 
 Use **Memory** cache mode for this protocol when a qualified persistent

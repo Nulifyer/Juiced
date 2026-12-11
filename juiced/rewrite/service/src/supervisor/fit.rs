@@ -1,7 +1,7 @@
 use super::{Manager, Worker};
 use crate::{
     ApiError,
-    config::{ModelSpec, Policy, Provider},
+    config::{ModelSpec, Policy},
     engines::{
         memory::{self, Breakdown, CacheType, FitDevice, Plan},
         models::{self, ModelFormat},
@@ -186,7 +186,7 @@ fn launch_plan(
 /// The automatic reservation for an existing llama.cpp registration, or `None` when the model
 /// is not a readable GGUF.
 pub(super) fn formula_reservation(spec: &ModelSpec, worker: Option<&Worker>) -> Option<(u64, u64)> {
-    if spec.execution_profile.adapter != Provider::LlamaCpp {
+    if !spec.execution_profile.adapter.llama_server() {
         return None;
     }
     let (template, options) = spec.execution_profile.resolved_arguments().ok()?;
@@ -442,7 +442,7 @@ impl Manager {
             ApiError::new(StatusCode::BAD_REQUEST, code, message.to_owned())
         };
         let (budget_bytes, available_bytes, loaded) = self.budget_for(&worker);
-        if spec.execution_profile.adapter != Provider::LlamaCpp {
+        if !spec.execution_profile.adapter.llama_server() {
             if query.is_draft() {
                 return Err(invalid(
                     "fit_options_unsupported",
@@ -872,7 +872,7 @@ impl Manager {
     pub(super) async fn launch_provenance(&self, id: &str) -> Option<(Value, Value, Value)> {
         let worker = self.worker(id).ok()?;
         let spec = &worker.spec;
-        if spec.execution_profile.adapter != Provider::LlamaCpp {
+        if !spec.execution_profile.adapter.llama_server() {
             return None;
         }
         let (template, options) = spec.execution_profile.resolved_arguments().ok()?;
@@ -924,7 +924,7 @@ impl Manager {
                         .map(|breakdown| breakdown.total())
                     });
                 Automatic {
-                    blocks: shape.block_count,
+                    blocks: shape.engine_layers(),
                     mtp_head: memory::has_mtp_head(shape),
                     context: Some(context),
                 }

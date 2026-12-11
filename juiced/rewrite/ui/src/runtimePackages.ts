@@ -18,7 +18,7 @@ export type RuntimeInventory = { schema_version: 1; generation: number; packages
 export function parseRuntimeInventory(value: unknown): RuntimeInventory {
   const data = record(value);
   if (data.schema_version !== 1 || !integer(data.generation) || data.read_only !== true || data.compatibility !== "unqualified" || !Array.isArray(data.packages) || data.packages.length > 256) throw new Error("The installed runtime inventory is invalid. Refresh before selecting a runtime.");
-  if (data.installation_active !== undefined && typeof data.installation_active !== "boolean") throw new Error("The runtime installation state is invalid. Refresh before importing a bundle.");
+  if (data.installation_active !== undefined && typeof data.installation_active !== "boolean") throw new Error("The runtime installation state is invalid. Refresh the installed runtimes.");
   const seen = new Set<string>(); let bytes = 0;
   for (const entry of data.packages) {
     const item = record(entry), origin = record(item.provenance), target = record(item.declared_target);
@@ -30,18 +30,6 @@ export function parseRuntimeInventory(value: unknown): RuntimeInventory {
   }
   if (bytes > 256 * 1024 ** 3) throw new Error("The installed runtime reservations exceed their bound. Refresh before selecting a runtime.");
   return data as RuntimeInventory;
-}
-export function runtimeImportRequest(inventory: RuntimeInventory, specification: string, generation: number | null) {
-  if (inventory.installation_active !== false) throw new Error("Refresh installed runtimes and wait for any active installation before importing.");
-  if (generation !== inventory.generation) throw new Error("The installed runtimes changed. Review the inventory, then refresh installed runtimes to retry this draft.");
-  if (!specification.startsWith("/") || /[\x00-\x1f\x7f]/.test(specification) || new TextEncoder().encode(specification).length > 4096 || specification.split("/").length > 128) throw new Error("Enter an absolute specification-file path on the service host, within 4096 bytes and 128 path components.");
-  return { specification_file: specification, expected_generation: generation };
-}
-export type RuntimeImportReceipt = { schema_version: 1; package: string; installed: true; newly_installed: boolean; reserved_bytes: number; reused_files: number; bundle_digest: string; compatibility: "unqualified" };
-export function parseRuntimeImportReceipt(value: unknown): RuntimeImportReceipt {
-  const item = record(value);
-  if (item.schema_version !== 1 || !id(item.package) || item.installed !== true || typeof item.newly_installed !== "boolean" || !integer(item.reserved_bytes) || item.reserved_bytes === 0 || item.reserved_bytes > 64 * 1024 ** 3 || !integer(item.reused_files) || item.reused_files > 2048 || typeof item.bundle_digest !== "string" || !/^[a-f0-9]{64}$/.test(item.bundle_digest) || item.compatibility !== "unqualified") throw new Error("The installation result could not be verified. Preserve this draft and refresh installed runtimes before retrying.");
-  return item as RuntimeImportReceipt;
 }
 export type RuntimeSelection = { schema_version: 1; model: string; revision: number; policy: Policy; adapter: string; current: string | null; previous: string | null; supported: boolean; worker_in_use: boolean; read_only: true; compatibility: "unqualified" };
 export function runtimeCandidate(item: RuntimePackage, selection: RuntimeSelection | null): boolean {

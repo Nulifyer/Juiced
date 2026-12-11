@@ -470,6 +470,7 @@ impl Manager {
                 .unwrap_or_default();
             match self
                 .install_engine(EngineInstall {
+                    tag: None,
                     engine: engine.to_owned(),
                     backend: backend.to_owned(),
                     expected_generation: generation,

@@ -15,6 +15,7 @@ mod speech_engine_tests;
 pub mod split;
 #[cfg(test)]
 mod tests;
+pub mod upstream;
 
 use crate::hardware::{Availability, BackendVariant, HostReport, Inventory};
 use catalog::{Build, Engine};
@@ -23,12 +24,21 @@ use serde_json::Value;
 
 pub const GITHUB: &str = "https://github.com";
 pub const GITHUB_API: &str = "https://api.github.com";
+pub const PYPI: &str = "https://pypi.org";
+/// The container registry image builds come from; only GitHub's is catalogued.
+pub const REGISTRY: &str = "https://ghcr.io";
 
 #[derive(Clone, Debug)]
 pub struct ReleaseEndpoints {
     pub downloads: String,
     pub api: String,
     pub runtimes: String,
+    pub vendor: String,
+    /// The Python package index whose JSON API names each package's newest release.
+    pub pypi: String,
+    pub registry: String,
+    /// The release index of the engine builds repository, read instead of its listing.
+    pub engine_index: String,
     pub pinned_digests: bool,
 }
 
@@ -42,6 +52,10 @@ impl ReleaseEndpoints {
             return Self {
                 api: format!("{base}/api"),
                 runtimes: format!("{base}/runtimes"),
+                vendor: format!("{base}/vendor"),
+                pypi: format!("{base}/pypi-index"),
+                registry: format!("{base}/registry"),
+                engine_index: format!("{base}/api/repos/{}/releases", catalog::ENGINE_BUILDS),
                 downloads: base,
                 pinned_digests: false,
             };
@@ -50,7 +64,33 @@ impl ReleaseEndpoints {
             downloads: GITHUB.into(),
             api: GITHUB_API.into(),
             runtimes: catalog::THEROCK_HOST.into(),
+            vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
+            pypi: PYPI.into(),
+            registry: REGISTRY.into(),
+            engine_index: catalog::ENGINE_BUILDS_INDEX.into(),
             pinned_digests: true,
+        }
+    }
+
+    /// Where a build's companion runtime archive downloads from.
+    pub fn runtime_url(&self, runtime: &catalog::Runtime) -> String {
+        runtime.download_url(match runtime.host {
+            catalog::RuntimeHost::Vendor => &self.runtimes,
+            catalog::RuntimeHost::Github => &self.downloads,
+        })
+    }
+
+    /// Where a build's archive downloads from: its GitHub release, or the vendor host for an
+    /// environment published outside GitHub.
+    pub fn archive_url(&self, build: &Build) -> String {
+        match build.environment.map(|environment| &environment.source) {
+            Some(catalog::EnvironmentSource::Vendor { path, .. }) => format!(
+                "{}/{}/{}",
+                self.vendor.trim_end_matches('/'),
+                path,
+                build.asset
+            ),
+            _ => build.download_url(&self.downloads),
         }
     }
 }
@@ -245,16 +285,13 @@ pub fn choose(
                 && build.is_none_or(|build| package.gpu_target.as_deref() == build.gpu_target)
         })
         .collect();
-    let selected = candidates
-        .iter()
-        .rev()
-        .find(|package| build.is_some_and(|build| package.tag.as_deref() == Some(build.tag)))
-        .or(candidates.last())
-        .ok_or_else(|| ChoiceError::NotInstalled {
-            backend: backend.clone(),
-            gpu_target: build.and_then(|build| build.gpu_target.map(str::to_owned)),
-            installable: build.is_some(),
-        })?;
+    // The most recently installed build wins, so an upstream update or a reinstalled older
+    // build takes over from the one before it.
+    let selected = candidates.last().ok_or_else(|| ChoiceError::NotInstalled {
+        backend: backend.clone(),
+        gpu_target: build.and_then(|build| build.gpu_target.map(str::to_owned)),
+        installable: build.is_some(),
+    })?;
     let target = selected
         .gpu_target
         .as_deref()
@@ -305,7 +342,15 @@ pub fn choose(
 pub struct Installable {
     pub engine: Engine,
     pub backend: &'static str,
+    /// The build an install fetches: the newest upstream release when one is known, else
+    /// the release this Juiced version was tested with.
     pub build: Option<Build>,
+    /// The tested release, when `build` is a newer upstream one.
+    pub tested_tag: Option<&'static str>,
+    /// The upstream release `build` installs; a Python environment's engine release rather
+    /// than its installer's tag.
+    pub release: Option<&'static str>,
+    pub upstream: Option<upstream::Update>,
     pub unresolved: Option<catalog::Unresolved>,
     pub availability: Option<Availability>,
     pub reasons: Vec<crate::hardware::Reason>,
@@ -317,6 +362,16 @@ pub fn installable(
     inventory: &Inventory,
     host: &HostReport,
     installed: &[Installed],
+) -> Vec<Installable> {
+    installable_offering(inventory, host, installed, &|_| None)
+}
+
+/// `installable`, offering the newer upstream release `newer` knows for a build.
+pub fn installable_offering(
+    inventory: &Inventory,
+    host: &HostReport,
+    installed: &[Installed],
+    newer: &dyn Fn(&Build) -> Option<upstream::Update>,
 ) -> Vec<Installable> {
     let mut seen = Vec::new();
     for build in catalog::builds() {
@@ -331,7 +386,12 @@ pub fn installable(
             let variant = inventory.backends.iter().find(|variant| {
                 variant.recipe == catalog::recipe_of(engine, backend) && variant.backend == backend
             });
-            let build = resolved.ok();
+            let tested = resolved.ok();
+            let update = tested.as_ref().and_then(newer);
+            let build = match (&tested, &update) {
+                (Some(tested), Some(update)) => Some(upstream::apply(*tested, update)),
+                _ => tested,
+            };
             let cpu_unsupported = resolved.err() == Some(catalog::Unresolved::CpuUnsupported);
             let mut reasons: Vec<crate::hardware::Reason> = variant
                 .map(|variant| variant.reasons.clone())
@@ -348,6 +408,12 @@ pub fn installable(
                 engine,
                 backend,
                 build,
+                tested_tag: update
+                    .as_ref()
+                    .and(tested)
+                    .map(|tested| catalog::release_tag(&tested)),
+                release: build.as_ref().map(catalog::release_tag),
+                upstream: update,
                 unresolved: resolved.err(),
                 availability: if cpu_unsupported {
                     Some(Availability::Unavailable)
@@ -366,7 +432,7 @@ pub fn installable(
                             && package.backend.as_deref() == Some(backend)
                             && build.is_none_or(|build| {
                                 package.gpu_target.as_deref() == build.gpu_target
-                                    && package.tag.as_deref() == Some(build.tag)
+                                    && package.tag.as_deref() == Some(catalog::release_tag(&build))
                             })
                             && (build.is_some()
                                 || catalog::UNPUBLISHED.contains(&(engine, backend)))

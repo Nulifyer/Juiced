@@ -68,6 +68,32 @@ test("a file in the server import folder is added in place", async ({ page, requ
   }
 });
 
+test("a GGUF from the server folder can run on mistral.rs instead of llama.cpp", async ({ page, request }) => {
+  const service = api(request);
+  const id = `browser-mistralrs-${test.info().project.name}`;
+  await service.removeModel(id);
+  try {
+    await openMenu(page);
+    await page.getByRole("menuitem", { name: "Pick from the server…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add from the server" });
+    const files = dialog.getByRole("list", { name: "Server files" });
+    await files.getByRole("button").first().click();
+    await files.getByRole("button", { name: "nested" }).click();
+    await files.getByRole("button", { name: /Local-Import-Q8_0\.gguf/ }).click();
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    const engine = detail.getByRole("radiogroup", { name: "Engine" });
+    await expect(engine.getByRole("radio", { name: "llama.cpp", exact: true })).toHaveAttribute("aria-checked", "true");
+    await engine.getByRole("radio", { name: "mistral.rs" }).click();
+    await expect(detail).toContainText("paged attention");
+    await detail.getByLabel("Model name").fill(id);
+    await detail.getByRole("button", { name: "Install", exact: true }).click();
+    await expect(detail).toContainText(/Needs the mistral\.rs \w+ engine/, { timeout: 15000 });
+    await expect(detail.getByRole("button", { name: "Install engine and model" })).toBeVisible();
+  } finally {
+    await service.removeModel(id);
+  }
+});
+
 test("a split vision model in the server folder is added with its projector", async ({ page, request }) => {
   const service = api(request);
   const id = `browser-split-${test.info().project.name}`;

@@ -17,7 +17,7 @@ with the loading policy you want.
    | Filter | Choices |
    |---|---|
    | **Any type** | What the model does, such as **Chat** or **Speech to text** |
-   | **Any engine** | The engine that runs it, such as llama.cpp, vLLM or FastFlowLM |
+   | **Any engine** | Every engine Juiced knows, with the formats it loads. Engines not installed here are marked **not installed** |
    | **Any hardware** | **Fits GPU**, **Fits memory** (GPU or system memory) or **NPU** |
    | **Any size** | The parameter count, from **Under 4B parameters** to **Over 40B** |
    | **Trending** | The order: **Trending**, **Most downloads**, **Most liked**, **Recently updated** or **Newest**. With search text, **Best match** is the default |
@@ -29,6 +29,12 @@ with the loading policy you want.
    page. When Juiced stops reading before it found 12, the count reads, for
    example, **3 matches so far**, and **Show more** searches on. **Search more**
    appears when nothing matched yet. **Clear filters** keeps the order.
+
+   With an engine filter, results show only files that engine runs: its model
+   formats, its task, and for Strata only GGUFs of its one architecture. The
+   detail panel's **Runs on** lists every engine that can run a quant. When
+   there is a choice, **Engine** starts on the filter's engine, and Juiced
+   offers to install it on download if it is missing.
 3. Each result is one row: the repository, one quant with its size and a fit dot,
    and one action. Hugging Face lists file names without sizes, so a row first
    shows an estimate, such as **≈ 4.0 GiB est.**, worked out from the

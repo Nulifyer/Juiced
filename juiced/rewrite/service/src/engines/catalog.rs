@@ -17,9 +17,14 @@ pub enum ArchiveFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Engine {
     LlamaCpp,
+    IkLlamaCpp,
     FastFlowLm,
     Vllm,
     Ds4,
+    MistralRs,
+    ExLlamaV3,
+    Sglang,
+    Strata,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
     WhisperCpp,
@@ -50,6 +55,16 @@ pub struct EngineInfo {
     /// experimental, so no core backend exists that automatic selection could prefer.
     pub accepts_experimental: bool,
     pub licenses: &'static [&'static str],
+    /// How the console and the operator assistant name the engine.
+    pub display: &'static str,
+    pub purpose: &'static str,
+    /// The tasks it serves, in the console's task vocabulary.
+    pub tasks: &'static [&'static str],
+    /// The model formats it loads, as people know them.
+    pub formats: &'static [&'static str],
+    pub upstream: &'static str,
+    /// Something an operator should know before installing or loading it.
+    pub note: Option<&'static str>,
 }
 
 impl Engine {
@@ -88,6 +103,42 @@ impl Engine {
     pub fn accepts_experimental(self) -> bool {
         self.info().accepts_experimental
     }
+    /// An engine an operator may pick instead of `engine` for the same model files. The
+    /// automatic choice stays with the other engine.
+    pub fn alternative_to(self) -> Option<Self> {
+        match self {
+            Self::MistralRs | Self::IkLlamaCpp | Self::Strata => Some(Self::LlamaCpp),
+            Self::Sglang => Some(Self::Vllm),
+            _ => None,
+        }
+    }
+    /// The only GGUF architectures the engine runs, when it does not run every one.
+    pub fn architectures(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Strata => Some(&[super::models::STRATA_ARCHITECTURE]),
+            _ => None,
+        }
+    }
+    /// What the console shows for the engine, so it needs no table of its own.
+    pub fn descriptor(self) -> serde_json::Value {
+        let info = self.info();
+        let environment = builds().any(|build| build.engine == self && build.environment.is_some());
+        let mut backends: Vec<&str> = Vec::new();
+        for build in builds().filter(|build| build.engine == self) {
+            if !backends.contains(&build.backend) {
+                backends.push(build.backend);
+            }
+        }
+        serde_json::json!({
+            "engine": info.name, "display": info.display, "purpose": info.purpose,
+            "tasks": info.tasks, "formats": info.formats, "upstream": info.upstream,
+            "note": info.note, "licenses": info.licenses, "recipe": info.recipe,
+            "kind": if environment { "environment" } else { "binary" },
+            "backends": backends,
+            "alternative_to": self.alternative_to().map(Self::name),
+            "architectures": self.architectures(),
+        })
+    }
 }
 
 impl Serialize for Engine {
@@ -121,6 +172,63 @@ pub struct Build {
     pub runtime: Option<&'static Runtime>,
     /// A Python engine installs as an environment rather than a runtime package.
     pub environment: Option<&'static Environment>,
+    /// The engine is published as a container image; `tag` is the image tag and `sha256` its
+    /// linux/amd64 manifest digest.
+    pub image: Option<&'static Image>,
+}
+
+/// Layers of a container image that together hold an engine. Each layer is a `.tar.gz`
+/// blob named by its SHA-256, so its digest verifies the download.
+#[derive(Debug, Serialize)]
+pub struct Image {
+    pub registry: &'static str,
+    pub repository: &'static str,
+    /// Layers in the manifest. A newer tag with another count has a different layout.
+    pub layer_count: usize,
+    pub layers: &'static [Layer],
+}
+
+#[derive(Debug, Serialize)]
+pub struct Layer {
+    /// Index in the manifest's layer list.
+    pub position: usize,
+    pub sha256: &'static str,
+    pub bytes: u64,
+    /// Kept paths: a member with a `/` is a path prefix, otherwise a file name prefix.
+    #[serde(skip)]
+    pub members: &'static [&'static str],
+}
+
+impl Image {
+    pub fn blob_url(&self, base: &str, sha256: &str) -> String {
+        format!(
+            "{}/v2/{}/blobs/sha256:{sha256}",
+            base.trim_end_matches('/'),
+            self.repository
+        )
+    }
+    /// The image's name with its registry, as people pull it.
+    pub fn reference(&self, tag: &str) -> String {
+        format!("{}/{}:{tag}", self.registry, self.repository)
+    }
+}
+
+impl Layer {
+    pub fn keeps(&self, path: &std::path::Path) -> bool {
+        let (Some(text), Some(name)) = (
+            path.to_str(),
+            path.file_name().and_then(|name| name.to_str()),
+        ) else {
+            return false;
+        };
+        self.members.iter().any(|member| {
+            if member.contains('/') {
+                text.starts_with(member)
+            } else {
+                name.starts_with(member)
+            }
+        })
+    }
 }
 
 /// A Python engine environment. It is installed into the engine-environments store and
@@ -132,6 +240,43 @@ pub struct Environment {
     pub source: EnvironmentSource,
     /// Disk space the installed environment needs, checked before anything downloads.
     pub installed_bytes: u64,
+    /// Where newer releases of the engine are published, so Juiced can lock and install
+    /// them without a release of its own.
+    pub upstream: Option<&'static PythonUpstream>,
+}
+
+/// The upstream release a Python environment installs, and how to lock a newer one.
+#[derive(Debug, Serialize)]
+pub struct PythonUpstream {
+    /// The release this environment installs, as its project names it.
+    pub release: &'static str,
+    pub source: PythonRelease,
+    /// The requirements `uv pip compile` locks for another release: `{version}` is its
+    /// version and `{wheel}` the URL of its wheel, pinned to the published digest.
+    #[serde(skip)]
+    pub requirements: &'static str,
+    /// The environment's name for another release, with `{version}`.
+    pub display: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PythonRelease {
+    /// The newest version of a PyPI package.
+    Pypi { package: &'static str },
+    /// A wheel attached to the project's GitHub releases, named like `asset` in the
+    /// release tagged `PythonUpstream::release`.
+    GithubWheel {
+        repository: &'static str,
+        asset: &'static str,
+    },
+}
+
+impl PythonUpstream {
+    /// The version a release tag names.
+    pub fn version(release: &str) -> &str {
+        release.strip_prefix('v').unwrap_or(release)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -145,10 +290,57 @@ pub enum EnvironmentSource {
         #[serde(skip)]
         lock: &'static str,
         lock_sha256: &'static str,
+        /// A server the engine runs from source, extracted into the environment.
+        source: Option<&'static SourceTree>,
+        /// Package indexes in place of PyPI with `torch_backend`, for vendors that publish
+        /// their PyTorch builds on their own index. The first is the primary index.
+        indexes: &'static [&'static str],
+        /// Requirements to lock at install time in place of `lock`, for a newer upstream
+        /// release than the catalog pinned.
+        #[serde(skip)]
+        compile: Option<&'static str>,
     },
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
     Parts { parts: &'static [Part] },
+    /// The vendor publishes one relocatable environment `.tar.gz` outside GitHub, at
+    /// `{vendor host}/{path}/{build asset}`. `sha256` repeats the build digest for the pin.
+    Vendor {
+        path: &'static str,
+        sha256: &'static str,
+    },
+}
+
+/// A server's source at one upstream commit, from GitHub's archive of that commit (one
+/// top directory, `<repository name>-<commit>`). It is placed in the environment root as
+/// `directory` and put on the interpreter's module path.
+#[derive(Debug, Serialize)]
+pub struct SourceTree {
+    pub repository: &'static str,
+    pub commit: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    pub directory: &'static str,
+}
+
+impl SourceTree {
+    pub fn download_url(&self, base: &str) -> String {
+        format!(
+            "{}/{}/archive/{}.tar.gz",
+            base.trim_end_matches('/'),
+            self.repository,
+            self.commit
+        )
+    }
+    /// The archive's top directory.
+    pub fn top(&self) -> String {
+        let name = self
+            .repository
+            .rsplit('/')
+            .next()
+            .unwrap_or(self.repository);
+        format!("{name}-{}", self.commit)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -167,8 +359,26 @@ impl Environment {
                 python,
                 torch_backend,
                 lock_sha256,
+                source,
+                indexes,
+                compile,
                 ..
-            } => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
+            } => {
+                let mut pin = match compile {
+                    Some(requirements) => format!(
+                        "uv-compiled:{python}:{torch_backend}:{:x}",
+                        <sha2::Sha256 as sha2::Digest>::digest(requirements.as_bytes())
+                    ),
+                    None => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
+                };
+                if let Some(source) = source {
+                    pin = format!("{pin}:{}", source.sha256);
+                }
+                if !indexes.is_empty() {
+                    pin = format!("{pin}:{}", indexes.join(","));
+                }
+                pin
+            }
             EnvironmentSource::Parts { parts } => format!(
                 "parts:{}",
                 parts
@@ -177,6 +387,7 @@ impl Environment {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
+            EnvironmentSource::Vendor { path, sha256 } => format!("vendor:{path}:{sha256}"),
         }
     }
 }
@@ -186,6 +397,8 @@ impl Environment {
 #[derive(Debug, Serialize)]
 pub struct Runtime {
     pub name: &'static str,
+    /// The vendor host, or the GitHub release download host when `path` is a release path.
+    pub host: RuntimeHost,
     pub version: &'static str,
     pub gpu_target: &'static str,
     pub path: &'static str,
@@ -196,6 +409,13 @@ pub struct Runtime {
     pub directory: &'static str,
     #[serde(skip)]
     pub members: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeHost {
+    Vendor,
+    Github,
 }
 
 impl Runtime {
@@ -211,6 +431,15 @@ impl Runtime {
         path.to_str()
             .is_some_and(|path| self.members.iter().any(|member| path.starts_with(member)))
     }
+}
+
+/// The upstream release a build installs: a Python environment's engine release, otherwise
+/// the release tag of its archive.
+pub fn release_tag(build: &Build) -> &'static str {
+    build
+        .environment
+        .and_then(|environment| environment.upstream)
+        .map_or(build.tag, |upstream| upstream.release)
 }
 
 impl Build {
@@ -256,6 +485,40 @@ pub(super) const fn linux(
         format,
         runtime: None,
         environment: None,
+        image: None,
+    }
+}
+
+/// A build from container image layers. `manifest` is the linux/amd64 manifest digest.
+pub(super) const fn image(
+    engine: Engine,
+    backend: &'static str,
+    gpu_target: Option<&'static str>,
+    project: &'static str,
+    (tag, manifest): (&'static str, &'static str),
+    image: &'static Image,
+) -> Build {
+    let mut bytes = 0;
+    let mut index = 0;
+    while index < image.layers.len() {
+        bytes += image.layers[index].bytes;
+        index += 1;
+    }
+    Build {
+        engine,
+        backend,
+        os: "linux",
+        architecture: "x86_64",
+        gpu_target,
+        repository: project,
+        tag,
+        asset: "linux/amd64",
+        archive_bytes: bytes,
+        sha256: Some(manifest),
+        format: ArchiveFormat::TarGz,
+        runtime: None,
+        environment: None,
+        image: Some(image),
     }
 }
 
@@ -302,7 +565,15 @@ pub(super) const fn with_runtime(build: Build, runtime: &'static Runtime) -> Bui
     }
 }
 
+/// The repository that builds and mirrors every engine release Juiced follows from it.
+pub const ENGINE_BUILDS: &str = "Nulifyer/engine-builds";
+/// Its `index.json`: the newest releases of each engine, in GitHub's release listing shape.
+pub const ENGINE_BUILDS_INDEX: &str =
+    "https://raw.githubusercontent.com/Nulifyer/engine-builds/index/index.json";
+
 pub const THEROCK_HOST: &str = "https://stable.repo.amd.com";
+/// AMD's framework nightlies, which publish the portable vLLM ROCm environments.
+pub const ROCM_FRAMEWORKS_HOST: &str = "https://rocm.frameworks-nightlies.amd.com";
 
 /// The shared libraries `libggml-hip.so` of the TheRock-linked llama.cpp, sd.cpp and TRELLIS
 /// builds needs (transitive `DT_NEEDED`), the rocBLAS/hipBLASLt kernel data, and the device-code
@@ -338,6 +609,7 @@ const THEROCK_MEMBERS: &[&str] = &[
 /// computed from the downloaded tarball.
 pub const THEROCK_GFX1150: Runtime = Runtime {
     name: "therock",
+    host: RuntimeHost::Vendor,
     version: "10.1.0",
     gpu_target: "gfx1150",
     path: "rocm/core/tarball",

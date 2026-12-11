@@ -166,11 +166,29 @@ pub enum ModelFormat {
     },
 }
 
+/// The GGUF architecture of Qwen3.6-35B-A3B and its fine-tunes, the one Strata's engine runs.
+pub const STRATA_ARCHITECTURE: &str = "qwen35moe";
+
 impl ModelFormat {
-    /// Engines that can serve this format; the first is the automatic choice.
+    /// Engines that can serve this format; the first is the automatic choice. Strata's engine
+    /// runs only Qwen3.6-35B-A3B's GGUF architecture.
     pub fn engines(&self) -> Vec<Engine> {
         match self {
-            Self::Gguf { .. } => vec![Engine::LlamaCpp, Engine::Ds4],
+            Self::Gguf { declared, .. } => {
+                let mut engines = vec![
+                    Engine::LlamaCpp,
+                    Engine::IkLlamaCpp,
+                    Engine::Ds4,
+                    Engine::MistralRs,
+                ];
+                if declared.architecture.as_deref() == Some(STRATA_ARCHITECTURE) {
+                    engines.push(Engine::Strata);
+                }
+                engines
+            }
+            Self::Transformers { checkpoint } if !crate::exllamav3::serves(checkpoint) => {
+                vec![Engine::Vllm, Engine::Sglang]
+            }
             other => vec![other.engine()],
         }
     }
@@ -183,6 +201,9 @@ impl ModelFormat {
             Self::ParakeetGguf { .. } => Engine::Parakeet,
             Self::Asr4allGguf { .. } => Engine::Asr4all,
             Self::MoonshineOrt { .. } => Engine::Moonshine,
+            Self::Transformers { checkpoint } if crate::exllamav3::serves(checkpoint) => {
+                Engine::ExLlamaV3
+            }
             Self::Transformers { .. } => Engine::Vllm,
             Self::OnnxClassifier { .. } => Engine::OnnxRuntime,
             Self::AceStepGguf {} => Engine::AceStep,
@@ -646,6 +667,19 @@ pub fn estimate_with(
             || crate::vllm::default_context(checkpoint),
             |plan| plan.context_tokens,
         );
+        if crate::exllamav3::serves(checkpoint) {
+            let memory = crate::exllamav3::memory(checkpoint, context);
+            return Estimate {
+                file_bytes,
+                context_tokens: Some(context),
+                kv_bytes: memory.kv_bytes,
+                workspace_bytes: crate::exllamav3::RUNTIME_OVERHEAD_BYTES,
+                resident_bytes: memory.resident_bytes,
+                basis: "exllamav3-cache",
+                formula: "EXL3 weights + 16-bit cache for the context rounded to 256 tokens + 1 GiB runtime",
+                breakdown: None,
+            };
+        }
         let memory = crate::vllm::memory(checkpoint, context);
         return Estimate {
             file_bytes,
@@ -996,7 +1030,7 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
             let options = if inputs.gpu {
                 json!({
                     "context_tokens": inputs.estimate.context_tokens,
-                    "gpu_layers": shape.block_count.map_or(999, |layers| layers.saturating_add(1).min(999)),
+                    "gpu_layers": shape.engine_layers().map_or(999, |layers| layers.saturating_add(1).min(999)),
                     "parallel_slots": 1,
                 })
             } else {

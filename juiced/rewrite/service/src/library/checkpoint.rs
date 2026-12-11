@@ -18,6 +18,8 @@ pub enum Kind {
     OnnxClassifier,
     #[serde(rename = "thenoise-diffusion")]
     TheNoiseDiffusion,
+    /// A Transformers layout quantized to EXL3, which only ExLlamaV3 reads.
+    Exl3,
 }
 
 impl Kind {
@@ -26,6 +28,7 @@ impl Kind {
             Self::Transformers => Engine::Vllm,
             Self::OnnxClassifier => Engine::OnnxRuntime,
             Self::TheNoiseDiffusion => Engine::TheNoise,
+            Self::Exl3 => Engine::ExLlamaV3,
         }
     }
     pub fn for_engine(engine: Engine) -> Option<Self> {
@@ -33,15 +36,17 @@ impl Kind {
             Self::Transformers,
             Self::OnnxClassifier,
             Self::TheNoiseDiffusion,
+            Self::Exl3,
         ]
         .into_iter()
-        .find(|kind| kind.engine() == engine)
+        .find(|kind| kind.engine() == engine.alternative_to().unwrap_or(engine))
     }
     /// The hub tag that narrows a search to repositories with this kind of weights.
     pub fn hub_filter(self) -> &'static str {
         match self {
             Self::Transformers | Self::TheNoiseDiffusion => "safetensors",
             Self::OnnxClassifier => "onnx",
+            Self::Exl3 => "exl3",
         }
     }
 }
@@ -56,6 +61,7 @@ const TOKENIZERS: &[&str] = &[
 const VOCABULARIES: &[&str] = &["vocab.json", "vocab.txt", "merges.txt"];
 const CONFIGURATIONS: &[&str] = &[
     "generation_config.json",
+    "quantization_config.json",
     "chat_template.jinja",
     "chat_template.json",
 ];
@@ -370,15 +376,20 @@ fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
 /// Every checkpoint variant of a repository revision. ONNX graphs count as classifiers only
 /// when the hub tags the repository for text classification, since Kokoro and other ONNX
 /// exports share the layout. A Transformers folder vLLM doesn't generate with stays listed,
-/// marked as having no engine.
-pub fn variants(files: &[FileMeta], pipeline: Option<&str>, tags: &[String]) -> Vec<Variant> {
+/// marked as having no engine. A Transformers layout tagged EXL3 is ExLlamaV3's.
+pub fn variants(files: &[FileMeta], summary: &super::hub::RepoSummary) -> Vec<Variant> {
+    let pipeline = summary.pipeline_tag.as_deref();
+    let exl3 = summary.formats.is_some_and(|formats| formats.exl3);
     let generates = pipeline.is_none_or(generative)
-        && !tags
+        && !summary
+            .tags
             .iter()
             .any(|tag| NOT_GENERATIVE_TYPES.contains(&tag.as_str()));
     let mut found: Vec<Variant> = transformers(files)
         .map(|mut variant| {
-            if !generates {
+            if exl3 {
+                variant.checkpoint = Some(Kind::Exl3);
+            } else if !generates {
                 variant.unsupported = Some(super::NO_ENGINE);
             }
             variant
@@ -424,6 +435,45 @@ pub fn git_blob(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    fn summary(pipeline: Option<&str>) -> crate::library::hub::RepoSummary {
+        crate::library::hub::RepoSummary {
+            id: "fixture/model".into(),
+            pipeline_tag: pipeline.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn exl3_tagged_checkpoints_keep_their_quantization_config_for_exllamav3() {
+        let files = [
+            file("config.json", 726, false),
+            file("model.safetensors", 500_000_000, true),
+            file("quantization_config.json", 226_000, false),
+            file("tokenizer.json", 11_422_654, true),
+            file("tokenizer_config.json", 9732, false),
+        ];
+        let mut tagged = summary(Some("text-generation"));
+        tagged.formats = Some(crate::library::hub::Formats {
+            safetensors: true,
+            exl3: true,
+            ..Default::default()
+        });
+        let found = variants(&files, &tagged);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].checkpoint, Some(Kind::Exl3));
+        assert_eq!(Kind::Exl3.engine(), Engine::ExLlamaV3);
+        assert_eq!(Kind::for_engine(Engine::ExLlamaV3), Some(Kind::Exl3));
+        assert!(
+            found[0]
+                .names
+                .contains(&"quantization_config.json".to_owned())
+        );
+        assert_eq!(
+            variants(&files, &summary(None))[0].checkpoint,
+            Some(Kind::Transformers)
+        );
+    }
+
     fn file(path: &str, bytes: u64, lfs: bool) -> FileMeta {
         FileMeta {
             path: path.into(),
@@ -441,7 +491,13 @@ mod tests {
             file("tokenizer.json", 100, true),
         ];
         let unsupported = |pipeline: Option<&str>, tags: &[String]| {
-            let found = variants(&files, pipeline, tags);
+            let found = variants(
+                &files,
+                &crate::library::hub::RepoSummary {
+                    tags: tags.to_vec(),
+                    ..summary(pipeline)
+                },
+            );
             assert_eq!(found.len(), 1, "{pipeline:?}");
             found[0].unsupported
         };
@@ -479,7 +535,7 @@ mod tests {
             file("vocab.json", 2_776_833, false),
             file("onnx/model.onnx", 10, true),
         ];
-        let found = variants(&files, Some("text-generation"), &[]);
+        let found = variants(&files, &summary(Some("text-generation")));
         assert_eq!(found.len(), 1);
         let checkpoint = &found[0];
         assert_eq!(checkpoint.checkpoint, Some(Kind::Transformers));
@@ -504,14 +560,14 @@ mod tests {
             file("model-00001-of-00002.safetensors", 100, true),
             file("model-00002-of-00002.safetensors", 100, true),
         ];
-        assert!(!variants(&files, None, &[])[0].complete);
+        assert!(!variants(&files, &summary(None))[0].complete);
         files.push(file(INDEX, 5, false));
-        let complete = &variants(&files, None, &[])[0];
+        let complete = &variants(&files, &summary(None))[0];
         assert!(complete.complete);
         assert_eq!(complete.parts, 2);
         assert!(complete.roles.contains(&ArtifactRole::WeightIndex));
         files.retain(|file| !file.path.starts_with("model-00002"));
-        assert!(!variants(&files, None, &[])[0].complete);
+        assert!(!variants(&files, &summary(None))[0].complete);
     }
 
     #[test]
@@ -524,8 +580,8 @@ mod tests {
             file("vocab.txt", 231_508, false),
             file("special_tokens_map.json", 732, false),
         ];
-        assert!(variants(&files, Some("text-to-speech"), &[]).is_empty());
-        let found = variants(&files, Some("text-classification"), &[]);
+        assert!(variants(&files, &summary(Some("text-to-speech"))).is_empty());
+        let found = variants(&files, &summary(Some("text-classification")));
         let labels: Vec<_> = found
             .iter()
             .map(|found| found.label.clone().unwrap())
@@ -552,7 +608,7 @@ mod tests {
             file("split_files/vae/ae.safetensors", 3, true),
             file("split_files/text_encoders/qwen_3_4b.safetensors", 4, true),
         ];
-        let found = variants(&files, None, &[]);
+        let found = variants(&files, &summary(None));
         assert_eq!(found.len(), 2);
         assert!(
             found
@@ -574,7 +630,7 @@ mod tests {
             file("vae/two.safetensors", 3, true),
             file("text_encoders/t.safetensors", 4, true),
         ];
-        assert!(variants(&ambiguous, None, &[]).is_empty());
+        assert!(variants(&ambiguous, &summary(None)).is_empty());
     }
 
     #[test]

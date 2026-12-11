@@ -153,6 +153,7 @@ pub(crate) fn recipe(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::ExternalHttp => None,
         Provider::LlamaCpp => Some("llamacpp"),
+        Provider::IkLlamaCpp => Some("ik-llamacpp"),
         Provider::WhisperCpp => Some("whispercpp"),
         Provider::StableDiffusionCpp => Some("sd-cpp"),
         Provider::Kokoros => Some("kokoro"),
@@ -162,6 +163,10 @@ pub(crate) fn recipe(provider: Provider) -> Option<&'static str> {
         Provider::FastFlowLm => Some("flm"),
         Provider::Vllm => Some("vllm"),
         Provider::Ds4 => Some("ds4"),
+        Provider::MistralRs => Some("mistralrs"),
+        Provider::Strata => Some("strata"),
+        Provider::ExLlamaV3 => Some("exllamav3"),
+        Provider::Sglang => Some("sglang"),
         Provider::OnnxRuntime => Some("onnxruntime"),
         Provider::AceStep => Some("acestep"),
         Provider::ThinkSound => Some("thinksound"),
@@ -387,7 +392,7 @@ impl Manager {
         probe: bool,
     ) -> Map<String, Value> {
         let profile = &worker.spec.execution_profile;
-        let llama = profile.adapter == Provider::LlamaCpp;
+        let llama = profile.adapter.llama_server();
         let configured_args = profile
             .resolved_arguments()
             .ok()
@@ -442,6 +447,14 @@ impl Manager {
             json!(crate::model_discovery::SCHEMA_VERSION),
         );
         fields.insert("recipe".into(), json!(recipe(profile.adapter)));
+        fields.insert(
+            "engine".into(),
+            json!(
+                crate::engines::catalog::Engine::all()
+                    .find(|engine| engine.provider() == profile.adapter)
+                    .map(crate::engines::catalog::Engine::name)
+            ),
+        );
         let context = context_view(
             llama && text,
             trained,

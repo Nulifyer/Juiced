@@ -47,7 +47,9 @@ describe("context evidence and revisions", () => {
     const options = { model: "one", revision: 3, provider: "llama-cpp" as const, saved: launch, effective_launch: launch, physical_slots: 2, context_semantics: "total launch budget" };
     expect(parseModelOptions(options)).toEqual(options);
     expect(() => parseModelOptions({ ...options, revision: "3" })).toThrow();
-    expect(() => parseModelOptions({ ...options, provider: "inferred-from-gguf" })).toThrow();
+    expect(() => parseModelOptions({ ...options, provider: "" })).toThrow();
+    expect(() => parseModelOptions({ ...options, provider: 7 })).toThrow();
+    for (const engine of ["vllm", "ds4", "onnxruntime", "acestep", "thenoise"]) expect(parseModelOptions({ ...options, provider: engine }).provider).toBe(engine);
     expect(() => parseModelContext({ ...context, observed: { props: { per_request_tokens: "8192", slots: 2 }, slots: [] } })).toThrow();
   });
 });

@@ -18,6 +18,7 @@ test("typed generation, runtime and extra arguments save to the model profile", 
     await expect(temperature).toHaveAttribute("placeholder", "0.9 (profile)");
     await expect(panel.getByLabel("Top K", { exact: true })).toHaveAttribute("placeholder", "40 (engine default)");
     await expect(panel.getByLabel("Extra arguments", { exact: true })).toHaveCount(0);
+    await expect(panel.getByRole("form", { name: "Engine launch settings" }).getByRole("group", { name: "Prompt caching" })).toContainText("Prompt cache memory");
     await temperature.fill("0.6");
     await panel.getByLabel("Top K", { exact: true }).fill("20");
     await panel.getByLabel("Reasoning budget", { exact: true }).fill("0");
@@ -77,6 +78,68 @@ test("image models edit their engine defaults", async ({ page, request }) => {
   } finally {
     await service.remove(id);
   }
+});
+
+test("Settings opens for engines the console has no special form for", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const models = [["acestep", "audio/generations"], ["trellis", "3d/generations"]].map(([provider, operation]) => ({ id: `browser.${provider}-${project()}`, provider, operation }));
+  for (const model of models) {
+    await service.remove(model.id);
+    await service.register({ id: model.id, model_file: fixture.model_file, provider: model.provider, command: fixture.command, args: ["--models", "{model}", "--port", "{port}"], operations: [model.operation] });
+  }
+  try {
+    await open(page);
+    for (const model of models) {
+      const inspector = await openModel(page, model.id);
+      await tab(page, "Model sections", "Settings").click();
+      await expect(inspector.getByText("This engine has no adjustable launch settings.")).toBeVisible();
+      await expect(inspector.getByText(/launch settings are invalid/)).toHaveCount(0);
+    }
+  } finally {
+    for (const model of models) await service.remove(model.id);
+  }
+});
+
+test("vLLM models edit context, KV cache, prefix caching and sampling from the engine's settings", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.vllm-${project()}`;
+  const path = `/v1/models/${encodeURIComponent(id)}/options`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "vllm", command: fixture.command, args: [...fixture.args.slice(0, 6), "--max-model-len", "4096", "--kv-cache-memory-bytes", "1073741824", "--max-num-seqs", "2"], resident_bytes: 1610612736, max_inflight: 2 });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const form = inspector.getByRole("form", { name: "Engine launch settings" });
+    await expect(form.getByRole("group", { name: "KV cache" })).toBeVisible();
+    await expect(form.getByLabel("Context", { exact: true })).toHaveValue("4096");
+    await expect(form.getByLabel("KV cache size", { exact: true })).toHaveValue("1");
+    await form.getByLabel("KV cache precision", { exact: true }).selectOption("fp8");
+    await form.getByRole("radiogroup", { name: "Prefix caching" }).getByRole("radio", { name: "On" }).click();
+    await form.getByLabel("Temperature", { exact: true }).fill("0.6");
+    await form.getByLabel("Context", { exact: true }).fill("8192");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
+    const values = (await service.json<{ engine_settings: { values: Record<string, unknown> } }>(path)).engine_settings.values;
+    expect(values).toMatchObject({ context_tokens: 8192, kv_cache_type: "fp8", prefix_caching: true, temperature: 0.6, kv_cache_bytes: 1073741824 });
+    await expect(form.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await form.getByLabel("KV cache size", { exact: true }).fill("0.01");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(form.getByRole("alert")).toContainText("GiB");
+  } finally {
+    await service.remove(id);
+  }
+});
+
+test("speech models show their engine's threads and decoding settings", async ({ page }) => {
+  await open(page);
+  const inspector = await openModel(page, "fixture.speech-tiny");
+  await tab(page, "Model sections", "Settings").click();
+  const form = inspector.getByRole("form", { name: "Engine launch settings" });
+  await expect(form.getByRole("group", { name: "Execution" }).getByLabel("Threads", { exact: true })).toHaveValue("");
+  await expect(form.getByRole("group", { name: "Decoding" }).getByLabel("Beam size", { exact: true })).toBeVisible();
 });
 
 test("selected models change policy together and the list sorts", async ({ page, request }) => {

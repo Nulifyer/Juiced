@@ -21,12 +21,18 @@ use tokio::{
     net::TcpListener,
 };
 
-const LLAMA_CPU_REPOSITORY: &str = "ggml-org/llama.cpp";
-const LLAMA_CPU_TAG: &str = "b12032";
-const LLAMA_CPU_ASSET: &str = "llama-b12032-bin-ubuntu-x64.tar.gz";
-const WHISPER_REPOSITORY: &str = "lemonade-sdk/whisper.cpp-rocm";
-const WHISPER_TAG: &str = "v1.8.4";
-const WHISPER_ASSET: &str = "whisper-v1.8.4-linux-cpu-x86_64.tar.gz";
+const LLAMA_CPU_REPOSITORY: &str = "Nulifyer/engine-builds";
+const LLAMA_CPU_TAG: &str = "llama.cpp-b13046";
+const LLAMA_CPU_ASSET: &str = "llama-b13046-bin-ubuntu-x64.tar.gz";
+const LLAMA_NEWER_TAG: &str = "llama.cpp-b13100";
+const LLAMA_NEWER_ASSET: &str = "llama-b13100-bin-ubuntu-x64.tar.gz";
+const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
+const IK_CPU_TAG: &str = "cpu-server-5325";
+const IK_NEWER_TAG: &str = "cpu-server-5400";
+const REGISTRY_TOKEN: &str = "fixture-registry-token";
+const WHISPER_REPOSITORY: &str = "Nulifyer/engine-builds";
+const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
+const WHISPER_ASSET: &str = "whisper-v1.9.6-linux-cpu-x86_64.tar.gz";
 
 struct Release {
     published_sha256: String,
@@ -55,13 +61,85 @@ fn response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// An image registry's documents and blobs, by path under `/registry/v2/{IK_IMAGE}/`.
+struct Registry {
+    tags: Vec<String>,
+    /// Manifest or index documents by tag or `sha256:` reference.
+    manifests: BTreeMap<String, Vec<u8>>,
+    blobs: BTreeMap<String, Vec<u8>>,
+}
+
+fn layer(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, data) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o755);
+        header.set_entry_type(tar::EntryType::Regular);
+        builder.append_data(&mut header, path, *data).unwrap();
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&builder.into_inner().unwrap()).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// ik_llama.cpp's CPU image layout: a base system in three layers, then its libraries and
+/// `llama-server`.
+fn registry(worker: &[u8]) -> Registry {
+    let mut registry = Registry {
+        tags: vec![
+            IK_CPU_TAG.into(),
+            IK_NEWER_TAG.into(),
+            "cu13-server-5400".into(),
+        ],
+        manifests: BTreeMap::new(),
+        blobs: BTreeMap::new(),
+    };
+    for tag in [IK_CPU_TAG, IK_NEWER_TAG] {
+        let layers = [
+            layer(&[("etc/os-release", b"fixture base")]),
+            layer(&[("usr/lib/libgomp.so.1", b"system library")]),
+            layer(&[]),
+            layer(&[("app/lib/libggml.so", tag.as_bytes())]),
+            layer(&[("app/llama-server", worker)]),
+        ];
+        let entries: Vec<Value> = layers
+            .iter()
+            .map(|bytes| {
+                json!({"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                    "digest": format!("sha256:{}", digest(bytes)), "size": bytes.len()})
+            })
+            .collect();
+        let manifest = json!({"schemaVersion": 2, "layers": entries})
+            .to_string()
+            .into_bytes();
+        let manifest_digest = format!("sha256:{}", digest(&manifest));
+        let index = json!({"manifests": [
+            {"digest": format!("sha256:{}", "0".repeat(64)), "platform": {"os": "unknown", "architecture": "unknown"}},
+            {"digest": manifest_digest, "platform": {"os": "linux", "architecture": "amd64"}},
+        ]});
+        registry
+            .manifests
+            .insert(tag.into(), index.to_string().into_bytes());
+        registry.manifests.insert(manifest_digest, manifest);
+        for bytes in layers {
+            registry
+                .blobs
+                .insert(format!("sha256:{}", digest(&bytes)), bytes);
+        }
+    }
+    registry
+}
+
 async fn fake_github(
     releases: BTreeMap<(String, String, String), Release>,
     weights: Vec<u8>,
+    registry: Registry,
 ) -> FakeGithub {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let releases = Arc::new(releases);
+    let registry = Arc::new(registry);
     let weights = Arc::new(weights);
     let downloads = Arc::new(AtomicUsize::new(0));
     let counter = downloads.clone();
@@ -70,6 +148,7 @@ async fn fake_github(
             let releases = releases.clone();
             let weights = weights.clone();
             let counter = counter.clone();
+            let registry = registry.clone();
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 while request.len() < 16384 && !request.ends_with(b"\r\n\r\n") {
@@ -80,10 +159,91 @@ async fn fake_github(
                     request.push(byte[0]);
                 }
                 let text = String::from_utf8_lossy(&request);
-                assert!(!text.to_ascii_lowercase().contains("authorization:"));
                 let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                let reply = if path == "/weights/fixture-model.gguf" {
+                let image = format!("/registry/v2/{IK_IMAGE}/");
+                let authorized = text
+                    .lines()
+                    .any(|line| line == format!("authorization: Bearer {REGISTRY_TOKEN}"));
+                // Only registry requests carry the registry's token.
+                assert_eq!(
+                    text.to_ascii_lowercase().contains("authorization:"),
+                    path.starts_with(&image) && authorized,
+                    "{path}"
+                );
+                let reply = if path.starts_with("/registry/token?") {
+                    response(
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        json!({"token": REGISTRY_TOKEN}).to_string().as_bytes(),
+                    )
+                } else if let Some(rest) = path.strip_prefix(&image) {
+                    let found = if rest.starts_with("tags/list") {
+                        Some(
+                            json!({"name": IK_IMAGE, "tags": registry.tags})
+                                .to_string()
+                                .into_bytes(),
+                        )
+                    } else if let Some(reference) = rest.strip_prefix("manifests/") {
+                        registry.manifests.get(reference).cloned()
+                    } else if let Some(blob) = rest.strip_prefix("blobs/") {
+                        registry.blobs.contains_key(blob).then(Vec::new)
+                    } else {
+                        None
+                    };
+                    match (found, rest.strip_prefix("blobs/")) {
+                        (Some(_), Some(blob)) => response(
+                            "307 Temporary Redirect",
+                            &format!("Location: /layers/{blob}\r\n"),
+                            b"",
+                        ),
+                        (Some(body), None) => {
+                            response("200 OK", "Content-Type: application/json\r\n", &body)
+                        }
+                        (None, _) => response("404 Not Found", "", b""),
+                    }
+                } else if let Some(blob) = path.strip_prefix("/layers/") {
+                    match registry.blobs.get(blob) {
+                        Some(bytes) => {
+                            counter.fetch_add(1, Ordering::AcqRel);
+                            response("200 OK", "", bytes)
+                        }
+                        None => response("404 Not Found", "", b""),
+                    }
+                } else if path == "/weights/fixture-model.gguf" {
                     response("200 OK", "", &weights)
+                } else if let Some(repository) = path
+                    .strip_prefix("/api/repos/")
+                    .and_then(|rest| rest.strip_suffix("/releases"))
+                {
+                    let mut tags: Vec<&String> = releases
+                        .keys()
+                        .filter(|(r, _, _)| r == repository)
+                        .map(|(_, tag, _)| tag)
+                        .collect();
+                    tags.sort();
+                    tags.dedup();
+                    tags.reverse();
+                    let listing: Vec<_> = tags
+                        .iter()
+                        .enumerate()
+                        .map(|(index, tag)| {
+                            let assets: Vec<_> = releases
+                                .iter()
+                                .filter(|((r, t, _), _)| r == repository && t == *tag)
+                                .map(|((_, _, asset), release)| {
+                                    json!({"name":asset,"size":release.bytes.len(),"digest":format!("sha256:{}", release.published_sha256)})
+                                })
+                                .collect();
+                            json!({"tag_name":tag,"published_at":format!("2026-12-{:02}T00:00:00Z", 28 - index),
+                                "html_url":format!("https://github.com/{repository}/releases/tag/{tag}"),
+                                "draft":false,"prerelease":false,"assets":assets})
+                        })
+                        .collect();
+                    response(
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        json!(listing).to_string().as_bytes(),
+                    )
                 } else if let Some(rest) = path.strip_prefix("/api/repos/") {
                     let found = releases.iter().find(|((repository, tag, _), _)| {
                         rest == format!("{repository}/releases/tags/{tag}")
@@ -243,9 +403,21 @@ async fn engine_server_from(
     edit: impl FnOnce(&mut Value),
 ) -> EngineServer {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
-    let llama = release_archive_with("llama-b12032", &worker, extra);
-    let whisper = release_archive("whisper-v1.8.4-linux-cpu-x86_64", b"not published");
+    let llama = release_archive_with("llama-b13046", &worker, extra);
+    let whisper = release_archive("whisper-v1.9.6-linux-cpu-x86_64", b"not published");
+    let newer = release_archive_with("llama-b13100", &worker, extra);
     let mut releases = BTreeMap::new();
+    releases.insert(
+        (
+            LLAMA_CPU_REPOSITORY.to_owned(),
+            LLAMA_NEWER_TAG.to_owned(),
+            LLAMA_NEWER_ASSET.to_owned(),
+        ),
+        Release {
+            published_sha256: digest(&newer),
+            bytes: newer,
+        },
+    );
     releases.insert(
         (
             LLAMA_CPU_REPOSITORY.to_owned(),
@@ -268,7 +440,7 @@ async fn engine_server_from(
             bytes: whisper,
         },
     );
-    let github = fake_github(releases, weights.clone()).await;
+    let github = fake_github(releases, weights.clone(), registry(&worker)).await;
     let hardware = tempfile::tempdir().unwrap();
     cpu_only(hardware.path());
     let mut server = Server::prepare(true, |config| {
@@ -370,6 +542,14 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
                 json!({"engine":"llama.cpp","backend":"cpu","expected_generation":0}),
             ),
             ("/juiced/models/add", json!({"artifact":"x"})),
+            (
+                "/juiced/engines/remove",
+                json!({"engine":"llama.cpp","backend":"cpu"}),
+            ),
+            (
+                "/juiced/engines/switch",
+                json!({"from_package":"a","to_package":"b"}),
+            ),
         ] {
             let response = server
                 .request(
@@ -388,6 +568,15 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
         }
         let document = engines(&server, prefix).await;
         assert_eq!(document["generation"], 0);
+        let llama = document["engines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|engine| engine["engine"] == "llama.cpp")
+            .unwrap();
+        assert_eq!(llama["display"], "llama.cpp");
+        assert_eq!(llama["kind"], "binary");
+        assert_eq!(llama["tasks"], json!(["chat", "embeddings"]));
         assert_eq!(document["recommendations"]["llamacpp"], "cpu");
         let cpu = row(&document, "llama.cpp", "cpu");
         assert_eq!(cpu["availability"], "available");
@@ -555,6 +744,40 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
     let (status, missing) = server.post("juiced/models/add", json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(missing["error"]["code"], "artifact_required");
+
+    let (status, busy) = server
+        .post(
+            "juiced/engines/remove",
+            json!({"engine":"llama.cpp","backend":"cpu","package":package}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert_eq!(busy["error"]["code"], "engine_in_use");
+    let (status, same) = server
+        .post(
+            "juiced/engines/switch",
+            json!({"from_package":package,"to_package":package}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{same}");
+    assert_eq!(same["error"]["code"], "engine_switch_same");
+    let (status, switched) = server
+        .post(
+            "juiced/engines/switch",
+            json!({"from_package":package,"to_package":"package-missing"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert_eq!(switched["moved"], json!([]));
+    assert_eq!(switched["skipped"].as_array().unwrap().len(), ids.len());
+    let (status, absent) = server
+        .post(
+            "juiced/engines/remove",
+            json!({"engine":"llama.cpp","backend":"cpu","package":"package-missing"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    assert_eq!(absent["error"]["code"], "engine_not_installed");
     let (status, hybrid) = server
         .post(
             "juiced/models/add",
@@ -914,6 +1137,108 @@ async fn upload_file(server: &Server, name: &str, bytes: &[u8]) -> (StatusCode, 
         .unwrap();
     let status = response.status();
     (status, response.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_follows_its_tags() {
+    let server = engine_server().await;
+    let before = engines(&server, "/v1").await;
+    let cpu = row(&before, "ik_llama.cpp", "cpu");
+    assert_eq!(cpu["availability"], "available", "{cpu}");
+    assert_eq!(cpu["build"]["tag"], IK_CPU_TAG);
+    assert_eq!(cpu["build"]["image"]["repository"], IK_IMAGE);
+
+    let (status, installed) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"ik_llama.cpp","backend":"cpu","expected_generation":0}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{installed}");
+    let job = wait_for_job(&server, installed["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    assert_eq!(job["downloaded_bytes"], job["total_bytes"], "{job}");
+    let package = job["package"].as_str().unwrap().to_owned();
+    let payload = server
+        .directory
+        .path()
+        .join("runtime-packages")
+        .join(&package)
+        .join("payload");
+    assert!(payload.join("layer-4/app/llama-server").is_file());
+    assert!(payload.join("layer-3/app/lib/libggml.so").is_file());
+    assert!(!payload.join("layer-0").exists() && !payload.join("layer-1").exists());
+    let document = engines(&server, "/v1").await;
+    let entry = document["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["package"] == package)
+        .unwrap();
+    assert_eq!(entry["engine"], "ik_llama.cpp");
+    assert_eq!(
+        entry["release"]["repository"],
+        format!("ghcr.io/{IK_IMAGE}")
+    );
+    assert_eq!(entry["release"]["tag"], IK_CPU_TAG);
+
+    let artifact = pull_weights(&server).await;
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.ik","engine":"ik_llama.cpp","policy":"on-demand"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let profile = &added["execution_profile"];
+    assert_eq!(profile["adapter"], "ik-llama-cpp");
+    assert!(
+        !profile["args"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("--slots"))
+    );
+    let reply = server
+        .post(
+            "chat/completions",
+            json!({"model":"user.ik","messages":[{"role":"user","content":"hi"}],"max_tokens":4}),
+        )
+        .await;
+    assert_eq!(reply.0, StatusCode::OK, "{}", reply.1);
+    assert!(launched(&server, "--alias").is_some_and(|alias| alias == "user.ik"));
+
+    let (status, checked) = server
+        .post("juiced/engines/updates", json!({"engine":"ik_llama.cpp"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert_eq!(checked["failed_repositories"], json!([]), "{checked}");
+    let document = engines(&server, "/v1").await;
+    let cpu = row(&document, "ik_llama.cpp", "cpu");
+    assert_eq!(cpu["build"]["tag"], IK_NEWER_TAG, "{cpu}");
+    assert_eq!(cpu["tested_tag"], IK_CPU_TAG);
+    assert_eq!(
+        cpu["upstream"]["release_url"],
+        "https://github.com/ikawrakow/ik_llama.cpp/pkgs/container/ik-llama-cpp"
+    );
+    let (status, update) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"ik_llama.cpp","backend":"cpu","expected_generation":document["generation"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{update}");
+    let job = wait_for_job(&server, update["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    assert_eq!(job["tag"], IK_NEWER_TAG);
+    assert_eq!(job["moved_models"], json!(["user.ik"]));
+    let newer = job["package"].as_str().unwrap();
+    let library = server
+        .directory
+        .path()
+        .join("runtime-packages")
+        .join(newer)
+        .join("payload/layer-3/app/lib/libggml.so");
+    assert_eq!(std::fs::read(library).unwrap(), IK_NEWER_TAG.as_bytes());
 }
 
 async fn install_llama(server: &Server) {
@@ -2039,4 +2364,120 @@ async fn large_model_add_restart_and_load_timings() {
         assert_eq!(status, StatusCode::OK, "{model}: {loaded}");
         report(&format!("load {model} after restart"), elapsed);
     }
+}
+
+#[tokio::test]
+async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() {
+    let server = engine_server().await;
+    let before = engines(&server, "/v1").await;
+    let cpu = row(&before, "llama.cpp", "cpu");
+    assert_eq!(cpu["build"]["tag"], LLAMA_CPU_TAG);
+    assert_eq!(cpu["tested_tag"], Value::Null);
+    assert_eq!(before["updates"]["checked_at_unix_ms"], Value::Null);
+
+    let (status, installed) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":0,"tag":LLAMA_CPU_TAG}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{installed}");
+    let job = wait_for_job(&server, installed["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    let tested = job["package"].as_str().unwrap().to_owned();
+    let artifact = pull_weights(&server).await;
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.fixture","policy":"on-demand"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+
+    for prefix in PREFIXES {
+        let response = server
+            .request(
+                Method::POST,
+                &format!("{prefix}/juiced/engines/updates"),
+                None,
+                Some(CLIENT_KEY),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{prefix}");
+    }
+    let (status, unknown) = server
+        .post("juiced/engines/updates", json!({"engine":"tensorrt-llm"}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{unknown}");
+    assert_eq!(unknown["error"]["code"], "unknown_engine");
+    let (status, checked) = server
+        .post("juiced/engines/updates", json!({"engine":"all"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert!(checked["checked_at_unix_ms"].is_u64(), "{checked}");
+    let failed = checked["failed_repositories"].as_array().unwrap();
+    assert!(!failed.contains(&json!(LLAMA_CPU_REPOSITORY)), "{checked}");
+
+    let document = engines(&server, "/v1").await;
+    let cpu = row(&document, "llama.cpp", "cpu");
+    assert_eq!(cpu["build"]["tag"], LLAMA_NEWER_TAG);
+    assert_eq!(cpu["build"]["asset"], LLAMA_NEWER_ASSET);
+    assert_eq!(cpu["tested_tag"], LLAMA_CPU_TAG);
+    assert_eq!(
+        cpu["upstream"]["release_url"],
+        format!("https://github.com/{LLAMA_CPU_REPOSITORY}/releases/tag/{LLAMA_NEWER_TAG}")
+    );
+    assert_eq!(cpu["installed_package"], Value::Null);
+
+    let generation = document["generation"].clone();
+    let (status, unknown) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":generation,"tag":"b99999"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{unknown}");
+    assert_eq!(unknown["error"]["code"], "engine_release_unknown");
+
+    let (status, update) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":generation}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{update}");
+    let job = wait_for_job(&server, update["job"]["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    assert_eq!(job["tag"], LLAMA_NEWER_TAG);
+    assert_eq!(job["moved_models"], json!(["user.fixture"]));
+    let newer = job["package"].as_str().unwrap().to_owned();
+    assert_ne!(newer, tested);
+
+    let document = engines(&server, "/v1").await;
+    assert_eq!(
+        row(&document, "llama.cpp", "cpu")["installed_package"],
+        newer
+    );
+    let models = |package: &str| {
+        document["installed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["package"] == package)
+            .unwrap()["models"]
+            .clone()
+    };
+    assert_eq!(models(&newer)[0]["model"], "user.fixture");
+    assert_eq!(
+        models(&tested),
+        json!([{"model": "user.fixture", "selection": "previous"}])
+    );
+    let reply = server
+        .post(
+            "chat/completions",
+            json!({"model":"user.fixture","messages":[{"role":"user","content":"hi"}],"max_tokens":4}),
+        )
+        .await;
+    assert_eq!(reply.0, StatusCode::OK, "{}", reply.1);
 }

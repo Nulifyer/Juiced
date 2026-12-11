@@ -22,6 +22,8 @@ pub(super) struct JobStatus {
     pub(super) digest_source: Option<&'static str>,
     pub(super) total_bytes: Option<u64>,
     finished_at_unix_ms: Option<u64>,
+    /// Models moved onto the new build from the builds it updates.
+    moved_models: Vec<String>,
 }
 
 pub(super) struct EngineJob {
@@ -50,7 +52,7 @@ impl EngineJob {
         json!({
             "id": self.id, "engine": self.build.engine, "backend": self.build.backend,
             "gpu_target": self.build.gpu_target, "repository": self.build.repository,
-            "tag": self.build.tag, "asset": self.build.asset, "state": status.state,
+            "tag": catalog::release_tag(&self.build), "asset": self.build.asset, "state": status.state,
             "runtime": self.build.runtime.map(|runtime| json!({
                 "name": runtime.name, "version": runtime.version, "asset": runtime.asset,
                 "archive_bytes": runtime.archive_bytes, "archive_sha256": runtime.sha256,
@@ -63,6 +65,7 @@ impl EngineJob {
             "total_bytes": status.total_bytes, "archive_sha256": status.archive_sha256,
             "digest_source": status.digest_source, "package": status.package,
             "error": status.error, "started_at_unix_ms": self.started_at_unix_ms,
+            "moved_models": status.moved_models,
             "finished_at_unix_ms": status.finished_at_unix_ms,
         })
     }
@@ -130,6 +133,7 @@ impl EngineJobs {
                     build.archive_bytes + build.runtime.map_or(0, |runtime| runtime.archive_bytes),
                 ),
                 finished_at_unix_ms: None,
+                moved_models: Vec::new(),
             }),
         });
         while jobs.len() >= RETAINED_JOBS {
@@ -166,6 +170,27 @@ pub struct EngineInstall {
     pub engine: String,
     pub backend: String,
     pub expected_generation: u64,
+    /// The release to install: the tested one or the newer upstream one the last update check
+    /// found. The newest known release when omitted.
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineRemove {
+    pub engine: String,
+    pub backend: String,
+    /// One installed build; every build of the backend when omitted.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineSwitch {
+    pub from_package: String,
+    pub to_package: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -314,7 +339,9 @@ impl Manager {
             "generation": packages["generation"],
             "installation_active": packages["installation_active"],
             "recommendations": recommendations,
-            "installable": crate::engines::installable(&inventory, report, &installed),
+            "engines": Engine::all().map(Engine::descriptor).collect::<Vec<_>>(),
+            "installable": crate::engines::installable_offering(&inventory, report, &installed, &|build| self.engine_updates.newer(build)),
+            "updates": self.engine_updates.view(),
             "installed": installed_view,
             "jobs": self.engine_jobs.views(),
             "compatibility": "unqualified",
@@ -357,7 +384,7 @@ impl Manager {
             ));
         }
         let (snapshot, inventory) = self.host().await?;
-        let build = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
+        let tested = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
             ApiError::new(
                 StatusCode::CONFLICT,
                 "engine_build_unavailable",
@@ -370,6 +397,23 @@ impl Manager {
                 },
             )
         })?;
+        let newer = self.engine_updates.newer(&tested);
+        let build = match request.tag.as_deref() {
+            Some(tag) if tag == catalog::release_tag(&tested) => tested,
+            Some(tag) => match newer.filter(|update| update.tag == tag) {
+                Some(update) => crate::engines::upstream::apply(tested, &update),
+                None => {
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "engine_release_unknown",
+                        "That release is neither the tested one nor the newest upstream release. Check for updates and retry.",
+                    ));
+                }
+            },
+            None => newer.map_or(tested, |update| {
+                crate::engines::upstream::apply(tested, &update)
+            }),
+        };
         if inventory.backends.iter().any(|variant| {
             variant.recipe == catalog::recipe_of(engine, &request.backend)
                 && variant.backend == request.backend
@@ -402,11 +446,18 @@ impl Manager {
         installed.extend(Self::environment_packages(
             &self.environment_records().await,
         ));
-        if let Some(existing) =
-            crate::engines::installable(&inventory, &snapshot.report, &installed)
-                .into_iter()
-                .find(|row| row.engine == engine && row.backend == build.backend)
-                .and_then(|row| row.installed_package)
+        let same_build = |package: &&crate::engines::Installed| {
+            package.installed
+                && package.engine == Some(engine)
+                && package.backend.as_deref() == Some(build.backend)
+                && package.gpu_target.as_deref() == build.gpu_target
+        };
+        if let Some(existing) = installed
+            .iter()
+            .rev()
+            .filter(same_build)
+            .find(|package| package.tag.as_deref() == Some(catalog::release_tag(&build)))
+            .map(|package| package.package.clone())
         {
             return Ok((
                 StatusCode::OK,
@@ -432,13 +483,38 @@ impl Manager {
             )
             .await?;
         }
+        // The builds this one updates; their models move to it once it installs.
+        let previous: Vec<String> = installed
+            .iter()
+            .filter(same_build)
+            .map(|package| package.package.clone())
+            .collect();
         let job = self.engine_jobs.begin(build)?;
         let manager = self.clone();
         let running = job.clone();
         let expected = request.expected_generation;
         tokio::spawn(async move {
             let result = manager.run_install(&running, policy, expected).await;
-            if result.is_ok() {
+            if let Ok(package) = &result {
+                let mut moved = Vec::new();
+                for from_package in previous.iter().filter(|previous| *previous != package) {
+                    if let Ok(reply) = manager
+                        .switch_engine_models(EngineSwitch {
+                            from_package: from_package.clone(),
+                            to_package: package.clone(),
+                        })
+                        .await
+                    {
+                        moved.extend(
+                            reply["moved"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|model| model.as_str().map(str::to_owned)),
+                        );
+                    }
+                }
+                running.update(|status| status.moved_models = moved);
                 manager.resume_native_adoption();
                 manager.retry_local_models();
             }
@@ -471,8 +547,20 @@ impl Manager {
         }
         let releases = &self.engine_releases;
         job.update(|status| status.state = "resolving");
+        let tested =
+            catalog::builds().any(|pinned| pinned.tag == build.tag && pinned.asset == build.asset);
+        let image = build.image.zip(build.sha256).map(|(_, manifest)| {
+            let source = if tested {
+                "pinned"
+            } else {
+                "registry-manifest"
+            };
+            (manifest.to_owned(), build.archive_bytes, source)
+        });
         let (sha256, bytes, source) = match build.sha256.filter(|_| releases.pinned_digests) {
-            Some(sha256) => (sha256.to_owned(), build.archive_bytes, "pinned"),
+            _ if image.is_some() => image.unwrap_or_default(),
+            Some(sha256) if tested => (sha256.to_owned(), build.archive_bytes, "pinned"),
+            Some(sha256) => (sha256.to_owned(), build.archive_bytes, "github-release-api"),
             None => {
                 let (sha256, bytes) = download::published_digest(
                     &build.release_api_url(&releases.api),
@@ -578,10 +666,22 @@ impl Manager {
         expected_generation: u64,
     ) -> Result<String, &'static str> {
         let build = job.build;
+        if let Some(image) = build.image {
+            return self
+                .stage_image(
+                    job,
+                    policy,
+                    image,
+                    staging,
+                    (sha256, bytes, source),
+                    expected_generation,
+                )
+                .await;
+        }
         let archive_path = staging.join("archive");
         let manager = Arc::downgrade(self);
         download::fetch(
-            &build.download_url(&self.engine_releases.downloads),
+            &self.engine_releases.archive_url(&build),
             policy,
             sha256,
             bytes,
@@ -602,7 +702,7 @@ impl Manager {
             }
             let manager = Arc::downgrade(self);
             download::fetch(
-                &runtime.download_url(&self.engine_releases.runtimes),
+                &self.engine_releases.runtime_url(runtime),
                 policy,
                 runtime.sha256,
                 runtime.archive_bytes,
@@ -636,15 +736,14 @@ impl Manager {
                     name: runtime.name.into(),
                     version: runtime.version.into(),
                     gpu_target: runtime.gpu_target.into(),
-                    url: runtime.download_url(&self.engine_releases.runtimes),
+                    url: self.engine_releases.runtime_url(runtime),
                     archive_sha256: runtime.sha256.into(),
                     archive_bytes: runtime.archive_bytes,
                 }),
         };
         let manager = Arc::downgrade(self);
-        let written = specification.clone();
         let job_state = job.clone();
-        tokio::task::spawn_blocking(move || -> Result<(), &'static str> {
+        let described = tokio::task::spawn_blocking(move || {
             let stop = AtomicBool::new(false);
             if manager
                 .upgrade()
@@ -654,10 +753,134 @@ impl Manager {
             }
             let runtime_archive = build.runtime.map(|_| runtime_path.as_path());
             let described = archive::assemble(&build, &archive_path, runtime_archive, &tree, &stop)
-                .map_err(archive_failure)?;
+                .map_err(archive_failure);
             let _ = std::fs::remove_file(&archive_path);
             let _ = std::fs::remove_file(&runtime_path);
             job_state.update(|status| status.state = "verifying");
+            described
+        })
+        .await
+        .map_err(|_| "engine_install_interrupted")??;
+        self.import_described(job, described, release, &specification, expected_generation)
+            .await
+    }
+
+    /// Downloads an image build's layers, each verified by its digest, and installs their
+    /// kept members as one package.
+    async fn stage_image(
+        self: &Arc<Self>,
+        job: &Arc<EngineJob>,
+        policy: crate::artifacts::SourcePolicy,
+        image: &'static catalog::Image,
+        staging: &std::path::Path,
+        (sha256, bytes, source): (&str, u64, &'static str),
+        expected_generation: u64,
+    ) -> Result<String, &'static str> {
+        let build = job.build;
+        let registry = self.engine_releases.registry.clone();
+        let token = download::registry_token(&registry, image.repository, policy)
+            .await
+            .map_err(DownloadError::code)?;
+        // Without pinned digests (test builds) the registry's manifest names the layers.
+        let (image, sha256, bytes) = if self.engine_releases.pinned_digests {
+            (image, sha256.to_owned(), bytes)
+        } else {
+            let manifest = download::image_manifest(&registry, image.repository, build.tag, policy)
+                .await
+                .map_err(DownloadError::code)?;
+            let update = crate::engines::upstream::image_update(&build, build.tag, &manifest)
+                .ok_or("engine_digest_unavailable")?;
+            let listed = crate::engines::upstream::apply(build, &update);
+            job.update(|status| {
+                status.total_bytes = Some(listed.archive_bytes);
+                status.archive_sha256 = Some(manifest.digest.clone());
+            });
+            (
+                listed.image.ok_or("engine_digest_unavailable")?,
+                manifest.digest,
+                listed.archive_bytes,
+            )
+        };
+        let mut layers = Vec::with_capacity(image.layers.len());
+        for layer in image.layers {
+            if layer.bytes > MAX_ARCHIVE_BYTES {
+                return Err("engine_size_limit");
+            }
+            let path = staging.join(format!("layer-{}.tar.gz", layer.position));
+            let manager = Arc::downgrade(self);
+            download::fetch_layer(
+                (&registry, &token),
+                &image.blob_url(&registry, layer.sha256),
+                policy,
+                (layer.sha256, layer.bytes),
+                &path,
+                &job.downloaded,
+                move || {
+                    manager
+                        .upgrade()
+                        .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
+                },
+            )
+            .await
+            .map_err(DownloadError::code)?;
+            job.runtime_downloaded
+                .fetch_add(layer.bytes, Ordering::AcqRel);
+            job.downloaded.store(0, Ordering::Release);
+            layers.push((layer, path));
+        }
+        job.update(|status| status.state = "extracting");
+        let tree = staging.join("tree");
+        let release = crate::runtime_packages::ReleaseSource {
+            engine: build.engine.name().into(),
+            backend: build.backend.into(),
+            gpu_target: build.gpu_target.map(str::to_owned),
+            repository: format!("{}/{}", image.registry, image.repository),
+            tag: build.tag.into(),
+            asset: build.asset.into(),
+            archive_sha256: sha256,
+            archive_bytes: bytes,
+            digest_source: source.into(),
+            runtime: None,
+        };
+        let manager = Arc::downgrade(self);
+        let job_state = job.clone();
+        let described = tokio::task::spawn_blocking(move || {
+            let stop = AtomicBool::new(false);
+            if manager
+                .upgrade()
+                .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
+            {
+                stop.store(true, Ordering::Release);
+            }
+            let described =
+                archive::assemble_layers(&build, &layers, &tree, &stop).map_err(archive_failure);
+            job_state.update(|status| status.state = "verifying");
+            described
+        })
+        .await
+        .map_err(|_| "engine_install_interrupted")??;
+        self.import_described(
+            job,
+            described,
+            release,
+            &staging.join("import.json"),
+            expected_generation,
+        )
+        .await
+    }
+
+    /// Writes the import specification for an extracted engine and imports it.
+    async fn import_described(
+        self: &Arc<Self>,
+        job: &Arc<EngineJob>,
+        described: archive::Described,
+        release: crate::runtime_packages::ReleaseSource,
+        specification: &std::path::Path,
+        expected_generation: u64,
+    ) -> Result<String, &'static str> {
+        let build = job.build;
+        let written = specification.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<(), &'static str> {
             let licenses = catalog::licenses(&build);
             let request = crate::runtime_packages::ImportRequest {
                 schema_version: 1,
@@ -692,7 +915,7 @@ impl Manager {
         .map_err(|_| "engine_install_interrupted")??;
         job.update(|status| status.state = "installing");
         let reply = self
-            .import_runtime(specification, expected_generation)
+            .import_runtime(specification.to_owned(), expected_generation)
             .await
             .map_err(|error| error.code)?;
         Ok(reply.value.package)
@@ -999,11 +1222,12 @@ impl Manager {
                 .and_then(|store| self.library().checkpoint_id(&store, artifact)),
             _ => None,
         };
-        let pulled_id = match (&request.id, &checkpoint_id, artifact_set.as_deref()) {
-            (None, None, Some(set)) => self.library().set_suggested_id(set),
+        // The pull that published the set knows its variant, such as an EXL3 bitrate branch.
+        let pulled_id = match (&request.id, artifact_set.as_deref()) {
+            (None, Some(set)) => self.library().set_suggested_id(set),
             _ => None,
         };
-        let id = match request.id.or(checkpoint_id).or(pulled_id) {
+        let id = match request.id.or(pulled_id).or(checkpoint_id) {
             Some(id) => id,
             None => models::native_default_id(&format)
                 .or_else(|| name.as_deref().and_then(models::default_id))
@@ -1162,12 +1386,57 @@ impl Manager {
             estimate: &estimate,
             companion_arguments: &companion_arguments,
         });
-        if engine == Engine::Vllm {
+        if engine.provider().python_environment() {
             self.environment_registration(&mut registration, &choice, &snapshot.report)
                 .await?;
         }
+        if engine == Engine::ExLlamaV3 {
+            crate::exllamav3::registration(
+                &mut registration,
+                estimate
+                    .context_tokens
+                    .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
+                crate::exllamav3::PARALLEL,
+            );
+        }
+        if engine == Engine::Sglang
+            && let models::ModelFormat::Transformers { checkpoint } = &format
+        {
+            let context = estimate
+                .context_tokens
+                .unwrap_or(models::DEFAULT_CONTEXT_TOKENS);
+            let hint = format!("{id} {}", model_file.display());
+            crate::sglang::registration(
+                &mut registration,
+                context,
+                crate::sglang::PARALLEL,
+                &crate::sglang::family_arguments(&checkpoint.architecture, Some(&hint)),
+            );
+        }
+        if engine == Engine::IkLlamaCpp {
+            crate::ik_llama::registration(&mut registration);
+        }
         if engine == Engine::Ds4 {
             models::ds4_registration(&mut registration, estimate.context_tokens, file_bytes);
+        }
+        if engine == Engine::Strata {
+            let mtp = matches!(&format, models::ModelFormat::Gguf { shape, .. }
+                if shape.nextn_predict_layers.is_some_and(|layers| layers > 0));
+            crate::strata::registration(
+                &mut registration,
+                estimate
+                    .context_tokens
+                    .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
+                mtp,
+            );
+        }
+        if engine == Engine::MistralRs {
+            crate::mistralrs::registration(
+                &mut registration,
+                estimate.context_tokens,
+                estimate.kv_bytes,
+                &choice.backend,
+            );
         }
         if choice.backend == crate::hrx::BACKEND
             && let Some(args) = registration["execution_profile"]["args"].as_array_mut()
@@ -1222,7 +1491,7 @@ impl Manager {
 }
 
 /// TheNoise and sd.cpp both read split diffusion safetensors, so the caller picks; any other
-/// named engine must be the one the format already selects.
+/// named engine must be one that reads the detected format, such as ds4 or mistral.rs for GGUF.
 fn select_engine(
     format: models::ModelFormat,
     engine: Option<&str>,
@@ -1245,7 +1514,14 @@ fn select_engine(
                 ..
             },
         ) => Ok(models::ModelFormat::TheNoiseDiffusion { architecture }),
-        (engine, format) if engine == format.engine() => Ok(format),
+        (engine, format) if format.engines().contains(&engine) => Ok(format),
+        (crate::engines::catalog::Engine::Strata, models::ModelFormat::Gguf { .. }) => {
+            Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "engine_architecture_unsupported",
+                "Strata runs only Qwen3.6-35B-A3B GGUF files (architecture qwen35moe) and their fine-tunes.",
+            ))
+        }
         _ => Err(ApiError::new(
             StatusCode::CONFLICT,
             "engine_format_mismatch",
@@ -1406,13 +1682,24 @@ impl Manager {
             "engine": engine.name(), "backend": backend, "arch": arch.unwrap_or(""),
             "repo": build.repository, "version": build.tag, "filename": build.asset,
             "gpu_target": build.gpu_target,
-            "url": build.download_url(&self.engine_releases.downloads),
+            "url": self.engine_releases.archive_url(&build),
             "supports_split_archive": false, "supported": supported,
         }))
     }
 
     /// Removes every installed package of one engine backend that no registration uses.
     pub async fn uninstall_engine(&self, engine: Engine, backend: &str) -> Result<Value, ApiError> {
+        self.remove_engine_builds(engine, backend, None).await
+    }
+
+    /// Removes the installed builds of one engine backend, or only `package` when given. Builds
+    /// a model still uses are refused with `engine_in_use`.
+    pub async fn remove_engine_builds(
+        &self,
+        engine: Engine,
+        backend: &str,
+        only: Option<&str>,
+    ) -> Result<Value, ApiError> {
         if self
             .engine_jobs
             .views()
@@ -1425,14 +1712,16 @@ impl Manager {
                 "An engine installation is running. Wait for it to finish before removing one.",
             ));
         }
-        if let Some(result) = self.uninstall_environments(engine, backend).await {
+        if let Some(result) = self.uninstall_environments(engine, backend, only).await {
             return result;
         }
         let packages = self.package_inventory().await?;
         let targets: Vec<String> = crate::engines::installed_packages(&packages)
             .into_iter()
             .filter(|package| {
-                package.engine == Some(engine) && package.backend.as_deref() == Some(backend)
+                package.engine == Some(engine)
+                    && package.backend.as_deref() == Some(backend)
+                    && only.is_none_or(|only| package.package == only)
             })
             .map(|package| package.package)
             .collect();
@@ -1521,6 +1810,65 @@ impl Manager {
                 ),
             )),
         }
+    }
+
+    /// Moves every model that runs on `from_package` to `to_package`, unloading idle models
+    /// first. Models serving requests or kept loaded by the Hot policy stay where they are and
+    /// are reported with the reason.
+    pub async fn switch_engine_models(
+        self: &Arc<Self>,
+        request: EngineSwitch,
+    ) -> Result<Value, ApiError> {
+        if request.from_package == request.to_package {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "engine_switch_same",
+                "Choose a different build to move the models to.",
+            ));
+        }
+        let models: Vec<String> = self
+            .config
+            .lock()
+            .await
+            .models
+            .iter()
+            .filter(|model| {
+                model.execution_profile.runtime_package() == Some(request.from_package.as_str())
+            })
+            .map(|model| model.id.clone())
+            .collect();
+        let mut moved = Vec::new();
+        let mut skipped = Vec::new();
+        for id in models {
+            let result = async {
+                let selection = self.runtime_selection(&id).await?;
+                if selection["worker_in_use"] == true {
+                    self.unload(&id).await?;
+                }
+                let revision = self.runtime_selection(&id).await?["revision"]
+                    .as_u64()
+                    .unwrap_or_default();
+                self.set_runtime_selection(
+                    id.clone(),
+                    revision,
+                    super::RuntimeChange::Promote {
+                        package: request.to_package.clone(),
+                    },
+                )
+                .await
+            }
+            .await;
+            match result {
+                Ok(_) => moved.push(id),
+                Err(error) => {
+                    skipped.push(json!({"model": id, "code": error.code, "message": error.message}))
+                }
+            }
+        }
+        Ok(json!({
+            "from_package": request.from_package, "to_package": request.to_package,
+            "moved": moved, "skipped": skipped,
+        }))
     }
 
     /// One engine installation job, for callers that wait on `install_engine`.

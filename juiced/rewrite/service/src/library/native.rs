@@ -139,11 +139,7 @@ impl Library {
             .map_err(hub_api_error)?;
         let pass = self.opened_headers(None, &info).await;
         let mut variants = resolve::variants(&info.files, &pass.headers, true);
-        variants.extend(checkpoint::variants(
-            &info.files,
-            info.summary.pipeline_tag.as_deref(),
-            &info.summary.tags,
-        ));
+        variants.extend(checkpoint::variants(&info.files, &info.summary));
         let bundles: Vec<_> = layouts::known()
             .sets(repo)
             .iter()

@@ -330,7 +330,7 @@ fn model_defaults(
     if profile.adapter == Provider::Vllm {
         return vllm_defaults(spec, bindings, arguments);
     }
-    if profile.adapter != Provider::LlamaCpp {
+    if !profile.adapter.llama_server() {
         return Vec::new();
     }
     let Some((declared, shape)) = std::fs::File::open(bindings.model.path())
@@ -342,13 +342,17 @@ fn model_defaults(
     let slots = effective
         .and_then(|options| options.parallel_slots)
         .map_or(u64::from(spec.max_inflight), u64::from);
-    crate::engines::memory::LlamaDefaults::for_model(
+    let mut entries = crate::engines::memory::LlamaDefaults::for_model(
         &shape,
         declared.architecture.as_deref(),
         slots,
     )
     .with_tuned(spec.current_tuning())
-    .apply(&mut arguments.to_vec())
+    .apply(&mut arguments.to_vec());
+    if profile.adapter == Provider::IkLlamaCpp {
+        entries.retain(crate::ik_llama::accepts_default);
+    }
+    entries
 }
 
 /// The reasoning and tool parsers for the checkpoint's architecture, so a vLLM registration
@@ -491,7 +495,7 @@ impl LaunchPlan {
         let (template, effective) = profile
             .resolved_arguments()
             .map_err(|error| Error::new(error.code, error.message))?;
-        let public_alias = if profile.adapter == Provider::LlamaCpp {
+        let public_alias = if profile.adapter.llama_server() {
             if spec.id.is_empty()
                 || spec.id.len() > 256
                 || spec.id.trim() != spec.id
@@ -509,8 +513,8 @@ impl LaunchPlan {
         };
         let model_defaults =
             model_defaults(spec, &bindings, template.arguments(), effective.as_ref());
-        let managed_cache = profile.adapter == Provider::LlamaCpp && !template.has_cache_binding();
-        let managed_prompt_cache = profile.adapter == Provider::LlamaCpp
+        let managed_cache = profile.adapter.llama_server() && !template.has_cache_binding();
+        let managed_prompt_cache = profile.adapter.llama_server()
             && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram");
         let cache_binding = template.has_cache_binding() || managed_cache;
         let identity = serde_json::to_vec(&(
@@ -611,11 +615,11 @@ impl LaunchPlan {
             adapter_environment.extend(crate::flm::runtime_environment(&root.root));
             adapter_environment.push(flm_store(bindings.model.path())?);
         }
-        if profile.adapter == Provider::Vllm {
+        if profile.adapter.python_environment() {
             let workspace = bindings.workspace.as_ref().ok_or_else(|| {
                 Error::new(
                     "vllm_workspace",
-                    "The vLLM worker needs its private workspace.",
+                    "The Python engine worker needs its private workspace.",
                 )
             })?;
             adapter_environment.extend(
@@ -626,7 +630,7 @@ impl LaunchPlan {
                 .map_err(|error| {
                     Error::new(
                         error.code(),
-                        "vLLM runs only from an installed, unchanged vLLM engine environment.",
+                        "Python engines run only from an installed, unchanged engine environment.",
                     )
                 })?,
             );
@@ -696,7 +700,7 @@ impl LaunchPlan {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let checkpoint = matches!(profile.adapter, Provider::Vllm | Provider::OnnxRuntime);
+        let checkpoint = profile.adapter.reads_checkpoint_directory();
         let directory = if checkpoint && bindings.artifact.is_none() {
             // The registered anchor, not its canonical target, sits beside the checkpoint.
             Some(
@@ -746,7 +750,7 @@ impl LaunchPlan {
         };
         // A linked split model keeps its registered path: the verified file is the link
         // target, whose name in a Hugging Face cache is a digest rather than a part name.
-        let split = if profile.adapter == Provider::LlamaCpp
+        let split = if profile.adapter.llama_server()
             && companions
                 .iter()
                 .any(|(_, role, _)| *role == crate::artifacts::ArtifactRole::WeightShard)
@@ -829,6 +833,29 @@ impl LaunchPlan {
                 "--tcp-port".to_owned(),
                 tcp.to_string(),
             ]);
+        }
+        if profile.adapter == Provider::Strata {
+            let workspace = bindings.workspace.as_ref().ok_or_else(|| {
+                Error::new(
+                    "strata_workspace",
+                    "The Strata worker needs its private workspace.",
+                )
+            })?;
+            let root = bindings.bundle.as_ref().ok_or_else(|| {
+                Error::new(
+                    "strata_runtime_unbound",
+                    "Strata models run only from an installed Strata engine package.",
+                )
+            })?;
+            args = crate::strata::launch(
+                &root.root,
+                bindings.executable.path(),
+                workspace.path(),
+                &args,
+                &spec.id,
+                std::time::Instant::now() + std::time::Duration::from_secs(120),
+            )
+            .map_err(|error| Error::new(error.code, error.message))?;
         }
         let args = args.into_boxed_slice();
         Ok(Self {
@@ -957,7 +984,7 @@ impl LaunchPlan {
         self.environment.apply(&mut command);
         for (key, value) in &self.adapter_environment {
             let mut value = OsString::from(value);
-            if key == "LD_LIBRARY_PATH"
+            if (key == "LD_LIBRARY_PATH" || key == "PATH")
                 && let Some(inherited) = self.environment.0.get(std::ffi::OsStr::new(key))
             {
                 value.push(":");
@@ -967,6 +994,11 @@ impl LaunchPlan {
         }
         if let Some(workspace) = &self.workspace {
             command.current_dir(workspace.path());
+            if self.adapter == Provider::Strata {
+                command
+                    .env("HOME", workspace.path())
+                    .env("TMPDIR", workspace.path());
+            }
             if self.adapter == Provider::Kokoros {
                 command
                     .env("PIPER_ESPEAKNG_DATA_DIRECTORY", workspace.path())

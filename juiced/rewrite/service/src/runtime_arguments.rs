@@ -91,7 +91,7 @@ impl ArgumentTemplate {
     pub fn extra_arguments(&self) -> Vec<String> {
         self.extra_spans
             .iter()
-            .filter(|(start, _)| !service_kept(self.adapter, &self.arguments[*start]))
+            .filter(|(start, _)| !kept(self.adapter, &self.arguments[*start]))
             .flat_map(|(start, length)| self.arguments[*start..*start + *length].iter().cloned())
             .collect()
     }
@@ -107,13 +107,14 @@ impl ArgumentTemplate {
                     .split_once('=')
                     .map_or(token.as_str(), |(flag, _)| flag),
             );
-            if self.adapter == Provider::LlamaCpp && flag == "--no-slots" {
+            if self.adapter.llama_server() && flag == "--no-slots" {
                 return Err(Error::new(
                     "extra_argument_managed",
                     "The service reads engine slots; --no-slots cannot be set.",
                 ));
             }
-            if self.adapter == Provider::LlamaCpp && crate::profiles::option_field(&flag).is_some()
+            if (self.adapter.llama_server() && crate::profiles::option_field(&flag).is_some())
+                || crate::engine_settings::manages(self.adapter, &flag)
             {
                 return Err(Error::new(
                     "extra_argument_typed",
@@ -145,7 +146,7 @@ impl ArgumentTemplate {
         while position < self.arguments.len() {
             match spans.peek() {
                 Some((start, length)) if *start == position => {
-                    if service_kept(self.adapter, &self.arguments[position]) {
+                    if kept(self.adapter, &self.arguments[position]) {
                         arguments.extend_from_slice(&self.arguments[position..position + length]);
                     }
                     position += length;
@@ -171,7 +172,7 @@ impl ArgumentTemplate {
         &self,
         options: &crate::profiles::LaunchOptions,
     ) -> Result<(Self, crate::profiles::LaunchOptions), Error> {
-        if self.adapter != Provider::LlamaCpp {
+        if !self.adapter.llama_server() {
             return Err(Error::new(
                 "typed_options_unsupported",
                 "Typed llama.cpp options require the selected llama.cpp adapter.",
@@ -329,9 +330,13 @@ pub fn validate(adapter: Provider, arguments: &[String]) -> Result<ArgumentTempl
     if adapter == Provider::FastFlowLm {
         return validate_flm(arguments);
     }
-    if adapter == Provider::Vllm {
+    if adapter.python_environment() {
         bounded(arguments)?;
-        let (arguments, bindings) = crate::vllm::validate(arguments)?;
+        let (arguments, bindings) = match adapter {
+            Provider::Vllm => crate::vllm::validate(arguments)?,
+            Provider::Sglang => crate::sglang::validate(arguments)?,
+            _ => crate::exllamav3::validate(arguments)?,
+        };
         return Ok(ArgumentTemplate {
             arguments,
             cache_binding: false,
@@ -473,7 +478,7 @@ fn argument_limit() -> Error {
 }
 
 fn normalized_flag(adapter: Provider, flag: &str) -> String {
-    if adapter == Provider::LlamaCpp && flag.starts_with("--") {
+    if adapter.llama_server() && flag.starts_with("--") {
         flag.replace('_', "-")
     } else {
         flag.to_owned()
@@ -531,6 +536,17 @@ fn owned(
             "--host" => Some((2, "--host")),
             _ => None,
         },
+        Provider::Strata => match flag {
+            "--native" => Some((0, "--native")),
+            "--port" => Some((1, "--port")),
+            _ => None,
+        },
+        Provider::MistralRs => match flag {
+            "-f" | "--quantized-file" => Some((0, "--quantized-file")),
+            "-p" | "--port" => Some((1, "--port")),
+            "--host" => Some((2, "--host")),
+            _ => None,
+        },
         Provider::TheNoise => match flag {
             "--dit" => Some((0, "--dit")),
             "--port" => Some((1, "--port")),
@@ -541,7 +557,7 @@ fn owned(
             "-m" | "--model" => Some((0, "--model")),
             "--port" => Some((1, "--port")),
             "--host" => Some((2, "--host")),
-            "--slot-save-path" if adapter == Provider::LlamaCpp || fixture => {
+            "--slot-save-path" if adapter.llama_server() || fixture => {
                 Some((3, "--slot-save-path"))
             }
             _ => None,
@@ -554,7 +570,7 @@ fn host_flag(adapter: Provider) -> Option<&'static str> {
     match adapter {
         Provider::StableDiffusionCpp => Some("--listen-ip"),
         Provider::Kokoros => Some("--ip"),
-        Provider::Moonshine | Provider::Asr4all | Provider::OnnxRuntime => None,
+        Provider::Moonshine | Provider::Asr4all | Provider::OnnxRuntime | Provider::Strata => None,
         _ => Some("--host"),
     }
 }
@@ -573,9 +589,13 @@ fn member_flag(flag: &str, adapter: Provider, server_phase: bool) -> Option<Arti
             "-d" | "--data" => Some(ArtifactRole::Voice),
             _ => None,
         },
-        Provider::LlamaCpp => match flag {
+        Provider::LlamaCpp | Provider::IkLlamaCpp => match flag {
             "-mm" | "--mmproj" => Some(ArtifactRole::Projector),
             "--ple" => Some(ArtifactRole::ExternalTensor),
+            _ => None,
+        },
+        Provider::MistralRs => match flag {
+            "--mmproj" => Some(ArtifactRole::Projector),
             _ => None,
         },
         Provider::TheNoise => match flag {
@@ -623,6 +643,7 @@ pub fn passthrough(adapter: Provider, flag: &str) -> Passthrough {
     }
     match match adapter {
         Provider::LlamaCpp => llama_arity(&flag),
+        Provider::IkLlamaCpp => crate::ik_llama::arity(&flag),
         Provider::WhisperCpp => whisper_arity(&flag),
         Provider::StableDiffusionCpp => stable_diffusion_arity(&flag),
         Provider::Moonshine => (flag == "--model-arch").then_some(1),
@@ -661,7 +682,7 @@ impl ArgumentTemplate {
         ) {
             return verify_named_members(companions);
         }
-        if matches!(self.adapter, Provider::Vllm | Provider::OnnxRuntime) {
+        if self.adapter.reads_checkpoint_directory() {
             return verify_checkpoint_members(companions);
         }
         if self.adapter == Provider::Moonshine {
@@ -681,7 +702,7 @@ impl ArgumentTemplate {
         let mut available = std::collections::BTreeMap::new();
         for (name, role) in companions {
             // llama.cpp finds the other parts of a split model beside the first one.
-            if self.adapter == Provider::LlamaCpp && role == ArtifactRole::WeightShard {
+            if self.adapter.llama_server() && role == ArtifactRole::WeightShard {
                 continue;
             }
             if available.insert(name, role).is_some() {
@@ -806,7 +827,11 @@ fn validate_selected(
     let mut server_phase = false;
     let mut position = 0;
     while let Some(argument) = arguments.get(position) {
-        if adapter == Provider::TheNoise && position == 0 && argument == THENOISE_SERVER {
+        if matches!(
+            (adapter, argument.as_str()),
+            (Provider::TheNoise, THENOISE_SERVER) | (Provider::MistralRs, crate::mistralrs::SERVE)
+        ) && position == 0
+        {
             result.push(argument.clone());
             position += 1;
             continue;
@@ -893,6 +918,7 @@ fn validate_selected(
         let arity = if fixture { fixture_arity(&flag) } else { None }
             .or_else(|| match adapter {
                 Provider::LlamaCpp => llama_arity(&flag),
+                Provider::IkLlamaCpp => crate::ik_llama::arity(&flag),
                 Provider::WhisperCpp => whisper_arity(&flag),
                 Provider::StableDiffusionCpp => stable_diffusion_arity(&flag),
                 Provider::Kokoros if !server_phase => kokoros_arity(&flag),
@@ -911,11 +937,13 @@ fn validate_selected(
                 )
                 .then_some(1),
                 Provider::Ds4 => crate::vllm::ds4_arity(&flag),
+                Provider::MistralRs => crate::mistralrs::flag_arity(&flag),
                 Provider::OnnxRuntime => (flag == "--verbose").then_some(0),
-                Provider::Kokoros
-                | Provider::ExternalHttp
-                | Provider::FastFlowLm
-                | Provider::Vllm => None,
+                Provider::Vllm => crate::vllm::flag_arity(&flag),
+                Provider::ExLlamaV3 => crate::exllamav3::flag_arity(&flag),
+                Provider::Sglang => crate::sglang::flag_arity(&flag),
+                Provider::Strata => crate::strata::flag_arity(&flag),
+                Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
             .ok_or_else(|| {
                 Error::new(
@@ -924,7 +952,7 @@ fn validate_selected(
                 )
             })?;
         let start = result.len();
-        if adapter == Provider::LlamaCpp
+        if adapter.llama_server()
             && let Some(field) = crate::profiles::option_field(&flag)
         {
             typed_spans.push((start, field));
@@ -950,6 +978,14 @@ fn validate_selected(
         return Err(Error::new(
             "missing_runtime_binding",
             "The selected worker needs one model binding, one port binding and its required loopback host.",
+        ));
+    }
+    if adapter == Provider::MistralRs
+        && result.first().map(String::as_str) != Some(crate::mistralrs::SERVE)
+    {
+        return Err(Error::new(
+            "missing_runtime_binding",
+            "The mistral.rs worker needs its serve subcommand first.",
         ));
     }
     if adapter == Provider::TheNoise && result.first().map(String::as_str) != Some(THENOISE_SERVER)
@@ -988,7 +1024,13 @@ fn validate_selected(
 }
 
 fn service_kept(adapter: Provider, flag: &str) -> bool {
-    adapter == Provider::LlamaCpp && matches!(flag, "--slots" | "--metrics")
+    adapter.llama_server() && matches!(flag, "--slots" | "--metrics")
+}
+
+/// Arguments the extra-arguments editor neither shows nor replaces: switches the service reads
+/// from the engine, and flags that have their own engine setting.
+fn kept(adapter: Provider, flag: &str) -> bool {
+    service_kept(adapter, flag) || crate::engine_settings::manages(adapter, flag)
 }
 
 fn acestep_arity(flag: &str) -> Option<u8> {
@@ -1032,7 +1074,11 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         Provider::ExternalHttp
         | Provider::FastFlowLm
         | Provider::Vllm
+        | Provider::ExLlamaV3
+        | Provider::Sglang
+        | Provider::Strata
         | Provider::Ds4
+        | Provider::MistralRs
         | Provider::OnnxRuntime => false,
         Provider::StableDiffusionCpp => matches!(
             flag,
@@ -1086,7 +1132,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
                 | "-fp"
                 | "--font-path"
         ),
-        Provider::LlamaCpp => {
+        Provider::LlamaCpp | Provider::IkLlamaCpp => {
             flag.starts_with("--models-")
                 || (flag.starts_with("--spec-draft-") && !DRAFT_LENGTHS.contains(&flag))
                 || matches!(
@@ -1177,7 +1223,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
     }
 }
 
-fn llama_arity(flag: &str) -> Option<u8> {
+pub(crate) fn llama_arity(flag: &str) -> Option<u8> {
     if crate::hybrid::flag(flag) {
         return Some(1);
     }

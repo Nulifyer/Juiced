@@ -40,10 +40,14 @@ async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut native_bindings = None;
     let mut native_aliases = false;
     let mut settings_action = None;
-    let mut runtime_import = None;
+    #[cfg_attr(not(feature = "test-fixture"), allow(unused_mut))]
+    let mut runtime_import: Option<PathBuf> = None;
     let mut listen: SocketAddr = "127.0.0.1:13306".parse()?;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            // Engines install only from their upstream releases; a prepared bundle imports
+            // only in test builds.
+            #[cfg(feature = "test-fixture")]
             "--import-runtime-bundle" => {
                 if runtime_import.is_some() {
                     return Err("Choose only one runtime bundle import".into());
@@ -138,7 +142,7 @@ async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Juiced Rust experiment\nlemond --config PATH [--listen 127.0.0.1:13306] [--ui UI_DIST] [--broadcast]\nlemond --inspect-snapshot-store RUST_CACHE_DIR [--inspect-timeout-ms 5000]\nlemond --config PATH --import-native-settings-copy COPIED_SOURCE [--native-bindings JSON_FILE] [--include-native-aliases]\nlemond --config PATH --import-runtime-bundle IMPORT_SPEC_JSON\nlemond --config PATH --backup-settings-copy NEW_CAPSULE_DIRECTORY\nlemond --config NEW_DIRECTORY/config.json --restore-settings-copy CAPSULE_DIRECTORY\nRuntime import copies an exact local llama.cpp or whisper.cpp closure into private versioned storage while the service is stopped. It retains incomplete copies, never enables a model, and returns a BundleSpec for explicit selection. Declared provenance and target fields do not qualify hardware, ABI, licenses, or engine compatibility.\nSettings capsules preserve exact configuration and retained imported metadata, including pending ownership. They exclude weights, runtime packages and computation cache. Restore publishes configuration last and retries only matching owned files. Conflicting or partial file contents remain untouched.\nNative metadata import is offline and preserves its source. Explicit runtime bindings start Disabled. It does not replay native jobs/helpers or qualify a complete backup.\nInspection is read-only, non-atomic and grants no recovery authority. It does not migrate native snapshot formats.\nUses a separate rewrite config. Never point this at production configuration."
+                    "Juiced Rust experiment\nlemond --config PATH [--listen 127.0.0.1:13306] [--ui UI_DIST] [--broadcast]\nlemond --inspect-snapshot-store RUST_CACHE_DIR [--inspect-timeout-ms 5000]\nlemond --config PATH --import-native-settings-copy COPIED_SOURCE [--native-bindings JSON_FILE] [--include-native-aliases]\nlemond --config PATH --backup-settings-copy NEW_CAPSULE_DIRECTORY\nlemond --config NEW_DIRECTORY/config.json --restore-settings-copy CAPSULE_DIRECTORY\nSettings capsules preserve exact configuration and retained imported metadata, including pending ownership. They exclude weights, runtime packages and computation cache. Restore publishes configuration last and retries only matching owned files. Conflicting or partial file contents remain untouched.\nNative metadata import is offline and preserves its source. Explicit runtime bindings start Disabled. It does not replay native jobs/helpers or qualify a complete backup.\nInspection is read-only, non-atomic and grants no recovery authority. It does not migrate native snapshot formats.\nUses a separate rewrite config. Never point this at production configuration."
                 );
                 return Ok(ExitCode::SUCCESS);
             }

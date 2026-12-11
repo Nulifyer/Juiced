@@ -12,14 +12,14 @@ export type TableSlot = { part: number; parts: number; file: string | null; cand
  * counts it. `fitBytes` is what fit uses: `modelBytes`, less the service's estimate of a table
  * inside, so that fit is an estimate.
  */
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 /** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
 export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
 /**
  * `listing` is a row from a hub page: file names without sizes until the repository is opened.
  * `metadataNote` says why some files are known by name only; `retryAfter` is in seconds.
  */
-export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[] };
+export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[] };
 /** `partial`: the service stopped at its page cap with fewer matches than asked for. */
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
@@ -48,13 +48,13 @@ export function parseSearch(value: unknown): SearchResult {
       return {
       id: text(model.id) ?? text(model.repo) ?? "", repo: text(model.repo) ?? "", name: text(model.name) ?? text(model.repo) ?? "", publisher: text(model.publisher), task: text(model.task),
       source: model.source === "local" ? "local" as const : "huggingface" as const, listing: model.metadata === "listing",
-      downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true,
+      downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true, architecture: text(model.architecture),
       estimate: estimate && number(estimate.bytes) !== null ? { bytes: number(estimate.bytes)!, label: text(estimate.label), basis: estimate.basis === "files" ? "files" as const : "parameters" as const } : null,
       metadataNote: text(model.metadata_note), retryAfter: number(model.retry_after),
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
-          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), fitBytes: number(quant.resident_bytes) ?? number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
+          label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), engines: Array.isArray(quant.engines) ? quant.engines.filter((name: unknown): name is string => typeof name === "string").slice(0, 16) : [], revision: text(quant.revision), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), fitBytes: number(quant.resident_bytes) ?? number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
           unsupported: text(quant.unsupported), mtp: quant.mtp === true, table: tableSlot(quant.table), tableInside: quant.table_inside === true, projectors: list(quant.projectors, 16).map(companion).filter((file) => file.file),
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
@@ -98,7 +98,7 @@ export function featured(quants: Quant[], machine: Machine | null = null, count 
 }
 
 /** Repositories publish several files under one quant label, so the file identifies a quant. */
-export const quantKey = (quant: Quant) => `${quant.kind}:${quant.engine ?? ""}:${quant.file || quant.label}`;
+export const quantKey = (quant: Quant) => `${quant.kind}:${quant.engine ?? ""}:${quant.revision ? `${quant.label}@` : ""}${quant.file || quant.label}`;
 
 /** Names for quants whose label another quant shares: the part of the file name that tells them apart. */
 export function quantNames(quants: Quant[]): Map<Quant, string> {
@@ -120,8 +120,15 @@ export function quantNames(quants: Quant[]): Map<Quant, string> {
 
 export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
 /** Engines Discover can narrow to; the checkpoint engines list original model folders. */
-export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
-export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
+export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["exllamav3", "ExLlamaV3 (EXL3)"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
+
+/** Discover's Engine filter: every engine Juiced knows, with its formats, marking the ones not installed here. FastFlowLM has its own NPU entry. */
+export function searchEngineOptions(engines: { descriptors: { engine: string; display: string; formats: string[] }[]; installed: { engine: string | null }[] } | null | undefined): [string, string][] {
+  if (!engines?.descriptors.length) return searchEngines.map(([id, label]) => [id, label]);
+  const installed = new Set(engines.installed.map((row) => row.engine));
+  return engines.descriptors.filter((row) => row.engine !== "fastflowlm").map((row) => [row.engine, `${row.display} (${row.formats.join(", ")})${installed.has(row.engine) ? "" : " · not installed"}`]);
+}
+export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
 export const npuEngine = "flm";
@@ -167,17 +174,17 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, estimate: null, metadataNote: null, retryAfter: null, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, architecture: null, estimate: null, metadataNote: null, retryAfter: null, quants }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };
 export type Fit = "gpu" | "memory" | "npu" | "none" | "unknown";
 export type FitTone = "good" | "warning" | "bad" | "quiet";
-const gpuOnly = new Set(["vllm", "thenoise"]);
+const gpuOnly = new Set(["vllm", "sglang", "strata", "exllamav3", "thenoise"]);
 /** Weights need room above their file size for context and compute buffers. */
 const headroom = 1.15;
 

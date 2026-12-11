@@ -34,6 +34,7 @@ use crate::{
         ArtifactError, ArtifactRole, ArtifactSetMember, ArtifactSetOrigin, ArtifactSetSpec,
         ArtifactStore, DownloadRequest, JobState, Presence, SetOperation, SourcePolicy,
     },
+    engines::catalog::Engine,
 };
 use axum::http::StatusCode;
 use futures_util::StreamExt;
@@ -142,6 +143,70 @@ impl Task {
             _ => None,
         }
     }
+    /// Whether an engine's descriptor tasks include this task.
+    fn served_by(self, engine: Engine) -> bool {
+        let names: &[&str] = match self {
+            Self::Chat => &["chat"],
+            Self::Embeddings => &["embeddings"],
+            Self::Transcription => &["transcription"],
+            Self::Tts => &["speech"],
+            Self::Image => &["images"],
+            Self::AudioGeneration => &["music", "sound"],
+            Self::Model3d => &["3d"],
+            Self::Classify => &["classify"],
+        };
+        engine.info().tasks.iter().any(|task| names.contains(task))
+    }
+    /// The task an engine serves, when it serves only one.
+    fn of_engine(engine: Engine) -> Option<Self> {
+        let mut tasks = [
+            Self::Chat,
+            Self::Embeddings,
+            Self::Transcription,
+            Self::Tts,
+            Self::Image,
+            Self::AudioGeneration,
+            Self::Model3d,
+            Self::Classify,
+        ]
+        .into_iter()
+        .filter(|task| task.served_by(engine));
+        match (tasks.next(), tasks.next()) {
+            (Some(task), None) => Some(task),
+            _ => None,
+        }
+    }
+}
+
+/// The engines that can serve a search result: the one Juiced chooses by default, then the
+/// alternatives that run the same files for the entry's task and GGUF architecture.
+fn runs_on(
+    task: Option<Task>,
+    catalog_engine: Option<Engine>,
+    checkpoint: Option<checkpoint::Kind>,
+    architecture: Option<&str>,
+) -> Vec<Engine> {
+    let primary = checkpoint
+        .map(checkpoint::Kind::engine)
+        .or(catalog_engine)
+        .or(match task {
+            None | Some(Task::Chat | Task::Embeddings) => Some(Engine::LlamaCpp),
+            Some(Task::Image) => Some(Engine::StableDiffusionCpp),
+            Some(_) => None,
+        });
+    let Some(primary) = primary else {
+        return Vec::new();
+    };
+    std::iter::once(primary)
+        .chain(Engine::all().filter(|engine| {
+            engine.alternative_to() == Some(primary)
+                && checkpoint.is_none_or(|kind| checkpoint::Kind::for_engine(*engine) == Some(kind))
+                && task.is_none_or(|task| task.served_by(*engine))
+                && engine
+                    .architectures()
+                    .is_none_or(|known| architecture.is_some_and(|found| known.contains(&found)))
+        }))
+        .collect()
 }
 
 fn name_part(value: &str) -> bool {
@@ -295,6 +360,13 @@ struct Entry {
     estimate: Option<listing::Estimate>,
 }
 
+impl Entry {
+    /// The GGUF architecture Hugging Face reports for the repository.
+    fn architecture(&self) -> Option<&str> {
+        self.summary.as_ref()?.architecture.as_deref()
+    }
+}
+
 /// Why a variant can't run: no engine takes its task in this file format.
 const NO_ENGINE: &str = "no_engine";
 
@@ -333,6 +405,37 @@ struct Rows {
     task: Option<Task>,
     wanted_kind: Option<checkpoint::Kind>,
     fit_bytes: Option<u64>,
+    engine: Option<Engine>,
+}
+
+/// Keeps only the variants `engine` runs; `false` when none remain. The architecture is the
+/// one the hub reports, so a row without it is kept only by engines that read any.
+fn runs_with(entry: &mut Entry, engine: Engine) -> bool {
+    let (task, known) = (entry.task, layouts::known().engine(&entry.repo));
+    let architecture = entry.architecture().map(str::to_owned);
+    let runs =
+        |checkpoint| runs_on(task, known, checkpoint, architecture.as_deref()).contains(&engine);
+    match &mut entry.variants {
+        Some(variants) => {
+            variants.retain(|variant| runs(variant.checkpoint));
+            !variants.is_empty()
+        }
+        None => runs(None),
+    }
+}
+
+/// An EXL3 repository whose default branch holds no checkpoint publishes its bitrates on
+/// other branches, which only a read of its branches finds.
+fn branch_published(entry: &Entry) -> bool {
+    entry
+        .summary
+        .as_ref()
+        .and_then(|summary| summary.formats)
+        .is_some_and(|formats| formats.exl3)
+        && entry
+            .variants
+            .as_ref()
+            .is_none_or(|variants| variants.iter().all(|variant| variant.checkpoint.is_none()))
 }
 
 /// An entry for a repository looked up by name, before its files are applied.
@@ -422,6 +525,11 @@ impl PullRecord {
     /// A checkpoint is named after its repository and a known file set by its native name;
     /// a set's first file (`ss_flow.gguf`) says nothing about the model.
     fn suggested_id(&self) -> Option<String> {
+        if self.checkpoint == Some(checkpoint::Kind::Exl3)
+            && let Some(branch) = self.label.as_deref().filter(|label| *label != "Checkpoint")
+        {
+            return Some(format!("{}-{branch}", suggested_id(&self.repo)));
+        }
         if self.checkpoint.is_some() {
             return Some(suggested_id(&self.repo));
         }
@@ -1253,6 +1361,49 @@ impl Library {
         Ok(view)
     }
 
+    /// EXL3 repositories that keep only a README on their default branch publish each bitrate
+    /// on its own branch; each branch with a checkpoint becomes a variant.
+    async fn branch_infos(
+        &self,
+        infos: &BTreeMap<String, Result<Arc<RepoInfo>, HubError>>,
+    ) -> BTreeMap<String, Vec<(hub::Branch, Arc<RepoInfo>)>> {
+        let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
+        let mut found = BTreeMap::new();
+        for (repo, info) in infos {
+            let Ok(info) = info else {
+                continue;
+            };
+            if !info.summary.formats.is_some_and(|formats| formats.exl3)
+                || info.files.iter().any(|file| file.path == "config.json")
+            {
+                continue;
+            }
+            let work = async {
+                let branches = self.hub.branches(repo).await.ok()?;
+                let fetched = futures_util::future::join_all(
+                    branches
+                        .iter()
+                        .filter(|branch| info.revision.as_ref() != Some(&branch.commit))
+                        .take(BRANCH_VARIANTS)
+                        .map(|branch| async move {
+                            let (info, _) = self
+                                .hub
+                                .info(repo, Some(&branch.commit), false)
+                                .await
+                                .ok()?;
+                            Some((branch.clone(), info))
+                        }),
+                )
+                .await;
+                Some(fetched.into_iter().flatten().collect::<Vec<_>>())
+            };
+            if let Ok(Some(branches)) = tokio::time::timeout_at(deadline, work).await {
+                found.insert(repo.clone(), branches);
+            }
+        }
+        found
+    }
+
     async fn infos(&self, repos: Vec<String>) -> BTreeMap<String, Result<Arc<RepoInfo>, HubError>> {
         let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
         let mut fetches = futures_util::stream::iter(repos.clone())
@@ -1304,15 +1455,25 @@ impl Library {
         rows: &Rows,
     ) -> Option<Entry> {
         if rows.checkpoints
-            && repo
-                .formats
-                .is_some_and(|formats| formats.gguf || !(formats.safetensors || formats.onnx))
+            && repo.formats.is_some_and(|formats| {
+                formats.gguf || !(formats.safetensors || formats.onnx || formats.exl3)
+            })
         {
             return None;
         }
         let mut entry = self.listed_entry(store, repo);
         if !rows.checkpoints && rows.task.is_some_and(|task| entry.task != Some(task)) {
             return None;
+        }
+        // Its branches are read once the page is collected.
+        if rows.checkpoints
+            && rows
+                .wanted_kind
+                .is_none_or(|kind| kind == checkpoint::Kind::Exl3)
+            && branch_published(&entry)
+        {
+            entry.variants = Some(Vec::new());
+            return Some(entry);
         }
         if let Some(variants) = &mut entry.variants {
             variants.retain(|variant| {
@@ -1336,6 +1497,12 @@ impl Library {
             && entry.estimate.as_ref().is_none_or(|estimate| {
                 estimate.bytes.saturating_add(estimate.bytes * 3 / 20) > budget
             })
+        {
+            return None;
+        }
+        if rows
+            .engine
+            .is_some_and(|engine| !runs_with(&mut entry, engine))
         {
             return None;
         }
@@ -1369,7 +1536,7 @@ impl Library {
         };
         if let Some(info) = self.hub.cached_info(&repo.id) {
             let headers = self.cached_headers(store, &info.files);
-            apply_info(&mut entry, Some(&Ok(info)), &headers, false);
+            apply_info(&mut entry, Some(&Ok(info)), &headers, false, None);
         } else if let Some(names) = &repo.siblings {
             let files: Vec<quant::FileMeta> = names
                 .iter()
@@ -1424,7 +1591,7 @@ impl Library {
         }
         let engine = match query.engine.as_deref() {
             None => None,
-            Some(name) => Some(crate::engines::catalog::Engine::parse(name).ok_or_else(|| {
+            Some(name) => Some(Engine::parse(name).ok_or_else(|| {
                 invalid("Use an engine name such as llama.cpp, vllm, onnxruntime or thenoise.")
             })?),
         };
@@ -1444,7 +1611,7 @@ impl Library {
             Some(sort) => sort,
         };
         let wanted_kind = engine.and_then(checkpoint::Kind::for_engine);
-        let task = query.task;
+        let task = query.task.or(engine.and_then(Task::of_engine));
         let first_page = query.cursor.is_none();
         let terms: Vec<String> = text
             .split_whitespace()
@@ -1462,9 +1629,11 @@ impl Library {
             task,
             wanted_kind,
             fit_bytes: query.fit_bytes,
+            engine,
         };
         // Filters the hub can't apply drop rows, so more pages are read to fill this one.
-        let fills = rows.checkpoints || query.fit_bytes.is_some() || task.is_some();
+        let fills =
+            rows.checkpoints || query.fit_bytes.is_some() || task.is_some() || engine.is_some();
         // A text search's first page also lists what runs in other formats, and the repository
         // the text names exactly.
         let wide = first_page && !text.is_empty() && exact.is_none() && wanted_kind.is_none();
@@ -1630,7 +1799,7 @@ impl Library {
                 };
                 let mut entry = repo_entry(&info.id, info);
                 let headers = self.cached_headers(store.as_deref(), &info.files);
-                apply_info(&mut entry, infos.get(repo), &headers, false);
+                apply_info(&mut entry, infos.get(repo), &headers, false, None);
                 entry.estimate = listing::estimate(
                     &entry.repo,
                     entry.parameters,
@@ -1664,10 +1833,17 @@ impl Library {
                     let mut entry = repo_entry(repo, info);
                     if skip_hub {
                         let headers = self.cached_headers(store.as_deref(), &info.files);
-                        apply_info(&mut entry, infos.get(repo), &headers, false);
+                        apply_info(&mut entry, infos.get(repo), &headers, false, None);
                     } else {
                         let pass = self.opened_headers(store.as_ref(), info).await;
-                        apply_info(&mut entry, infos.get(repo), &pass.headers, true);
+                        let branches = self.branch_infos(&infos).await;
+                        apply_info(
+                            &mut entry,
+                            infos.get(repo),
+                            &pass.headers,
+                            true,
+                            branches.get(repo).map(Vec::as_slice),
+                        );
                         entry.metadata_note = pass.note();
                         entry.retry_after = pass.rate_limited;
                     }
@@ -1686,6 +1862,33 @@ impl Library {
             }
         }
         let mut entries = found;
+        let branched: Vec<String> = entries
+            .iter()
+            .filter(|entry| entry.metadata != "huggingface" && branch_published(entry))
+            .map(|entry| entry.repo.clone())
+            .collect();
+        if !branched.is_empty() && !skip_hub && blocked.is_none() {
+            let infos = self.infos(branched.clone()).await;
+            let branches = self.branch_infos(&infos).await;
+            for entry in &mut entries {
+                if !branched.contains(&entry.repo) {
+                    continue;
+                }
+                if let Some(Ok(info)) = infos.get(&entry.repo) {
+                    let headers = self.cached_headers(store.as_deref(), &info.files);
+                    let found = branches.get(&entry.repo).map(Vec::as_slice);
+                    apply_info(entry, infos.get(&entry.repo), &headers, false, found);
+                }
+            }
+        }
+        // A branch-published repository whose branches hold no checkpoint isn't listed.
+        entries.retain(|entry| {
+            !branched.contains(&entry.repo)
+                || entry
+                    .variants
+                    .as_ref()
+                    .is_some_and(|variants| !variants.is_empty())
+        });
         for entry in &mut entries {
             if let Some(variants) = &mut entry.variants {
                 mark_engineless(&entry.repo, entry.task, entry.summary.as_ref(), variants);
@@ -1696,8 +1899,9 @@ impl Library {
             .map(|store| self.learned_digests(store))
             .unwrap_or_default();
         for entry in &mut entries {
-            let (repo, revision) = (entry.repo.clone(), entry.revision.clone());
+            let (repo, default) = (entry.repo.clone(), entry.revision.clone());
             for variant in entry.variants.iter_mut().flatten() {
+                let revision = variant.revision.clone().or(default.clone());
                 for file in &mut variant.files {
                     if file.sha256.is_none()
                         && let Some(revision) = &revision
@@ -1725,6 +1929,9 @@ impl Library {
                 limit
             };
             attach_local(&mut entries, local, &terms, task, leftovers);
+        }
+        if let Some(engine) = engine {
+            entries.retain_mut(|entry| runs_with(entry, engine));
         }
         let cache = self.cache_presence();
         let digests: BTreeSet<String> = entries
@@ -1763,7 +1970,7 @@ impl Library {
             "schema_version": 1,
             "query": text,
             "task": task,
-            "engine": engine.map(crate::engines::catalog::Engine::name),
+            "engine": engine.map(Engine::name),
             "sort": sort,
             "size": query.size,
             "fit_bytes": query.fit_bytes,
@@ -1917,11 +2124,7 @@ impl Library {
             .filter_map(|set| set.bundle(&info.files))
             .collect();
         variants.splice(0..0, bundles);
-        variants.extend(checkpoint::variants(
-            &info.files,
-            info.summary.pipeline_tag.as_deref(),
-            &info.summary.tags,
-        ));
+        variants.extend(checkpoint::variants(&info.files, &info.summary));
         mark_engineless(
             &request.repo,
             listing::classify(&info.summary),
@@ -2006,6 +2209,16 @@ impl Library {
             ));
         }
         let mut variant = variant.clone();
+        // A bitrate published on its own branch is named after that branch.
+        if variant.checkpoint == Some(checkpoint::Kind::Exl3)
+            && request.revision.is_some()
+            && let Ok(branches) = self.hub.branches(&request.repo).await
+            && let Some(branch) = branches
+                .iter()
+                .find(|branch| branch.commit == revision && branch.name != "main")
+        {
+            variant.label = Some(branch.name.clone());
+        }
         self.resolve_small_files(&store, &request.repo, &revision, &mut variant)
             .await?;
         let variant = &variant;
@@ -2218,11 +2431,14 @@ impl Library {
 /// The console task a checkpoint kind serves.
 fn kind_task(kind: checkpoint::Kind) -> Task {
     match kind {
-        checkpoint::Kind::Transformers => Task::Chat,
+        checkpoint::Kind::Transformers | checkpoint::Kind::Exl3 => Task::Chat,
         checkpoint::Kind::OnnxClassifier => Task::Classify,
         checkpoint::Kind::TheNoiseDiffusion => Task::Image,
     }
 }
+
+/// Branches one search reads for an EXL3 repository's bitrates.
+const BRANCH_VARIANTS: usize = 12;
 
 /// The model id a checkpoint pull suggests: the repository name.
 fn suggested_id(repo: &str) -> String {
@@ -2712,11 +2928,7 @@ fn grouped(
     let sets = variants.len();
     variants.extend(resolve::variants(files, headers, settled));
     if let Some(summary) = summary {
-        variants.extend(checkpoint::variants(
-            files,
-            summary.pipeline_tag.as_deref(),
-            &summary.tags,
-        ));
+        variants.extend(checkpoint::variants(files, summary));
     }
     let primaries: Vec<String> = variants[..sets]
         .iter()
@@ -2735,6 +2947,7 @@ fn apply_info(
     info: Option<&Result<Arc<RepoInfo>, HubError>>,
     headers: &resolve::Headers,
     settled: bool,
+    branches: Option<&[(hub::Branch, Arc<RepoInfo>)]>,
 ) {
     match info {
         Some(Ok(info)) => {
@@ -2743,13 +2956,26 @@ fn apply_info(
             entry.metadata_error = None;
             entry.files_truncated = Some(info.files_truncated);
             entry.parameters = info.parameters.or(entry.parameters);
-            entry.variants = Some(grouped(
+            let mut variants = grouped(
                 &entry.repo,
                 &info.files,
                 Some(&info.summary),
                 headers,
                 settled,
-            ));
+            );
+            for (branch, info) in branches.into_iter().flatten() {
+                variants.extend(
+                    checkpoint::variants(&info.files, &info.summary)
+                        .into_iter()
+                        .filter(|variant| variant.checkpoint == Some(checkpoint::Kind::Exl3))
+                        .map(|mut variant| {
+                            variant.label = Some(branch.name.clone());
+                            variant.revision = info.revision.clone();
+                            variant
+                        }),
+                );
+            }
+            entry.variants = Some(variants);
             if entry.summary.is_none() {
                 entry.summary = Some(info.summary.clone());
             } else if let Some(summary) = &mut entry.summary {
@@ -2890,7 +3116,7 @@ fn entry_json(
         "publisher": entry.repo.split('/').next(),
         "task": entry.task,
         "source": entry.source,
-        "engine": layouts::known().engine(&entry.repo).map(crate::engines::catalog::Engine::name),
+        "engine": layouts::known().engine(&entry.repo).map(Engine::name),
         "license": summary.and_then(|summary| summary.license.clone()),
         "downloads": summary.and_then(|summary| summary.downloads),
         "likes": summary.and_then(|summary| summary.likes),
@@ -2928,7 +3154,8 @@ fn variant_json(
     // present only as the exact set its pull publishes.
     let checkpoint_set = variant.checkpoint.and_then(|_| {
         let names = checkpoint::member_names(variant)?;
-        let specification = set_specification(variant, names, entry.revision.as_deref()?)?;
+        let revision = variant.revision.as_deref().or(entry.revision.as_deref())?;
+        let specification = set_specification(variant, names, revision)?;
         store?.plan_set(specification).ok().map(|(_, id)| id)
     });
     let files: Vec<Value> = variant
@@ -3018,11 +3245,25 @@ fn variant_json(
         "label": variant.label,
         "kind": kind,
         "format": variant.checkpoint,
+        "revision": variant.revision,
         "engine": variant
             .checkpoint
             .map(|kind| kind.engine())
             .or(layouts::known().engine(&entry.repo))
-            .map(crate::engines::catalog::Engine::name),
+            .map(Engine::name),
+        "engines": if variant.unsupported == Some(NO_ENGINE) {
+            Vec::new()
+        } else {
+            runs_on(
+                entry.task,
+                layouts::known().engine(&entry.repo),
+                variant.checkpoint,
+                entry.architecture(),
+            )
+        }
+        .into_iter()
+        .map(Engine::name)
+        .collect::<Vec<_>>(),
         "native_id": (!variant.roles.is_empty())
             .then(|| layouts::known().set_for(&entry.repo, &variant.primary))
             .flatten()

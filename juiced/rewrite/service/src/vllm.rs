@@ -122,6 +122,14 @@ fn arity(flag: &str) -> Option<Arity> {
     })
 }
 
+/// How many values a reviewed `vllm serve` flag takes, for templates the test worker serves.
+pub(crate) fn flag_arity(flag: &str) -> Option<u8> {
+    arity(flag).map(|arity| match arity {
+        Arity::Flag => 0,
+        Arity::Value(_) => 1,
+    })
+}
+
 /// Validates a vLLM template and returns it with the model, port and host binding
 /// positions (`[model, port, host, cache]`).
 pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]), Error> {
@@ -350,7 +358,7 @@ pub fn default_context(checkpoint: &Checkpoint) -> u64 {
 
 /// Reasoning and tool-call parsers for a checkpoint family. Without them vLLM returns
 /// reasoning inside `content` and tool calls as text. Every name exists in both vLLM
-/// releases Juiced ships (0.20.1 for ROCm, 0.33.0 for CUDA). `hint` is the model id and
+/// releases Juiced ships (0.34.1.dev0 for ROCm, 0.34.0 for CUDA). `hint` is the model id and
 /// checkpoint path, which carry the repository name where one architecture covers several
 /// families. Unknown families get no parser rather than a guess.
 pub fn family_arguments(architecture: &str, hint: Option<&str>) -> Vec<String> {
@@ -394,11 +402,11 @@ pub fn family_arguments(architecture: &str, hint: Option<&str>) -> Vec<String> {
     arguments
 }
 
-/// `--max-model-len` of a validated template.
-pub fn max_model_len(arguments: &[String]) -> Option<u64> {
+/// The context length a validated template sets with `flag`.
+pub fn context_argument(arguments: &[String], flag: &str) -> Option<u64> {
     arguments
         .iter()
-        .position(|argument| argument == "--max-model-len")
+        .position(|argument| argument == flag)
         .and_then(|position| arguments.get(position + 1))
         .and_then(|value| value.parse().ok())
 }
@@ -406,7 +414,7 @@ pub fn max_model_len(arguments: &[String]) -> Option<u64> {
 /// Requests above this many output tokens are fitted to the context before dispatch.
 const MAX_TOKENS_PREFLIGHT: u64 = 8192;
 
-/// vLLM rejects a request whose prompt plus `max_tokens` exceeds `--max-model-len`, where
+/// vLLM and SGLang reject a request whose prompt plus `max_tokens` exceeds the context, where
 /// llama.cpp would stop at the context end. Oversized limits are reduced to what the prompt
 /// leaves, using the worker's own `/tokenize`, and streams always report usage so request
 /// accounting has token counts.

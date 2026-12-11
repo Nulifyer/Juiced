@@ -69,20 +69,42 @@ fn gfx1150_with_xdna2_recommends_rocm_chat_and_vulkan_media_like_native() {
 }
 
 #[test]
-fn gfx1150_resolves_the_native_v0_9_2_pins() {
+fn gfx1150_resolves_a_self_contained_rocm_build_and_sd_keeps_the_therock_runtime() {
     let host = strix();
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
         (rocm.repository, rocm.tag, rocm.gpu_target),
-        ("lemonade-sdk/llama.cpp", "b11580", Some("gfx1150"))
+        (catalog::ENGINE_BUILDS, "llama.cpp-b13046", Some("gfx1150"))
     );
-    assert_eq!(rocm.asset, "llama-b11580-bin-ubuntu-rocm-10.1-x64.tar.gz");
-    assert_eq!(rocm.archive_bytes, 287482076);
+    assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(rocm.archive_bytes, 177852346);
     assert_eq!(
         rocm.sha256,
-        Some("7655f6799c85f62801051b375e3ac4da98e34712f98279f8d300b1586a0325bd")
+        Some("39f2e43e9ffcf2952da6a2bb84d31fd2f95d4bdb9a355aa14f6e8178367668f2")
     );
-    let runtime = rocm.runtime.unwrap();
+    assert!(rocm.runtime.is_none());
+
+    for backend in ["vulkan", "cpu"] {
+        let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
+        assert_eq!(
+            (build.repository, build.tag),
+            (catalog::ENGINE_BUILDS, "llama.cpp-b13046")
+        );
+        assert!(build.runtime.is_none());
+    }
+    assert_eq!(
+        resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
+        Some("7fc9ba213d93dabd4f5d353f684e01c4f8fb0818978e29a8fd42760ed9bb09c0")
+    );
+
+    let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
+    assert_eq!(
+        sd.asset,
+        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
+    );
+    assert_eq!(sd.tag, "master-1202-711e3f3");
+    assert_eq!(sd.format, ArchiveFormat::Zip);
+    let runtime = sd.runtime.unwrap();
     assert_eq!(runtime.asset, THEROCK_GFX1150.asset);
     assert_eq!(
         runtime.download_url(catalog::THEROCK_HOST),
@@ -93,37 +115,15 @@ fn gfx1150_resolves_the_native_v0_9_2_pins() {
         runtime.sha256,
         "515df1170721668427a602807043719e59937109863e0baa7566875e9fccf070"
     );
-
-    for backend in ["vulkan", "cpu"] {
-        let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
-        assert_eq!(
-            (build.repository, build.tag),
-            ("ggml-org/llama.cpp", "b12032")
-        );
-        assert!(build.runtime.is_none());
-    }
-    assert_eq!(
-        resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
-        Some("f75e7107f9450034c5467492c41e9ed91816e2d815fc4b802c6bd58de7d5b126")
-    );
-
-    let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
-    assert_eq!(
-        sd.asset,
-        "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
-    );
-    assert_eq!(sd.tag, "master-957-90e86d1");
-    assert_eq!(sd.format, ArchiveFormat::Zip);
-    assert_eq!(sd.runtime.unwrap().asset, THEROCK_GFX1150.asset);
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "vulkan", &host)
             .unwrap()
             .asset,
-        "sd-master-90e86d1-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
+        "sd-master-711e3f3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "vulkan", &host).unwrap().asset,
-        "whisper-v1.8.4-linux-vulkan-x86_64.tar.gz"
+        "whisper-v1.9.6-linux-vulkan-x86_64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::Kokoros, "cpu", &host).unwrap().tag,
@@ -132,7 +132,10 @@ fn gfx1150_resolves_the_native_v0_9_2_pins() {
             .unwrap()
             .tag
     );
-    assert_eq!(resolve(Engine::Kokoros, "cpu", &host).unwrap().tag, "b21");
+    assert_eq!(
+        resolve(Engine::Kokoros, "cpu", &host).unwrap().tag,
+        "kokoros-b21"
+    );
     assert_eq!(
         resolve(Engine::LlamaCpp, "hybrid-rocm", &host).unwrap().tag,
         "rocm-v0.3.2"
@@ -140,7 +143,7 @@ fn gfx1150_resolves_the_native_v0_9_2_pins() {
 }
 
 #[test]
-fn other_rocm_targets_keep_the_bundled_nightly_and_sd_rocm_stays_gfx1150_only() {
+fn other_rocm_targets_resolve_their_own_build_and_sd_rocm_stays_gfx1150_only() {
     let tree = strix_host(true);
     tree.file(
         "sys/class/kfd/kfd/topology/nodes/1/properties",
@@ -148,13 +151,17 @@ fn other_rocm_targets_keep_the_bundled_nightly_and_sd_rocm_stays_gfx1150_only() 
     );
     let host = report(&tree);
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
-    assert_eq!(rocm.asset, "llama-b1338-ubuntu-rocm-gfx1151-x64.zip");
+    assert_eq!(rocm.asset, "llama-b13046-linux-rocm-gfx1151.tar.gz");
     assert!(rocm.runtime.is_none());
     assert_eq!(
         resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap_err(),
         Unresolved::NoMatchingGpu
     );
-    for build in catalog::builds().filter(|build| build.runtime.is_some()) {
+    for build in catalog::builds().filter(|build| {
+        build
+            .runtime
+            .is_some_and(|runtime| runtime.name == "therock")
+    }) {
         assert_eq!(build.gpu_target, Some("gfx1150"), "{}", build.asset);
     }
 }
@@ -314,10 +321,18 @@ impl Tar {
     }
 }
 
+/// A llama.cpp ROCm build that needs the TheRock runtime beside it, as sd.cpp's gfx1150 build does.
 fn rocm_build() -> Build {
-    *catalog::builds()
-        .find(|build| build.engine == Engine::LlamaCpp && build.runtime.is_some())
-        .unwrap()
+    Build {
+        runtime: Some(&THEROCK_GFX1150),
+        ..*catalog::builds()
+            .find(|build| {
+                build.engine == Engine::LlamaCpp
+                    && build.backend == "rocm"
+                    && build.gpu_target == Some("gfx1150")
+            })
+            .unwrap()
+    }
 }
 
 fn engine_archive(directory: &Path) -> PathBuf {

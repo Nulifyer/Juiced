@@ -552,10 +552,47 @@ pub fn preference(variant: &BackendVariant) -> Option<u8> {
     }
 }
 
+/// Engines Juiced adds that have no native recipe. Their supplemental support rows are their
+/// whole declaration, so they project like a native recipe with no rows of its own.
+fn juiced_recipes(
+    native: &[crate::catalog::NativeMigration],
+) -> Vec<crate::catalog::NativeMigration> {
+    crate::engines::catalog::Engine::all()
+        .filter(|engine| {
+            !native
+                .iter()
+                .any(|migration| migration.legacy_recipe == engine.recipe())
+                && crate::engines::catalog::SUPPLEMENTAL_SUPPORT_ROWS
+                    .iter()
+                    .any(|row| row.recipe == engine.recipe())
+        })
+        .map(|engine| {
+            let info = engine.info();
+            crate::catalog::NativeMigration {
+                legacy_recipe: info.recipe.into(),
+                display_name: info.display.into(),
+                catalog_entry: info
+                    .provider
+                    .implementation_id()
+                    .unwrap_or(info.name)
+                    .into(),
+                native_selectable_backend: true,
+                native_uses_ctx_size: true,
+                native_backend_labels: Vec::new(),
+                migration_rule: String::new(),
+                native_support_rows: Vec::new(),
+                profile_overrides: Vec::new(),
+            }
+        })
+        .collect()
+}
+
 pub fn project(catalog: &Catalog, host: &HostReport) -> Inventory {
     let mut backends = Vec::new();
     let mut recommendations = BTreeMap::new();
-    for migration in catalog.native_recipe_migrations() {
+    let native = catalog.native_recipe_migrations();
+    let juiced = juiced_recipes(native);
+    for migration in native.iter().chain(&juiced) {
         let start = backends.len();
         let supplemental: Vec<NativeSupportRow> =
             crate::engines::catalog::SUPPLEMENTAL_SUPPORT_ROWS

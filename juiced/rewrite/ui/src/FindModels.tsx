@@ -4,8 +4,9 @@ import { bytes, policyNames, type Model, type Policy } from "./domain";
 import { gpuMemory, parseSystemInfo } from "./hardware";
 import { AddModel, type AddTarget } from "./AddModel";
 import { UrlDownload } from "./UrlDownload";
+import { engineName, parseEngines } from "./engines";
 import { parseArtifactInventory } from "./management";
-import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngines, searchPath, sizeBuckets, sorts, tasks, unsupportedText, type Companion, type FitFilter, type FitTone, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
+import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngineOptions, searchPath, sizeBuckets, sorts, tasks, unsupportedText, type Companion, type FitFilter, type FitTone, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
 import { Badge, Button, Empty, HelpTip, Icon, Menu } from "./ui";
 import { LocalProgress, ProjectorChoice, ServerFolder, localTarget, useLocalFile } from "./LocalFiles";
 import { splitPart } from "./localFilesData";
@@ -33,6 +34,8 @@ function modelId(file: string): string {
   return (splitPart(name)?.prefix ?? name.replace(/\.(gguf|bin|safetensors|onnx)$/, "")).trim();
 }
 /** The name a downloaded quant is added under. */
+/** A GGUF chat quant, which other chat engines can run in place of llama.cpp. */
+const ggufChat = (model: LibraryModel, quant: Quant) => quant.kind === "quant" && model.task === "chat" && (quant.engine ?? "llama.cpp") === "llama.cpp" && /\.gguf$/i.test(quant.file);
 const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" && quant.nativeId ? quant.nativeId : modelId(quant.file);
 type Row = { model: LibraryModel; quant: Quant | undefined };
 const repoKey = (repo: string) => repo.toLowerCase();
@@ -77,6 +80,7 @@ export function hubQuantState(quant: Quant, users: string[], models: Pick<Model,
 
 export function FindModels({ client, online, onRegistered, onOpenModel, onDownloads, initial, local: inventory, models: registered = [] }: { client: Client; online: boolean; onRegistered: () => Promise<void>; onOpenModel: (id: string) => void; onDownloads: () => void; initial?: DiscoverTarget; local?: LocalInventory | null; models?: Pick<Model, "id" | "policy">[] }) {
   const quantList = useRef<HTMLDivElement>(null);
+  const engineList = useResource(client, "juiced/engines", parseEngines, 60000, true);
   const [urlOpen, setUrlOpen] = useState(false);
   const [query, setQuery] = useState(initial?.repo ?? "");
   const [task, setTask] = useState<string | null>(null);
@@ -269,7 +273,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     setError(""); setNotice("");
     try {
       const files = extra.files?.length ? { files: [item.file, ...extra.files] } : { file: item.file };
-      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, ...files, ...(extra.skipProjector ? { skip_projector: true } : {}), expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
+      const pull = (generation: number) => client.request("juiced/library/pull", { repo: target.repo, ...files, ...(item.revision ? { revision: item.revision } : {}), ...(extra.skipProjector ? { skip_projector: true } : {}), expected_generation: generation, then: { policy, ...(then.id ? { id: then.id } : {}), ...(then.engine ? { engine: then.engine } : {}) } });
       // Another download finishing a part moves the generation; starting this one doesn't depend on that, and a repeated pull joins the first.
       await pull(generation).catch(async (failure) => {
         if (!(failure instanceof ApiError) || failure.code !== "artifact_revision_conflict") throw failure;
@@ -319,7 +323,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       <div className="find-filters" role="search">
         <input type="search" aria-label="Search models" placeholder="Search Hugging Face models" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} />
         <select aria-label="Type" data-active={task !== null} value={task ?? ""} onChange={(event) => { setTask(event.target.value || null); setSelected(null); }}><option value="">Any type</option>{tasks.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-        <select aria-label="Engine" data-active={engine !== null} value={engine ?? ""} onChange={(event) => { setEngine(event.target.value || null); setSelected(null); }}><option value="">Any engine</option>{searchEngines.map(([id, label]) => <option key={id} value={id}>{label}</option>)}{flm.data?.available && <option value={npu}>FastFlowLM (NPU)</option>}</select>
+        <select aria-label="Engine" data-active={engine !== null} value={engine ?? ""} onChange={(event) => { setEngine(event.target.value || null); setSelected(null); }}><option value="">Any engine</option>{searchEngineOptions(engineList.data).map(([id, label]) => <option key={id} value={id}>{label}</option>)}{flm.data?.available && <option value={npu}>FastFlowLM (NPU)</option>}</select>
         <select aria-label="Hardware" data-active={fitFilter !== null} title={hardwareTitle} value={fitFilter ?? ""} onChange={(event) => { setFitFilter((event.target.value || null) as FitFilter | null); setSelected(null); }}><option value="">Any hardware</option>{gpu !== null && <option value="gpu">Fits GPU</option>}<option value="memory" disabled={ram === null && gpu === null}>Fits memory</option>{flm.data?.available && <option value="npu">NPU</option>}</select>
         <select aria-label="Size" data-active={size !== null} value={size ?? ""} onChange={(event) => { setSize((event.target.value || null) as SizeBucket | null); setSelected(null); }}><option value="">Any size</option>{sizeBuckets.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <select aria-label="Sort" data-active={sort !== null && sort !== effectiveSort(null, query)} value={effectiveSort(sort, query)} onChange={(event) => { setSort(event.target.value as Sort); setSelected(null); }}>{sorts.filter(([id]) => id !== "match" || query.trim()).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
@@ -397,7 +401,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         {ready && <div className="add-name"><label htmlFor="local-model-id">Model name</label><input id="local-model-id" value={file.id} maxLength={128} onChange={(event) => local.rename(event.target.value)} /></div>}
         {ready && <ProjectorChoice file={file} onChoose={local.chooseProjector} />}
         {fileUsers.length > 0 && !installedHere.current.has(resetKey) ? <div className="added"><p className="inline-success" role="status">Installed as {fileUsers[0]}.</p><div className="action-row"><Button variant="primary" onClick={() => onOpenModel(fileUsers[0]!)}>Open model</Button></div></div>
-          : <AddModel client={client} online={online} target={target} id={targetId} ready={ready} resetKey={resetKey} onRegistered={async () => { installedHere.current.add(resetKey); await onRegistered(); }} onOpenModel={onOpenModel} />}
+          : <AddModel client={client} online={online} target={target} id={targetId} ready={ready} resetKey={resetKey} baseEngine={/\.gguf$/i.test(file.name) ? "llama.cpp" : undefined} onRegistered={async () => { installedHere.current.add(resetKey); await onRegistered(); }} onOpenModel={onOpenModel} />}
       </div>
     </aside>}
     {model && quant && <aside className="inspector find-detail" aria-label="Model detail">
@@ -412,7 +416,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         })} />
         <dl className="facts">
           <div><dt>This machine</dt><dd><Badge tone={quantFitLabel(quant, machine)[1]}>{quantFitLabel(quant, machine)[0]}</Badge></dd></div>
-          {quant.engine && <div><dt>Runs on</dt><dd>{engineNames[quant.engine] ?? quant.engine}</dd></div>}
+          {(quant.engines.length > 0 || quant.engine) && <div><dt>Runs on</dt><dd>{(quant.engines.length ? quant.engines : [quant.engine!]).map((name) => engineList.data ? engineName(engineList.data, name) : engineNames[name] ?? name).join(", ")}</dd></div>}
           {(quant.traits.length > 0 || quant.mtp) && <div><dt>Features</dt><dd>{[...quant.traits, ...(quant.mtp ? ["Multi-token prediction (MTP)"] : [])].join(", ")}</dd></div>}
           {tableSlot && tableFile && <div className="fact-control"><dt>N-gram table <HelpTip label="N-gram table">Part {tableSlot.part} of {tableSlot.parts}. The engine reads it from disk while the model runs, so it takes disk space but no GPU or system memory.</HelpTip></dt>
             <dd>{tableSlot.candidates.length > 1 && !quant.present
@@ -446,7 +450,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : quant.present ? failedAdd ? <div className="action-row wrap"><p className="inline-warning">{thenFailure(failedAdd.then!) ?? "The model wasn't installed."}</p><Button variant="primary" disabled={!online} onClick={() => void retryInstall(failedAdd.id)}>Retry</Button><Button variant="danger" disabled={!online} onClick={() => void removePull(failedAdd.id, `Removed ${model.name} ${quant.label}.`)}>Remove</Button></div>
               : onDisk?.install && onDisk.install.state !== "pending" ? <p className="inline-warning">On disk, but not a model yet. {onDisk.install.message}</p>
               : <p className="muted" role="status">Installing…</p>
-            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy) => download(model, quant, policy, { id: targetId, engine: quant.engine === "thenoise" ? "thenoise" : undefined }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} />)}
+            : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} baseEngine={quant.engines.length > 1 ? quant.engines[0] : ggufChat(model, quant) ? "llama.cpp" : undefined} preferred={engine} architecture={model.architecture} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
       </div>
     </aside>}

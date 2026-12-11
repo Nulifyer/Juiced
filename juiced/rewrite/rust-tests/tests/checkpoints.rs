@@ -403,17 +403,17 @@ impl Drop for Github {
     }
 }
 
-const ORT_REPOSITORY: &str = "lemonade-sdk/ort-server";
-const ORT_TAG: &str = "0.3.7";
-const ORT_ASSET: &str = "ort-server-0.3.7-linux-x64.tar.gz";
+const ORT_REPOSITORY: &str = "Nulifyer/engine-builds";
+const ORT_TAG: &str = "ort-server-0.4.0";
+const ORT_ASSET: &str = "ort-server-0.4.0-linux-x64.tar.gz";
 
 /// Serves an ort-server release whose entrypoint is the test worker.
 async fn github() -> Github {
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
     let mut builder = tar::Builder::new(Vec::new());
     for (path, mode, data) in [
-        ("ort-server-0.3.7/ort-server", 0o755, worker.as_slice()),
-        ("ort-server-0.3.7/LICENSE", 0o644, b"MIT fixture".as_slice()),
+        ("ort-server-0.4.0/ort-server", 0o755, worker.as_slice()),
+        ("ort-server-0.4.0/LICENSE", 0o644, b"MIT fixture".as_slice()),
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_size(data.len() as u64);

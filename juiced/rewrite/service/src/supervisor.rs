@@ -39,9 +39,11 @@ mod companion_sets;
 mod discovery;
 pub use artifact_revision::ArtifactRevisionChange;
 pub(crate) use discovery::{Discovered, loaded_entry, model_type, revision as catalog_revision};
+mod engine_updates;
+pub use engine_updates::EngineUpdateCheck;
 mod engines;
 mod environments;
-pub use engines::{AddModelError, EngineInstall, ModelAdd};
+pub use engines::{AddModelError, EngineInstall, EngineRemove, EngineSwitch, ModelAdd};
 pub use model_updates::ModelUpdate;
 mod intake;
 pub use intake::{ImportListQuery, ImportPathRequest, UploadQuery};
@@ -1644,9 +1646,11 @@ impl RequestLease {
 
     pub fn upstream_model(&self) -> Option<&str> {
         let profile = &self.worker.spec.execution_profile;
-        (profile.adapter == crate::config::Provider::FastFlowLm)
-            .then(|| crate::flm::checkpoint(&profile.args))
-            .flatten()
+        match profile.adapter {
+            crate::config::Provider::FastFlowLm => crate::flm::checkpoint(&profile.args),
+            crate::config::Provider::MistralRs => Some(crate::mistralrs::MODEL),
+            _ => None,
+        }
     }
 
     pub fn speech_dispatched(&mut self) {
@@ -1905,6 +1909,7 @@ pub struct Manager {
     runtime_definitions: crate::catalog::Catalog,
     hardware: crate::hardware::Detector,
     engine_jobs: engines::EngineJobs,
+    engine_updates: engine_updates::EngineUpdates,
     native_adoption: native_adoption::Status,
     flm_jobs: flm::FlmJobs,
     auto_models: auto_models::AutoModels,
@@ -2400,6 +2405,7 @@ impl Manager {
             runtime_definitions,
             hardware: crate::hardware::Detector::from_environment(),
             engine_jobs: engines::EngineJobs::default(),
+            engine_updates: engine_updates::EngineUpdates::default(),
             native_adoption: native_adoption::Status::default(),
             flm_jobs: flm::FlmJobs::default(),
             auto_models: auto_models::AutoModels::default(),
@@ -2762,7 +2768,7 @@ impl Manager {
             .1;
         let applied = state.running.as_ref().map(|run| serde_json::json!({"source":"spawned argument vector","launch":run.plan.effective(),"launch_plan":run.plan.summary(),"pid":run.child.id(),"execution_fingerprint":run.fingerprint,"runtime_identity":run.runtime_summary.lock().unwrap_or_else(|error| error.into_inner()).clone(),"engine_confirmed":false}));
         let (observed, observation_error) = if let Some(run) = &state.running {
-            if worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp {
+            if worker.spec.execution_profile.adapter.llama_server() {
                 match self.profile_observation(&run.base).await {
                     Ok((props, slots)) => {
                         (Some(serde_json::json!({"props":props,"slots":slots})), None)
@@ -3222,7 +3228,7 @@ impl Manager {
             .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.code, error.message))?
             .0
             .has_cache_binding()
-            || worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp;
+            || worker.spec.execution_profile.adapter.llama_server();
         if worker.spec.max_inflight != 1 || slot != 0 || !binding {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
@@ -3923,6 +3929,12 @@ impl Manager {
         let configured = configured.max(adapter.minimum_startup());
         if adapter == crate::config::Provider::Vllm {
             configured.max(crate::vllm::STARTUP)
+        } else if adapter == crate::config::Provider::ExLlamaV3 {
+            configured.max(crate::exllamav3::STARTUP)
+        } else if adapter == crate::config::Provider::Sglang {
+            configured.max(crate::sglang::STARTUP)
+        } else if adapter == crate::config::Provider::Strata {
+            configured.max(crate::strata::STARTUP)
         } else {
             configured
         }
@@ -4234,7 +4246,11 @@ impl Manager {
                             .tempdir()
                             .map_err(preparation_identity_error)?,
                     ),
-                    crate::config::Provider::Vllm | crate::config::Provider::OnnxRuntime => Some(
+                    crate::config::Provider::Vllm
+                    | crate::config::Provider::ExLlamaV3
+                    | crate::config::Provider::Sglang
+                    | crate::config::Provider::Strata
+                    | crate::config::Provider::OnnxRuntime => Some(
                         tempfile::Builder::new()
                             .prefix("juiced-vllm-")
                             .tempdir()
@@ -4250,7 +4266,7 @@ impl Manager {
                             .tempdir()
                             .map_err(preparation_identity_error)?,
                     ),
-                    crate::config::Provider::LlamaCpp
+                    crate::config::Provider::LlamaCpp | crate::config::Provider::IkLlamaCpp
                         if artifact.as_ref().is_some_and(|artifact| {
                             artifact.companions().iter().any(|(_, role, _)| {
                                 *role == crate::artifacts::ArtifactRole::WeightShard
@@ -4350,8 +4366,8 @@ impl Manager {
             .then(Arc::default),
             state: (plan.has_cache_binding()
                 || (worker.spec.max_inflight == 1
-                    && worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp))
-                .then(|| Arc::new(state::RetainedStates::default())),
+                    && worker.spec.execution_profile.adapter.llama_server()))
+            .then(|| Arc::new(state::RetainedStates::default())),
             writer_model: self.cache.as_ref().map(|_| worker.record_model.clone()),
             writer_generation: AtomicU64::new(0),
             uncertain: self
@@ -4386,6 +4402,7 @@ impl Manager {
         loading.error = None;
         *worker.observation.lock().unwrap_or_else(|e| e.into_inner()) = Some(loading);
         let readiness = worker.spec.execution_profile.adapter.readiness_path();
+        let probe_timeout = worker.spec.execution_profile.adapter.readiness_timeout();
         let ready =
             tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), async {
                 loop {
@@ -4398,7 +4415,7 @@ impl Manager {
                     if let Ok(response) = self
                         .client
                         .get(format!("{base}{readiness}"))
-                        .timeout(Duration::from_millis(250))
+                        .timeout(probe_timeout)
                         .send()
                         .await
                         && response.status().is_success()
@@ -4434,7 +4451,7 @@ impl Manager {
             Self::publish(worker, state);
             return Err(error);
         }
-        if worker.spec.execution_profile.adapter == crate::config::Provider::LlamaCpp {
+        if worker.spec.execution_profile.adapter.llama_server() {
             let observation = tokio::time::timeout(
                 deadline.saturating_duration_since(Instant::now()),
                 self.profile_observation(&base),

@@ -267,6 +267,7 @@ pub enum Provider {
     #[default]
     ExternalHttp,
     LlamaCpp,
+    IkLlamaCpp,
     WhisperCpp,
     StableDiffusionCpp,
     Kokoros,
@@ -277,6 +278,14 @@ pub enum Provider {
     FastFlowLm,
     Vllm,
     Ds4,
+    #[serde(rename = "mistralrs")]
+    MistralRs,
+    #[serde(rename = "exllamav3")]
+    ExLlamaV3,
+    #[serde(rename = "sglang")]
+    Sglang,
+    #[serde(rename = "strata")]
+    Strata,
     #[serde(rename = "onnxruntime")]
     OnnxRuntime,
     #[serde(rename = "acestep")]
@@ -296,6 +305,7 @@ impl Provider {
         match self {
             Self::ExternalHttp => None,
             Self::LlamaCpp => Some("llama-cpp"),
+            Self::IkLlamaCpp => Some("ik-llama-cpp"),
             Self::WhisperCpp => Some("whisper-cpp"),
             Self::StableDiffusionCpp => Some("stable-diffusion-cpp"),
             Self::Kokoros => Some("kokoros"),
@@ -305,6 +315,10 @@ impl Provider {
             Self::FastFlowLm => Some("fastflowlm"),
             Self::Vllm => Some("vllm"),
             Self::Ds4 => Some("ds4"),
+            Self::MistralRs => Some("mistral-rs"),
+            Self::ExLlamaV3 => Some("exllamav3"),
+            Self::Sglang => Some("sglang"),
+            Self::Strata => Some("strata"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
             Self::ThinkSound => Some("thinksound-cpp"),
@@ -316,6 +330,7 @@ impl Provider {
     pub fn from_implementation(id: &str) -> Option<Self> {
         match id {
             "llama-cpp" => Some(Self::LlamaCpp),
+            "ik-llama-cpp" => Some(Self::IkLlamaCpp),
             "whisper-cpp" => Some(Self::WhisperCpp),
             "stable-diffusion-cpp" => Some(Self::StableDiffusionCpp),
             "kokoros" => Some(Self::Kokoros),
@@ -325,6 +340,10 @@ impl Provider {
             "fastflowlm" => Some(Self::FastFlowLm),
             "vllm" => Some(Self::Vllm),
             "ds4" => Some(Self::Ds4),
+            "mistral-rs" => Some(Self::MistralRs),
+            "exllamav3" => Some(Self::ExLlamaV3),
+            "sglang" => Some(Self::Sglang),
+            "strata" => Some(Self::Strata),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
             "thinksound-cpp" => Some(Self::ThinkSound),
@@ -351,9 +370,14 @@ impl Provider {
             Self::OpenMoss => &[Operation::Speech, Operation::AudioGeneration],
             Self::ExternalHttp
             | Self::LlamaCpp
+            | Self::IkLlamaCpp
             | Self::FastFlowLm
             | Self::Vllm
             | Self::Ds4
+            | Self::MistralRs
+            | Self::ExLlamaV3
+            | Self::Sglang
+            | Self::Strata
             | Self::OnnxRuntime => &[],
         }
     }
@@ -371,17 +395,32 @@ impl Provider {
             Self::FastFlowLm => "/api/tags",
             Self::ExternalHttp
             | Self::LlamaCpp
+            | Self::IkLlamaCpp
             | Self::WhisperCpp
             | Self::Parakeet
             | Self::Moonshine
             | Self::Asr4all
             | Self::Vllm
+            | Self::MistralRs
+            | Self::ExLlamaV3
+            | Self::Sglang
+            | Self::Strata
             | Self::OnnxRuntime
             | Self::AceStep
             | Self::ThinkSound
             | Self::Trellis
             | Self::OpenMoss
             | Self::TheNoise => "/health",
+        }
+    }
+    /// How long one readiness probe may take. SGLang's `/health` answers only after a
+    /// one-token test generation, which takes about a second; Strata's Python server can
+    /// answer slowly while the engine loads.
+    pub fn readiness_timeout(self) -> std::time::Duration {
+        match self {
+            Self::Sglang => std::time::Duration::from_secs(10),
+            Self::Strata => std::time::Duration::from_secs(2),
+            _ => std::time::Duration::from_millis(250),
         }
     }
     pub fn accepts_companions(self) -> bool {
@@ -396,13 +435,28 @@ impl Provider {
                 | Self::OpenMoss
                 | Self::TheNoise
                 | Self::Vllm
+                | Self::ExLlamaV3
+                | Self::Sglang
                 | Self::OnnxRuntime
         )
     }
     /// Adapters whose managed artifact sets may carry companions: llama.cpp binds a projector
     /// through `--mmproj` and reads split parts beside the first one.
     pub fn holds_companion_sets(self) -> bool {
-        self.accepts_companions() || self == Self::LlamaCpp
+        self.accepts_companions() || self.llama_server()
+    }
+    /// llama.cpp and its ik_llama.cpp fork run `llama-server` with the same HTTP API, slots,
+    /// session files and launch options.
+    pub fn llama_server(self) -> bool {
+        matches!(self, Self::LlamaCpp | Self::IkLlamaCpp)
+    }
+    /// Engines that run from a Python engine environment's interpreter.
+    pub fn python_environment(self) -> bool {
+        matches!(self, Self::Vllm | Self::ExLlamaV3 | Self::Sglang)
+    }
+    /// Engines that read a whole checkpoint directory beside the registered file.
+    pub fn reads_checkpoint_directory(self) -> bool {
+        self.python_environment() || self == Self::OnnxRuntime
     }
     pub fn transcription_path(self) -> &'static str {
         match self {
@@ -933,7 +987,7 @@ impl Config {
                     operation.path()
                 ));
             }
-            if profile.adapter == Provider::LlamaCpp && profile.options().is_some() {
+            if profile.adapter.llama_server() && profile.options().is_some() {
                 let applied = profile
                     .resolved_arguments()
                     .map_err(|error| error.to_string())?

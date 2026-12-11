@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::Provider;
 
 pub(super) struct HostMemory {
     gate: Arc<AsyncMutex<()>>,
@@ -109,7 +108,7 @@ impl Manager {
                 "Protected execution requires an exact server-bound resource profile.",
             )
         })?;
-        if worker.spec.execution_profile.adapter != Provider::LlamaCpp
+        if !worker.spec.execution_profile.adapter.llama_server()
             || worker.spec.execution_profile.native_model_id().is_none()
             || worker.spec.artifact.is_none()
             || worker.spec.execution_profile.runtime_bundle().is_none()

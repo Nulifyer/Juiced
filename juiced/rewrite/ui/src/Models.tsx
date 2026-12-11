@@ -18,6 +18,7 @@ import { ModelQuants } from "./ModelQuants";
 import type { DiscoverTarget } from "./FindModels";
 import { notify } from "./toast";
 import { useResource } from "./useResource";
+import { modelEngine, parseEngines } from "./engines";
 import type { LocalInventory } from "./localLibraryData";
 
 export type Mutate = (path: string, body: unknown, success: string) => Promise<boolean>;
@@ -282,7 +283,15 @@ export const primaryRepo = (model: Model, inventory: LocalInventory | null): str
 
 type InspectorTab = "overview" | "settings" | "manage";
 
-export function Inspector({ model, models = [], resources, busy, online, onClose, onDirty, mutate, client, stopLoad, inventory = null, onRemoved, onChanged, onOpenModel, onDiscover }: { model: Model; models?: Model[]; resources?: Resources; busy: boolean; online: boolean; onClose: () => void; onDirty: (value: boolean) => void; mutate: Mutate; client: Client; stopLoad?: () => void; inventory?: LocalInventory | null; onRemoved?: () => void | Promise<void>; onChanged?: () => void | Promise<void>; onOpenModel?: (id: string) => void; onDiscover?: (target: DiscoverTarget) => void }) {
+function ModelEngineFact({ model, client, onOpen }: { model: Model; client: Client; onOpen?: (engine: string) => void }) {
+  const engines = useResource(client, "juiced/engines", parseEngines, 30000);
+  const found = engines.data ? modelEngine(engines.data, model) : null;
+  if (!found) return null;
+  const label = [found.display, found.backend, found.tag].filter(Boolean).join(" · ");
+  return <div><dt>Engine</dt><dd>{onOpen ? <button type="button" className="link-button" onClick={() => onOpen(found.engine)}>{label}</button> : label}</dd></div>;
+}
+
+export function Inspector({ model, models = [], resources, busy, online, onClose, onDirty, mutate, client, stopLoad, inventory = null, onRemoved, onChanged, onOpenModel, onDiscover, onOpenEngine }: { model: Model; models?: Model[]; resources?: Resources; busy: boolean; online: boolean; onClose: () => void; onDirty: (value: boolean) => void; mutate: Mutate; client: Client; stopLoad?: () => void; inventory?: LocalInventory | null; onRemoved?: () => void | Promise<void>; onChanged?: () => void | Promise<void>; onOpenModel?: (id: string) => void; onDiscover?: (target: DiscoverTarget) => void; onOpenEngine?: (engine: string) => void }) {
   const [profileDirty, setProfileDirty] = useState(false);
   const [artifactDirty, setArtifactDirty] = useState(false);
   const [runtimeDirty, setRuntimeDirty] = useState(false);
@@ -332,7 +341,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
       </section>
       <section className="inspector-section"><h3>Worker</h3>
         {model.state === "loading" && <p className="field-help load-line" role="status">Loading<LoadingNote model={model} bar /></p>}
-        <dl className="facts"><div><dt>Requests</dt><dd>{model.active_requests} / {model.max_inflight}</dd></div>
+        <dl className="facts"><ModelEngineFact model={model} client={client} onOpen={onOpenEngine} /><div><dt>Requests</dt><dd>{model.active_requests} / {model.max_inflight}</dd></div>
           {advanced && <div><dt>Process</dt><dd>{model.pid ?? "Not running"}</dd></div>}
           {(advanced || !model.downloaded) && <div><dt>Weights</dt><dd className={model.downloaded ? undefined : "tone-bad"}>{model.downloaded ? "Present" : "Missing"}</dd></div>}
           {advanced && typeof model.last_load_ms === "number" && <div><dt>Last load</dt><dd>{seconds(model.last_load_ms)}</dd></div>}</dl>

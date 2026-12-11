@@ -77,7 +77,7 @@ impl Manager {
     pub async fn llama_target(&self, model: Option<&str>) -> Result<Target, ApiError> {
         if let Some(id) = model {
             let (worker, _) = self.resolve_model(id)?;
-            if worker.spec.execution_profile.adapter != Provider::LlamaCpp {
+            if !worker.spec.execution_profile.adapter.llama_server() {
                 return Err(ApiError::new(
                     StatusCode::NOT_IMPLEMENTED,
                     "unsupported_operation",
@@ -89,7 +89,7 @@ impl Manager {
         }
         let mut running = Vec::new();
         for worker in self.worker_snapshot() {
-            if worker.spec.execution_profile.adapter != Provider::LlamaCpp {
+            if !worker.spec.execution_profile.adapter.llama_server() {
                 continue;
             }
             let Ok(mut state) = worker.state.try_lock() else {

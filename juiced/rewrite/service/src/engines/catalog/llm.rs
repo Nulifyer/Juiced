@@ -1,81 +1,321 @@
 use super::{
-    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Part, SupportRow,
-    THEROCK_GFX1150, arm64, linux, with_environment, with_runtime,
+    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
+    PythonRelease, PythonUpstream, Runtime, RuntimeHost, SourceTree, SupportRow, arm64, image,
+    linux, with_environment, with_runtime,
 };
 use crate::config::Provider;
 
-const LLAMA_GGML: &str = "ggml-org/llama.cpp";
-const LLAMA_GGML_TAG: &str = "b12032";
-const LLAMA_LEMONADE: &str = "lemonade-sdk/llama.cpp";
-const LLAMA_CUDA_TAG: &str = "b11395";
-const LLAMA_ROCM_STABLE_TAG: &str = "b11580";
-const LLAMA_ROCM: &str = "lemonade-sdk/llamacpp-rocm";
-const LLAMA_ROCM_TAG: &str = "b1338";
-const FLM: &str = "ROCm/FastFlowLM";
-const FLM_TAG: &str = "v1.0.12";
+const LLAMA: &str = super::ENGINE_BUILDS;
+const LLAMA_TAG: &str = "llama.cpp-b13046";
+const FLM: &str = super::ENGINE_BUILDS;
+const FLM_TAG: &str = "fastflowlm-v1.0.14";
 const HYBRID: &str = "Nulifyer/llama-xdna-hybrid";
 const HYBRID_TAG: &str = "rocm-v0.3.2";
-const HRX: &str = "ROCm/ggml-staging-automation";
-const HRX_TAG: &str = "hrx-b99";
-const DS4: &str = "lemonade-sdk/ds4-rocm";
-const DS4_TAG: &str = "b0001";
-const ORT: &str = "lemonade-sdk/ort-server";
-const ORT_TAG: &str = "0.3.7";
+const HRX: &str = super::ENGINE_BUILDS;
+const HRX_TAG: &str = "llama-hrx-hrx-b148";
+const DS4: &str = super::ENGINE_BUILDS;
+const DS4_TAG: &str = "ds4-b0012";
+const ORT: &str = super::ENGINE_BUILDS;
+const ORT_TAG: &str = "ort-server-0.4.0";
+const MISTRALRS: &str = super::ENGINE_BUILDS;
+const MISTRALRS_TAG: &str = "mistral.rs-v0.9.5";
+const STRATA: &str = "Niko1221/Strata";
+/// Strata publishes each component on the release that first built it, so the engine package
+/// and the Control bundle come from different releases.
+const STRATA_ENGINE_TAG: &str = "v0.2.25";
+/// Strata's Control bundle: its own CPython, the HTTP server that drives the engine over
+/// stdin and stdout, and the tokenizer tool. Only what serving needs is kept.
+static STRATA_CONTROL: Runtime = Runtime {
+    name: "strata-control",
+    host: RuntimeHost::Github,
+    version: "0.1.75.2",
+    gpu_target: "any",
+    path: "Niko1221/Strata/releases/download/v0.2.28",
+    asset: "strata-control-0.1.75.2-linux-x86_64.tar.gz",
+    archive_bytes: 96533474,
+    sha256: "f642c09664d6fc4fb8cfea597d933537c5cfc0626ac410881b36f1399ae4998b",
+    format: ArchiveFormat::TarGz,
+    directory: "control",
+    members: &[
+        "BUNDLE.json",
+        "COMMIT",
+        "VERSION",
+        "data/",
+        "python/bin/python3",
+        "python/lib/",
+        "serve/",
+        "setup.py",
+        "strata.py",
+        "strata_cli/",
+        "strata_control/",
+        "third_party/",
+        "tools/",
+    ],
+};
+const IK_LLAMA: &str = "ikawrakow/ik_llama.cpp";
+const IK_CPU: (&str, &str) = (
+    "cpu-server-5325",
+    "9b349eccbf9b81c1628d3b54d4712912d03e41cf476eb6d1378a7440b07c4883",
+);
+const IK_CUDA: (&str, &str) = (
+    "cu13-server-5325",
+    "4d688c366ea86ee20ee16aa9b2943533886d1ed4a02595a7967ce139de876e85",
+);
+/// The CPU image's library and `llama-server` layers.
+const IK_CPU_IMAGE: Image = Image {
+    registry: "ghcr.io",
+    repository: "ikawrakow/ik-llama-cpp",
+    layer_count: 5,
+    layers: &[
+        Layer {
+            position: 3,
+            sha256: "cfafbd885ef26062e2b3de83670e8cd59bbe0f7fe675a37c61cd9e9d5d1ce3f8",
+            bytes: 11119985,
+            members: &["app/"],
+        },
+        Layer {
+            position: 4,
+            sha256: "2ebe86bc74aed85af80045c64a734c048d66cc4b2604d57b3355d59474bfb3c9",
+            bytes: 7189947,
+            members: &["app/"],
+        },
+    ],
+};
+/// The CUDA 13 image also takes the CUDA runtime and cuBLAS from NVIDIA's base layers.
+const IK_CUDA_IMAGE: Image = Image {
+    registry: "ghcr.io",
+    repository: "ikawrakow/ik-llama-cpp",
+    layer_count: 14,
+    layers: &[
+        Layer {
+            position: 2,
+            sha256: "2461f341662cdfe9c286bfdc0c697d1ef3e31b196ef3d95990494c27902e537a",
+            bytes: 148277847,
+            members: &["libcudart.so"],
+        },
+        Layer {
+            position: 6,
+            sha256: "e057baa91bc24d2a2ca33cebf7b7236e044ef239b15aef11710c0e59fc58d9ae",
+            bytes: 1276111780,
+            members: &["libcublas.so", "libcublasLt.so"],
+        },
+        Layer {
+            position: 12,
+            sha256: "0fac14a23bd68e6b03585920c85a789467949e4d7e550027d631728f2e6a3130",
+            bytes: 634091547,
+            members: &["app/"],
+        },
+        Layer {
+            position: 13,
+            sha256: "c456ae2127e837619ca7f6c8d96418d9f9ccc8b8ee4f13d9e41bbe877c5fa45c",
+            bytes: 7169644,
+            members: &["app/"],
+        },
+    ],
+};
 const UV: &str = "astral-sh/uv";
-const UV_TAG: &str = "0.13.7";
-const VLLM_ROCM: &str = "lemonade-sdk/vllm-rocm";
+const UV_TAG: &str = "0.13.13";
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// vLLM 0.33.0 with PyTorch 2.14 for CUDA 13.0 (sm_75 through sm_121), installed by uv
+/// vLLM 0.34.0 with PyTorch 2.14 for CUDA 13.0 (sm_75 through sm_121), installed by uv
 /// from hash-pinned wheels.
 pub(super) const VLLM_CUDA: Environment = Environment {
-    version: "vllm 0.33.0 (CUDA 13.0)",
+    version: "vllm 0.34.0 (CUDA 13.0)",
     source: EnvironmentSource::Uv {
         python: "3.12.16",
         torch_backend: "cu130",
-        lock: include_str!("locks/vllm-0.33.0-cu130.txt"),
-        lock_sha256: "f482578dc648f27fbe1dad1013eb1c576dbb8fca6c8a28f8206aa5d08d296d2c",
+        lock: include_str!("locks/vllm-0.34.0-cu130.txt"),
+        lock_sha256: "bff40364bdd6c3a2265fafd59694fd2210c8235e9907dcdbb70339b02e44a3e2",
+        source: None,
+        indexes: &[],
+        compile: None,
     },
     installed_bytes: 12 * GIB,
+    upstream: Some(&PythonUpstream {
+        release: "0.34.0",
+        source: PythonRelease::Pypi { package: "vllm" },
+        requirements: "vllm=={version}\nziglang==0.17.1\n",
+        display: "vllm {version} (CUDA 13.0)",
+    }),
 };
 
-/// The relocatable vLLM ROCm environments the native image installed
-/// (backend_versions.json `vllm.rocm`; the native support row has no CDNA targets), each published
-/// as one `.tar.gz` in two parts.
+/// SGLang 1.0.0 with PyTorch 2.14 for CUDA 13.0. Its kernels compile at first start with
+/// NVIDIA's nvcc wheel, pinned to the CUDA 13.0 headers PyTorch's runtime ships.
+static SGLANG_CUDA: Environment = Environment {
+    version: "sglang 1.0.0 (CUDA 13.0)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "cu130",
+        lock: include_str!("locks/sglang-1.0.0-cu130.txt"),
+        lock_sha256: "186c5ce156537ffab65a710090240636a47b981a196e2561b6fe1133f5fcf018",
+        source: None,
+        indexes: &[],
+        compile: None,
+    },
+    installed_bytes: 12 * GIB,
+    upstream: Some(&PythonUpstream {
+        release: "1.0.0",
+        source: PythonRelease::Pypi { package: "sglang" },
+        requirements: "sglang=={version}\nnvidia-cuda-nvcc==13.0.*\nnvidia-cuda-crt==13.0.*\nnvidia-nvvm==13.0.*\nnvidia-cuda-cccl==13.0.*\nziglang==0.17.1\n",
+        display: "sglang {version} (CUDA 13.0)",
+    }),
+};
+
+/// TabbyAPI publishes no releases, so its source comes from GitHub's archive of one commit.
+static TABBYAPI: SourceTree = SourceTree {
+    repository: "theroyallab/tabbyAPI",
+    commit: "5a9afb1620734c22aeb46af86cdd6642ea7fa970",
+    bytes: 864623,
+    sha256: "ccae24e844a0c00164ad0c85963041aa2a9fe8f5cc3fa576ab619b61a27f5051",
+    directory: "tabbyapi",
+};
+
+/// TabbyAPI's Linux dependencies (its pyproject.toml at the pinned commit), with the C
+/// compiler Triton needs for its launcher stubs.
+macro_rules! tabbyapi_requirements {
+    () => {
+        "flash-linear-attention>=0.5.0\nfastapi-slim>=0.115\npydantic>=2.11,<3\nruamel.yaml\nrich\nuvicorn>=0.28.1\njinja2>=3.1.0\nloguru\nsse-starlette>=2.2.0\npackaging\ntokenizers>=0.21.0\nnumpy\naiofiles\naiohttp\nasync_lru\nhuggingface_hub\npsutil\nhttptools>=0.5.0\npillow\nrequests\nuvloop\nsetuptools\nziglang==0.17.1\n"
+    };
+}
+
+static EXLLAMAV3_CUDA_UPSTREAM: PythonUpstream = PythonUpstream {
+    release: "v1.7.0",
+    source: PythonRelease::GithubWheel {
+        repository: "turboderp-org/exllamav3",
+        asset: "exllamav3-1.7.0+cu132.torch2.11.0-cp312-cp312-linux_x86_64.whl",
+    },
+    requirements: concat!(
+        "torch==2.11.0\ntriton\nexllamav3 @ {wheel}\n",
+        tabbyapi_requirements!()
+    ),
+    display: "exllamav3 {version} + TabbyAPI 5a9afb16 (CUDA 13.0)",
+};
+
+/// ExLlamaV3 1.7.0 with PyTorch 2.11 for CUDA 13.0, served by TabbyAPI.
+static EXLLAMAV3_CUDA: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (CUDA 13.0)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "cu130",
+        lock: include_str!("locks/exllamav3-1.7.0-cu130.txt"),
+        lock_sha256: "b38da90797408bf2f40b1d6ea67fda25a156b5632adb3ff4983a25dd38c07d1f",
+        source: Some(&TABBYAPI),
+        indexes: &[],
+        compile: None,
+    },
+    installed_bytes: 10 * GIB,
+    upstream: Some(&EXLLAMAV3_CUDA_UPSTREAM),
+};
+
+/// AMD publishes PyTorch for ROCm, with one device package per GPU target, on its own indexes.
+const AMD_INDEXES: &[&str] = &[
+    "https://stable.repo.amd.com/rocm/pytorch/whl-next/",
+    "https://stable.repo.amd.com/rocm/core/whl-next/",
+    "https://pypi.org/simple",
+];
+
+/// ExLlamaV3 1.7.0 with PyTorch 2.13 for ROCm 10.0, served by TabbyAPI.
+static EXLLAMAV3_ROCM_GFX1150: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "rocm10.0",
+        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1150.txt"),
+        lock_sha256: "c7608f491808436782f68679639778b5900263dab4f9452095fab86f857ce177",
+        source: Some(&TABBYAPI),
+        indexes: AMD_INDEXES,
+        compile: None,
+    },
+    installed_bytes: 7 * GIB,
+    upstream: Some(&PythonUpstream {
+        release: "v1.7.0",
+        source: PythonRelease::GithubWheel {
+            repository: "turboderp-org/exllamav3",
+            asset: "exllamav3-1.7.0+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
+        },
+        requirements: concat!(
+            "torch==2.13.0+rocm10.0.0\namd-torch-device-gfx1150==2.13.0+rocm10.0.0\nexllamav3 @ {wheel}\n",
+            tabbyapi_requirements!()
+        ),
+        display: "exllamav3 {version} + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
+    }),
+};
+static EXLLAMAV3_ROCM_GFX1151: Environment = Environment {
+    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "rocm10.0",
+        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1151.txt"),
+        lock_sha256: "4eedaf4a80724b74b2b5bed4c8bb08455965f03b35a42171b822e31dc4c95e50",
+        source: Some(&TABBYAPI),
+        indexes: AMD_INDEXES,
+        compile: None,
+    },
+    installed_bytes: 7 * GIB,
+    upstream: Some(&PythonUpstream {
+        release: "v1.7.0",
+        source: PythonRelease::GithubWheel {
+            repository: "turboderp-org/exllamav3",
+            asset: "exllamav3-1.7.0+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
+        },
+        requirements: concat!(
+            "torch==2.13.0+rocm10.0.0\namd-torch-device-gfx1151==2.13.0+rocm10.0.0\nexllamav3 @ {wheel}\n",
+            tabbyapi_requirements!()
+        ),
+        display: "exllamav3 {version} + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
+    }),
+};
+macro_rules! exllamav3_rocm {
+    ($target:literal, $environment:expr) => {
+        with_environment(
+            linux(
+                Engine::ExLlamaV3,
+                "rocm",
+                Some($target),
+                (UV, UV_TAG),
+                (
+                    "uv-x86_64-unknown-linux-gnu.tar.gz",
+                    17316400,
+                    "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+                ),
+                ArchiveFormat::TarGz,
+            ),
+            $environment,
+        )
+    };
+}
+
+/// AMD's portable vLLM ROCm environment carries every supported GPU target in one archive,
+/// so each declared target resolves to the same build.
+const VLLM_ROCM_HOST: &str = "rocm.frameworks-nightlies.amd.com";
+const VLLM_ROCM_TAG: &str =
+    "vllm-portable-rocm-device-all-0.34.1.dev0_g62d4bc3c7.d20261202.rocm103-py314-x64";
+const VLLM_ROCM_ASSET: &str =
+    "vllm-portable-rocm-device-all-0.34.1.dev0_g62d4bc3c7.d20261202.rocm103-py314-x64.tar.gz";
+const VLLM_ROCM_BYTES: u64 = 10224674530;
+const VLLM_ROCM_SHA256: &str = "a2a1592000d16066d6eb40c9947082de0922cb6672a94fb9855e7cb0254440c3";
+static VLLM_ROCM: Environment = Environment {
+    version: "vllm 0.34.1.dev0 (ROCm 10.3)",
+    source: EnvironmentSource::Vendor {
+        path: "whl-multi-arch-staging/vllm/tarball",
+        sha256: VLLM_ROCM_SHA256,
+    },
+    installed_bytes: 23 * GIB,
+    upstream: None,
+};
 macro_rules! vllm_rocm {
-    ($target:literal, $version:literal, $tag:literal, ($first:literal, $first_sha:literal), ($second:literal, $second_sha:literal)) => {
+    ($target:literal) => {
         with_environment(
             linux(
                 Engine::Vllm,
                 "rocm",
                 Some($target),
-                (VLLM_ROCM, $tag),
-                (
-                    concat!($tag, "-x64.part01-of-02.tar.gz"),
-                    $first,
-                    $first_sha,
-                ),
+                (VLLM_ROCM_HOST, VLLM_ROCM_TAG),
+                (VLLM_ROCM_ASSET, VLLM_ROCM_BYTES, VLLM_ROCM_SHA256),
                 ArchiveFormat::TarGz,
             ),
-            &Environment {
-                version: $version,
-                source: EnvironmentSource::Parts {
-                    parts: &[
-                        Part {
-                            asset: concat!($tag, "-x64.part01-of-02.tar.gz"),
-                            bytes: $first,
-                            sha256: $first_sha,
-                        },
-                        Part {
-                            asset: concat!($tag, "-x64.part02-of-02.tar.gz"),
-                            bytes: $second,
-                            sha256: $second_sha,
-                        },
-                    ],
-                },
-                installed_bytes: 10 * GIB,
-            },
+            &VLLM_ROCM,
         )
     };
 }
@@ -86,13 +326,45 @@ macro_rules! cuda {
             Engine::LlamaCpp,
             "cuda",
             Some($sm),
-            (LLAMA_LEMONADE, LLAMA_CUDA_TAG),
+            (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b11395-ubuntu-cuda-", $sm, "-x64.tar.xz"),
+                concat!("llama-b13046-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
-            ArchiveFormat::TarXz,
+            ArchiveFormat::TarGz,
+        )
+    };
+}
+macro_rules! mistralrs_cuda {
+    ($sm:literal, $target:literal, $bytes:literal, $sha:literal) => {
+        linux(
+            Engine::MistralRs,
+            "cuda",
+            Some($target),
+            (MISTRALRS, MISTRALRS_TAG),
+            (
+                concat!(
+                    "mistralrs-cuda130-",
+                    $sm,
+                    "-x86_64-unknown-linux-gnu.tar.gz"
+                ),
+                $bytes,
+                $sha,
+            ),
+            ArchiveFormat::TarGz,
+        )
+    };
+}
+macro_rules! ik_cuda {
+    ($target:literal) => {
+        image(
+            Engine::IkLlamaCpp,
+            "cuda",
+            Some($target),
+            IK_LLAMA,
+            IK_CUDA,
+            &IK_CUDA_IMAGE,
         )
     };
 }
@@ -102,13 +374,13 @@ macro_rules! rocm {
             Engine::LlamaCpp,
             "rocm",
             Some($target),
-            (LLAMA_ROCM, LLAMA_ROCM_TAG),
+            (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b1338-ubuntu-rocm-", $target, "-x64.zip"),
+                concat!("llama-b13046-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
-            ArchiveFormat::Zip,
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -122,6 +394,30 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "llama-server",
         accepts_experimental: false,
         licenses: &["MIT"],
+        display: "llama.cpp",
+        purpose: "Chat and embeddings from GGUF files, with image input when the model has a projector",
+        tasks: &["chat", "embeddings"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/ggml-org/llama.cpp",
+        note: None,
+    },
+    EngineInfo {
+        engine: Engine::IkLlamaCpp,
+        name: "ik_llama.cpp",
+        aliases: &["ik-llama-cpp", "ik_llama", "ikllamacpp"],
+        recipe: "ik-llamacpp",
+        provider: Provider::IkLlamaCpp,
+        entrypoint: "llama-server",
+        accepts_experimental: true,
+        licenses: &["MIT"],
+        display: "ik_llama.cpp",
+        purpose: "Chat from GGUF files with faster CPU and hybrid CPU and GPU runs of large MoE models, and its own IQ_K quantizations",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/ikawrakow/ik_llama.cpp",
+        note: Some(
+            "Installs from the project's container images. No AMD GPU build is published; AMD hosts run the CPU build. The CUDA build carries kernels for RTX 30 and 40 GPUs; other NVIDIA GPUs compile them on first load, which takes several minutes once.",
+        ),
     },
     EngineInfo {
         engine: Engine::FastFlowLm,
@@ -132,6 +428,12 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "flm-real",
         accepts_experimental: false,
         licenses: &["LicenseRef-FastFlowLM-Binary", "MIT"],
+        display: "FastFlowLM",
+        purpose: "Chat on the XDNA 2 NPU",
+        tasks: &["chat"],
+        formats: &["FLM"],
+        upstream: "https://github.com/ROCm/FastFlowLM",
+        note: None,
     },
     EngineInfo {
         engine: Engine::Vllm,
@@ -142,6 +444,32 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "python3",
         accepts_experimental: true,
         licenses: &["Apache-2.0", "BSD-3-Clause", "PSF-2.0"],
+        display: "vLLM",
+        purpose: "Chat from Transformers checkpoints, including vision-language models",
+        tasks: &["chat"],
+        formats: &["safetensors folder"],
+        upstream: "https://github.com/vllm-project/vllm",
+        note: Some(
+            "Installs as a Python environment. The first load compiles kernels and can take several minutes.",
+        ),
+    },
+    EngineInfo {
+        engine: Engine::Sglang,
+        name: "sglang",
+        aliases: &["sgl"],
+        recipe: "sglang",
+        provider: Provider::Sglang,
+        entrypoint: "python3",
+        accepts_experimental: true,
+        licenses: &["Apache-2.0", "BSD-3-Clause", "MIT", "PSF-2.0"],
+        display: "SGLang",
+        purpose: "Chat from Transformers checkpoints with a shared prefix cache, on NVIDIA GPUs",
+        tasks: &["chat"],
+        formats: &["safetensors folder"],
+        upstream: "https://github.com/sgl-project/sglang",
+        note: Some(
+            "Installs as a Python environment of about 11 GB. The first load compiles kernels for the GPU and can take several minutes.",
+        ),
     },
     EngineInfo {
         engine: Engine::Ds4,
@@ -152,6 +480,70 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "ds4-server",
         accepts_experimental: true,
         licenses: &["MIT"],
+        display: "DwarfStar4",
+        purpose: "DeepSeek V4 chat from its own GGUF files, text only",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/antirez/ds4",
+        note: None,
+    },
+    EngineInfo {
+        engine: Engine::MistralRs,
+        name: "mistralrs",
+        aliases: &["mistral.rs", "mistral-rs"],
+        recipe: "mistralrs",
+        provider: Provider::MistralRs,
+        entrypoint: "mistralrs",
+        accepts_experimental: true,
+        licenses: &["MIT"],
+        display: "mistral.rs",
+        purpose: "Chat from GGUF files in a Rust engine with paged attention and prefix caching on NVIDIA",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/EricLBuehler/mistral.rs",
+        note: Some("No AMD GPU build is published; AMD hosts run the CPU build."),
+    },
+    EngineInfo {
+        engine: Engine::ExLlamaV3,
+        name: "exllamav3",
+        aliases: &["exl3", "tabbyapi"],
+        recipe: "exllamav3",
+        provider: Provider::ExLlamaV3,
+        entrypoint: "python3",
+        accepts_experimental: true,
+        licenses: &[
+            "MIT",
+            "AGPL-3.0-only",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "PSF-2.0",
+        ],
+        display: "ExLlamaV3",
+        purpose: "Chat from EXL3-quantized checkpoints on NVIDIA GPUs, served by TabbyAPI",
+        tasks: &["chat"],
+        formats: &["EXL3 folder"],
+        upstream: "https://github.com/turboderp-org/exllamav3",
+        note: Some(
+            "Installs as a Python environment of about 9 GB on NVIDIA or 7 GB on Radeon. The first request after a load compiles kernels.",
+        ),
+    },
+    EngineInfo {
+        engine: Engine::Strata,
+        name: "strata",
+        aliases: &[],
+        recipe: "strata",
+        provider: Provider::Strata,
+        entrypoint: "python3.12",
+        accepts_experimental: true,
+        licenses: &["MIT", "PSF-2.0"],
+        display: "Strata",
+        purpose: "Chat from Qwen3.6-35B-A3B GGUF files with experts spilled to RAM, on NVIDIA GPUs",
+        tasks: &["chat"],
+        formats: &["GGUF"],
+        upstream: "https://github.com/Niko1221/Strata",
+        note: Some(
+            "Runs only qwen35moe GGUFs that carry the MTP layer, such as Unsloth's Qwen3.6-35B-A3B-MTP-GGUF. Keeps a copy of every expert in RAM when they do not all fit in VRAM. Needs NVIDIA driver 580.65 or newer.",
+        ),
     },
     EngineInfo {
         engine: Engine::OnnxRuntime,
@@ -162,18 +554,92 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         entrypoint: "ort-server",
         accepts_experimental: true,
         licenses: &["Apache-2.0", "MIT"],
+        display: "ONNX Runtime",
+        purpose: "Text classification from exported ONNX encoders",
+        tasks: &["classify"],
+        formats: &["ONNX folder"],
+        upstream: "https://github.com/lemonade-sdk/ort-server",
+        note: None,
     },
 ];
 
 /// vLLM on NVIDIA has no native support row; the CUDA 13 wheels cover these targets.
-pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[SupportRow {
-    recipe: "vllm",
-    backend: "cuda",
-    tier: "experimental",
-    format: "python",
-    os: &["linux"],
-    device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
-}];
+/// mistral.rs and ik_llama.cpp have no native recipe at all, so their rows are the whole of
+/// their support.
+pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
+    SupportRow {
+        recipe: "vllm",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "sglang",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "exllamav3",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120)",
+    },
+    SupportRow {
+        recipe: "exllamav3",
+        backend: "rocm",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "amd_gpu (gfx1150, gfx1151)",
+    },
+    SupportRow {
+        recipe: "ik-llamacpp",
+        backend: "cpu",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "cpu (x86_64)",
+    },
+    SupportRow {
+        recipe: "ik-llamacpp",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "strata",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_75, sm_86, sm_89, sm_120)",
+    },
+    SupportRow {
+        recipe: "mistralrs",
+        backend: "cuda",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_80, sm_86, sm_89, sm_90, sm_100, sm_120)",
+    },
+    SupportRow {
+        recipe: "mistralrs",
+        backend: "cpu",
+        tier: "experimental",
+        format: "native",
+        os: &["linux"],
+        device_declaration: "cpu (x86_64)",
+    },
+];
 
 /// Digests are the `sha256:` values GitHub publishes for each release asset.
 pub(super) const BUILDS: &[Build] = &[
@@ -181,11 +647,11 @@ pub(super) const BUILDS: &[Build] = &[
         Engine::LlamaCpp,
         "cpu",
         None,
-        (LLAMA_GGML, LLAMA_GGML_TAG),
+        (LLAMA, LLAMA_TAG),
         (
-            "llama-b12032-bin-ubuntu-x64.tar.gz",
-            22886629,
-            "9f10432ca3f66ef003a7a540aaffb9da0acadaefd05404521b9ab7a2436af304",
+            "llama-b13046-bin-ubuntu-x64.tar.gz",
+            23820334,
+            "a54bf0b79e28349f5a4e4bbe35b5ac8eb172823583cb96fce0eb9d04e3bbedef",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -193,98 +659,88 @@ pub(super) const BUILDS: &[Build] = &[
         Engine::LlamaCpp,
         "vulkan",
         None,
-        (LLAMA_GGML, LLAMA_GGML_TAG),
+        (LLAMA, LLAMA_TAG),
         (
-            "llama-b12032-bin-ubuntu-vulkan-x64.tar.gz",
-            35669614,
-            "f75e7107f9450034c5467492c41e9ed91816e2d815fc4b802c6bd58de7d5b126",
+            "llama-b13046-bin-ubuntu-vulkan-x64.tar.gz",
+            36596231,
+            "7fc9ba213d93dabd4f5d353f684e01c4f8fb0818978e29a8fd42760ed9bb09c0",
         ),
         ArchiveFormat::TarGz,
     ),
     cuda!(
         "sm_75",
-        606309716,
-        "a30bd634b853b1f571fea4d623ab4eb3451b8e79caf525ad17eea5ac0c59e9a6"
+        448371962,
+        "5b20828731f3b5e7363272a2d15cd35ff5f22917f3ad3c5ffb84239eb5f493d9"
     ),
     cuda!(
         "sm_80",
-        605500556,
-        "5f5788d7e077fd75047a102cfa3cc55a18cad2f75a86c89db05b5a94242fe624"
+        448008598,
+        "388aa79f5a6514c00252493a52ce481b4ee5c3d9b305536bf2725c8ff22a533b"
     ),
     cuda!(
         "sm_86",
-        604476036,
-        "f71a117ffdc2802881dac2213d35b722e4bc4fde89362b6fa1f938986d2ea8fc"
+        446125996,
+        "c1c4a9eeace059889fce134ebb3811819cb5ddddc03636f26e8c9d202e3fae73"
     ),
     cuda!(
         "sm_89",
-        604397304,
-        "03401420369ca70b87bb5f6632dd5373d5afe7467022eaca7376b5b6b9f074ee"
+        446275905,
+        "0ffa8b6911b0481b33e55a173c2434a837418aab09406810caa8bb16648b3d33"
     ),
     cuda!(
         "sm_90",
-        605820976,
-        "cc02fcb2370980b2f67feafe1592858d7dc27c4e336c739565eb6a9523b73cbd"
+        448373316,
+        "057647fc7820adc2402bb1fab45a8509707f925c00eb8f6a34e8c644e09f3bc7"
     ),
     cuda!(
         "sm_100",
-        607293364,
-        "24315868d7651b98e433cab94b8ada116f5eaa5e56f4d917f807da52b8e8913e"
+        450523043,
+        "4c73b72058bc5cc25dd45a46d117e8fdbd8c0b125ace842751bd7da85c5d403a"
     ),
     cuda!(
         "sm_120",
-        607784448,
-        "cffd05da1d68793e2131224af2ed437e2400d5ee0cc20c7cd10804e977092457"
+        450545794,
+        "3f9680bffee34ee28242397113af271005bcd7a131cf32dc75c0c87846f87ed4"
     ),
     cuda!(
         "sm_121",
-        607930700,
-        "13a37a2ab942536523f70179897f98e2d8d875314f5a0d26746751b28605f8b2"
+        450509971,
+        "eb17affa48524608b59c7d9c83d8c6163397f5cf746dcbed1ca17060477a7c52"
     ),
     rocm!(
         "gfx103X",
-        489088482,
-        "a808ad265cba0cf50015eb8eec24a46fa5c737c96779d0327fca8d912c5fbde5"
+        336425502,
+        "e966da7957d5985386124a6d9a9e8713e22ced457c05dbaa96eeddf5c3b7ad41"
     ),
     rocm!(
         "gfx110X",
-        546622892,
-        "a43dcd359cfb069c3bb7c7e2012bf35f87ee14a5448635bbbe581128bff038da"
+        308111238,
+        "37cffcfb5de3aab9e6d810b5767fbcadfe6d04adf796387ea44322be0284c6fb"
     ),
-    with_runtime(
-        linux(
-            Engine::LlamaCpp,
-            "rocm",
-            Some("gfx1150"),
-            (LLAMA_LEMONADE, LLAMA_ROCM_STABLE_TAG),
-            (
-                "llama-b11580-bin-ubuntu-rocm-10.1-x64.tar.gz",
-                287482076,
-                "7655f6799c85f62801051b375e3ac4da98e34712f98279f8d300b1586a0325bd",
-            ),
-            ArchiveFormat::TarGz,
-        ),
-        &THEROCK_GFX1150,
+    rocm!(
+        "gfx1150",
+        177852346,
+        "39f2e43e9ffcf2952da6a2bb84d31fd2f95d4bdb9a355aa14f6e8178367668f2"
     ),
     rocm!(
         "gfx1151",
-        404255859,
-        "b59d3824355dd48790976a6c35a486aecdd0d9804853ac4326a731fc26db57b0"
+        181544336,
+        "e2be9d65b7571d99118d3e7a3a094656f914dd51328465ead7e880f8a8315277"
     ),
     rocm!(
         "gfx120X",
-        819693131,
-        "6727bbd3b09a668ad35a3c71b4d59e768697354d9c88bb74543c8dc50efab35e"
+        607610071,
+        "1a4c0d24564e2374284ad5483ad3276a44b9c995f7ba2fd66fae16c86563eb8d"
     ),
     rocm!(
         "gfx908",
-        403567497,
-        "23ac421cc21f3b629b62d6ebd07463eedf0e4fa386dc3e6ac71a074d3dc5e1a8"
+        179885525,
+        "95aee2f78a8732f2ef1d062f569eddf93ce181d24ef701c34d57d118d10cdff1"
     ),
     rocm!(
         "gfx90a",
-        517492872,
-        "95616d43405f197bebdaffd9d74b40a295ec8da33458fa311e807ddd53dd757f"
+        295204322,
+        "3be57dc671a470e8a1b7ef0c1fd9df4bbbb9720b5264425b1ec9206c067838f6"
     ),
     linux(
         Engine::FastFlowLm,
@@ -292,9 +748,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (FLM, FLM_TAG),
         (
-            "fastflowlm_1.0.12_linux.tar.gz",
-            45752536,
-            "626fbee5e5206a215a8c2c4d3d961055cbf7289d257d36599e9fef38f2f555a8",
+            "fastflowlm_1.0.14_linux.tar.gz",
+            50608062,
+            "5b72ad4292e7348d6aa7170c26527aa5a5ea87a49557dd19290fadd4fbf3291c",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -316,25 +772,109 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (HRX, HRX_TAG),
         (
-            "llama-hrx-b99-bin-manylinux-hrx-x64.tar.gz",
-            37305496,
-            "02c88d96d39c607aefbb982e8b4f630785ec43c4416583834912ceaa63fd7624",
+            "llama-hrx-b148-bin-manylinux-hrx-x64.tar.gz",
+            38773185,
+            "1f66510c79f99d080ae94827e9c4138a724d3c919bbb25b378bc619299bf879f",
         ),
         ArchiveFormat::TarGz,
     ),
     // Upstream ds4 publishes no binaries; lemonade-sdk/ds4-rocm builds a pinned commit
-    // and bundles the ROCm runtime. Only gfx1151 is published.
+    // and bundles the ROCm runtime, and engine-builds mirrors it. Only gfx1151 is published.
     linux(
         Engine::Ds4,
         "rocm",
         Some("gfx1151"),
         (DS4, DS4_TAG),
         (
-            "ds4-b0001-linux-rocm-gfx1151-x64.tar.gz",
-            164211638,
-            "e63b7c9428fd10de75b3f69164eccd564a8e7261c2f9087cd8bec2b4b19a8ad1",
+            "ds4-b0012-linux-rocm-gfx1151-x64.tar.gz",
+            188407611,
+            "917d2b009aaa9f3e42e04ef94e19d93b73f922600c606105872ea6c37f0c2181",
         ),
         ArchiveFormat::TarGz,
+    ),
+    // ik_llama.cpp publishes container images only; the install keeps their engine layers.
+    image(
+        Engine::IkLlamaCpp,
+        "cpu",
+        None,
+        IK_LLAMA,
+        IK_CPU,
+        &IK_CPU_IMAGE,
+    ),
+    ik_cuda!("sm_75"),
+    ik_cuda!("sm_80"),
+    ik_cuda!("sm_86"),
+    ik_cuda!("sm_89"),
+    ik_cuda!("sm_90"),
+    ik_cuda!("sm_100"),
+    ik_cuda!("sm_120"),
+    ik_cuda!("sm_121"),
+    // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
+    // 13.0 runtime libraries.
+    linux(
+        Engine::MistralRs,
+        "cpu",
+        None,
+        (MISTRALRS, MISTRALRS_TAG),
+        (
+            "mistralrs-cpu-x86_64-unknown-linux-gnu.tar.gz",
+            36346799,
+            "9b542da90b6541abd599ff275e3246fa6e144885bdcd67d1f0aefdba1729f7b5",
+        ),
+        ArchiveFormat::TarGz,
+    ),
+    mistralrs_cuda!(
+        "sm80",
+        "sm_80",
+        814620413,
+        "9b3e92a2478ca203cd3627ac5e2822cf58016729b0d9da1aebb81a09afbd95fe"
+    ),
+    mistralrs_cuda!(
+        "sm86",
+        "sm_86",
+        813477683,
+        "457f64d7f6f346a3c6f306ac6b46f7abde90818e327a5319a2a18bd5883c8892"
+    ),
+    mistralrs_cuda!(
+        "sm89",
+        "sm_89",
+        806593804,
+        "c4e287c371b1a48090e5ce78b53bfc09ca52fc2689fa475dae73fb6c571e8deb"
+    ),
+    mistralrs_cuda!(
+        "sm90",
+        "sm_90",
+        814271937,
+        "84a4314967e6101bd303c80994650b73cb909ff0229acd8de8e5a56b10dc2a44"
+    ),
+    mistralrs_cuda!(
+        "sm100",
+        "sm_100",
+        827524794,
+        "0922184bca65267282c533df8e3ca084cec6e7e61853f9ad7d2b0cbfe2a4fb07"
+    ),
+    mistralrs_cuda!(
+        "sm120",
+        "sm_120",
+        825680799,
+        "e3f586d701e641ff3c61fd1efb4059e3bb2bdf7af108976f7a88354b883d7aa6"
+    ),
+    // The engine package holds the `strata` binary and its CUDA 13 runtime libraries; the
+    // Control bundle extracts beside it as `control/`.
+    with_runtime(
+        linux(
+            Engine::Strata,
+            "cuda",
+            None,
+            (STRATA, STRATA_ENGINE_TAG),
+            (
+                "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz",
+                612551028,
+                "cb26b74a4e62b0f820e600e3dad0d30d33bb69f8de0f2ad3916f9c882cee41a2",
+            ),
+            ArchiveFormat::TarGz,
+        ),
+        &STRATA_CONTROL,
     ),
     linux(
         Engine::OnnxRuntime,
@@ -342,9 +882,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (ORT, ORT_TAG),
         (
-            "ort-server-0.3.7-linux-x64.tar.gz",
-            12715107,
-            "b2cbee81bbcc66874cb0486db6b442b3fb98a88d6c0986a97e107d249b388e50",
+            "ort-server-0.4.0-linux-x64.tar.gz",
+            13038564,
+            "2480ad34c130c5260fa9e80f22d70a5e309a00ce40e85a9f5a1ee85cf1972c27",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -354,9 +894,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (ORT, ORT_TAG),
         (
-            "ort-server-0.3.7-linux-arm64.tar.gz",
-            11553481,
-            "693ca799963162e317dddf880e6dec5168b6b922bf207e88c6ceca18a166ed7d",
+            "ort-server-0.4.0-linux-arm64.tar.gz",
+            11863258,
+            "55a8bde25623109393f16a9eebd6fff257fc28a53f2b16edd52346dc0b20ad82",
         ),
         ArchiveFormat::TarGz,
     )),
@@ -368,63 +908,47 @@ pub(super) const BUILDS: &[Build] = &[
             (UV, UV_TAG),
             (
                 "uv-x86_64-unknown-linux-gnu.tar.gz",
-                16671812,
-                "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
             ),
             ArchiveFormat::TarGz,
         ),
         &VLLM_CUDA,
     ),
-    vllm_rocm!(
-        "gfx1150",
-        "vllm 0.20.1 (ROCm 7.12)",
-        "vllm0.20.1-rocm7.12.0-gfx1150",
-        (
-            1992294400,
-            "34a618d10d5869ab04e1388ec8bb67dbde69b9ef3eef0810d4b14dc60ee82174"
+    with_environment(
+        linux(
+            Engine::ExLlamaV3,
+            "cuda",
+            None,
+            (UV, UV_TAG),
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+            ),
+            ArchiveFormat::TarGz,
         ),
-        (
-            686323863,
-            "354b8ffdf35c4eaea9a7db8513275e7e95da1d2d8e17195352ed9153f5294325"
-        )
+        &EXLLAMAV3_CUDA,
     ),
-    vllm_rocm!(
-        "gfx1151",
-        "vllm 0.20.1 (ROCm 7.12)",
-        "vllm0.20.1-rocm7.12.0-gfx1151",
-        (
-            1992294400,
-            "51c35040208aa7cd7ee59030d5a5a98c2360dd27df827947b18a5bb3a1c6d0c7"
+    with_environment(
+        linux(
+            Engine::Sglang,
+            "cuda",
+            None,
+            (UV, UV_TAG),
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+            ),
+            ArchiveFormat::TarGz,
         ),
-        (
-            687298802,
-            "a11b9b870a920ef06727b5137e05a6823ca82195a57e184909dcdfe3291bdf4e"
-        )
+        &SGLANG_CUDA,
     ),
-    vllm_rocm!(
-        "gfx110X",
-        "vllm 0.20.1 (ROCm 7.12)",
-        "vllm0.20.1-rocm7.12.0-gfx110X",
-        (
-            1992294400,
-            "cc39c42f6262cf850acd07670d1fb97f82fe11ca75608093c3e88ad7d5f6525c"
-        ),
-        (
-            779548404,
-            "d0a1802c60d21b02a29371f3c1e3b4a62b787a0b65d31b2cebcfd9f75965aba9"
-        )
-    ),
-    vllm_rocm!(
-        "gfx120X",
-        "vllm 0.20.1 (ROCm 7.12)",
-        "vllm0.20.1-rocm7.12.0-gfx120X",
-        (
-            1992294400,
-            "402c8a5a84c668930ef82d0e5ecfec7a1ea13cdc9ff1a112f44793e3dbc43803"
-        ),
-        (
-            753100649,
-            "415b391085e373138a11e353c0bd15508f833b4dea156011a2fe3b327ec377de"
-        )
-    ),
+    exllamav3_rocm!("gfx1150", &EXLLAMAV3_ROCM_GFX1150),
+    exllamav3_rocm!("gfx1151", &EXLLAMAV3_ROCM_GFX1151),
+    vllm_rocm!("gfx1150"),
+    vllm_rocm!("gfx1151"),
+    vllm_rocm!("gfx110X"),
+    vllm_rocm!("gfx120X"),
 ];
