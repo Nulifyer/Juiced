@@ -427,6 +427,8 @@ test.describe("Discover", () => {
     await qwen.getByRole("button", { name: "22 quants" }).click();
     const quants = page.getByRole("complementary", { name: "Model detail" }).getByRole("listbox", { name: "Quants", exact: true });
     await expect(quants.getByRole("option")).toHaveCount(22);
+    // The listing names quants without sizes; the opened repository's sizes order the rows.
+    await expect(quants.getByRole("option").first()).toContainText("Qwen3-0.6B-Q2_K");
     for (const index of [15, 9, 20, 14]) {
       const option = quants.getByRole("option").nth(index);
       await option.scrollIntoViewIfNeeded();
