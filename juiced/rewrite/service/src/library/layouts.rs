@@ -250,6 +250,215 @@ impl KnownLayouts {
     pub fn set_for(&self, repo: &str, primary: &str) -> Option<&FileSet> {
         self.sets(repo).iter().find(|set| set.primary == primary)
     }
+
+    /// The bundles `files` hold: the repository's own known sets first, then any folder laid
+    /// out like a known set or like one of the layouts in [`Layout`], each primary once.
+    pub fn bundles(&self, repo: &str, files: &[quant::FileMeta]) -> Vec<quant::Variant> {
+        let mut bundles: Vec<quant::Variant> = self
+            .sets(repo)
+            .iter()
+            .filter_map(|set| set.bundle(files))
+            .collect();
+        let found = self
+            .repos
+            .iter()
+            .flat_map(|known| &known.sets)
+            .flat_map(|set| set.relocated(files))
+            .chain(Layout::all().flat_map(|layout| layout.bundles(files)));
+        for bundle in found {
+            if !bundles.iter().any(|known| known.primary == bundle.primary) {
+                bundles.push(bundle);
+            }
+        }
+        bundles
+    }
+
+    /// The engine that runs a bundle: the pin of the known repository whose set it is laid out
+    /// like, else the engine its layout names.
+    pub fn bundle_engine(&self, bundle: &quant::Variant) -> Option<Engine> {
+        if bundle.roles.is_empty() {
+            return None;
+        }
+        self.repos
+            .iter()
+            .filter(|known| known.engine.is_some())
+            .find(|known| known.sets.iter().any(|set| set.shapes(bundle)))
+            .and_then(|known| known.engine)
+            .or_else(|| Layout::all().find(|layout| layout.shapes(bundle))?.engine())
+    }
+}
+
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+fn joined(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+impl FileSet {
+    /// Companion paths relative to the primary's folder; `None` when one lies outside it.
+    fn relative(&self) -> Option<Vec<(&str, ArtifactRole)>> {
+        let base = folder(&self.primary);
+        self.companions
+            .iter()
+            .map(|companion| {
+                let relative = if base.is_empty() {
+                    Some(companion.file.as_str())
+                } else {
+                    companion
+                        .file
+                        .strip_prefix(base)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                };
+                relative.map(|relative| (relative, companion.role))
+            })
+            .collect()
+    }
+
+    /// This set's layout wherever it sits in `files`, complete only: a mirror of the known
+    /// repository or a copy in another folder. Pinned digests stay with the known repository.
+    fn relocated(&self, files: &[quant::FileMeta]) -> Vec<quant::Variant> {
+        let Some(relative) = self.relative() else {
+            return Vec::new();
+        };
+        let name = quant::basename(&self.primary);
+        files
+            .iter()
+            .filter(|file| quant::basename(&file.path) == name)
+            .filter_map(|file| {
+                let base = folder(&file.path);
+                let companions: Vec<(String, ArtifactRole)> = relative
+                    .iter()
+                    .map(|(path, role)| (joined(base, path), *role))
+                    .collect();
+                let bundle = quant::bundle(files, &file.path, &companions)?;
+                bundle.complete.then_some(bundle)
+            })
+            .collect()
+    }
+
+    /// Whether `bundle` is this set's layout: the same primary name and companion names in
+    /// the same places relative to it.
+    fn shapes(&self, bundle: &quant::Variant) -> bool {
+        let Some(relative) = self.relative() else {
+            return false;
+        };
+        let base = folder(&bundle.primary);
+        quant::basename(&bundle.primary) == quant::basename(&self.primary)
+            && bundle.files.len() == relative.len() + 1
+            && relative.iter().all(|(path, role)| {
+                let path = joined(base, path);
+                bundle
+                    .files
+                    .iter()
+                    .zip(&bundle.roles)
+                    .any(|(file, own)| file.path == path && own == role)
+            })
+    }
+}
+
+/// Model layouts an engine loads that its file names show, beyond the known sets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Layout {
+    /// Kokoro: an ONNX model beside a `voices*.bin` voice pack. A folder with `tokens.txt` is a
+    /// sherpa-onnx export, whose voice file is raw floats rather than the NumPy archive
+    /// Kokoros reads.
+    KokoroVoices,
+    /// OpenMOSS: a GGUF backbone beside its `<name>.extras.gguf` sidecar.
+    MossSidecar,
+}
+
+impl Layout {
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::KokoroVoices, Self::MossSidecar].into_iter()
+    }
+
+    pub fn engine(self) -> Option<Engine> {
+        Some(match self {
+            Self::KokoroVoices => Engine::Kokoros,
+            Self::MossSidecar => Engine::OpenMoss,
+        })
+    }
+
+    fn bundles(self, files: &[quant::FileMeta]) -> Vec<quant::Variant> {
+        let lower = |path: &str| quant::basename(path).to_ascii_lowercase();
+        let in_folder = |path: &str, base: &str| folder(path) == base;
+        match self {
+            Self::KokoroVoices => files
+                .iter()
+                .filter(|file| lower(&file.path).ends_with(".onnx"))
+                .filter_map(|model| {
+                    let base = folder(&model.path);
+                    let siblings = || files.iter().filter(|file| in_folder(&file.path, base));
+                    if siblings().any(|file| lower(&file.path) == "tokens.txt") {
+                        return None;
+                    }
+                    let packs: Vec<&quant::FileMeta> = siblings()
+                        .filter(|file| {
+                            let name = lower(&file.path);
+                            name.starts_with("voices") && name.ends_with(".bin")
+                        })
+                        .collect();
+                    let pack = match packs.as_slice() {
+                        [pack] => *pack,
+                        _ => {
+                            // With several packs, a model pairs with the pack named for the
+                            // same version: kokoro-v1.1-zh.onnx with voices-v1.1-zh.bin.
+                            let model_name = lower(&model.path);
+                            let stem = model_name.trim_end_matches(".onnx");
+                            let version = stem.split_once('-').map(|(_, rest)| rest)?;
+                            *packs.iter().find(|pack| {
+                                lower(&pack.path).trim_end_matches(".bin")
+                                    == format!("voices-{version}")
+                            })?
+                        }
+                    };
+                    quant::bundle(
+                        files,
+                        &model.path,
+                        &[(pack.path.clone(), ArtifactRole::Voice)],
+                    )
+                })
+                .collect(),
+            Self::MossSidecar => files
+                .iter()
+                .filter(|file| {
+                    let name = lower(&file.path);
+                    name.ends_with(".gguf") && !name.ends_with(".extras.gguf")
+                })
+                .filter_map(|model| {
+                    let sidecar = format!("{}.extras.gguf", model.path.strip_suffix(".gguf")?);
+                    files.iter().any(|file| file.path == sidecar).then(|| {
+                        quant::bundle(
+                            files,
+                            &model.path,
+                            &[(sidecar, ArtifactRole::ExternalTensor)],
+                        )
+                    })?
+                })
+                .collect(),
+        }
+    }
+
+    fn shapes(self, bundle: &quant::Variant) -> bool {
+        let companion = |role: ArtifactRole, suffix: &str| {
+            bundle.files.len() == 2
+                && bundle.roles.get(1) == Some(&role)
+                && bundle.files[1].path.to_ascii_lowercase().ends_with(suffix)
+        };
+        match self {
+            Self::KokoroVoices => {
+                bundle.primary.to_ascii_lowercase().ends_with(".onnx")
+                    && companion(ArtifactRole::Voice, ".bin")
+            }
+            Self::MossSidecar => companion(ArtifactRole::ExternalTensor, ".extras.gguf"),
+        }
+    }
 }
 
 /// Whether `term`, at least three characters long, begins at a word start in `words`.

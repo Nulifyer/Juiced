@@ -90,7 +90,10 @@ pub fn is_listed_file(path: &str) -> bool {
         || name.ends_with(".ort")
         || name.ends_with(".safetensors")
         || name.ends_with(".bin")
-        || matches!(name.as_str(), "streaming_config.json" | "tokenizer.json")
+        || matches!(
+            name.as_str(),
+            "streaming_config.json" | "tokenizer.json" | "tokens.txt"
+        )
 }
 
 pub fn bundle(
