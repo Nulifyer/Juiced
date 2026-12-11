@@ -220,6 +220,29 @@ pub enum Stream {
     Tag(&'static str),
 }
 
+impl Stream {
+    /// Whether the hub lists `repo` in this stream, judged by the tags and name it filters on.
+    pub fn lists(self, task: Option<Task>, query: &str, repo: &RepoSummary) -> bool {
+        let tagged = |name: &str| repo.tags.iter().any(|tag| tag == name);
+        let pipeline = |name: &str| repo.pipeline_tag.as_deref() == Some(name);
+        let filtered = match self {
+            Self::Gguf => tagged("gguf"),
+            Self::GgufPipeline(name) => tagged("gguf") && pipeline(name),
+            Self::Checkpoint(name) | Self::Tag(name) => tagged(name),
+            Self::Any => true,
+        };
+        let task_filtered = !matches!(self, Self::Any | Self::Checkpoint(_))
+            || task.and_then(Task::pipeline_filter).is_none_or(pipeline);
+        filtered
+            && task_filtered
+            && query.split_whitespace().all(|word| {
+                repo.id
+                    .to_ascii_lowercase()
+                    .contains(&word.to_ascii_lowercase())
+            })
+    }
+}
+
 /// One upstream listing request.
 #[derive(Clone, Copy, Debug)]
 pub struct Listing<'a> {

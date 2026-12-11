@@ -506,14 +506,19 @@ impl Position {
     }
 }
 
-/// One upstream stream of a listing: where it resumes and the page holding that row.
-struct Lane {
+/// One upstream stream of a listing: the text it sends, which of its rows it keeps, where it
+/// resumes and the page holding that row.
+struct Lane<'a> {
     stream: hub::Stream,
+    query: &'a str,
+    rows: &'a Rows,
     resume: Option<Resume>,
     page: Option<Arc<hub::SearchPage>>,
+    /// Upstream pages this request read for it.
+    reads: usize,
 }
 
-impl Lane {
+impl Lane<'_> {
     fn head(&self) -> Option<&RepoSummary> {
         self.page.as_ref()?.repos.get(self.resume.as_ref()?.skip)
     }
@@ -581,7 +586,7 @@ fn no_engine() -> ApiError {
 
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
 /// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine, nor does a GGUF
-/// encoder no engine serves.
+/// encoder no engine serves, nor a file no engine takes for the repository's task.
 fn mark_engineless(
     repo: &str,
     task: Option<Task>,
@@ -589,11 +594,56 @@ fn mark_engineless(
     variants: &mut [quant::Variant],
 ) {
     let speech = task == Some(Task::Tts) && layouts::known().repo(repo).is_none();
-    if !speech && !summary.is_some_and(listing::unserved_encoder) {
-        return;
-    }
+    let unserved = speech || summary.is_some_and(listing::unserved_encoder);
+    let architecture = summary.and_then(|summary| summary.architecture.as_deref());
     for variant in variants {
-        if variant.checkpoint.is_none() && variant.roles.is_empty() {
+        if variant.checkpoint.is_some() || !variant.roles.is_empty() {
+            continue;
+        }
+        let pinned = layouts::known()
+            .engine(repo)
+            .or_else(|| file_engine(task, summary, variant));
+        if unserved || runs_on(task, pinned, None, architecture).is_empty() {
+            variant.unsupported.get_or_insert(NO_ENGINE);
+        }
+    }
+}
+
+/// A GGUF whose whole header names an architecture but no context length is a companion,
+/// such as an audio encoder: llama.cpp loads no model without `<architecture>.context_length`.
+/// The hub reports one architecture per repository, which can be such a companion's, while
+/// the repository's other files run.
+fn mark_companion_models(
+    entry: &Entry,
+    headers: &resolve::Headers,
+    variants: &mut [quant::Variant],
+) {
+    for variant in variants {
+        if variant.checkpoint.is_some() || !variant.roles.is_empty() {
+            continue;
+        }
+        let Some(header) = headers.get(&variant.primary) else {
+            continue;
+        };
+        let Some(architecture) = header.architecture.as_deref() else {
+            continue;
+        };
+        if !header.complete || header.context_length.is_some() {
+            continue;
+        }
+        let engines = runs_on(
+            entry.task,
+            entry.pinned(Some(variant)),
+            None,
+            Some(architecture),
+        );
+        if engines.first() == Some(&Engine::LlamaCpp)
+            && engines.iter().all(|engine| {
+                engine
+                    .architectures()
+                    .is_none_or(|known| !known.contains(&architecture))
+            })
+        {
             variant.unsupported.get_or_insert(NO_ENGINE);
         }
     }
@@ -2018,7 +2068,20 @@ impl Library {
             }
         }
         if rows.by_files {
-            entry.task = rows.engine.and_then(Task::of_engine).or(entry.task);
+            let served = rows.engine.and_then(Task::of_engine);
+            // An engine with several tasks runs a row for the one its pipeline tag names.
+            if served.is_none()
+                && let Some(task) = rows.task
+                && entry
+                    .summary
+                    .as_ref()
+                    .and_then(|summary| summary.pipeline_tag.as_deref())
+                    .and_then(Task::from_pipeline)
+                    .is_some_and(|own| own != task)
+            {
+                return None;
+            }
+            entry.task = served.or(rows.task).or(entry.task);
         }
         Some(entry)
     }
@@ -2161,9 +2224,19 @@ impl Library {
             }
             (stream, _) => vec![stream],
         };
+        // Hugging Face can't filter a task by the files its task-only engines load, so a
+        // browse also reads each such engine's own listing.
+        let task_engines: Vec<(Engine, EngineListing)> = match task {
+            Some(task) if engine.is_none() && text.is_empty() && exact.is_none() => Engine::all()
+                .filter(|engine| task.served_by(*engine))
+                .filter_map(|engine| Some((engine, engine_listing(engine)?)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let lane_count = streams.len() + task_engines.len();
         let start = match query.cursor.as_deref() {
-            None => Position::start(streams.len()),
-            Some(cursor) => Position::parse(cursor, streams.len())
+            None => Position::start(lane_count),
+            Some(cursor) => Position::parse(cursor, lane_count)
                 .ok_or_else(|| invalid("Use the next_cursor value from a previous page."))?,
         };
         let rows = Rows {
@@ -2176,6 +2249,38 @@ impl Library {
             by_files: plan.is_some(),
             runnable_only: text.is_empty(),
         };
+        let engine_rows: Vec<Rows> = task_engines
+            .iter()
+            .map(|(engine, _)| Rows {
+                checkpoints: false,
+                task,
+                wanted_kind: checkpoint::Kind::for_engine(*engine),
+                fit_bytes: query.fit_bytes,
+                size: query.size,
+                engine: Some(*engine),
+                by_files: true,
+                runnable_only: true,
+            })
+            .collect();
+        let task_note = task.filter(|_| !task_engines.is_empty()).map(|task| {
+            let names: Vec<&str> = task_engines
+                .iter()
+                .map(|(engine, _)| engine.info().display)
+                .collect();
+            let tagged = task.pipeline_filter().unwrap_or_default();
+            let plain = match stream {
+                hub::Stream::Any => format!("repositories tagged {tagged}"),
+                _ => format!("GGUF repositories tagged {tagged}"),
+            };
+            let engines = match names.split_last() {
+                Some((last, [])) => (*last).to_owned(),
+                Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                None => String::new(),
+            };
+            format!(
+                "Hugging Face can't filter by the files Juiced's engines for this task load, so the list merges {plain} with Juiced's searches for {engines}, keeping the repositories an engine runs."
+            )
+        });
         let listed_text = match &plan {
             Some(EngineListing {
                 text: Some(stand_in),
@@ -2204,18 +2309,27 @@ impl Library {
         let mut others: Vec<Entry> = Vec::new();
         if exact.is_none() && blocked.is_none() {
             let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
-            let mut lanes: Vec<Lane> = streams
+            // An engine's own listing comes first: it reaches the rows it shares with the
+            // task's stream sooner, so those are listed from it.
+            let mut lanes: Vec<Lane> = task_engines
                 .iter()
+                .zip(&engine_rows)
+                .map(|((_, plan), rows)| (plan.stream, plan.text.unwrap_or(""), rows))
+                .chain(streams.iter().map(|stream| (*stream, listed_text, &rows)))
                 .zip(&start.0)
-                .map(|(stream, resume)| Lane {
-                    stream: *stream,
+                .map(|((stream, query, rows), resume)| Lane {
+                    stream,
+                    query,
+                    rows,
                     resume: resume.clone(),
                     page: None,
+                    reads: 0,
                 })
                 .collect();
             // Rows the hub lists but no filter keeps (a repository without a model file, a
             // build no engine runs) would leave a page short, so reading goes on to fill it.
-            let budget = FILL_PAGES * lanes.len();
+            // Each stream stops at its own cap, so a stream of rows Juiced can't run doesn't
+            // starve the others; it resumes on the next page.
             'rows: loop {
                 for lane in &mut lanes {
                     while let Some(resume) = &lane.resume {
@@ -2230,11 +2344,11 @@ impl Library {
                             lane.page = None;
                             continue;
                         }
-                        if pages_read == budget {
-                            break 'rows;
+                        if lane.reads == FILL_PAGES {
+                            break;
                         }
                         let listing = hub::Listing {
-                            query: listed_text,
+                            query: lane.query,
                             task,
                             sort,
                             size: query.size,
@@ -2265,6 +2379,7 @@ impl Library {
                             }
                         };
                         pages_read += 1;
+                        lane.reads += 1;
                         *skipped.get_or_insert(0) += page.skipped;
                         lane.page = Some(page);
                     }
@@ -2292,7 +2407,17 @@ impl Library {
                 if found.iter().any(|known| known.repo == repo.id) {
                     continue;
                 }
-                if let Some(mut entry) = self.admitted(store.as_deref(), &repo, &rows) {
+                // A row an earlier stream also lists and keeps is listed there, so a later
+                // page never repeats it.
+                if lanes[..index].iter().any(|earlier| {
+                    earlier.stream.lists(task, earlier.query, &repo)
+                        && self
+                            .admitted(store.as_deref(), &repo, earlier.rows)
+                            .is_some()
+                }) {
+                    continue;
+                }
+                if let Some(mut entry) = self.admitted(store.as_deref(), &repo, lanes[index].rows) {
                     entry.listed = Some(Listed {
                         ordinal: found.len(),
                         after: Position(lanes.iter().map(|lane| lane.resume.clone()).collect()),
@@ -2618,7 +2743,7 @@ impl Library {
                 "local": {"status": if store.is_some() { "ok" } else { "unavailable" }},
             },
             "data": data,
-            "engine_note": plan.as_ref().map(|plan| plan.note),
+            "engine_note": plan.as_ref().map(|plan| plan.note.to_owned()).or(task_note),
             "page": {
                 "limit": limit,
                 "next_cursor": next_cursor,
@@ -3675,6 +3800,7 @@ fn apply_info(
                         }),
                 );
             }
+            mark_companion_models(entry, headers, &mut variants);
             entry.variants = Some(variants);
             entry.adapters = resolve::adapters(&info.files, headers);
             if entry.summary.is_none() {

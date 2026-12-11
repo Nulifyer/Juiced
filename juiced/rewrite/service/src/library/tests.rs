@@ -23,6 +23,9 @@ const BROKEN_REPO: &str = "fixture/Broken-GGUF";
 /// finds it.
 const KOKORO_REPO: &str = "mikkoph/kokoro-onnx";
 const MANY_REPO: &str = "fixture/Many-GGUF";
+/// A language model beside an audio encoder whose header has no context length, as in
+/// `tencent/WeMM-Embedding-Omni-0.9B-GGUF`, where the hub reports the encoder's architecture.
+const COMPANION_REPO: &str = "fixture/Omni-Embedding-GGUF";
 const ADAPTER_REPO: &str = "fixture/Qwen4-35B-A3B-Uncensored-GGUF";
 const DRAFT_REPO: &str = "fixture/Draft-GGUF";
 const TEXT_ONLY: &[&str] = &[ADAPTER_REPO, DRAFT_REPO, "fixture/umt5-xxl-encoder-gguf"];
@@ -588,6 +591,21 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                     .text("general.architecture", "kokoro")
                     .file(10, 2_000),
             )],
+        ),
+        (
+            COMPANION_REPO,
+            vec![
+                file(
+                    "audio.gguf",
+                    Gguf::new(4)
+                        .text("general.architecture", "wemm_audio")
+                        .file(11, 2_000),
+                ),
+                file(
+                    "language-Q8_0.gguf",
+                    model("qwen35", "Language", 3).file(12, 6_000),
+                ),
+            ],
         ),
     ])
 }
@@ -2488,6 +2506,144 @@ async fn a_task_only_engine_lists_the_hub_repositories_laid_out_for_it() {
         ]],
         "the sidecar never stands alone"
     );
+}
+
+#[tokio::test]
+async fn a_task_browse_merges_the_listings_of_the_engines_that_serve_it() {
+    let fixture = fixture().await;
+    let trending: Value = serde_json::from_str(include_str!("fixtures/tts-trending.json")).unwrap();
+    let mut rows = trending["rows"].as_array().unwrap().clone();
+    rows.extend(recorded_listing());
+    *fixture.fake.listing.lock().unwrap() = Some(rows);
+    let library = paged_library(&fixture, 20);
+    let cases: &[(Task, &[&str], &[&str])] = &[
+        (
+            Task::Tts,
+            &["kokoros", "openmoss"],
+            &["fastrtc/kokoro-onnx", "davidchi123/kokoro"],
+        ),
+        (
+            Task::Transcription,
+            &[
+                "whisper.cpp",
+                "parakeet.cpp",
+                "moonshine",
+                "futo-transcribe.cpp",
+            ],
+            &[
+                "givia/whisper-large-v3-turbo-persian",
+                "luizhrocha/parakeet-tdt-0.6b-v3-ptBR-gguf",
+                "moonshine-ai/moonshine-streaming",
+            ],
+        ),
+    ];
+    for &(task, engines, expected) in cases {
+        let mut seen: Vec<String> = Vec::new();
+        let mut cursor = None;
+        for _ in 0..40 {
+            let result = library
+                .search(
+                    None,
+                    SearchQuery {
+                        task: Some(task),
+                        limit: Some(5),
+                        cursor: cursor.clone(),
+                        ..query("")
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(
+                result["engine_note"]
+                    .as_str()
+                    .is_some_and(|note| note.contains("merges")),
+                "{task:?}: {result}"
+            );
+            let data = result["data"].as_array().unwrap();
+            for row in data {
+                assert_eq!(row["task"], json!(task), "{row}");
+                assert!(
+                    row["quants"].as_array().unwrap().iter().any(|quant| {
+                        quant["unsupported"].is_null()
+                            && !quant["engines"].as_array().unwrap().is_empty()
+                    }),
+                    "a browse lists only what an engine runs: {row}"
+                );
+            }
+            seen.extend(
+                data.iter()
+                    .map(|row| row["repo"].as_str().unwrap().to_owned()),
+            );
+            match result["page"]["next_cursor"].as_str() {
+                Some(next) => {
+                    assert_eq!(next.split('~').count(), engines.len() + 1, "{next}");
+                    if result["page"]["partial"] == false {
+                        assert_eq!(data.len(), 5, "a full page is exact");
+                    }
+                    cursor = Some(next.to_owned());
+                }
+                None => break,
+            }
+        }
+        let unique: BTreeSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), seen.len(), "no page repeats a row: {seen:?}");
+        for repo in expected {
+            assert!(
+                seen.iter().any(|id| id == repo),
+                "{task:?} lists {repo}: {seen:?}"
+            );
+        }
+        for engine in engines {
+            let alone = library
+                .search(
+                    None,
+                    SearchQuery {
+                        task: Some(task),
+                        engine: Some((*engine).to_owned()),
+                        limit: Some(20),
+                        ..query("")
+                    },
+                )
+                .await
+                .unwrap();
+            for repo in ids(&alone) {
+                assert!(
+                    seen.iter().any(|id| id == repo),
+                    "{task:?} lists what {engine} lists alone: {repo}"
+                );
+            }
+        }
+    }
+    assert!(
+        !fixture.fake.queries.lock().unwrap().iter().any(|sent| sent
+            .get("search")
+            .is_some_and(|text| text == "kokoro")
+            && sent.contains_key("pipeline_tag")),
+        "an engine's listing sends its own query, without the task's pipeline tag"
+    );
+}
+
+#[tokio::test]
+async fn a_companion_gguf_without_a_context_length_has_no_engine() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let result = library
+        .search(
+            None,
+            SearchQuery {
+                repo: Some(COMPANION_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let row = entry(&result, COMPANION_REPO);
+    let encoder = quant(row, "audio.gguf");
+    assert_eq!(encoder["unsupported"], "no_engine", "{row}");
+    assert_eq!(encoder["engines"], json!([]));
+    let language = quant(row, "language-Q8_0.gguf");
+    assert!(language["unsupported"].is_null(), "{row}");
+    assert_eq!(language["engines"][0], "llama.cpp");
 }
 
 #[tokio::test]
