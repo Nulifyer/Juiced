@@ -2470,10 +2470,13 @@ impl Manager {
                 limit: AtomicU64::new(config.resident_budget_bytes),
                 used: AtomicU64::new(0),
             }),
+            // FastFlowLM 1.0.15 closes connections idle for 5 s; a pooled one reused as it
+            // closes fails the request, and loopback connections are cheap to reopen.
             client: reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(2))
+                .pool_idle_timeout(Duration::from_secs(4))
                 .build()?,
             startup_timeout: Duration::from_millis(config.startup_timeout_ms),
             startup_wait: Duration::from_millis(config.admission.startup.wait_ms),
