@@ -1276,6 +1276,17 @@ impl Manager {
                     )
                 })?,
         };
+        if engine != Engine::LlamaCpp && companion_arguments.iter().any(|flag| flag == "--ple") {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "engine_table_unsupported",
+                format!(
+                    "This model's n-gram table is a separate file, which only llama.cpp loads (--ple). {} can't run it; choose llama.cpp.",
+                    engine.name()
+                ),
+            )
+            .into());
+        }
         let (snapshot, inventory) = self.host().await?;
         let packages = self.package_inventory().await?;
         let mut installed = crate::engines::installed_packages(&packages);

@@ -1598,6 +1598,14 @@ async fn a_linked_split_with_a_separate_table_launches_with_it() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert_eq!(refused["error"]["code"], code, "{refused}");
     }
+    let (status, refused) = server
+        .post(
+            "juiced/models/add",
+            json!({"path": first, "table": table, "id": "ik", "engine": "ik_llama.cpp"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"]["code"], "engine_table_unsupported", "{refused}");
     let (status, added) = server
         .post(
             "juiced/models/add",

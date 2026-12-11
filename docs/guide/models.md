@@ -70,7 +70,9 @@ with the loading policy you want.
    the quant's size and fit leave it out. **Download** shows the total. A build
    that keeps the table inside its own file has its fit marked **(estimate)**:
    its size still counts the table, and its fit leaves out a table sized from
-   the other builds' table files.
+   the other builds' table files. A model whose table is a separate file
+   outside Juiced's store, such as one added from a folder, runs on llama.cpp
+   only: other engines can't load a separate table file.
    If Hugging Face limits requests or a header can't be read, a note says the
    files are sorted by name only and when to retry.
    For a GGUF quant, **The model card suggests** lists the flags from the
