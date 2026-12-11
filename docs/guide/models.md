@@ -26,15 +26,35 @@ with the loading policy you want.
    and hardware filters to each page Hugging Face returns and reads up to three
    pages to fill one. Results load 12 repositories at a time; when there are
    more, the count reads **First 12 models** and **Show more** loads the next
-   page. When Juiced stops reading before it found 12, the count reads, for
-   example, **3 matches so far**, and **Show more** searches on. **Search more**
-   appears when nothing matched yet. **Clear filters** keeps the order.
+   page, which starts right after the last row shown. When Juiced stops reading
+   before it found 12, the count reads, for example, **3 matches so far**, and
+   **Show more** searches on. **Search more** appears when nothing matched yet.
+   **Clear filters** keeps the order.
 
    With an engine filter, results show only files that engine runs: its model
    formats, its task, and for Strata only GGUFs of its one architecture. The
    detail panel's **Runs on** lists every engine that can run a quant. When
    there is a choice, **Engine** starts on the filter's engine, and Juiced
    offers to install it on download if it is missing.
+
+   Hugging Face can't filter by the files some engines load, so for those
+   engines Juiced searches differently and keeps what fits:
+
+   - **whisper.cpp** and **Parakeet**: repositories tagged `whisper.cpp` or
+     `parakeet.cpp`, with whisper.cpp's ggml `.bin` files or Parakeet GGUFs.
+     A repository without the tag shows up when you search for it by name.
+   - **Kokoro**, **Moonshine**, **FUTO transcribe** and **OpenMOSS**: ONNX or
+     GGUF repositories named for the engine, laid out the way it loads them,
+     such as a Kokoro model beside its `voices` pack.
+   - **ACE-Step**, **ThinkSound** and **TRELLIS**: repositories laid out like a
+     file set Juiced knows, including mirrors and copies in other folders.
+
+   The info button next to the count says how the search was made. When nothing
+   matches, the empty list says it instead.
+
+   Some EXL3 publishers keep each bitrate on its own branch. Such a row reads,
+   for example, **4 bitrates on branches**. **View** reads the branches and opens
+   the model on the bitrate that fits this machine best.
 3. Each result is one row: the repository, one quant with its size and a fit dot,
    and one action. Hugging Face lists file names without sizes, so a row first
    shows an estimate, such as **≈ 4.0 GiB est.**, worked out from the
