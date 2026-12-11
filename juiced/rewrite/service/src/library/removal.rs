@@ -136,6 +136,7 @@ impl Library {
                 outcome: super::FollowUpOutcome::default(),
             }),
             released: false,
+            removed: false,
         };
         self.pulls
             .lock()

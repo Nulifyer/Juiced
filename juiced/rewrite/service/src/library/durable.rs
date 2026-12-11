@@ -189,6 +189,7 @@ fn restored(saved: SavedPull, store: &ArtifactStore) -> PullRecord {
             .and_then(|kind| serde_json::from_value(serde_json::Value::String(kind)).ok()),
         follow_up: saved.follow_up,
         released: false,
+        removed: false,
     }
 }
 

@@ -3762,6 +3762,7 @@ async fn resuming_a_failed_pull_continues_its_dropped_part_and_its_follow_up() {
                 outcome: FollowUpOutcome::failed("download_failed", "The download didn't finish."),
             }),
             released: false,
+            removed: false,
         })));
     assert_eq!(library.pull_view("failedpull").unwrap()["state"], "failed");
     let resumed = library.resume_pull(store.clone(), "failedpull").unwrap();
@@ -4334,6 +4335,108 @@ async fn removing_a_download_cancels_it_and_deletes_only_its_own_files() {
     let freed = library.remove_pull(store.clone(), &id).await.unwrap();
     assert!(freed["freed_bytes"].as_u64().unwrap() > 0, "{freed}");
     assert!(store.presence(&digests).unwrap().artifacts.is_empty());
+}
+
+/// Data files under the store's directory, by path, with their sizes: its manifest, lock and
+/// header cache left out.
+fn stored_files(root: &std::path::Path) -> BTreeMap<String, u64> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for item in std::fs::read_dir(&directory).unwrap().flatten() {
+            let path = item.path();
+            let metadata = item.metadata().unwrap();
+            if metadata.is_dir() {
+                pending.push(path);
+            } else if !item.file_name().to_string_lossy().ends_with(".json")
+                && !item.file_name().to_string_lossy().ends_with(".lock")
+            {
+                found.insert(path.display().to_string(), metadata.len());
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_removed_queued_pull_never_starts_and_a_removed_running_one_leaves_no_file() {
+    let fixture = fixture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let split = |expected_generation| PullRequest {
+        repo: SPLIT_REPO.into(),
+        file: Some("Split-Q4_K_M-00001-of-00003.gguf".into()),
+        files: None,
+        revision: None,
+        expected_generation,
+        then: None,
+        skip_projector: true,
+    };
+    let empty = stored_files(directory.path());
+    hold(&fixture, true);
+    let running = library
+        .pull(store.clone(), split(store.generation()))
+        .await
+        .unwrap();
+    assert_eq!(running["files"][2]["state"], "queued", "{running}");
+    let mut tiny = tiny_pull();
+    tiny.expected_generation = store.generation();
+    let queued = library.pull(store.clone(), tiny).await.unwrap();
+    assert_eq!(queued["files"][0]["state"], "queued", "{queued}");
+    let queued = queued["pull"].as_str().unwrap().to_owned();
+    let removed = library.remove_pull(store.clone(), &queued).await.unwrap();
+    assert_eq!(removed["freed_bytes"], 0);
+    hold(&fixture, false);
+    let running = running["pull"].as_str().unwrap().to_owned();
+    assert_eq!(wait_for_pull(&library, &running).await["state"], "complete");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let tiny = BTreeSet::from([digest(&fake_bytes(SINGLE_REPO, "Tiny-Q4_K_M.gguf"))]);
+    let presence = store.presence(&tiny).unwrap();
+    assert!(presence.artifacts.is_empty(), "the removed pull downloaded");
+    assert!(
+        presence.jobs.is_empty(),
+        "the removed pull started: {:?}",
+        presence.jobs
+    );
+    library.remove_pull(store.clone(), &running).await.unwrap();
+    assert_eq!(stored_files(directory.path()), empty);
+
+    hold(&fixture, true);
+    let running = library
+        .pull(store.clone(), split(store.generation()))
+        .await
+        .unwrap();
+    assert_eq!(running["files"][2]["state"], "queued", "{running}");
+    let running = running["pull"].as_str().unwrap().to_owned();
+    library.remove_pull(store.clone(), &running).await.unwrap();
+    hold(&fixture, false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let parts: BTreeSet<String> = (1..=3)
+        .map(|part| {
+            digest(&fake_bytes(
+                SPLIT_REPO,
+                &format!("Split-Q4_K_M-0000{part}-of-00003.gguf"),
+            ))
+        })
+        .collect();
+    let presence = store.presence(&parts).unwrap();
+    assert!(presence.artifacts.is_empty());
+    assert!(
+        presence
+            .jobs
+            .values()
+            .flatten()
+            .all(|job| !job.writer_active
+                && matches!(job.state, JobState::Cancelled | JobState::Complete)),
+        "{:?}",
+        presence.jobs
+    );
+    assert_eq!(
+        stored_files(directory.path()),
+        empty,
+        "a partial file stayed"
+    );
 }
 
 #[test]

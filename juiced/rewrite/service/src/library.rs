@@ -947,6 +947,9 @@ struct PullRecord {
     /// Finished with nothing left to do here: it asked for no model, or one made another
     /// way runs its files.
     released: bool,
+    /// Removed by the operator. Its driver holds the record past its removal and may be
+    /// starting a queued part as it is removed, so it stops and cancels what it started.
+    removed: bool,
 }
 
 impl PullRecord {
@@ -1768,6 +1771,7 @@ impl Library {
                         "This download is finishing. Wait for it before removing it.",
                     ));
                 }
+                record.removed = true;
                 Ok((
                     record
                         .parts
@@ -1784,24 +1788,7 @@ impl Library {
                     "No library acquisition with this identifier is retained.",
                 ))
             })?;
-        let others: BTreeSet<String> = self
-            .pulls
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .iter()
-            .flat_map(|record| {
-                let record = record.lock().unwrap_or_else(|error| error.into_inner());
-                // A finished download that is no longer listed claims nothing.
-                if record.id == id || record.settled() {
-                    return Vec::new();
-                }
-                record
-                    .parts
-                    .iter()
-                    .map(|part| part.request.expected_sha256.clone())
-                    .collect()
-            })
-            .collect();
+        let others = self.claimed_by_others(id);
         let poll = self.poll;
         let owned: BTreeSet<String> = digests.difference(&others).cloned().collect();
         let cancel = {
@@ -1872,6 +1859,73 @@ impl Library {
         self.forget_saved(id);
         self.invalidate_local();
         Ok(json!({"pull": id, "removed": true, "freed_bytes": freed}))
+    }
+
+    /// The digests the downloads other than `id` still claim.
+    fn claimed_by_others(&self, id: &str) -> BTreeSet<String> {
+        self.pulls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .flat_map(|record| {
+                let record = record.lock().unwrap_or_else(|error| error.into_inner());
+                // A finished download that is no longer listed claims nothing.
+                if record.id == id || record.settled() {
+                    return Vec::new();
+                }
+                record
+                    .parts
+                    .iter()
+                    .map(|part| part.request.expected_sha256.clone())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Cancels the transfers a removed download's driver started after its removal and deletes
+    /// what they wrote, unless another download claims the file.
+    async fn discard_started(
+        &self,
+        store: &Arc<ArtifactStore>,
+        id: &str,
+        started: Vec<(String, String)>,
+    ) {
+        let others = self.claimed_by_others(id);
+        for (job, digest) in started {
+            if others.contains(&digest) {
+                continue;
+            }
+            for _ in 0..REMOVE_ATTEMPTS {
+                let store = store.clone();
+                let (job, digest) = (job.clone(), digest.clone());
+                let settled = tokio::task::spawn_blocking(move || match store.job(&job) {
+                    Ok(view) => match view.state {
+                        JobState::Cancelled => {
+                            let _ = store.forget_job(&job, view.revision);
+                            true
+                        }
+                        JobState::Complete => {
+                            let _ = store.forget_job(&job, view.revision);
+                            let _ = store.remove(&digest, store.generation());
+                            true
+                        }
+                        JobState::Cancelling => false,
+                        _ => {
+                            let _ = store.cancel(&job, view.revision);
+                            false
+                        }
+                    },
+                    Err(_) => true,
+                })
+                .await
+                .unwrap_or(true);
+                if settled {
+                    break;
+                }
+                tokio::time::sleep(self.poll).await;
+            }
+        }
+        self.invalidate_local();
     }
 
     pub fn dismiss_pull(&self, id: &str) -> Result<Value, ApiError> {
@@ -3397,6 +3451,7 @@ impl Library {
                 outcome: FollowUpOutcome::default(),
             }),
             released: false,
+            removed: false,
         }));
         let view = {
             let record = record.lock().unwrap_or_else(|error| error.into_inner());
@@ -3420,7 +3475,7 @@ impl Library {
             }
             let snapshot: Vec<(usize, PartStatus, DownloadRequest)> = {
                 let record = record.lock().unwrap_or_else(|error| error.into_inner());
-                if record.terminal() {
+                if record.removed || record.terminal() {
                     self.finished.notify_one();
                     return;
                 }
@@ -3457,22 +3512,44 @@ impl Library {
             }
             let publish = {
                 let mut record = record.lock().unwrap_or_else(|error| error.into_inner());
-                let changed = updates.iter().any(|(index, status)| {
+                if record.removed {
+                    let started: Vec<(String, String)> = updates
+                        .iter()
+                        .filter_map(|(index, status)| match status {
+                            PartStatus::Job { id, .. } => Some((
+                                id.clone(),
+                                record.parts[*index].request.expected_sha256.clone(),
+                            )),
+                            _ => None,
+                        })
+                        .collect();
+                    Err((record.id.clone(), started))
+                } else {
+                    let changed = updates.iter().any(|(index, status)| {
                     !matches!(
                         (&record.parts[*index].status, status),
                         (PartStatus::Job { id: left, state: a, .. }, PartStatus::Job { id: right, state: b, .. })
                             if left == right && a == b
                     )
                 });
-                for (index, status) in updates {
-                    record.parts[index].status = status;
+                    for (index, status) in updates {
+                        record.parts[index].status = status;
+                    }
+                    if changed {
+                        self.persist(&record);
+                    }
+                    Ok((record.state().0 == "publishing")
+                        .then(|| record.set.as_ref().map(|set| set.specification.clone()))
+                        .flatten())
                 }
-                if changed {
-                    self.persist(&record);
+            };
+            let publish = match publish {
+                Ok(publish) => publish,
+                Err((id, started)) => {
+                    self.discard_started(&store, &id, started).await;
+                    self.finished.notify_one();
+                    return;
                 }
-                (record.state().0 == "publishing")
-                    .then(|| record.set.as_ref().map(|set| set.specification.clone()))
-                    .flatten()
             };
             if let Some(specification) = publish {
                 let state = match verify_parts(&store, &specification).await {
@@ -3483,7 +3560,9 @@ impl Library {
                 if let Some(set) = &mut record.set {
                     set.state = state;
                 }
-                self.persist(&record);
+                if !record.removed {
+                    self.persist(&record);
+                }
                 self.finished.notify_one();
                 return;
             }
