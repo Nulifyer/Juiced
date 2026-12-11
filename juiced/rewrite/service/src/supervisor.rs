@@ -2490,31 +2490,15 @@ impl Manager {
     }
 
     /// Gives the library the memory its host rule sizes default variants against: the
-    /// largest GPU's addressable memory and system memory.
+    /// largest GPU's model memory and the host's memory ceiling for models.
     pub async fn refresh_library_host(&self) {
-        let Ok(bytes) = self.system_info().await else {
+        let Ok(snapshot) = self.hardware.snapshot().await else {
             return;
         };
-        let Ok(system) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return;
-        };
-        let gpu_bytes = system["devices"]["gpus"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|gpu| {
-                let vram = gpu["vram_total_bytes"].as_u64();
-                let shared = (gpu["integrated"] == true)
-                    .then(|| gpu["gtt_total_bytes"].as_u64())
-                    .flatten();
-                (vram.is_some() || shared.is_some())
-                    .then(|| vram.unwrap_or(0).saturating_add(shared.unwrap_or(0)))
-            })
-            .max()
-            .filter(|bytes| *bytes > 0);
+        let (gpu_bytes, ram_bytes) = snapshot.report.model_memory();
         self.library.note_host(crate::library::resolve::Host {
             gpu_bytes,
-            ram_bytes: system["devices"]["memory"]["total_bytes"].as_u64(),
+            ram_bytes,
         });
     }
 

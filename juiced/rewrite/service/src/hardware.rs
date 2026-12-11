@@ -340,6 +340,54 @@ pub struct Memory {
     pub total_bytes: Option<u64>,
     pub available_bytes: Option<u64>,
     pub source: &'static str,
+    /// The service's memory limit when it runs under one (a container or a systemd
+    /// `MemoryMax=`): the tightest cgroup v2 `memory.max` from its group up to the root.
+    pub limit_bytes: Option<u64>,
+    /// What is left under that limit, with page cache the kernel can drop counted as free.
+    pub limit_available_bytes: Option<u64>,
+    pub limit_source: Option<&'static str>,
+}
+
+impl Memory {
+    /// The most memory models may use: host memory, or the service's limit when lower.
+    pub fn ceiling_bytes(&self) -> Option<u64> {
+        match (
+            self.total_bytes.filter(|bytes| *bytes > 0),
+            self.limit_bytes,
+        ) {
+            (Some(total), Some(limit)) => Some(total.min(limit)),
+            (total, limit) => total.or(limit),
+        }
+    }
+}
+
+impl Gpu {
+    /// Memory a model can occupy on this GPU. An integrated GPU uses its dedicated carve-out
+    /// and the shared (GTT) pool together; the carve-out is reserved by firmware and missing
+    /// from the host's memory total, so the two do not overlap. A discrete GPU's shared pool
+    /// is host memory reached over PCIe, so only its own memory counts. A reading of zero is
+    /// no reading: some drivers report 0 for an integrated GPU's dedicated memory.
+    pub fn model_bytes(&self) -> Option<u64> {
+        let dedicated = self.vram_total_bytes.filter(|bytes| *bytes > 0);
+        let shared = (self.integrated == Some(true))
+            .then_some(self.gtt_total_bytes)
+            .flatten()
+            .filter(|bytes| *bytes > 0);
+        match (dedicated, shared) {
+            (None, None) => None,
+            (dedicated, shared) => Some(dedicated.unwrap_or(0).saturating_add(shared.unwrap_or(0))),
+        }
+    }
+}
+
+impl HostReport {
+    /// The largest GPU's model memory and the memory ceiling for models on the host.
+    pub fn model_memory(&self) -> (Option<u64>, Option<u64>) {
+        (
+            self.devices.gpus.iter().filter_map(Gpu::model_bytes).max(),
+            self.devices.memory.ceiling_bytes(),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -508,6 +556,9 @@ impl HostReport {
                     total_bytes: None,
                     available_bytes: None,
                     source: "unavailable",
+                    limit_bytes: None,
+                    limit_available_bytes: None,
+                    limit_source: None,
                 },
                 gpus: Vec::new(),
                 npus: Vec::new(),

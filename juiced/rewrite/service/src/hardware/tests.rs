@@ -1100,3 +1100,156 @@ fn strix_halo_reports_why_the_gfx1150_hybrid_bundle_is_unavailable() {
     );
     assert_eq!(recommended(&inventory, "flm"), Some("npu"));
 }
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+#[test]
+fn a_cgroup_v2_memory_limit_is_the_ceiling_for_models() {
+    let tree = strix_host(true);
+    tree.file("proc/self/cgroup", "0::/system.slice/juiced.service\n")
+        .file("sys/fs/cgroup/system.slice/memory.max", "max\n")
+        .file(
+            "sys/fs/cgroup/system.slice/juiced.service/memory.max",
+            format!("{}\n", 8 * GIB),
+        )
+        .file(
+            "sys/fs/cgroup/system.slice/juiced.service/memory.current",
+            format!("{}\n", 5 * GIB),
+        )
+        .file(
+            "sys/fs/cgroup/system.slice/juiced.service/memory.stat",
+            format!(
+                "anon 1073741824\nfile 4294967296\ninactive_file {}\n",
+                3 * GIB
+            ),
+        );
+    let memory = report(&tree).devices.memory;
+    assert_eq!(memory.total_bytes, Some(32763640 * 1024));
+    assert_eq!(memory.limit_bytes, Some(8 * GIB));
+    assert_eq!(memory.limit_source, Some("cgroup-v2"));
+    assert_eq!(
+        memory.limit_available_bytes,
+        Some(6 * GIB),
+        "dropping page cache counts as free"
+    );
+    assert_eq!(memory.ceiling_bytes(), Some(8 * GIB));
+}
+
+#[test]
+fn the_tightest_cgroup_level_wins_and_a_container_namespace_reads_its_root() {
+    let nested = strix_host(true);
+    nested
+        .file("proc/self/cgroup", "0::/machine.slice/juiced\n")
+        .file(
+            "sys/fs/cgroup/machine.slice/memory.max",
+            format!("{}\n", 6 * GIB),
+        )
+        .file(
+            "sys/fs/cgroup/machine.slice/memory.current",
+            format!("{}\n", GIB),
+        )
+        .file(
+            "sys/fs/cgroup/machine.slice/juiced/memory.max",
+            format!("{}\n", 12 * GIB),
+        )
+        .file(
+            "sys/fs/cgroup/machine.slice/juiced/memory.current",
+            format!("{}\n", GIB),
+        );
+    let memory = report(&nested).devices.memory;
+    assert_eq!(memory.limit_bytes, Some(6 * GIB));
+    assert_eq!(memory.limit_available_bytes, Some(5 * GIB));
+
+    let container = strix_host(true);
+    container
+        .file("proc/self/cgroup", "0::/\n")
+        .file("sys/fs/cgroup/memory.max", format!("{}\n", 4 * GIB))
+        .file("sys/fs/cgroup/memory.current", format!("{}\n", GIB));
+    assert_eq!(
+        report(&container).devices.memory.ceiling_bytes(),
+        Some(4 * GIB)
+    );
+}
+
+#[test]
+fn disagreeing_memory_readings_resolve_to_the_smaller_and_never_underflow() {
+    let tree = strix_host(true);
+    tree.file("proc/self/cgroup", "0::/juiced\n")
+        .file("sys/fs/cgroup/juiced/memory.max", format!("{}\n", 64 * GIB))
+        .file(
+            "sys/fs/cgroup/juiced/memory.current",
+            format!("{}\n", 70 * GIB),
+        );
+    let memory = report(&tree).devices.memory;
+    assert_eq!(
+        memory.ceiling_bytes(),
+        memory.total_bytes,
+        "a limit above host memory does not raise the ceiling"
+    );
+    assert_eq!(memory.limit_available_bytes, Some(0));
+
+    let unlimited = strix_host(true);
+    unlimited
+        .file("proc/self/cgroup", "0::/user.slice\n")
+        .file("sys/fs/cgroup/user.slice/memory.max", "max\n");
+    let memory = report(&unlimited).devices.memory;
+    assert_eq!(memory.limit_bytes, None);
+    assert_eq!(memory.ceiling_bytes(), memory.total_bytes);
+}
+
+#[test]
+fn an_integrated_radeon_counts_dedicated_and_shared_memory_together() {
+    let small_carveout = report(&strix_host(true));
+    let gpu = &small_carveout.devices.gpus[0];
+    assert_eq!(gpu.integrated, Some(true));
+    assert_eq!(gpu.model_bytes(), Some(536870912 + 16685121536));
+
+    let large_carveout = strix_host(true);
+    large_carveout
+        .file(
+            "sys/class/drm/card1/device/mem_info_vram_total",
+            format!("{}\n", 16 * GIB),
+        )
+        .file(
+            "sys/class/drm/card1/device/mem_info_gtt_total",
+            format!("{}\n", 8 * GIB),
+        )
+        .file(
+            "proc/meminfo",
+            "MemTotal: 16000000 kB\nMemAvailable: 12000000 kB\n",
+        );
+    let host = report(&large_carveout);
+    assert_eq!(
+        host.model_memory(),
+        (Some(24 * GIB), Some(16000000 * 1024)),
+        "the firmware carve-out is outside MemTotal, so GPU memory can exceed it"
+    );
+}
+
+#[test]
+fn a_zero_dedicated_reading_falls_back_to_the_shared_pool() {
+    let tree = strix_host(true);
+    tree.file("sys/class/drm/card1/device/mem_info_vram_total", "0\n")
+        .file("sys/class/drm/card1/device/mem_info_vram_used", "0\n");
+    assert_eq!(
+        report(&tree).devices.gpus[0].model_bytes(),
+        Some(16685121536)
+    );
+}
+
+#[test]
+fn a_discrete_gpu_counts_only_its_own_memory_and_a_cgroup_leaves_gpu_memory_alone() {
+    let rtx = report(&rtx_host());
+    assert_eq!(rtx.model_memory().0, Some(16303 * 1024 * 1024));
+
+    let uma = strix_host(true);
+    uma.file("proc/self/cgroup", "0::/\n")
+        .file("sys/fs/cgroup/memory.max", format!("{}\n", 8 * GIB))
+        .file("sys/fs/cgroup/memory.current", "0\n");
+    let host = report(&uma);
+    assert_eq!(
+        host.model_memory(),
+        (Some(536870912 + 16685121536), Some(8 * GIB)),
+        "GTT is not charged to the memory cgroup, so the GPU pool keeps its size"
+    );
+}
