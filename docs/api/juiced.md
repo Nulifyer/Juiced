@@ -811,6 +811,11 @@ worker). `overridden` lists, in order, the values lower sources would have
 passed. Private values are shown as `(private port)` and `(cache folder)`, and
 the model as its file name. A model registered before Juiced recorded its own
 choices reports its saved arguments as `operator` with a reason that says so.
+Companion flags have their own rows: `-md` and the drafter's `--spec-type` are
+`repo`, with the drafter's kind under an `operator` or `tune` `--spec-type` that
+replaces it; `--lora` and `--lora-scaled` (shown as `NAME:SCALE`) are
+`operator`; and with the `vision` setting off, `--no-mmproj` is `operator` with
+the left-out `--mmproj` in `overridden`.
 
 `placement` reports how a llama.cpp mixture-of-experts model is split between
 GPU and system memory:
@@ -823,8 +828,11 @@ GPU and system memory:
 | `kept` | `source` (`operator`, `tune` or `recipe`) set the placement, so Juiced leaves it |
 | `unavailable` | `code` is `fit_params_unavailable`, `fit_params_failed` or `fit_params_path_encoding`; the model starts with every layer on the GPU |
 
-Each status carries a `reason`. `GET /v1/models/{model}/fit` returns the same
-`placement` and estimates memory with it.
+Each status carries a `reason`. `llama-fit-params` sizes the model alone, so
+Juiced raises its `--fit-target` margin (1024 MiB per device by default) by the
+bytes of the drafter, the adapter and, unless `vision` is off, the projector.
+`GET /v1/models/{model}/fit` returns the same `placement` and estimates memory
+with it.
 
 `card` is `null` unless the model runs on llama-server and its Hugging Face
 repository is known. Otherwise it is the

@@ -148,6 +148,7 @@ mod tests {
         config::ModelSpec,
         engines::memory::parse_fit_placement,
         launch_provenance::{Placement, Source},
+        library::quant::DraftKind,
         profiles::{DeclaredContext, ModelShape},
     };
     use fit::{PlacementPlan, placement_outcome, placement_plan};
@@ -381,6 +382,145 @@ mod tests {
                 .unwrap();
         assert_eq!(unchanged.find("-ngl").unwrap().value.as_deref(), Some("25"));
         assert_eq!(unchanged.find("--fit"), None);
+    }
+
+    fn companions(
+        kind: Option<DraftKind>,
+        replaced: Option<DraftKind>,
+        drop_projector: bool,
+    ) -> crate::companions::Launch {
+        let appended = |flag, member: &str, suffix: &str| crate::companions::Appended {
+            flag,
+            member: member.into(),
+            suffix: suffix.into(),
+        };
+        crate::companions::Launch {
+            appended: vec![
+                appended("-md", "dflash-Model-Q8_0.gguf", ""),
+                appended("--lora-scaled", "Model-LoRA-F16.gguf", ":0.5"),
+            ],
+            draft_kind: kind,
+            replaced_kind: replaced,
+            drop_projector,
+        }
+    }
+
+    fn readable(spec: &mut ModelSpec, directory: &std::path::Path) {
+        spec.model_file = directory.join("model.gguf");
+        std::fs::write(
+            &spec.model_file,
+            crate::library::test_gguf::Gguf::model("qwen3", None, 0)
+                .u32("qwen3.block_count", 24)
+                .header(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn companion_flags_carry_their_source_and_reason() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registered = spec(&[], 25, Some(25));
+        readable(&mut registered, directory.path());
+        let rows = crate::profiles::preview(
+            &registered,
+            &Placement::NotApplicable,
+            &companions(Some(DraftKind::Dflash), None, false),
+        )
+        .unwrap();
+        let drafter = rows.find("-md").unwrap();
+        assert_eq!(drafter.source, Source::Repo);
+        assert!(
+            drafter.reason.contains("dflash-Model-Q8_0.gguf"),
+            "{drafter:?}"
+        );
+        let kind = rows.find("--spec-type").unwrap();
+        assert_eq!(
+            (kind.value.as_deref(), kind.source),
+            (Some("draft-dflash"), Source::Repo)
+        );
+        let adapter = rows.find("--lora-scaled").unwrap();
+        assert_eq!(adapter.source, Source::Operator);
+        assert!(adapter.reason.contains("scale 0.5"), "{adapter:?}");
+        assert_eq!(
+            crate::launch_provenance::display(adapter.value.as_deref().unwrap(), "m.gguf"),
+            "Model-LoRA-F16.gguf:0.5"
+        );
+        assert!(
+            rows.arguments()
+                .iter()
+                .all(|row| !row.reason.starts_with("Juiced adds this when it starts")),
+            "no companion row is left unexplained"
+        );
+
+        let saved = spec(&["--spec-type", "draft-mtp"], 25, Some(25));
+        let rows = crate::profiles::preview(
+            &saved,
+            &Placement::NotApplicable,
+            &companions(None, Some(DraftKind::Dflash), false),
+        )
+        .unwrap();
+        let kind = rows.find("--spec-type").unwrap();
+        assert_eq!(
+            (kind.value.as_deref(), kind.source),
+            (Some("draft-mtp"), Source::Operator)
+        );
+        assert_eq!(kind.overridden[0].value.as_deref(), Some("draft-dflash"));
+        assert_eq!(kind.overridden[0].source, Source::Repo);
+
+        let mut tuned = spec(&[], 25, Some(25));
+        readable(&mut tuned, directory.path());
+        tuned.tuned = Some(crate::config::TunedLaunch {
+            arguments: vec!["--spec-type".into(), "draft-mtp".into()],
+            runtime_package: None,
+            measured_at_ms: 0,
+            measurements: Value::Null,
+        });
+        let rows = crate::profiles::preview(
+            &tuned,
+            &Placement::NotApplicable,
+            &companions(Some(DraftKind::Dflash), None, false),
+        )
+        .unwrap();
+        let kind = rows.find("--spec-type").unwrap();
+        assert_eq!(
+            (kind.value.as_deref(), kind.source),
+            (Some("draft-mtp"), Source::Tune)
+        );
+        assert!(
+            kind.overridden
+                .iter()
+                .any(|layer| layer.source == Source::Repo
+                    && layer.value.as_deref() == Some("draft-dflash")),
+            "{kind:?}"
+        );
+    }
+
+    #[test]
+    fn text_only_lists_the_projector_it_leaves_out() {
+        let text_only = spec(
+            &["--mmproj", "{member:mmproj-F16.gguf}", "--no-mmproj"],
+            25,
+            Some(25),
+        );
+        let rows = crate::profiles::preview(
+            &text_only,
+            &Placement::NotApplicable,
+            &crate::companions::Launch {
+                drop_projector: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.find("--mmproj"), None);
+        let switch = rows.find("--no-mmproj").unwrap();
+        assert_eq!(switch.source, Source::Operator);
+        assert!(switch.reason.contains("text only"), "{switch:?}");
+        assert_eq!(switch.overridden.len(), 1);
+        assert_eq!(switch.overridden[0].source, Source::Repo);
+        assert_eq!(
+            switch.overridden[0].value.as_deref(),
+            Some("{member:mmproj-F16.gguf}")
+        );
     }
 
     #[test]

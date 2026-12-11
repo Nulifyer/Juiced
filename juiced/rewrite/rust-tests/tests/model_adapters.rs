@@ -101,6 +101,27 @@ async fn an_adapter_of_the_models_architecture_attaches_rescales_and_detaches() 
     let view = companions(&server).await;
     assert_eq!(view["adapter"]["bytes"], right.bytes.len(), "{view}");
     assert_eq!(view["adapter"]["scale"], 0.5);
+    let (status, launch) = server
+        .json(
+            Method::GET,
+            "/v1/models/adapter-model/launch",
+            None,
+            server.admin_key(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{launch}");
+    let row = launch["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["flag"] == "--lora-scaled")
+        .unwrap_or_else(|| panic!("{launch}"));
+    assert_eq!(row["source"], "operator", "{row}");
+    assert!(row["value"].as_str().unwrap().ends_with(":0.5"), "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("attached"),
+        "{row}"
+    );
 
     let (status, error) = server
         .post("models/adapter-model/adapter", json!({"scale": 9.0}))

@@ -179,6 +179,12 @@ came from and why:
 When one source replaces another, the replaced value shows underneath, for
 example **Model file said 131072** under a context you set to 8192.
 
+A drafter shows as `-md` from **Model repository**, with the `--spec-type` its
+kind needs. If your settings or Tune set `--spec-type` instead, the drafter's
+kind shows underneath. An adapter you attached shows as `--lora` or
+`--lora-scaled` from **Your setting**. With **Image input** off, `--no-mmproj`
+shows as **Your setting** with the projector it leaves out underneath.
+
 Models added before this release don't have a record of what Juiced chose when
 it added them. Their arguments show as **Your setting** with a note that some
 may be Juiced's own.
@@ -205,6 +211,9 @@ above the list, such as **Experts split with system memory**.
 - The placement depends on the memory free when the model starts, so it can
   differ from one load to the next. Juiced reuses a measurement for 30 seconds.
 - ik_llama.cpp has no `llama-fit-params`, so its models keep their launch as is.
+- `llama-fit-params` sizes the model alone. Juiced widens the memory it leaves
+  free on each GPU (`--fit-target`) by the drafter, the adapter and, unless
+  **Image input** is off, the projector, so they fit beside the placement.
 
 The memory estimate above the settings uses the same placement.
 
