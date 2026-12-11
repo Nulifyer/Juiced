@@ -322,6 +322,7 @@ fn model_defaults(
     bindings: &VerifiedLaunchBindings,
     arguments: &[String],
     effective: Option<&crate::profiles::LaunchOptions>,
+    drafter: Option<crate::library::quant::DraftKind>,
 ) -> Vec<crate::engines::memory::DefaultEntry> {
     let profile = &spec.execution_profile;
     if profile.native_model_id().is_some() || !spec.juiced_defaults {
@@ -347,6 +348,7 @@ fn model_defaults(
         declared.architecture.as_deref(),
         slots,
     )
+    .with_drafter(drafter)
     .with_tuned(spec.current_tuning())
     .apply(&mut arguments.to_vec());
     if profile.adapter == Provider::IkLlamaCpp {
@@ -511,8 +513,36 @@ impl LaunchPlan {
         } else {
             None
         };
-        let model_defaults =
-            model_defaults(spec, &bindings, template.arguments(), effective.as_ref());
+        let slots = effective
+            .as_ref()
+            .and_then(|options| options.parallel_slots)
+            .map_or(u64::from(spec.max_inflight), u64::from);
+        let attached = bindings
+            .artifact
+            .as_ref()
+            .map(|artifact| artifact.companions())
+            .unwrap_or_default();
+        let target_architecture = attached
+            .iter()
+            .any(|(_, role, _)| *role == crate::artifacts::ArtifactRole::DraftModel)
+            .then(|| crate::companions::read_header(bindings.model.path()))
+            .flatten()
+            .and_then(|header| header.architecture);
+        let companion_launch = crate::companions::launch(
+            profile.adapter,
+            template.arguments(),
+            slots,
+            &attached,
+            target_architecture.as_deref(),
+            spec.adapter_scale,
+        );
+        let model_defaults = model_defaults(
+            spec,
+            &bindings,
+            template.arguments(),
+            effective.as_ref(),
+            companion_launch.draft_kind,
+        );
         let managed_cache = profile.adapter.llama_server() && !template.has_cache_binding();
         let managed_prompt_cache = profile.adapter.llama_server()
             && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram");
@@ -565,6 +595,16 @@ impl LaunchPlan {
             digest.update(entry.flag.as_bytes());
             digest.update(b"=");
             digest.update(entry.value.as_deref().unwrap_or_default().as_bytes());
+        }
+        if companion_launch.drop_projector {
+            digest.update(b"\0juiced-launch-text-only-v1\0");
+        }
+        for appended in &companion_launch.appended {
+            digest.update(b"\0juiced-launch-companion-v1\0");
+            digest.update(appended.flag.as_bytes());
+            digest.update(b"=");
+            digest.update(appended.member.as_bytes());
+            digest.update(appended.suffix.as_bytes());
         }
         for companion in &spec.companions {
             let metadata = std::fs::metadata(&companion.path)
@@ -779,6 +819,24 @@ impl LaunchPlan {
                 members: &members,
             })
             .map_err(|error| Error::new(error.code, error.message))?;
+        if companion_launch.drop_projector {
+            args = crate::companions::without_projector(args);
+        }
+        for appended in &companion_launch.appended {
+            let member = members
+                .iter()
+                .find(|member| member.name == appended.member)
+                .ok_or_else(|| {
+                    Error::new(
+                        "artifact_set_binding_mismatch",
+                        "An attached companion is missing from the retained artifact set.",
+                    )
+                })?;
+            args.extend([
+                appended.flag.to_owned(),
+                format!("{}{}", member.path, appended.suffix),
+            ]);
+        }
         for entry in &model_defaults {
             args.push(entry.flag.clone());
             args.extend(entry.value.clone());

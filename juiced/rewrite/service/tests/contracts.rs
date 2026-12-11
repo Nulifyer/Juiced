@@ -37,6 +37,7 @@ impl Harness {
             artifact: None,
             artifact_set: None,
             previous_artifact_set: None,
+            adapter_scale: None,
             execution_profile: juiced_service::execution_profile::ExecutionProfile::from_legacy(
                 Default::default(),
                 None,

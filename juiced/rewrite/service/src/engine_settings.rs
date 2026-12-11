@@ -259,7 +259,20 @@ const CTX_CHECKPOINTS: Setting = Setting {
     advanced: true,
 };
 
+/// Off leaves the attached vision projector out of the launch and its memory out of the
+/// reservation; Juiced writes llama.cpp's own `--no-mmproj`.
+const VISION: Setting = Setting {
+    key: "vision",
+    group: "execution",
+    label: "Image input",
+    help: "Off runs the model as text only: its vision projector stays on disk and out of memory. Only models with a projector use it.",
+    flag: crate::companions::TEXT_ONLY,
+    kind: Kind::Disable,
+    advanced: false,
+};
+
 const LLAMA: &[Setting] = &[
+    VISION,
     CACHE_RAM,
     Setting {
         key: "cache_reuse",
@@ -275,6 +288,7 @@ const LLAMA: &[Setting] = &[
 
 /// ik_llama.cpp has no `--cache-reuse`; its own CPU and MoE paths add settings.
 const IK_LLAMA: &[Setting] = &[
+    VISION,
     CACHE_RAM,
     CTX_CHECKPOINTS,
     Setting {
@@ -749,6 +763,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
 fn aliases(flag: &str) -> &'static [&'static str] {
     match flag {
         "--cache-ram" => &["-cram"],
+        "--no-mmproj" => &["--no-mmproj-auto"],
         "--ctx-checkpoints" => &["-ctxcp", "--swa-checkpoints", "-ctx-ckpt"],
         "--run-time-repack" => &["-rtr"],
         "--mla-use" => &["-mla"],

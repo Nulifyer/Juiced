@@ -952,7 +952,9 @@ pub fn companion_arguments(
             let mut arguments = Vec::new();
             for companion in companions {
                 match companion.role {
-                    ArtifactRole::WeightShard => {}
+                    ArtifactRole::WeightShard
+                    | ArtifactRole::DraftModel
+                    | ArtifactRole::Adapter => {}
                     ArtifactRole::Projector
                         if !arguments.iter().any(|argument| argument == "--mmproj") =>
                     {

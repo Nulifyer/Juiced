@@ -607,3 +607,59 @@ fn a_memory_mapped_table_reserves_no_gpu_or_system_memory() {
         "the metadata estimate floors a fit that left the table out"
     );
 }
+
+#[test]
+fn an_attached_drafter_sets_its_spec_type_unless_tune_or_the_operator_chose_one() {
+    use crate::library::quant::DraftKind;
+    let defaults = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 1)
+        .with_drafter(Some(DraftKind::Dflash));
+    assert!(!defaults.mtp, "the drafter replaces the embedded head");
+    let mut args: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
+    defaults.apply(&mut args);
+    let joined = args.join(" ");
+    assert!(joined.contains("--spec-type draft-dflash"), "{joined}");
+    assert!(!joined.contains("draft-mtp"), "{joined}");
+    assert!(!joined.contains("--spec-draft-n-max"), "{joined}");
+
+    let mut operator: Vec<String> = ["--model", "{model}", "--spec-type", "draft-mtp"]
+        .map(str::to_owned)
+        .into();
+    defaults.apply(&mut operator);
+    assert_eq!(
+        operator
+            .iter()
+            .filter(|argument| *argument == "--spec-type")
+            .count(),
+        1
+    );
+    assert!(operator.join(" ").contains("--spec-type draft-mtp"));
+
+    let tuned = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 1)
+        .with_tuned(&["--spec-type".into(), "draft-eagle3".into()])
+        .with_drafter(Some(DraftKind::Dflash));
+    let entries = tuned.entries();
+    let spec: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.flag == "--spec-type")
+        .collect();
+    assert_eq!(spec[0].value.as_deref(), Some("draft-eagle3"));
+    let mut tuned_args: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
+    tuned.apply(&mut tuned_args);
+    assert!(tuned_args.join(" ").contains("--spec-type draft-eagle3"));
+    assert!(!tuned_args.join(" ").contains("draft-dflash"));
+}
+
+#[test]
+fn a_drafter_reserves_its_file_its_own_context_and_a_workspace() {
+    let plan = Plan::new(32768, 1, true);
+    let file = 500 * MIB;
+    let sidecar = drafter_bytes(Some(&qwen35moe()), Some("qwen35moe"), file, true, &plan);
+    let separate = drafter_bytes(Some(&dense_llama()), Some("llama"), file, false, &plan);
+    let unknown = drafter_bytes(None, Some("dflash"), file, false, &plan);
+    assert!(
+        sidecar > file + DRAFT_WORKSPACE,
+        "an MTP sidecar keeps its draft layers' cache"
+    );
+    assert!(separate > sidecar, "a separate drafter caches every layer");
+    assert_eq!(unknown, file + file / 4 + DRAFT_WORKSPACE);
+}

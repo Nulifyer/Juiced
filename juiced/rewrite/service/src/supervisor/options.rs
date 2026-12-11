@@ -666,8 +666,15 @@ impl Manager {
         }
         let restart = self.restart_needed(&worker, &mut state, apply)?;
         let budget = (!self.memory_protected()).then_some(self.budget.limit());
+        let companion_worker = worker.clone();
+        let parent = self
+            .config_path
+            .parent()
+            .expect("configuration parent")
+            .to_owned();
         let (replacement, previous) = self
             .replace_local_profile(worker, state, move |spec| {
+                let text_only = crate::companions::text_only(&spec.execution_profile.args);
                 let before = crate::engine_settings::values(adapter, &spec.execution_profile.args);
                 let old_cache = cache_bytes(adapter, &spec.model_file, &spec.execution_profile.args, &before);
                 spec.execution_profile.args =
@@ -690,6 +697,15 @@ impl Manager {
                         ));
                     }
                     spec.resident_bytes = resident;
+                }
+                // Leaving the projector out, or bringing it back, moves a llama.cpp reservation.
+                if text_only != crate::companions::text_only(&spec.execution_profile.args)
+                    && let Some((_, corrected)) = super::fit::formula_reservation(
+                        &spec.resolved(&parent),
+                        Some(&companion_worker),
+                    )
+                {
+                    spec.resident_bytes = corrected;
                 }
                 // Protected request profiles fix their slot count, so only the plain budget
                 // lets the admission slots follow the engine's parallel requests.
