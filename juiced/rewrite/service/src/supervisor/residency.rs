@@ -743,6 +743,8 @@ mod tests {
             vision: false,
             loading_started_unix_ms: None,
             last_load_ms: None,
+            forced_load: None,
+            engine_support: None,
         }
     }
 

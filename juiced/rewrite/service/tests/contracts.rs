@@ -511,6 +511,137 @@ async fn startup_failure_and_timeout_release_reservations_for_retry() {
     }
 }
 
+/// A llama.cpp registration whose engine prints `message` to stderr and exits during load.
+#[cfg(unix)]
+fn exiting_llama(config: &mut Config, directory: &std::path::Path, message: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = directory.join("llama-server");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"{message}\" >&2\nexit 1\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let model = &mut config.models[0];
+    model.juiced_defaults = false;
+    model.execution_profile = juiced_service::execution_profile::ExecutionProfile::from_legacy(
+        juiced_service::config::Provider::LlamaCpp,
+        None,
+        Default::default(),
+        script.to_string_lossy().into(),
+        vec![
+            "--model".into(),
+            "{model}".into(),
+            "--port".into(),
+            "{port}".into(),
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_engine_that_does_not_know_the_architecture_is_named_as_the_reason() {
+    let scripts = tempfile::tempdir().unwrap();
+    let h = Harness::configured(|config| {
+        exiting_llama(
+            config,
+            scripts.path(),
+            "llama_model_load: error loading model: error loading model architecture: unknown model architecture: 'zeta9'",
+        )
+    });
+    let error = h.manager.load("one").await.unwrap_err();
+    assert_eq!(error.code, "engine_unsupported_model");
+    assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error.message,
+        "This llama.cpp build can't run zeta9. A newer build may."
+    );
+    assert_eq!(h.manager.resources()["reserved_bytes"], 0);
+    let view = h.manager.catalog().await;
+    assert_eq!(view[0].error, Some("engine_unsupported_model"));
+    assert!(
+        view[0].engine_support.is_none(),
+        "a registration without an engine package records no build to warn about"
+    );
+    h.manager.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_engine_exit_without_a_recognised_reason_stays_a_startup_failure() {
+    let scripts = tempfile::tempdir().unwrap();
+    let h = Harness::configured(|config| {
+        exiting_llama(
+            config,
+            scripts.path(),
+            "ggml_vulkan: Device memory allocation of size 8589934592 failed.",
+        )
+    });
+    assert_eq!(
+        h.manager.load("one").await.unwrap_err().code,
+        "worker_not_ready"
+    );
+    h.manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn load_anyway_overrules_the_memory_estimate_and_records_it() {
+    let h = Harness::configured(|config| {
+        config.resident_budget_bytes = 64;
+        config.models[0].policy = Policy::Hot;
+    });
+    assert!(h.manager.load("one").await.unwrap().loaded);
+    let refused = h.manager.load("two").await.unwrap_err();
+    assert_eq!(refused.code, "resident_budget");
+    let (status, body) = h
+        .call(
+            "/v1/load",
+            Some(json!({"model": "two", "load_anyway": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["loaded"], true);
+    assert_eq!(body["forced_load"]["reasons"], json!(["memory_estimate"]));
+    assert_eq!(body["forced_load"]["reservation_bytes"], 64);
+    assert_eq!(body["forced_load"]["free_bytes"], 0);
+    assert_eq!(h.manager.resources()["reserved_bytes"], 128);
+    let models = h.manager.catalog().await;
+    assert!(models[0].forced_load.is_none());
+    assert!(models[1].forced_load.is_some());
+    h.manager.unload("two").await.unwrap();
+    assert_eq!(h.manager.resources()["reserved_bytes"], 64);
+    assert!(h.manager.catalog().await[1].forced_load.is_none());
+    let (status, body) = h
+        .call(
+            "/v1/load",
+            Some(json!({"model_name": "two", "load_anyway": "yes"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    h.manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn load_anyway_does_not_skip_hard_limits() {
+    let h = Harness::configured(|config| {
+        config.models[0].policy = Policy::Disabled;
+        config.models[1].model_file.set_file_name("missing.gguf");
+    });
+    let (status, body) = h
+        .call(
+            "/v1/load",
+            Some(json!({"model": "one", "load_anyway": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "model_disabled");
+    assert_eq!(
+        h.manager.load_with("two", true).await.unwrap_err().code,
+        "missing_weights"
+    );
+    assert_eq!(h.manager.resources()["reserved_bytes"], 0);
+}
+
 #[tokio::test]
 async fn slow_startup_keeps_catalog_and_other_workers_responsive() {
     let h = Harness::configured(|config| {

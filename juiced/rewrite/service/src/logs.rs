@@ -337,6 +337,25 @@ impl LogBuffer {
         }
     }
 
+    /// The last `limit` retained lines one worker generation wrote, oldest first.
+    pub fn worker_lines(&self, model: &str, generation: u64, limit: usize) -> Vec<String> {
+        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let mut lines: Vec<String> = inner
+            .lines
+            .iter()
+            .rev()
+            .filter(|line| {
+                line.generation == Some(generation)
+                    && line.model.as_deref() == Some(model)
+                    && matches!(line.stream, Stream::Stdout | Stream::Stderr)
+            })
+            .take(limit)
+            .map(|line| line.text.clone())
+            .collect();
+        lines.reverse();
+        lines
+    }
+
     pub fn capture<R: Read + Send + 'static>(
         self: &Arc<Self>,
         origin: Origin,
