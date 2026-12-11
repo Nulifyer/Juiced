@@ -239,7 +239,18 @@ impl Manager {
         tokio::spawn(async move {
             let result = manager.change_runtime_selection(&id, expected_revision, change, restart).await;
             activity.finish();
-            result
+            let (mut view, start) = result?;
+            if let Some(worker) = start {
+                match manager.restart_worker(&worker).await {
+                    Ok(()) => view["restarted"] = serde_json::json!(true),
+                    Err(error) => {
+                        view["restarted"] = serde_json::json!(false);
+                        view["restart_error"] =
+                            serde_json::json!({"code": error.code, "message": error.message});
+                    }
+                }
+            }
+            Ok(view)
         }).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "runtime_revision_interrupted", "Runtime revision publication was interrupted. Refresh the saved model before retrying."))?
     }
 
@@ -249,7 +260,7 @@ impl Manager {
         expected_revision: u64,
         change: RuntimeChange,
         restart: bool,
-    ) -> Result<serde_json::Value, ApiError> {
+    ) -> Result<(serde_json::Value, Option<Arc<Worker>>), ApiError> {
         let worker = self.worker(id)?;
         let mut state = worker.state.clone().lock_owned().await;
         self.ensure_registered(&worker)?;
@@ -380,10 +391,11 @@ impl Manager {
                 return Err(error);
             }
         };
-        if restart && (stopped || policy == Policy::Hot) {
-            let _ = self.restart_worker(&replacement).await;
-        }
+        let start = (restart && (stopped || policy == Policy::Hot)).then_some(replacement);
         if outcome.warning {
+            if let Some(worker) = &start {
+                let _ = self.restart_worker(worker).await;
+            }
             self.verify_storage().await?;
             return Err(ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -391,7 +403,7 @@ impl Manager {
                 "Runtime selection committed but directory durability is unconfirmed. Refresh before retrying.",
             ));
         }
-        self.runtime_selection(id).await
+        Ok((self.runtime_selection(id).await?, start))
     }
 }
 

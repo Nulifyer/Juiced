@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 const RETAINED_JOBS: usize = 16;
 const MAX_ARCHIVE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const STAGING: &str = "engine-staging";
+const MOVE_BUSY_RETRY: Duration = Duration::from_secs(2);
+const MOVE_BUSY_ATTEMPTS: u32 = 30;
 
 #[derive(Clone, Serialize)]
 pub(super) struct JobStatus {
@@ -26,6 +28,8 @@ pub(super) struct JobStatus {
     moved_models: Vec<String>,
     /// Models that stayed on their build, with the reason.
     skipped_models: Vec<Value>,
+    /// Moved models that did not start again on the new build, with the reason.
+    restart_failed_models: Vec<Value>,
 }
 
 pub(super) struct EngineJob {
@@ -69,6 +73,7 @@ impl EngineJob {
             "error": status.error, "started_at_unix_ms": self.started_at_unix_ms,
             "moved_models": status.moved_models,
             "skipped_models": status.skipped_models,
+            "restart_failed_models": status.restart_failed_models,
             "finished_at_unix_ms": status.finished_at_unix_ms,
         })
     }
@@ -138,6 +143,7 @@ impl EngineJobs {
                 finished_at_unix_ms: None,
                 moved_models: Vec::new(),
                 skipped_models: Vec::new(),
+                restart_failed_models: Vec::new(),
             }),
         });
         while jobs.len() >= RETAINED_JOBS {
@@ -503,6 +509,7 @@ impl Manager {
                 manager.engine_updated(running.build.engine, running.build.backend);
                 let mut moved = Vec::new();
                 let mut skipped = Vec::new();
+                let mut restart_failed = Vec::new();
                 for from_package in previous.iter().filter(|previous| *previous != package) {
                     if let Ok(reply) = manager
                         .switch_engine_models(EngineSwitch {
@@ -519,11 +526,19 @@ impl Manager {
                                 .filter_map(|model| model.as_str().map(str::to_owned)),
                         );
                         skipped.extend(reply["skipped"].as_array().into_iter().flatten().cloned());
+                        restart_failed.extend(
+                            reply["restart_failed"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .cloned(),
+                        );
                     }
                 }
                 running.update(|status| {
                     status.moved_models = moved;
                     status.skipped_models = skipped;
+                    status.restart_failed_models = restart_failed;
                 });
                 manager.resume_native_adoption();
                 manager.retry_local_models();
@@ -1834,9 +1849,9 @@ impl Manager {
         }
     }
 
-    /// Moves every model that runs on `from_package` to `to_package`, unloading idle models
-    /// first. Models serving requests or kept loaded by the Hot policy stay where they are and
-    /// are reported with the reason.
+    /// Moves every model that runs on `from_package` to `to_package`. A loaded or Hot model
+    /// restarts on the new build; one that fails to start is reported in `restart_failed`.
+    /// A model serving requests is retried until it is idle, then reported in `skipped`.
     pub async fn switch_engine_models(
         self: &Arc<Self>,
         request: EngineSwitch,
@@ -1861,17 +1876,41 @@ impl Manager {
             .collect();
         let mut moved = Vec::new();
         let mut skipped = Vec::new();
+        let mut restart_failed = Vec::new();
         for id in models {
-            let result = async {
-                let revision = self.runtime_selection(&id).await?["revision"]
-                    .as_u64()
-                    .unwrap_or_default();
-                self.move_runtime(id.clone(), revision, request.to_package.clone())
-                    .await
+            let mut result = Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "worker_busy",
+                "The model stayed busy, so it keeps its build. Move it later.",
+            ));
+            for _ in 0..MOVE_BUSY_ATTEMPTS {
+                let revision = match self.runtime_selection(&id).await {
+                    Ok(selection) => selection["revision"].as_u64().unwrap_or_default(),
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
+                };
+                result = self
+                    .move_runtime(id.clone(), revision, request.to_package.clone())
+                    .await;
+                match &result {
+                    Err(error)
+                        if matches!(error.code, "worker_busy" | "preparation_pending")
+                            && !self.shutting_down.load(Ordering::Acquire) =>
+                    {
+                        tokio::time::sleep(MOVE_BUSY_RETRY).await;
+                    }
+                    _ => break,
+                }
             }
-            .await;
             match result {
-                Ok(_) => moved.push(id),
+                Ok(view) => {
+                    if let Some(error) = view.get("restart_error") {
+                        restart_failed.push(json!({"model": id, "code": error["code"], "message": error["message"]}));
+                    }
+                    moved.push(id);
+                }
                 Err(error) => {
                     skipped.push(json!({"model": id, "code": error.code, "message": error.message}))
                 }
@@ -1879,7 +1918,7 @@ impl Manager {
         }
         Ok(json!({
             "from_package": request.from_package, "to_package": request.to_package,
-            "moved": moved, "skipped": skipped,
+            "moved": moved, "skipped": skipped, "restart_failed": restart_failed,
         }))
     }
 

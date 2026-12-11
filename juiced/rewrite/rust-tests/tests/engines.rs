@@ -2521,6 +2521,7 @@ async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() 
         "{job}"
     );
     assert_eq!(job["skipped_models"], json!([]), "{job}");
+    assert_eq!(job["restart_failed_models"], json!([]), "{job}");
     let newer = job["package"].as_str().unwrap().to_owned();
     assert_ne!(newer, tested);
     let (status, hot) = server
