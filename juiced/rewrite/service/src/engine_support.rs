@@ -133,7 +133,17 @@ pub struct Failure {
 
 impl Failure {
     /// What the operator reads: the build, what it could not read, and that a newer one may.
+    fn same_case(&self, other: &Failure) -> bool {
+        self.package == other.package
+            && self.architecture == other.architecture
+            && (other.architecture.is_some() || self.model == other.model)
+    }
+
     pub fn message(&self, display: &str) -> String {
+        format!("{} A newer build may.", self.reason(display))
+    }
+
+    pub fn reason(&self, display: &str) -> String {
         let build = match &self.version {
             Some(version) => format!(
                 "This {display} build (version {})",
@@ -161,7 +171,7 @@ impl Failure {
                 self.detail
             ),
         };
-        format!("{build} {what}. A newer build may.")
+        format!("{build} {what}.")
     }
 }
 
@@ -215,11 +225,7 @@ impl Support {
     /// Keeps `failure`, replacing an earlier one of the same build and architecture.
     pub fn record(&self, failure: Failure, root: Option<&crate::storage::DirectoryLease>) {
         let mut failures = self.lock();
-        failures.retain(|known| {
-            !(known.package == failure.package
-                && known.architecture == failure.architecture
-                && (failure.architecture.is_some() || known.model == failure.model))
-        });
+        failures.retain(|known| !known.same_case(&failure));
         failures.push(failure);
         let excess = failures.len().saturating_sub(MAXIMUM_ENTRIES);
         failures.drain(..excess);
@@ -252,6 +258,16 @@ impl Support {
     }
 
     /// Forgets every failure of one engine backend, once a newer build of it installs.
+    /// Drops a refusal the build has since been seen to overcome.
+    pub fn forget(&self, failure: &Failure, root: Option<&crate::storage::DirectoryLease>) {
+        let mut failures = self.lock();
+        let before = failures.len();
+        failures.retain(|known| !known.same_case(failure));
+        if failures.len() != before {
+            Self::save(&failures, root);
+        }
+    }
+
     pub fn forget_backend(
         &self,
         engine: &str,
@@ -480,6 +496,12 @@ mod tests {
         support.record(failure("pkg-a", None, "loose"), None);
         assert!(support.lookup("pkg-a", None, "loose").is_some());
         assert!(support.lookup("pkg-a", None, "other").is_none());
+        support.record(failure("pkg-a", Some("gemma9"), "three"), None);
+        support.forget(&failure("pkg-a", Some("gemma9"), "loaded-anyway"), None);
+        assert!(
+            support.lookup("pkg-a", Some("gemma9"), "three").is_none(),
+            "a build that ran the architecture after all no longer refuses it"
+        );
         support.forget_backend("llama.cpp", "rocm", None);
         assert_eq!(support.failures().len(), 2);
         support.forget_backend("llama.cpp", "vulkan", None);
@@ -492,6 +514,10 @@ mod tests {
         assert_eq!(
             known.message("llama.cpp"),
             "This llama.cpp build (version b13046) can't run qwen9. A newer build may."
+        );
+        assert_eq!(
+            known.reason("llama.cpp"),
+            "This llama.cpp build (version b13046) can't run qwen9."
         );
         known.kind = Kind::Argument;
         known.detail = "--ple".into();

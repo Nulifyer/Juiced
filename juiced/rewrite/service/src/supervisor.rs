@@ -4110,9 +4110,10 @@ impl Manager {
                 }
                 self.verify_storage().await?;
                 let mut forced = Vec::new();
-                if let Some(failure) = self.known_engine_failure(worker) {
+                let refusal = self.known_engine_failure(worker);
+                if let Some(failure) = &refusal {
                     if !load_anyway {
-                        return Err(self.engine_unsupported(&failure).await);
+                        return Err(self.engine_unsupported(failure).await);
                     }
                     forced.push("engine_support");
                 }
@@ -4149,6 +4150,9 @@ impl Manager {
                     .unwrap_or_else(|| deadline.into_std())
                     .min(deadline.into_std());
                 self.start_prepared(worker, &mut state, preparation, dispatch_deadline).await?;
+                if let Some(failure) = &refusal {
+                    self.engine_support.forget(failure, self.config_root.as_ref());
+                }
                 if !forced.is_empty()
                     && let Some(run) = state.running.as_mut()
                 {

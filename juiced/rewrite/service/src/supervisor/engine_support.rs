@@ -189,6 +189,7 @@ impl Manager {
         let checked = self.engine_updates.view()["checked_at_unix_ms"].is_u64();
         let mut message = failure.message(&display(&failure.engine));
         if update.is_null() && checked {
+            message = failure.reason(&display(&failure.engine));
             message.push_str(" No newer build is published.");
             if let Some(other) = others.first() {
                 message.push_str(&format!(
