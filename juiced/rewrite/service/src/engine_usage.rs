@@ -13,6 +13,9 @@ pub struct Observation {
     pub prompt_processed_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
+    /// Tokens one request could hold on the worker that served it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
 }
 
 impl Observation {
@@ -162,6 +165,7 @@ pub fn observe(tail: &[u8]) -> Observation {
             .as_ref()
             .and_then(|timings| count(timings, &["cache_n"]))
             .or(detailed_cache),
+        context_tokens: None,
     }
 }
 
@@ -187,6 +191,7 @@ mod tests {
                 prompt_tokens_per_second: Some(812.5),
                 prompt_processed_tokens: Some(26),
                 cached_tokens: Some(4),
+                context_tokens: None,
             }
         );
     }
@@ -205,6 +210,7 @@ mod tests {
                 prompt_tokens_per_second: None,
                 prompt_processed_tokens: Some(5),
                 cached_tokens: Some(2),
+                context_tokens: None,
             }
         );
     }

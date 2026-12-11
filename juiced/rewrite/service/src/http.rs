@@ -2165,6 +2165,12 @@ pub(crate) async fn forward_request(
     )
     .await
 }
+
+type ReplyRewrites = (
+    Option<crate::model_rename::ModelRename>,
+    Option<crate::response_context::Annotator>,
+);
+
 pub(crate) async fn forward_prioritized(
     manager: Arc<Manager>,
     body: Bytes,
@@ -2222,6 +2228,11 @@ pub(crate) async fn forward_prioritized(
         crate::config::Provider::Vllm => Some("--max-model-len"),
         crate::config::Provider::Sglang => Some("--context-length"),
         _ => None,
+    };
+    let context_capacity = if lease.adapter().llama_server() {
+        manager.slot_context(lease.model_id()).await
+    } else {
+        context_flag.and_then(|flag| crate::vllm::context_argument(lease.worker_arguments(), flag))
     };
     if let Some(flag) = context_flag
         && let Some(prepared) = crate::vllm::prepare_request(
@@ -2302,14 +2313,29 @@ pub(crate) async fn forward_prioritized(
         crate::config::Provider::MistralRs | crate::config::Provider::ExLlamaV3
     )
     .then(|| crate::model_rename::ModelRename::new(&requested));
+    let context = (status.is_success()
+        && matches!(operation, Operation::Chat | Operation::Completion))
+    .then(|| {
+        crate::response_context::Annotator::new(
+            content_type.as_ref().and_then(|value| value.to_str().ok()),
+            context_capacity,
+        )
+    })
+    .flatten();
     let tracked = stream::unfold(
-        (upstream.bytes_stream(), lease, false, tail, rename),
-        move |(mut upstream, mut lease, failed, mut tail, mut rename): (
+        (
+            upstream.bytes_stream(),
+            lease,
+            false,
+            tail,
+            (rename, context),
+        ),
+        move |(mut upstream, mut lease, failed, mut tail, (mut rename, mut context)): (
             _,
             RequestLease,
             bool,
             Option<crate::engine_usage::Tail>,
-            Option<crate::model_rename::ModelRename>,
+            ReplyRewrites,
         )| async move {
             if failed {
                 return None;
@@ -2333,9 +2359,13 @@ pub(crate) async fn forward_prioritized(
                         Some(rename) => Bytes::from(rename.push(&bytes)),
                         None => bytes,
                     };
+                    let bytes = match context.as_mut() {
+                        Some(context) => Bytes::from(context.push(&bytes)),
+                        None => bytes,
+                    };
                     Some((
                         Ok::<_, std::io::Error>(bytes),
-                        (upstream, lease, false, tail, rename),
+                        (upstream, lease, false, tail, (rename, context)),
                     ))
                 }
                 Some(Err(timed_out)) => {
@@ -2349,12 +2379,24 @@ pub(crate) async fn forward_prioritized(
                     );
                     Some((
                         Err(std::io::Error::other("The engine response was interrupted")),
-                        (upstream, lease, true, None, None),
+                        (upstream, lease, true, None, (None, None)),
                     ))
                 }
                 None => {
                     lease.text_reply_eof();
-                    if let Some(tail) = tail {
+                    let mut held = rename
+                        .map(crate::model_rename::ModelRename::finish)
+                        .unwrap_or_default();
+                    if let Some(mut context) = context {
+                        held = context.push(&held);
+                        let numbers = context.context();
+                        held.extend(context.finish());
+                        if let Some(tail) = tail.as_mut() {
+                            let mut usage = tail.observe();
+                            usage.context_tokens = numbers.capacity_tokens;
+                            lease.observe_usage(usage);
+                        }
+                    } else if let Some(tail) = tail {
                         lease.observe_usage(tail.observe());
                     }
                     lease.finish(
@@ -2365,9 +2407,12 @@ pub(crate) async fn forward_prioritized(
                         },
                         Some(status.as_u16()),
                     );
-                    let held = rename.map(crate::model_rename::ModelRename::finish)?;
-                    (!held.is_empty())
-                        .then(|| (Ok(Bytes::from(held)), (upstream, lease, true, None, None)))
+                    (!held.is_empty()).then(|| {
+                        (
+                            Ok(Bytes::from(held)),
+                            (upstream, lease, true, None, (None, None)),
+                        )
+                    })
                 }
             }
         },

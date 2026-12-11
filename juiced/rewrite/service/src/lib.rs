@@ -56,6 +56,7 @@ pub mod realtime;
 pub mod releases;
 pub mod request_history;
 pub mod resource_profile;
+pub mod response_context;
 pub mod runtime_arguments;
 pub mod runtime_bundle;
 pub mod runtime_identity;

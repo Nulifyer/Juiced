@@ -403,6 +403,7 @@ mod tests {
                 prompt_processed_tokens: Some(4),
                 decode_tokens_per_second: Some(20.0),
                 prompt_tokens_per_second: None,
+                context_tokens: None,
             },
         );
         counters.observe(&model, &Observation::default());
