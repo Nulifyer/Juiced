@@ -3976,8 +3976,12 @@ fn apply_info(
                 entry.summary.as_ref().or(Some(&info.summary)),
                 &mut variants,
             );
-            entry.variants = Some(variants);
+            // An adapter-only repository runs no task of its own; its adapters attach to a model.
             entry.adapters = resolve::adapters(&info.files, headers);
+            if variants.is_empty() && !entry.adapters.is_empty() {
+                entry.task = None;
+            }
+            entry.variants = Some(variants);
             if entry.summary.is_none() {
                 entry.summary = Some(info.summary.clone());
             } else if let Some(summary) = &mut entry.summary {

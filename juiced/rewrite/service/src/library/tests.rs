@@ -35,6 +35,8 @@ const ASR_REPO: &str = "fixture/Speech-ASR-GGUF";
 /// Vision chat builds whose hub summary describes the projector (`clip`, no context length),
 /// as in `esatapedico/Qwen3.8-27B-NVFP4-MTP-GGUF`.
 const CLIP_SUMMARY_REPO: &str = "fixture/Vision-NVFP4-GGUF";
+/// One LoRA adapter GGUF and nothing to run, as in `LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA`.
+const LORA_ONLY_REPO: &str = "fixture/Multilingual-Fix-LoRA";
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 100;
 
@@ -619,6 +621,18 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                         .file(32, 1_000),
                 ),
             ],
+        ),
+        (
+            LORA_ONLY_REPO,
+            vec![file(
+                "multilingual-fix.gguf",
+                Gguf::new(4)
+                    .text("general.type", "adapter")
+                    .text("general.architecture", "qwen4exp")
+                    .text("adapter.type", "lora")
+                    .tensor_names(&["blk.0.attn_q.weight.lora_a", "blk.0.attn_q.weight.lora_b"])
+                    .file(36, 2_000),
+            )],
         ),
         (
             CLIP_SUMMARY_REPO,
@@ -2829,6 +2843,40 @@ async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cp
         update.files,
         ["Speech-ASR-Q8_0.gguf", "mmproj-Speech-ASR-Q8_0.gguf"]
     );
+}
+
+#[tokio::test]
+async fn an_adapter_only_repository_has_no_task_when_opened_or_named() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(vec![
+        json!({"id": LORA_ONLY_REPO, "pipeline_tag": "text-generation", "tags": ["gguf", "lora"],
+               "gguf": {"total": 9_263_616, "architecture": "qwen4exp"},
+               "siblings": [{"rfilename": "multilingual-fix.gguf"}]}),
+    ]);
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let opened = library
+        .search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some(LORA_ONLY_REPO.into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    let row = entry(&opened, LORA_ONLY_REPO);
+    assert_eq!(row["task"], Value::Null, "{row}");
+    assert_eq!(row["quants"], json!([]));
+    assert_eq!(row["adapters"][0]["file"], "multilingual-fix.gguf");
+    for text in ["multilingual", LORA_ONLY_REPO] {
+        let named = library
+            .search(Some(store.clone()), query(text))
+            .await
+            .unwrap();
+        assert_eq!(entry(&named, LORA_ONLY_REPO)["task"], Value::Null, "{named}");
+    }
 }
 
 #[tokio::test]
