@@ -134,6 +134,67 @@ limit the copy with `fields` (`context_tokens`, `threads`, `gpu_layers`,
 `parallel_slots`, `batching`, `attention`, `sampling`, `extra_args`) on
 `POST /v1/models/{model}/variants`.
 
+## See the launch command
+
+**Launch command** in Settings lists every argument the engine starts with, for
+every engine Juiced starts. A loaded model shows the command it is running;
+otherwise the list is what the next load would use. Each argument names where it
+came from and why:
+
+| Label | Source |
+|---|---|
+| **Your setting** | A launch setting, engine setting or extra argument you saved |
+| **Model file** | Something the model's file declares, such as its trained context |
+| **Model repository** | A companion file Juiced chose from the repository, such as a projector or drafter |
+| **Tested recipe** | A recipe measured for this model |
+| **Model family** | Native Juiced's default for the model's family |
+| **Measured here** | A Tune result for this machine |
+| **This machine** | A placement Juiced worked out for the memory free now |
+| **Juiced** | How Juiced starts and reaches the engine: port, host, model path, alias and cache |
+
+When one source replaces another, the replaced value shows underneath, for
+example **Model file said 131072** under a context you set to 8192.
+
+Models added before this release don't have a record of what Juiced chose when
+it added them. Their arguments show as **Your setting** with a note that some
+may be Juiced's own.
+
+### Experts that don't fit on the GPU
+
+A mixture-of-experts model (a model file with experts) that doesn't fit in GPU
+memory runs part of its experts from system memory. Before starting such a model
+on a GPU build of llama.cpp, Juiced runs the engine's `llama-fit-params` with the
+model's launch settings and passes its placement explicitly: `-ngl` for the
+layers on the GPU, `-ot` for the expert weights kept in system memory, `-ts` for
+a split across GPUs, and `--fit off` so the engine keeps that placement at load.
+**Launch command** shows a **This machine** row for each of these and a line
+above the list, such as **Experts split with system memory**.
+
+- A model that fits keeps every layer on the GPU, as before. Dense models don't
+  change.
+- GPU layers, a tensor split or `--n-cpu-moe` from your settings, a recipe or
+  Tune win, and Juiced leaves the placement to them. A recipe's own `-ot`
+  patterns, such as keeping token embeddings on the CPU, are kept alongside
+  Juiced's.
+- If `llama-fit-params` is missing or fails, the model starts with every layer
+  on the GPU as before, and the line above the list says why.
+- The placement depends on the memory free when the model starts, so it can
+  differ from one load to the next. Juiced reuses a measurement for 30 seconds.
+- ik_llama.cpp has no `llama-fit-params`, so its models keep their launch as is.
+
+The memory estimate above the settings uses the same placement.
+
+### What the model card suggests
+
+For a llama.cpp model whose Hugging Face repository Juiced knows, **The model
+card suggests** lists the flags from the `llama-server`, `llama-cli` and
+`llama-mtmd-cli` commands in the repository's README. Paths, hosts, ports, model
+names, prompts and flags llama.cpp doesn't know are left out. Each flag is marked
+**Juiced passes the same**, **Juiced passes** with Juiced's value and its source
+when they differ, or **Juiced doesn't pass this**. Juiced never applies these
+flags; to try one, add it under **Extra arguments**. Discover shows the same
+suggestions in a quant's detail panel.
+
 ## Set image defaults
 
 An image model's **Settings** tab has **Image defaults**: steps, CFG scale,

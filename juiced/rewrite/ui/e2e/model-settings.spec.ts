@@ -52,6 +52,28 @@ test("typed generation, runtime and extra arguments save to the model profile", 
   }
 });
 
+test("the launch command names where each argument came from", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.launch-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", command: fixture.command, args: [...fixture.args, "--ctx-size", "1024", "--temp", "0.9"] });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const launch = inspector.getByRole("region", { name: "Launch command" });
+    await expect(launch).toContainText("Next load");
+    const temperature = launch.getByRole("listitem").filter({ hasText: "--temp 0.9" });
+    await expect(temperature).toContainText("Your setting");
+    await expect(temperature).toContainText("Saved in the launch settings.");
+    await expect(launch.getByRole("listitem").filter({ hasText: "(private port)" })).toContainText("Juiced");
+    await expect(launch.getByRole("group", { name: "The model card suggests" })).toHaveCount(0);
+  } finally {
+    await service.remove(id);
+  }
+});
+
 test("image models edit their engine defaults", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

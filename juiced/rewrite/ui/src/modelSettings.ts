@@ -56,7 +56,7 @@ const flags: Record<TunedKey, string[]> = {
   batch_threads: ["--threads-batch", "-tb"], batch_size: ["--batch-size", "-b"], ubatch_size: ["--ubatch-size", "-ub"], flash_attention: ["--flash-attn", "-fa"], cache_type_k: ["--cache-type-k", "-ctk"], cache_type_v: ["--cache-type-v", "-ctv"],
 };
 type Applied = { flag: string; value: string | null; state: string; source: string };
-const appliedNames: Record<string, string> = { juiced: "Juiced", family: "model family", "model-file": "model file", recipe: "tested recipe", tuned: "measured here" };
+const appliedNames: Record<string, string> = { juiced: "Juiced", family: "model family", "model-file": "model file", repo: "model repository", recipe: "tested recipe", tuned: "measured here" };
 
 /** The value an empty setting runs with and where it comes from: the profile, Juiced's applied defaults, the model file, then the engine. */
 export function fallback(key: TunedKey, effective: unknown, defaults: unknown, model?: Record<string, { value: string | number; source: string } | null>, applied: readonly Applied[] = []): string {

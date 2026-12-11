@@ -53,7 +53,7 @@ pub const READ_ROUTES: [&str; 21] = [
 ];
 /// Read routes whose operator view adds process details; `Server::get` reads them as operator.
 pub const OPERATOR_DETAIL_ROUTES: [&str; 1] = ["/juiced/context"];
-pub const OPERATOR_READ_ROUTES: [&str; 31] = [
+pub const OPERATOR_READ_ROUTES: [&str; 33] = [
     "/juiced/cache/inspect",
     "/juiced/cache/sessions",
     "/juiced/requests",
@@ -71,11 +71,13 @@ pub const OPERATOR_READ_ROUTES: [&str; 31] = [
     "/models/{model}/runtime",
     "/models/{model}/variants",
     "/models/{model}/fit",
+    "/models/{model}/launch",
     "/juiced/logs",
     "/juiced/library/search",
     "/juiced/library/pulls/{pull}",
     "/juiced/library/pulls",
     "/juiced/library/local",
+    "/juiced/library/card",
     "/juiced/models/removal",
     "/juiced/aliases",
     "/juiced/residency",

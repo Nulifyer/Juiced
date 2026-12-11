@@ -64,6 +64,7 @@ impl Harness {
             companions: Vec::new(),
             juiced_defaults: true,
             tuned: None,
+            launch_origin: None,
         };
         let mut config = Config {
             schema_version: 2,

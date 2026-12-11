@@ -1339,7 +1339,10 @@ pub(crate) async fn native_register(
 ) -> Result<Json<Value>, ApiError> {
     let body = body_value(&bytes)?;
     if body.get("model_name").is_none() {
-        let Registration(spec) = decode(body)?;
+        let Registration(mut spec) = decode(body)?;
+        spec.launch_origin = Some(crate::config::LaunchOrigin {
+            arguments: Vec::new(),
+        });
         let manager = state.manager.clone();
         return tokio::spawn(async move {
             manager.register(spec).await.map(|model| Json(json!(model)))

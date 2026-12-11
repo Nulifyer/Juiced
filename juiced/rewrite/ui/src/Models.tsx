@@ -9,6 +9,7 @@ import { QuantSync } from "./QuantSync";
 import { ArtifactRevisionInspector } from "./ArtifactRevisionInspector";
 import { RuntimeInspector } from "./RuntimeInspector";
 import { ModelCheck } from "./ModelCheck";
+import { LaunchCommand } from "./LaunchCommand";
 import { ModelUpdate } from "./ModelUpdate";
 import { ModelIdle, residencyNote } from "./Residency";
 import { ModelFiles, installFailures, weightsGroup } from "./LocalModels";
@@ -365,6 +366,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
       <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden={tab !== "settings"}>
       <ContextInspector model={model} client={client} online={online} busy={busy} policyDirty={artifactDirty || runtimeDirty} onDirty={setProfileDirty} mutate={mutate} advanced={advanced} />
       <QuantSync model={model} client={client} online={online} busy={busy} blocked={dirty} />
+      {tab === "settings" && <LaunchCommand model={model} client={client} />}
       {(advanced || artifactDirty) && model.artifact_set && <ArtifactRevisionInspector model={model} local={inventory} client={client} busy={busy} online={online} otherDirty={profileDirty || runtimeDirty} onDirty={setArtifactDirty} mutate={mutate} />}
       {(advanced || runtimeDirty) && <RuntimeInspector model={model} client={client} busy={busy} online={online} otherDirty={profileDirty || artifactDirty} onDirty={setRuntimeDirty} mutate={mutate} />}
       </div>

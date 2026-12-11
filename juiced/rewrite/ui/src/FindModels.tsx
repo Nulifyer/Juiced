@@ -16,6 +16,7 @@ import { RemoveModel } from "./RemoveModel";
 import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { notify } from "./toast";
 import { useResource } from "./useResource";
+import { DiscoverCard } from "./LaunchCommand";
 
 const fit = (size: number | null, machine: Machine, engine?: string | null) => fitLabel(quantFit(size, engine, machine), engine, machine);
 /** Where a hub quant would run; one no engine takes can't run anywhere. */
@@ -452,6 +453,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
               : <p className="muted" role="status">Installing…</p>
             : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} baseEngine={quant.engines.length > 1 ? quant.engines[0] : ggufChat(model, quant) ? "llama.cpp" : undefined} preferred={engine} architecture={model.architecture} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
+        {!onNpu && /\.gguf$/i.test(quant.file) && <DiscoverCard client={client} repo={model.repo} />}
       </div>
     </aside>}
   </div>;

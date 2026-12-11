@@ -21,6 +21,7 @@ fn concrete_route(path: &str) -> &str {
         "/models/{model}/runtime" => "/models/fixture.one/runtime",
         "/models/{model}/variants" => "/models/fixture.one/variants",
         "/models/{model}/fit" => "/models/fixture.one/fit",
+        "/models/{model}/launch" => "/models/fixture.one/launch",
         "/models/{model}/check" => "/models/fixture.one/check",
         "/models/{model}/tune" => "/models/fixture.one/tune",
         "/juiced/suitability" => "/juiced/suitability?model=fixture.one",
@@ -34,6 +35,7 @@ fn concrete_route(path: &str) -> &str {
         }
         "/juiced/library/pulls/{pull}" => "/juiced/library/pulls/00000000000000000000000000000000",
         "/juiced/library/search" => "/juiced/library/search?q=qwen3",
+        "/juiced/library/card" => "/juiced/library/card?repo=fixture/Card-GGUF",
         "/docs/{*page}" => "/docs/api/openai",
         _ => path,
     }

@@ -270,6 +270,7 @@ define_routes! {
     (get, "/models/{model}/variants", model_variants, "operator"),
     (post, "/models/{model}/variants", model_variants_sync, "operator"),
     (get, "/models/{model}/fit", model_fit, "operator"),
+    (get, "/models/{model}/launch", model_launch, "operator"),
     (get, "/models/{model}/check", model_check_view, "read"),
     (post, "/models/{model}/check", model_check_run, "operator"),
     (get, "/models/{model}/tune", model_tune_view, "read"),
@@ -335,6 +336,7 @@ define_routes! {
     (post, "/juiced/library/pulls/{pull}", library_pull_action, "operator"),
     (get, "/juiced/library/pulls", library_pulls, "operator"),
     (get, "/juiced/library/local", library_local, "operator"),
+    (get, "/juiced/library/card", library_card, "operator"),
     (post, "/juiced/library/local/delete", library_local_delete, "operator"),
     (get, "/juiced/storage", storage_view, "read"),
     (post, "/juiced/storage/reclaim", storage_reclaim, "operator"),
@@ -645,6 +647,18 @@ async fn library_search(
     state.manager.refresh_library_host().await;
     let result = state.manager.library().search(store, query).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardQuery {
+    repo: String,
+}
+async fn library_card(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<CardQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let card = state.manager.library().card(&query.repo).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(card)))
 }
 async fn library_pull(
     State(state): State<AppState>,
@@ -1280,6 +1294,15 @@ async fn model_fit(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(state.manager.model_fit(&id, query).await?),
+    ))
+}
+async fn model_launch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(state.manager.launch_view(&id).await?),
     ))
 }
 async fn runtime_packages(State(state): State<AppState>) -> Result<Response, ApiError> {

@@ -455,6 +455,26 @@ other failed parts start over, and a `then` that failed with the download waits
 again. Only a failed pull resumes (409 `library_pull_not_failed`); when another
 pull of the same files already runs, the reply is 409 `library_pull_active`.
 
+### Model card suggestions
+
+`GET /v1/juiced/library/card?repo=OWNER/NAME` (operator) reads the repository's
+`README.md` at the revision Hugging Face lists and returns the flags of the
+`llama-server`, `llama-cli` and `llama-mtmd-cli` commands in its fenced code
+blocks:
+
+```json
+{"repo":"OWNER/NAME","status":"ok","commands":[{"tool":"llama-server","flags":[{"flag":"-ngl","value":"99"},{"flag":"--jinja"}]}]}
+```
+
+Only flags llama.cpp accepts as extra arguments are kept. Values that are paths,
+hosts, ports, shell variables, placeholders or model files are dropped with their
+flag, and so are prompt and conversation flags. At most 8 commands with 32 flags
+are returned. `status` is `ok`, `none` (no README or no commands) or
+`unavailable` with a `code` such as `huggingface_rate_limited`. Results are
+cached for an hour, and a Hugging Face rate limit is respected. The token is
+sent only to the Hugging Face origin. A malformed `repo` returns 400
+`invalid_repo`. Juiced never applies these flags.
+
 ### A download becomes a model
 
 Every pull ends as a model. `then` chooses its loading policy and name:
@@ -631,6 +651,50 @@ intent does not survive a restart.
   `artifact_size_mismatch` beyond it. With no free space above the reserve the
   request returns 507 `insufficient_storage`.
 - `maximum_bytes` defaults to the expected size, or to that free-space ceiling.
+
+## Read a model's launch command
+
+`GET /v1/models/{model}/launch` (operator, under every native prefix) returns
+the model's launch command with the source of each argument: the running command
+when the model is loaded (`"source":"running"`), otherwise the one its next load
+would use (`"planned"`).
+
+```json
+{"schema_version":1,"model":"qwen","revision":4,"provider":"llama-cpp","executable":"llama-server","source":"planned","juiced_defaults":true,
+ "arguments":[{"flag":"--ctx-size","value":"8192","source":"operator","reason":"Saved in the launch settings.",
+   "overridden":[{"value":"131072","source":"header","reason":"The context the model was trained for, from its file header."}]}],
+ "placement":{"status":"not_applicable"},"card":null}
+```
+
+`source` is one of `header` (the model file), `repo` (a companion file chosen
+from the repository), `recipe`, `family`, `tune`, `hardware` (a placement Juiced
+measured on this machine), `operator` (saved launch settings, engine settings
+and extra arguments, and every argument of a model registered through
+`POST /v1/models/register`) and `engine` (how Juiced starts and reaches the
+worker). `overridden` lists, in order, the values lower sources would have
+passed. Private values are shown as `(private port)` and `(cache folder)`, and
+the model as its file name. A model registered before Juiced recorded its own
+choices reports its saved arguments as `operator` with a reason that says so.
+
+`placement` reports how a llama.cpp mixture-of-experts model is split between
+GPU and system memory:
+
+| `status` | Meaning |
+|---|---|
+| `not_applicable` | Not a mixture-of-experts model on a GPU build of llama.cpp, or Juiced defaults are off |
+| `fits` | `llama-fit-params` found room for every layer on the GPU; the launch is unchanged |
+| `applied` | Juiced passes `context`, `gpu_layers`, `tensor_split` and `overrides` from `llama-fit-params` as `-ngl`, `-ts` and `-ot`, with `--fit off` |
+| `kept` | `source` (`operator`, `tune` or `recipe`) set the placement, so Juiced leaves it |
+| `unavailable` | `code` is `fit_params_unavailable`, `fit_params_failed` or `fit_params_path_encoding`; the model starts with every layer on the GPU |
+
+Each status carries a `reason`. `GET /v1/models/{model}/fit` returns the same
+`placement` and estimates memory with it.
+
+`card` is `null` unless the model runs on llama-server and its Hugging Face
+repository is known. Otherwise it is the
+[model card suggestions](#model-card-suggestions) with each flag marked `state`:
+`same`, `differs` or `not_passed`, and `juiced` holding the `value` and `source`
+Juiced passes for that flag. An unknown model returns 404 `unknown_model`.
 
 ## Workflow jobs and stored conversations
 
