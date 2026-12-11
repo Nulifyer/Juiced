@@ -1718,6 +1718,23 @@ async fn an_engine_search_lists_only_files_that_engine_runs() {
     for entry in whisper["data"].as_array().unwrap() {
         assert_eq!(entry["task"], "transcription", "{entry}");
     }
+    let named = library
+        .search(
+            None,
+            SearchQuery {
+                engine: Some("whisper.cpp".into()),
+                ..query("whisper")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&named),
+        ["ggerganov/whisper.cpp"],
+        "a name search finds a repository without the whisper.cpp tag"
+    );
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert!(!sent.contains_key("filter"), "{sent:?}");
 }
 
 #[tokio::test]

@@ -1827,7 +1827,11 @@ impl Library {
             .collect();
         let plan = engine.and_then(engine_listing);
         let stream = match (wanted_kind, task) {
-            _ if let Some(plan) = &plan => plan.stream,
+            // A tag leaves out repositories published without it, which a name search finds.
+            _ if let Some(plan) = &plan => match plan.stream {
+                hub::Stream::Tag(_) if !text.is_empty() => hub::Stream::Any,
+                stream => stream,
+            },
             (Some(kind), _) => hub::Stream::Checkpoint(kind.hub_filter()),
             (None, Some(Task::Transcription | Task::Tts)) => hub::Stream::Any,
             (None, Some(Task::Classify)) => hub::Stream::Checkpoint("onnx"),
