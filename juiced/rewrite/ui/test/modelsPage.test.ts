@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "../src/api";
 import { pullJobs } from "../src/Downloading";
-import { diskQuant, hubQuantState, quantUsers } from "../src/FindModels";
+import { diskQuant, hubQuantState, pullId, quantUsers } from "../src/FindModels";
 import { parseSearch } from "../src/libraryData";
 import { parseLocal, parsePulls } from "../src/localLibraryData";
 import { installFailures } from "../src/LocalModels";
@@ -64,4 +64,16 @@ test("library failures read in plain words", () => {
   expect(plainError(new ApiError("The artifact state changed. Refresh the current revision before retrying.", 409, "artifact_revision_conflict"), "x")).toBe("Something else changed the library at the same time. Try again.");
   expect(plainError(new ApiError("Not enough free space for this download. Free space, then retry.", 507, "insufficient_storage"), "x")).toBe("Not enough free space for this download. Free space, then retry.");
   expect(plainError("?", "The download didn't start.")).toBe("The download didn't start.");
+});
+
+test("a downloaded set is added under its native name, else the repository's, told apart by folder or file", () => {
+  const model = (quants: unknown[]) => parseSearch({ data: [{ repo: "owner/kokoro", name: "kokoro", quants }] }).models[0]!;
+  const one = model([{ kind: "bundle", file: "onnx/model.onnx" }]);
+  expect(pullId(one, one.quants[0]!)).toBe("kokoro");
+  const named = model([{ kind: "bundle", file: "model.onnx", native_id: "Kokoro-82M" }]);
+  expect(pullId(named, named.quants[0]!)).toBe("Kokoro-82M");
+  const folders = model([{ kind: "bundle", file: "q4/ss_flow.gguf" }, { kind: "bundle", file: "q8/ss_flow.gguf" }]);
+  expect(folders.quants.map((entry) => pullId(folders, entry))).toEqual(["kokoro-q4", "kokoro-q8"]);
+  const files = model([{ kind: "bundle", file: "kokoro-v1.0.onnx" }, { kind: "bundle", file: "kokoro-v1.1-zh.onnx" }]);
+  expect(files.quants.map((entry) => pullId(files, entry))).toEqual(["kokoro-kokoro-v1.0", "kokoro-kokoro-v1.1-zh"]);
 });

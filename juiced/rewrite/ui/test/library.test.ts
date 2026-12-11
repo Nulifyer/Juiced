@@ -184,3 +184,14 @@ test("the engine filter lists every engine and each file names the engines that 
   ], installed: [{ engine: "llama.cpp" }] };
   expect(searchEngineOptions(engines)).toEqual([["llama.cpp", "llama.cpp (GGUF)"], ["whisper.cpp", "whisper.cpp (whisper GGML) · not installed"]]);
 });
+
+test("an engine search says how it was made, and a repository with bitrates on branches names them", () => {
+  const result = parseSearch({ engine_note: "Juiced lists repositories tagged whisper.cpp.", page: { next_cursor: "3.c1" }, data: [
+    { repo: "a/bits-exl3", metadata: "listing", branches: ["3.0bpw", "4.0bpw", 7], quants: [] },
+    { repo: "a/plain", quants: [] },
+  ] });
+  expect([result.engineNote, result.next]).toEqual(["Juiced lists repositories tagged whisper.cpp.", "3.c1"]);
+  expect(result.models.map((item) => item.branches)).toEqual([["3.0bpw", "4.0bpw"], null]);
+  expect(parseSearch({ data: [] }).engineNote).toBeNull();
+  expect(mergePages([result, { ...result, engineNote: null, models: [] }])!.engineNote, "the first page's note stays").toBe(result.engineNote);
+});
