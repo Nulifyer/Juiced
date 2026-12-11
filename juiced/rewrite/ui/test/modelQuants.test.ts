@@ -60,3 +60,17 @@ test("a split download that stopped part way offers to finish it, not to add it"
   expect(rows[1]).toMatchObject({ have: 1, parts: 3, bytes: 66, file: "UD-Q6_K_XL/Demo-UD-Q6_K_XL-00001-of-00003.gguf" });
   expect(quantRows({ id: "demo-q4" }, [], group, null).rows[1]).toMatchObject({ kind: "partial", file: null });
 });
+
+test("quants show bits per weight once known and never from their label", () => {
+  const types = [{ type: "Q4_K", tensors: 2, bytes: 70, percent: 70 }, { type: "Q6_K", tensors: 1, bytes: 30, percent: 30 }];
+  const group = parseLocal({ groups: [{ id: "hf:unsloth/Demo-GGUF", repo: "unsloth/Demo-GGUF", name: "Demo-GGUF",
+    quants: [
+      { label: "Q4_K_M", file: "f4", bytes: 40, files: ["f4"], used_by: ["demo-q4"], tensors: { bits_per_weight: 4.83, bytes: 100, types, output: "Q6_K" } },
+      { label: "Q8_0", file: "f8", bytes: 80, files: ["f8"], used_by: ["demo-q8"] },
+    ],
+    files: [{ id: "f4", name: "Demo-Q4_K_M.gguf" }, { id: "f8", name: "Demo-Q8_0.gguf" }] }] }).groups[0]!;
+  const model = hub([remote("Q6_K", "Demo-Q6_K.gguf", 60, { bits_per_weight: 6.56, bits_source: "tensors" }), remote("Q5_K_M", "Demo-Q5_K_M.gguf", 50)]);
+  const { rows } = quantRows({ id: "demo-q4" }, [], group, model);
+  expect(rows.map((row) => [row.label, row.bits ?? null])).toEqual([["Q4_K_M", 4.83], ["Q5_K_M", null], ["Q6_K", 6.56], ["Q8_0", null]]);
+  expect(group.quants[0]!.tensors).toMatchObject({ bitsPerWeight: 4.83, output: "Q6_K" });
+});

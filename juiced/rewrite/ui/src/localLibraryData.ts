@@ -1,9 +1,11 @@
+import { parseTensors, type TensorView } from "./libraryData";
+
 export type Storage = "huggingface_cache" | "artifact_store" | "local";
 export type AddSource = { path: string } | { artifact: string } | { artifact_set: string } | { parts: string[] };
 export type LocalFile = { id: string; name: string; path: string; quant: string | null; role: string; bytes: number; location: string; storage: Storage; artifact: string | null; readOnly: boolean; removable: boolean; refusal: string | null; usedBy: string[]; unverified: boolean };
 /** Why a complete quant no model uses is not a model yet: the service is still registering it, or it failed. */
 export type QuantInstall = { state: "pending" | "failed" | "unusable"; error: string | null; message: string | null };
-export type LocalQuant = { label: string; file: string; parts: number; complete: boolean; bytes: number; files: string[]; usedBy: string[]; removable: boolean; add: AddSource | null; install: QuantInstall | null };
+export type LocalQuant = { label: string; file: string; parts: number; complete: boolean; bytes: number; files: string[]; usedBy: string[]; removable: boolean; add: AddSource | null; install: QuantInstall | null; tensors: TensorView | null };
 export type LocalGroup = { id: string; repo: string | null; name: string; publisher: string | null; storage: Storage[]; location: string | null; readOnly: boolean; bytes: number; removableBytes: number; usedBy: string[]; quants: LocalQuant[]; files: LocalFile[] };
 export type LocalInventory = { totalBytes: number; removableBytes: number; truncated: boolean; groups: LocalGroup[] };
 
@@ -42,7 +44,7 @@ export function parseLocal(value: unknown): LocalInventory {
     groups: list(item.groups, 512).map((group) => ({
       id: text(group.id) ?? "", repo: text(group.repo), name: text(group.name) ?? "", publisher: text(group.publisher), storage: strings(group.storage, 4).map(storage),
       location: text(group.location), readOnly: group.read_only === true, bytes: number(group.bytes), removableBytes: number(group.removable_bytes), usedBy: strings(group.used_by),
-      quants: list(group.quants, 128).map((quant) => ({ label: text(quant.label) ?? "File", file: text(quant.file) ?? "", parts: number(quant.parts) || 1, complete: quant.complete !== false, bytes: number(quant.bytes), files: strings(quant.files, 128), usedBy: strings(quant.used_by), removable: quant.removable === true, add: addSource(quant.add), install: quantInstall(quant.install) })),
+      quants: list(group.quants, 128).map((quant) => ({ label: text(quant.label) ?? "File", file: text(quant.file) ?? "", parts: number(quant.parts) || 1, complete: quant.complete !== false, bytes: number(quant.bytes), files: strings(quant.files, 128), usedBy: strings(quant.used_by), removable: quant.removable === true, add: addSource(quant.add), install: quantInstall(quant.install), tensors: parseTensors(quant.tensors) })),
       files: list(group.files, 512).map((file) => ({ id: text(file.id) ?? "", name: text(file.name) ?? "", path: text(file.path) ?? "", quant: text(file.quant), role: text(file.role) ?? "model", bytes: number(file.bytes), location: text(file.location) ?? "", storage: storage(file.storage), artifact: text(file.artifact), readOnly: file.read_only === true, removable: file.removable === true, refusal: text(file.refusal), usedBy: strings(file.used_by), unverified: file.unverified === true })),
     })),
   };

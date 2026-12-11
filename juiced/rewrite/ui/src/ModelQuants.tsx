@@ -3,7 +3,7 @@ import type { Client } from "./api";
 import type { Model } from "./domain";
 import type { DiscoverTarget } from "./FindModels";
 import { gpuMemory, parseSystemInfo } from "./hardware";
-import { engineNames, featured, parseSearch, progress, type LibraryModel, type Machine } from "./libraryData";
+import { bitsText, engineNames, featured, parseSearch, progress, weightsText, type LibraryModel, type Machine } from "./libraryData";
 import type { LocalGroup, LocalInventory } from "./localLibraryData";
 import { weightsGroup } from "./LocalModels";
 import { DeleteFiles } from "./DeleteFiles";
@@ -11,13 +11,15 @@ import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { RemoveModel } from "./RemoveModel";
 import { Button, HelpTip } from "./ui";
 import { useResource } from "./useResource";
+import { TensorTypes } from "./Weights";
 
-export type QuantRow =
+/** `bits` stays null until a tensor table was read, or an EXL3 branch states its bitrate. */
+export type QuantRow = { bits?: number | null } & (
   | { kind: "current"; key: string; label: string; bytes: number | null }
   | { kind: "added"; key: string; label: string; bytes: number | null; model: string; policy: string | null; shared: boolean }
   | { kind: "pending"; key: string; label: string; bytes: number | null; failed: string | null; files: string[]; size: number }
   | { kind: "partial"; key: string; label: string; bytes: number | null; have: number; parts: number; file: string | null; files: string[]; size: number }
-  | { kind: "remote"; key: string; label: string; bytes: number | null; file: string; progress: number | null };
+  | { kind: "remote"; key: string; label: string; bytes: number | null; file: string; progress: number | null });
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -26,19 +28,20 @@ export function quantRows(model: Pick<Model, "id">, models: Pick<Model, "id" | "
   const rows: QuantRow[] = [];
   for (const quant of group.quants) {
     const others = quant.usedBy.filter((id) => id !== model.id);
+    const bits = quant.tensors?.bitsPerWeight ?? null;
     if (!quant.complete && quant.usedBy.length === 0) {
       // A split download that stopped part way is not a model; Discover fetches the missing parts.
       const remote = hub?.quants.find((entry) => entry.label === quant.label && entry.pullable);
       rows.push({ kind: "partial", key: `disk:${quant.file}`, label: quant.label, bytes: remote?.bytes ?? null, have: quant.files.length, parts: quant.parts, file: remote?.file ?? null, files: quant.files, size: quant.bytes });
-    } else if (quant.usedBy.includes(model.id)) rows.push({ kind: "current", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes });
-    else if (others.length === 0) rows.push({ kind: "pending", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes, failed: quant.install && quant.install.state !== "pending" ? quant.install.message ?? "It couldn't be installed." : null, files: quant.files, size: quant.bytes });
-    else for (const id of others) rows.push({ kind: "added", key: `disk:${quant.file}:${id}`, label: quant.label, bytes: quant.bytes, model: id, policy: models.find((entry) => entry.id === id)?.policy ?? null, shared: others.length > 1 });
+    } else if (quant.usedBy.includes(model.id)) rows.push({ kind: "current", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes, bits });
+    else if (others.length === 0) rows.push({ kind: "pending", key: `disk:${quant.file}`, label: quant.label, bytes: quant.bytes, bits, failed: quant.install && quant.install.state !== "pending" ? quant.install.message ?? "It couldn't be installed." : null, files: quant.files, size: quant.bytes });
+    else for (const id of others) rows.push({ kind: "added", key: `disk:${quant.file}:${id}`, label: quant.label, bytes: quant.bytes, bits, model: id, policy: models.find((entry) => entry.id === id)?.policy ?? null, shared: others.length > 1 });
   }
   const onDisk = new Set(group.files.map((file) => file.name));
   const missing = (hub?.quants ?? []).filter((quant) => !quant.present && !onDisk.has(baseName(quant.file)));
   const offered = featured(missing.filter((quant) => quant.pullable || progress(quant) !== null), machine);
   for (const quant of offered) {
-    rows.push({ kind: "remote", key: `hub:${quant.kind}:${quant.engine ?? ""}:${quant.file}`, label: quant.kind === "checkpoint" && quant.engine ? `${quant.label} · ${engineNames[quant.engine] ?? quant.engine}` : quant.label, bytes: quant.bytes, file: quant.file, progress: progress(quant) });
+    rows.push({ kind: "remote", key: `hub:${quant.kind}:${quant.engine ?? ""}:${quant.file}`, label: quant.kind === "checkpoint" && quant.engine ? `${quant.label} · ${engineNames[quant.engine] ?? quant.engine}` : quant.label, bytes: quant.bytes, bits: quant.bitsPerWeight, file: quant.file, progress: progress(quant) });
   }
   const size = (row: QuantRow) => row.bytes ?? Number.MAX_SAFE_INTEGER;
   return { rows: rows.map((row, index) => [row, index] as const).sort(([left, a], [right, b]) => size(left) - size(right) || a - b).map(([row]) => row), more: missing.length - offered.length };
@@ -64,6 +67,7 @@ export function ModelQuants({ model, models, inventory, client, online, onOpenMo
   const view = useMemo(() => group ? quantRows(model, models, group, hub, machine) : null, [model, models, group, hub, machine]);
   if (!group || !view) return null;
   const { rows, more } = view;
+  const mine = group.quants.find((quant) => quant.usedBy.includes(model.id))?.tensors ?? null;
   const reachable = !!search.data && (search.data.hub === "ok" || search.data.hub === "skipped");
   const others = rows.some((row) => row.kind !== "current") || more > 0;
   const note = !repo ? "Not from Hugging Face, so no downloads are listed."
@@ -78,7 +82,7 @@ export function ModelQuants({ model, models, inventory, client, online, onOpenMo
     <div className="page-title"><h3>Quants</h3><HelpTip label="Quants">Other sizes of {group.name}. Each quant on disk is its own model with its own settings. Get opens Discover, where you choose the loading policy.</HelpTip></div>
     <QuantList label={`Quants of ${group.name}`} items={rows.map((row): QuantItem => ({
       key: row.key, label: row.label, bytes: row.bytes, current: row.kind === "current", title: row.kind === "pending" ? row.failed ?? undefined : undefined,
-      note: row.kind === "added" && row.shared ? row.model : null,
+      note: [row.kind === "added" && row.shared ? row.model : null, row.bits != null ? bitsText(row.bits) : null].filter(Boolean).join(" · ") || null,
       progress: row.kind === "remote" ? row.progress : null,
       state: row.kind === "current" ? quantWords.current : row.kind === "added" ? policyWord(row.policy) : row.kind === "pending" ? row.failed ? quantWords.failed : quantWords.installing : row.kind === "partial" ? quantWords.parts(row.have, row.parts) : row.progress !== null ? quantWords.downloading(row.progress) : "",
       action: row.kind === "added" ? { label: "Open", name: `Open ${row.model}`, run: () => onOpenModel(row.model) }
@@ -91,6 +95,7 @@ export function ModelQuants({ model, models, inventory, client, online, onOpenMo
         : (row.kind === "pending" && row.failed) || row.kind === "partial" ? { label: "Delete", name: `Delete ${row.label}`, run: () => setRemoval({ name: row.label, files: row.files, size: row.size }) }
         : undefined,
     }))} />
+    {mine && <div className="model-weights"><p className="field-help">This model's weights: {weightsText({ tensors: mine, bitsPerWeight: null })}</p><TensorTypes tensors={mine} /></div>}
     {removal && "model" in removal && <RemoveModel key={removal.model} auto client={client} model={removal.model} online={online} onCancel={() => setRemoval(null)} onRemoved={async () => { setRemoval(null); await (removal.model === model.id ? onRemoved : onChanged)?.(); }} />}
     {removal && "files" in removal && <DeleteFiles client={client} name={`${group.name} ${removal.name}`} files={removal.files} size={removal.size} onClose={() => setRemoval(null)} onDeleted={() => onChanged?.()} />}
     {repo && <button className="link-button model-quant-more" onClick={() => onDiscover({ repo })}>{more > 0 ? `+${more} more in Discover` : "More quants in Discover"}</button>}

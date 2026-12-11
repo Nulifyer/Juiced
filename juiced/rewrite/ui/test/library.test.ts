@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { effectiveSort, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine, parseFlm, parseSearch, progress, quantFit, quantKey, rowQuant, searchEngineOptions, searchPath, sorts, unsupportedText, type Search } from "../src/libraryData";
+import { effectiveSort, parseTensorRead, parseTensors, tensorsReadable, weightsText, withTensors, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine, parseFlm, parseSearch, progress, quantFit, quantKey, rowQuant, searchEngineOptions, searchPath, sorts, unsupportedText, type Search } from "../src/libraryData";
 
 test("checkpoint variants keep their engine, member files and hub credential state", () => {
   const result = parseSearch({
@@ -183,4 +183,34 @@ test("the engine filter lists every engine and each file names the engines that 
     { engine: "whisper.cpp", display: "whisper.cpp", formats: ["whisper GGML"] },
   ], installed: [{ engine: "llama.cpp" }] };
   expect(searchEngineOptions(engines)).toEqual([["llama.cpp", "llama.cpp (GGUF)"], ["whisper.cpp", "whisper.cpp (whisper GGML) · not installed"]]);
+});
+
+const tensorView = { bits_per_weight: 5.12, parameters: 24832, bytes: 15904, tensors: 4, output: "Q6_K", table_tensors: 1, table_bytes: 8704, unknown_types: [77],
+  types: [{ type: "Q4_K", tensors: 2, bytes: 11392, percent: 71.6 }, { type: "Q6_K", tensors: 1, bytes: 4320, percent: 27.2 }, { type: "F32", tensors: 1, bytes: 192, percent: 1.2 }] };
+
+test("bits per weight come from a read tensor table or an EXL3 branch, never from a GGUF label", () => {
+  const result = parseSearch({ data: [{ repo: "lab/Inside-GGUF", quants: [
+    { label: "Q4_K_M", file: "Inside-Q4_K_M.gguf", bytes: 24608, table_inside: true, resident_bytes: 15904, size_basis: "exact", tensors: tensorView, bits_per_weight: 5.12, bits_source: "tensors", pullable: true },
+    { label: "Q8_0", file: "Inside-Q8_0.gguf", bytes: 40000, table_inside: true, resident_bytes: 30000, size_basis: "estimate", pullable: true },
+    { label: "4.0bpw", kind: "checkpoint", format: "exl3", engine: "exllamav3", file: "config.json", bytes: 10, bits_per_weight: 4, bits_source: "exl3_branch", pullable: true, files: [] },
+  ] }] });
+  const [read, unread, exl3] = result.models[0]!.quants;
+  expect(read).toMatchObject({ bitsPerWeight: 5.12, bitsSource: "tensors", sizeBasis: "exact", fitBytes: 15904, tensors: { output: "Q6_K", tableBytes: 8704, unknownTypes: [77] } });
+  expect(weightsText(read!)).toBe("5.12 bpw, mostly Q4_K (72%), Q6_K output; uses ggml type 77, unknown to Juiced");
+  expect(unread).toMatchObject({ bitsPerWeight: null, tensors: null, sizeBasis: "estimate" });
+  expect(weightsText(unread!), "Q8_0 says nothing about the build's bits").toBeNull();
+  expect(tensorsReadable(unread!)).toBe(true);
+  expect(tensorsReadable(read!)).toBe(false);
+  expect(tensorsReadable(exl3!)).toBe(false);
+  expect(weightsText(exl3!), "EXL3 bitrates read like measured ones").toBe("4.00 bpw");
+});
+
+test("a tensor read makes the size exact and the embedded table known", () => {
+  const unread = parseSearch({ data: [{ repo: "lab/Inside-GGUF", quants: [{ label: "Q8_0", file: "Inside-Q8_0.gguf", bytes: 40000, table_inside: true, resident_bytes: 30000, size_basis: "estimate" }] }] }).models[0]!.quants[0]!;
+  const read = withTensors(unread, parseTensorRead({ resident_bytes: 31296, size_basis: "exact", tensors: { ...tensorView, unknown_types: [] } }));
+  expect(read).toMatchObject({ fitBytes: 31296, sizeBasis: "exact", tableInside: true, bitsPerWeight: 5.12, bitsSource: "tensors" });
+  const plain = withTensors(unread, parseTensorRead({ resident_bytes: 40000, tensors: { ...tensorView, table_bytes: 0, table_tensors: 0 } }));
+  expect(plain.tableInside, "a read that finds no table clears the guess").toBe(false);
+  expect(() => parseTensorRead({ resident_bytes: 1 })).toThrow();
+  expect(parseTensors({ bits_per_weight: 0, types: "bad" })).toMatchObject({ bitsPerWeight: null, types: [] });
 });
