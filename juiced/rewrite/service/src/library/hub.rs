@@ -204,6 +204,9 @@ pub enum Stream {
     /// Original checkpoints with this weight tag: Transformers or diffusion safetensors and
     /// ONNX exports.
     Checkpoint(&'static str),
+    /// Every repository with this tag, whatever its pipeline tag: the files an engine loads
+    /// decide what is kept.
+    Tag(&'static str),
 }
 
 /// One upstream listing request.
@@ -505,12 +508,12 @@ impl Hub {
                 Stream::Gguf => {
                     pairs.append_pair("filter", "gguf");
                 }
-                Stream::Checkpoint(filter) => {
+                Stream::Checkpoint(filter) | Stream::Tag(filter) => {
                     pairs.append_pair("filter", filter);
                 }
                 Stream::Any => {}
             }
-            if listing.stream != Stream::Gguf
+            if matches!(listing.stream, Stream::Any | Stream::Checkpoint(_))
                 && let Some(pipeline) = listing.task.and_then(Task::pipeline_filter)
             {
                 pairs.append_pair("pipeline_tag", pipeline);

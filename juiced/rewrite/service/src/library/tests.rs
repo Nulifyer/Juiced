@@ -47,6 +47,9 @@ struct Fake {
     release: tokio::sync::Notify,
     authorization: Mutex<Vec<(String, bool)>>,
     queries: Mutex<Vec<BTreeMap<String, String>>>,
+    /// Rows served in place of `listed()`.
+    listing: Mutex<Option<Vec<Value>>>,
+    refs_requests: AtomicUsize,
 }
 
 const NORMAL: u8 = 0;
@@ -206,7 +209,9 @@ async fn search(
         }
         bounds
     });
-    let mut items: Vec<Value> = listed()
+    let source = fake.listing.lock().unwrap().clone();
+    let mut items: Vec<Value> = source
+        .unwrap_or_else(listed)
         .into_iter()
         .filter(|item| {
             let id = item["id"].as_str().unwrap().to_ascii_lowercase();
@@ -291,6 +296,26 @@ async fn info_response(fake: &Fake, repo: &str, revision: Option<&str>) -> Respo
         }
     }
     axum::Json(body).into_response()
+}
+
+/// Branches of the `fixture/*-exl3` repositories: one per bitrate for `Bits`, `main` alone
+/// for `Main`.
+async fn refs(
+    State(fake): State<Arc<Fake>>,
+    Path((owner, name)): Path<(String, String)>,
+) -> Response {
+    fake.refs_requests.fetch_add(1, Ordering::AcqRel);
+    let main = json!({"name": "main", "targetCommit": REVISION});
+    let branches = match (owner.as_str(), name.as_str()) {
+        ("fixture", "Bits-exl3") => json!([
+            main,
+            {"name": "3.0bpw", "targetCommit": "1111111111111111111111111111111111111111"},
+            {"name": "4.0bpw", "targetCommit": "2222222222222222222222222222222222222222"},
+        ]),
+        ("fixture", "Main-exl3") => json!([main]),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    axum::Json(json!({"branches": branches, "tags": []})).into_response()
 }
 
 async fn info(
@@ -654,6 +679,8 @@ async fn fixture() -> Fixture {
         release: tokio::sync::Notify::new(),
         authorization: Mutex::new(Vec::new()),
         queries: Mutex::new(Vec::new()),
+        listing: Mutex::new(None),
+        refs_requests: AtomicUsize::new(0),
     });
     let app = Router::new()
         .route("/api/models", get(search))
@@ -662,6 +689,7 @@ async fn fixture() -> Fixture {
             "/api/models/{owner}/{name}/revision/{revision}",
             get(revision_info),
         )
+        .route("/api/models/{owner}/{name}/refs", get(refs))
         .route("/{owner}/{name}/resolve/{revision}/{*file}", get(resolve))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -687,6 +715,20 @@ fn library(fixture: &Fixture, policy: SourcePolicy, token: Option<&str>) -> Arc<
         token.and_then(|token| Token::new(token.to_owned())),
         policy,
         limits(),
+        Duration::from_millis(20),
+    ))
+}
+
+fn paged_library(fixture: &Fixture, page_rows: usize) -> Arc<Library> {
+    Arc::new(Library::new(
+        Some(fixture.base.clone()),
+        None,
+        SourcePolicy::AllowLoopbackHttp,
+        HubLimits {
+            maximum_repos: page_rows,
+            search_bytes: 262_144,
+            ..limits()
+        },
         Duration::from_millis(20),
     ))
 }
@@ -1706,7 +1748,16 @@ async fn an_engine_filter_narrows_the_trending_listing_and_fills_its_page() {
             );
         }
     }
-    let strata = library.search(None, trending("strata")).await.unwrap();
+    let strata = paged_library(&fixture, 3)
+        .search(
+            None,
+            SearchQuery {
+                limit: Some(3),
+                ..trending("strata")
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(strata["data"], json!([]), "no fixture GGUF is qwen35moe");
     assert!(
         strata["page"]["pages_read"].as_u64().unwrap() > 1,
@@ -1715,9 +1766,193 @@ async fn an_engine_filter_narrows_the_trending_listing_and_fills_its_page() {
 }
 
 #[tokio::test]
+async fn pages_hold_at_most_their_limit_and_resume_right_after_their_last_row() {
+    let fixture = fixture().await;
+    let library = paged_library(&fixture, 5);
+    let walk = |base: SearchQuery, limit: usize| {
+        let library = library.clone();
+        async move {
+            let mut cursor: Option<String> = None;
+            let mut seen: Vec<String> = Vec::new();
+            for _ in 0..40 {
+                let page = library
+                    .search(
+                        None,
+                        SearchQuery {
+                            limit: Some(limit),
+                            cursor: cursor.clone(),
+                            ..base.clone()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let rows = ids(&page);
+                assert!(rows.len() <= limit, "{limit}: {page}");
+                seen.extend(rows.iter().map(|id| (*id).to_owned()));
+                match page["page"]["next_cursor"].as_str() {
+                    Some(next) => cursor = Some(next.to_owned()),
+                    None => return seen,
+                }
+            }
+            panic!("the walk never ended: {seen:?}");
+        }
+    };
+    let queries = [
+        ("trending", query("")),
+        (
+            "fit",
+            SearchQuery {
+                fit_bytes: Some(10_000_000_000),
+                ..query("")
+            },
+        ),
+        (
+            "chat",
+            SearchQuery {
+                task: Some(Task::Chat),
+                ..query("")
+            },
+        ),
+        (
+            "engine",
+            SearchQuery {
+                engine: Some("mistralrs".into()),
+                ..query("")
+            },
+        ),
+    ];
+    for (name, base) in queries {
+        let whole = walk(base.clone(), 5).await;
+        assert!(whole.len() > 3, "{name} spans pages: {whole:?}");
+        let mut unique = whole.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), whole.len(), "{name}: {whole:?}");
+        for limit in [1, 2, 3] {
+            assert_eq!(walk(base.clone(), limit).await, whole, "{name} by {limit}");
+        }
+    }
+    let first = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Chat),
+                limit: Some(2),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        first["page"]["next_cursor"], "2.",
+        "a page ending inside the first upstream page resumes two rows into it"
+    );
+}
+
+#[tokio::test]
+async fn rows_from_beyond_the_listing_push_listed_rows_to_the_next_page() {
+    let fixture = fixture().await;
+    let library = paged_library(&fixture, 5);
+    let search = |limit: usize, cursor: Option<String>| {
+        let library = library.clone();
+        async move {
+            library
+                .search(
+                    None,
+                    SearchQuery {
+                        limit: Some(limit),
+                        cursor,
+                        ..query("kokoro")
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let both = search(2, None).await;
+    assert_eq!(ids(&both), ["fixture/Kokoro-82M-GGUF", KOKORO_REPO]);
+    assert_eq!(both["page"]["next_cursor"], Value::Null);
+    let first = search(1, None).await;
+    assert_eq!(
+        ids(&first),
+        [KOKORO_REPO],
+        "the known layout the text names takes the only place"
+    );
+    assert_eq!(first["page"]["next_cursor"], "0.");
+    let second = search(1, first["page"]["next_cursor"].as_str().map(str::to_owned)).await;
+    assert_eq!(ids(&second), ["fixture/Kokoro-82M-GGUF"]);
+    assert_eq!(second["page"]["next_cursor"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_listing_reads_only_the_branch_names_of_a_repository_publishing_bitrates_on_them() {
+    let fixture = fixture().await;
+    let exl3 = |id: &str| {
+        json!({"id": id, "downloads": 10, "pipeline_tag": "text-generation", "tags": ["exl3"], "sha": REVISION,
+               "siblings": [{"rfilename": "README.md"}, {"rfilename": ".gitattributes"}]})
+    };
+    *fixture.fake.listing.lock().unwrap() =
+        Some(vec![exl3("fixture/Bits-exl3"), exl3("fixture/Main-exl3")]);
+    let library = paged_library(&fixture, 20);
+    let result = library
+        .search(
+            None,
+            SearchQuery {
+                engine: Some("exllamav3".into()),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&result),
+        ["fixture/Bits-exl3"],
+        "a repository with no other branch has nothing to list"
+    );
+    assert_eq!(result["data"][0]["branches"], json!(["3.0bpw", "4.0bpw"]));
+    assert_eq!(result["data"][0]["quants"], json!([]));
+    assert_eq!(fixture.fake.refs_requests.load(Ordering::Acquire), 2);
+    assert_eq!(
+        fixture.fake.info_requests.load(Ordering::Acquire),
+        0,
+        "the checkpoints on the branches are read when the repository is opened"
+    );
+}
+
+#[test]
+fn a_resume_point_round_trips_through_its_cursor() {
+    for (cursor, upstream, skip) in [
+        ("from-5", Some("from-5"), 0),
+        ("3.from-5", Some("from-5"), 3),
+        ("2.", None, 2),
+    ] {
+        let resume = Resume::parse(cursor).unwrap();
+        assert_eq!(
+            resume,
+            Resume {
+                upstream: upstream.map(str::to_owned),
+                skip
+            }
+        );
+        assert_eq!(resume.encode(), cursor);
+    }
+    for cursor in [
+        "",
+        ".",
+        "x.from-5",
+        "1001.from-5",
+        "12345.",
+        "1.a b",
+        "-1.from-5",
+    ] {
+        assert_eq!(Resume::parse(cursor), None, "{cursor:?}");
+    }
+}
+
+#[tokio::test]
 async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pages() {
     let fixture = fixture().await;
-    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let library = paged_library(&fixture, 3);
     let filtered = |cursor: Option<&str>| SearchQuery {
         task: Some(Task::Chat),
         fit_bytes: Some(1_000_000_000),
@@ -1781,6 +2016,7 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
             None,
             SearchQuery {
                 task: Some(Task::Image),
+                limit: Some(3),
                 ..query("")
             },
         )
@@ -1792,6 +2028,7 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
             None,
             SearchQuery {
                 task: Some(Task::Transcription),
+                limit: Some(3),
                 ..query("")
             },
         )
@@ -1804,6 +2041,197 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
         "speech models are mostly ggml files, so the hub filters them by tag"
     );
     assert!(!sent.contains_key("filter"));
+}
+
+/// Listing rows recorded from Hugging Face for each task-only engine's query.
+fn recorded_listing() -> Vec<Value> {
+    let recorded: Value =
+        serde_json::from_str(include_str!("fixtures/task-engine-listings.json")).unwrap();
+    recorded["rows"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_task_only_engine_lists_the_hub_repositories_laid_out_for_it() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(recorded_listing());
+    let library = paged_library(&fixture, 20);
+    /// Engine, the hub filter and search text it sends, the task its rows show and the rows.
+    type Case = (
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        &'static [&'static str],
+    );
+    let cases: &[Case] = &[
+        (
+            "whisper.cpp",
+            "whisper.cpp",
+            None,
+            "transcription",
+            &[
+                "givia/whisper-large-v3-turbo-persian",
+                "lucasparis1103/distil-whisper-large-v3-ptbr-ggml",
+                "rohitag13/whisper-hindi2hinglish-swift-GGUF",
+                "armantee/whisper-base-persian-ggml",
+                "pejmans21/whisper-large-v3-turbo-persian-ggml",
+                "Loudness-ai/urdu-sukhan-asr-v1",
+                "MedHachim/whisper-medium-darija-ggml",
+                "Pomni/distil-large-v3.5-ggml-allquants",
+            ],
+        ),
+        (
+            "parakeet",
+            "parakeet.cpp",
+            None,
+            "transcription",
+            &[
+                "luizhrocha/parakeet-tdt-0.6b-v3-ptBR-gguf",
+                "FluidVoice-Labs/fluid-speech-pro-gguf",
+                "mudler/parakeet-cpp-gguf",
+                "omi-health/omi-med-stt-v1-gguf",
+            ],
+        ),
+        (
+            "kokoros",
+            "onnx",
+            Some("kokoro"),
+            "tts",
+            &["fastrtc/kokoro-onnx", "davidchi123/kokoro"],
+        ),
+        (
+            "moonshine",
+            "onnx",
+            Some("moonshine"),
+            "transcription",
+            &[
+                "moonshine-ai/moonshine-streaming",
+                "nenad1002/moonshine-streaming-tiny-official",
+                "nenad1002/moonshine-streaming-small-official",
+            ],
+        ),
+        (
+            "openmoss",
+            "gguf",
+            Some("moss"),
+            "audio-generation",
+            &["ilintar/moss-soundeffect-gguf"],
+        ),
+        (
+            "trellis",
+            "gguf",
+            Some("trellis"),
+            "3d",
+            &["ilintar/trellis2-gguf", "biali/trellis2-gguf"],
+        ),
+        (
+            "acestep",
+            "gguf",
+            Some("ace-step"),
+            "audio-generation",
+            &["Serveurperso/ACE-Step-1.5-GGUF"],
+        ),
+        (
+            "thinksound",
+            "gguf",
+            Some("thinksound"),
+            "audio-generation",
+            &["ilintar/thinksound-gguf"],
+        ),
+    ];
+    let mut bundles: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    for &(engine, filter, search, task, expected) in cases {
+        let result = library
+            .search(
+                None,
+                SearchQuery {
+                    engine: Some(engine.to_owned()),
+                    ..query("")
+                },
+            )
+            .await
+            .unwrap();
+        let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+        assert_eq!(
+            sent.get("filter").map(String::as_str),
+            Some(filter),
+            "{engine}"
+        );
+        assert_eq!(sent.get("search").map(String::as_str), search, "{engine}");
+        assert!(!sent.contains_key("pipeline_tag"), "{engine}: {sent:?}");
+        assert_eq!(ids(&result), expected, "{engine}");
+        assert!(
+            result["engine_note"]
+                .as_str()
+                .is_some_and(|note| !note.is_empty()),
+            "{engine}: {result}"
+        );
+        bundles.extend(result["data"].as_array().unwrap().iter().map(|row| {
+            let files: Vec<Vec<String>> = row["quants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|quant| {
+                    quant["files"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|file| file["file"].as_str().unwrap().to_owned())
+                        .collect()
+                })
+                .collect();
+            (row["repo"].as_str().unwrap().to_owned(), files)
+        }));
+        for row in result["data"].as_array().unwrap() {
+            assert_eq!(row["task"], task, "{engine}: {row}");
+            let quants = row["quants"].as_array().unwrap();
+            assert!(!quants.is_empty(), "{engine}: {row}");
+            for quant in quants {
+                assert!(
+                    quant["engines"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|name| Engine::parse(name.as_str().unwrap())
+                            .and_then(engine_listing)
+                            .is_some()),
+                    "{engine}: {quant}"
+                );
+            }
+        }
+    }
+    let pairs = |repo: &str| {
+        let mut pairs = bundles[repo].clone();
+        pairs.sort();
+        pairs
+    };
+    assert_eq!(
+        pairs("davidchi123/kokoro"),
+        [
+            ["kokoro-v1.0.onnx", "voices-v1.0.bin"],
+            ["kokoro-v1.1-zh.onnx", "voices-v1.1-zh.bin"]
+        ],
+        "a model pairs with the voice pack of its own version"
+    );
+    assert_eq!(
+        pairs("nenad1002/moonshine-streaming-tiny-official")[0][0],
+        "encoder.ort",
+        "a mirror of a known set matches from its own folder"
+    );
+    assert_eq!(
+        pairs("biali/trellis2-gguf"),
+        pairs("ilintar/trellis2-gguf"),
+        "an exact mirror lists the same sets, and a set's components don't run alone"
+    );
+    assert_eq!(pairs("ilintar/trellis2-gguf").len(), 3);
+    assert_eq!(
+        pairs("ilintar/moss-soundeffect-gguf"),
+        [[
+            "moss-soundeffect-2.0.gguf",
+            "moss-soundeffect-2.0.extras.gguf"
+        ]],
+        "the sidecar never stands alone"
+    );
 }
 
 #[tokio::test]
