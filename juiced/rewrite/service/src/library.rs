@@ -51,6 +51,9 @@ use std::{
 const DEFAULT_LIMIT: usize = 10;
 /// Upstream pages one search reads at most while its filters drop rows.
 const FILL_PAGES: usize = 3;
+/// Upstream pages one task browse reads of an engine's own listing while its page is still
+/// empty, so it doesn't answer with an empty page while that listing has rows left.
+const EMPTY_PAGE_ENGINE_PAGES: usize = 3 * FILL_PAGES;
 /// Repositories with a known layout or native name that one text search looks up when the
 /// listing missed them.
 const KNOWN_LOOKUPS: usize = 3;
@@ -2490,7 +2493,12 @@ impl Library {
             // Each stream stops at its own cap, so a stream of rows Juiced can't run doesn't
             // starve the others; it resumes on the next page.
             'rows: loop {
-                for lane in &mut lanes {
+                for (index, lane) in lanes.iter_mut().enumerate() {
+                    let cap = if index < task_engines.len() && found.is_empty() {
+                        EMPTY_PAGE_ENGINE_PAGES
+                    } else {
+                        FILL_PAGES
+                    };
                     while let Some(resume) = &lane.resume {
                         if let Some(page) = &lane.page {
                             if resume.skip < page.repos.len() {
@@ -2503,7 +2511,7 @@ impl Library {
                             lane.page = None;
                             continue;
                         }
-                        if lane.reads == FILL_PAGES {
+                        if lane.reads >= cap {
                             break;
                         }
                         let listing = hub::Listing {
@@ -2594,10 +2602,16 @@ impl Library {
                 .then(|| Position(lanes.iter().map(|lane| lane.resume.clone()).collect()));
             // Once the engines' own listings have run out, the task's stream is a long list of
             // repositories Juiced mostly can't run; a request that reads its whole budget of it
-            // without filling the page ends the list instead of inviting endless Show more.
+            // without filling the page ends the list instead of inviting endless Show more, as
+            // does one that runs the engines' listings out and finds nothing at all.
             let (engine_lanes, task_lanes) = lanes.split_at(task_engines.len());
+            let exhausted = if found.is_empty() {
+                engine_lanes.iter().all(|lane| lane.resume.is_none())
+            } else {
+                start.0[..engine_lanes.len()].iter().all(Option::is_none)
+            };
             if !engine_lanes.is_empty()
-                && start.0[..engine_lanes.len()].iter().all(Option::is_none)
+                && exhausted
                 && task_lanes.iter().any(Lane::capped)
                 && found.len() < limit
             {

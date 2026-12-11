@@ -3257,6 +3257,47 @@ async fn a_merged_task_browse_ends_once_its_engine_listings_and_matches_run_out(
 }
 
 #[tokio::test]
+async fn a_merged_task_browse_serves_no_empty_page_while_an_engine_listing_has_rows() {
+    let fixture = fixture().await;
+    let mut rows = transcription_listing();
+    // An engine listing whose tail is pages of repositories with no file Juiced runs.
+    rows.extend((0..30).map(|index| {
+        json!({"id": format!("fixture/Whisper-Notes-{index}"), "trendingScore": 0,
+               "pipeline_tag": "automatic-speech-recognition", "tags": ["whisper.cpp"],
+               "siblings": [{"rfilename": "README.md"}]})
+    }));
+    *fixture.fake.listing.lock().unwrap() = Some(rows);
+    let library = paged_library(&fixture, 4);
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    for _ in 0..12 {
+        let page = library
+            .search(
+                None,
+                SearchQuery {
+                    task: Some(Task::Transcription),
+                    limit: Some(4),
+                    cursor: cursor.clone(),
+                    ..query("")
+                },
+            )
+            .await
+            .unwrap();
+        pages.push(ids(&page).len());
+        cursor = page["page"]["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(cursor.is_none(), "the browse did not end: {pages:?}");
+    assert_eq!(pages.iter().sum::<usize>(), 4, "{pages:?}");
+    assert!(
+        pages[..pages.len() - 1].iter().all(|rows| *rows > 0),
+        "only the page that ends the list may be empty: {pages:?}"
+    );
+}
+
+#[tokio::test]
 async fn bounded_upstream_failures_are_reported_without_failing_the_search() {
     let fixture = fixture().await;
     let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
