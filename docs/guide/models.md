@@ -73,6 +73,16 @@ with the loading policy you want.
    the other builds' table files.
    If Hugging Face limits requests or a header can't be read, a note says the
    files are sorted by name only and when to retry.
+
+   When the repository publishes drafters for speculative decoding (MTP,
+   DFlash or EAGLE-3 files), **Drafter** lists them with their kind and size.
+   A drafter guesses the next few tokens for the model to check, which speeds
+   up replies on llama.cpp while one request runs at a time. Juiced
+   preselects the one beside the quant, nearest in precision. It preselects
+   none when the repository mixes drafter kinds, or when the drafter is an MTP
+   sidecar and the build already has its own MTP head. Choose **None** to
+   download the model alone. A drafter that several quants share is kept until
+   the last model that uses it is removed.
 6. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.
    **On demand** is the default.
 7. Select **Download**. Progress shows in the panel and under **Downloads**.
@@ -92,6 +102,26 @@ published quants. It does not convert or quantize weights.
 
 If Hugging Face cannot be reached, or Juiced runs offline, Discover lists only
 the models already downloaded.
+
+### Attach an adapter
+
+A repository can publish LoRA adapters: small files that change how a model
+answers without changing the model's file. Discover reads their headers and
+shows each adapter's architecture and base model. A repository that holds only
+adapters opens as an adapter rather than a model.
+
+1. Open the repository in Discover. **Adapter** lists the file, its size, type,
+   architecture and base model.
+2. Under **Attach to**, choose an installed llama.cpp model with the same
+   architecture. When none is installed, install the base model first.
+3. Optionally set **Scale**, a number from -4 to 4 other than 0. `1` applies
+   the adapter as trained; lower values weaken it.
+4. Select **Attach**. Juiced downloads the adapter and attaches it to the
+   model. A model with a different architecture is refused with the reason.
+
+The model's memory reservation includes the adapter. Its **Settings** tab
+lists it under **Companions**, where you can change the scale or **Detach**
+it. Detaching keeps the file while another model uses it.
 
 ## A download is a model
 

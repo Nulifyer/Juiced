@@ -38,8 +38,9 @@ budget of `0` turns thinking off; `-1` is unlimited.
 Quote values that contain spaces. Flags that have their own field, and the host,
 port, model, projector and cache paths, are refused. Speculative decoding takes
 `--spec-type` with its `--spec-ngram-*` sizes and `--spec-draft-n-max` /
-`--spec-draft-n-min`; a separate draft model (`--spec-draft-model` and the other
-`--spec-draft-*` flags) is refused.
+`--spec-draft-n-min`; a separate draft model (`--spec-draft-model`, `-md` and
+the other `--spec-draft-*` flags) is refused. Download a drafter with the model
+in Discover instead; a `--spec-type` here still wins over the drafter's own.
 
 Models adopted from Juiced 0.9 keep their `llamacpp_args`: typed flags such as
 `--temp` show as the profile value, the rest appear under **Extra arguments**.
@@ -124,6 +125,29 @@ These flags have their own settings, so **Extra arguments** refuses them. Script
 send them as `engine_settings`, for example
 `{"expected_revision":7,"engine_settings":{"cache_ram_mib":2048,"cache_reuse":256}}`.
 **Other quants** doesn't copy them.
+
+### Companions and image input
+
+**Companions** lists the files that run beside a llama.cpp model, each with its
+size and what it does:
+
+- **Vision projector** lets the model read images. Turn **Image input** off to
+  run a vision model as text only: Juiced leaves the projector out of the
+  launch and its memory out of the reservation. The projector stays on disk.
+  Scripts send `{"engine_settings":{"vision":false}}`.
+- **Drafter** guesses the next few tokens for the model to check. Juiced starts
+  llama.cpp with `-md` and the drafter's `--spec-type` (`draft-mtp`,
+  `draft-dflash` or `draft-eagle3`). The drafter sits out, with the reason
+  shown, while more than one slot runs, when **Extra arguments** choose a
+  `--spec-type` without a draft model, or on an engine other than llama.cpp. A
+  llama.cpp build older than b11393 shows **Needs an engine update**. The
+  reservation adds the drafter's weights, its own context and a work buffer.
+  Tune or a recipe sets `--spec-draft-n-max`.
+- **Adapter** shows the attached LoRA adapter. Change **Scale** and select
+  **Save scale**, or **Detach** it. See
+  [Attach an adapter](models.md#attach-an-adapter).
+
+A change applies when the engine next starts.
 
 ### Copy settings to other quants
 
