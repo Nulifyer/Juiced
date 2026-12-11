@@ -34,6 +34,7 @@ fn concrete_route(path: &str) -> &str {
         }
         "/juiced/library/pulls/{pull}" => "/juiced/library/pulls/00000000000000000000000000000000",
         "/juiced/library/search" => "/juiced/library/search?q=qwen3",
+        "/juiced/library/card" => "/juiced/library/card?repo=fixture/Card-GGUF",
         "/docs/{*page}" => "/docs/api/openai",
         _ => path,
     }

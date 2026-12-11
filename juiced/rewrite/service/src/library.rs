@@ -1,3 +1,4 @@
+pub(crate) mod card;
 pub(crate) mod checkpoint;
 mod durable;
 mod follow_up;
@@ -900,6 +901,32 @@ impl Library {
 
     pub(crate) fn hub(&self) -> &Hub {
         &self.hub
+    }
+
+    /// What the repository's model card suggests for llama.cpp, as display text. A hub that
+    /// cannot be reached gives `status: "unavailable"` rather than an error, since the
+    /// suggestions are optional.
+    pub async fn card(&self, repo: &str) -> Result<Value, ApiError> {
+        if !valid_repo(repo) {
+            return Err(library_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_repo",
+                "repo must be a Hugging Face repository such as owner/name.",
+            ));
+        }
+        Ok(match self.hub.card(repo).await {
+            Ok(commands) => json!({
+                "repo": repo,
+                "status": if commands.is_empty() { "none" } else { "ok" },
+                "commands": *commands,
+            }),
+            Err(error) => json!({
+                "repo": repo,
+                "status": "unavailable",
+                "code": error.code(),
+                "commands": [],
+            }),
+        })
     }
 
     /// Lets the artifact store send the hub token with file downloads from the hub, which

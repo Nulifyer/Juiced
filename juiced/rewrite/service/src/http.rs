@@ -335,6 +335,7 @@ define_routes! {
     (post, "/juiced/library/pulls/{pull}", library_pull_action, "operator"),
     (get, "/juiced/library/pulls", library_pulls, "operator"),
     (get, "/juiced/library/local", library_local, "operator"),
+    (get, "/juiced/library/card", library_card, "operator"),
     (post, "/juiced/library/local/delete", library_local_delete, "operator"),
     (get, "/juiced/storage", storage_view, "read"),
     (post, "/juiced/storage/reclaim", storage_reclaim, "operator"),
@@ -645,6 +646,18 @@ async fn library_search(
     state.manager.refresh_library_host().await;
     let result = state.manager.library().search(store, query).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardQuery {
+    repo: String,
+}
+async fn library_card(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<CardQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let card = state.manager.library().card(&query.repo).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(card)))
 }
 async fn library_pull(
     State(state): State<AppState>,

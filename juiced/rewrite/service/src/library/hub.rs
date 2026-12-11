@@ -19,6 +19,8 @@ const TOKEN_PATH_VARIABLE: &str = "HF_TOKEN_PATH";
 const HOME_VARIABLE: &str = "HF_HOME";
 const CURSOR_BYTES: usize = 1024;
 const TOKEN_FILE_BYTES: u64 = 4096;
+const CARD_TTL: Duration = Duration::from_secs(60 * 60);
+
 /// How long header reads pause after a 429 that names no reset time.
 const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(60);
 const FULL_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -321,6 +323,7 @@ pub struct Hub {
     infos: TtlCache<RepoInfo>,
     paused_until: Mutex<Option<Instant>>,
     branches: TtlCache<Vec<Branch>>,
+    cards: TtlCache<Vec<super::card::Command>>,
 }
 
 /// A repository branch and the commit it points at.
@@ -387,6 +390,7 @@ impl Hub {
         let searches = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes / 4);
         let infos = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes);
         let branches = TtlCache::new(limits.ttl, limits.cache_entries, limits.cache_bytes / 16);
+        let cards = TtlCache::new(CARD_TTL, limits.cache_entries, limits.cache_bytes / 16);
         Self {
             base,
             token,
@@ -396,6 +400,7 @@ impl Hub {
             infos,
             paused_until: Mutex::new(None),
             branches,
+            cards,
         }
     }
 
@@ -602,6 +607,47 @@ impl Hub {
         let info = Arc::new(info);
         self.infos.insert(key, info.clone(), weight);
         Ok((info, false))
+    }
+
+    /// The llama.cpp commands the repository's model card suggests, read at the revision the
+    /// repository listing names. A card without any, or a repository without a README, gives
+    /// none; both are cached for an hour so opening a repo again does not ask the hub again.
+    pub async fn card(&self, repo: &str) -> Result<Arc<Vec<super::card::Command>>, HubError> {
+        if !valid_repo(repo) {
+            return Err(HubError::Malformed);
+        }
+        let key = repo.to_ascii_lowercase();
+        if let Some(commands) = self.cards.get(&key) {
+            return Ok(commands);
+        }
+        if self.rate_limit_remaining().is_some() {
+            return Err(HubError::RateLimited);
+        }
+        let (info, _) = self.info(repo, None, false).await?;
+        let commands = match info.revision.as_deref() {
+            Some(revision) => match self
+                .fetch_file(
+                    repo,
+                    revision,
+                    "README.md",
+                    super::card::MAXIMUM_README_BYTES,
+                )
+                .await
+            {
+                Ok(body) => super::card::commands(&String::from_utf8_lossy(&body)),
+                Err(HubError::NotFound) => Vec::new(),
+                Err(error) => return Err(error),
+            },
+            None => Vec::new(),
+        };
+        let weight = commands
+            .iter()
+            .map(|command| command.flags.len() * 48 + 32)
+            .sum::<usize>()
+            + 64;
+        let commands = Arc::new(commands);
+        self.cards.insert(key, commands.clone(), weight);
+        Ok(commands)
     }
 
     /// The repository's branches. Some quantizers publish each bitrate on its own branch.
