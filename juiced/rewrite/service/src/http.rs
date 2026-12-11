@@ -645,7 +645,8 @@ async fn library_search(
     let store = state.manager.artifacts().ok();
     let _ = state.manager.local_library(false).await;
     state.manager.refresh_library_host().await;
-    let result = state.manager.library().search(store, query).await?;
+    let mut result = state.manager.library().search(store, query).await?;
+    state.manager.annotate_adapter_targets(&mut result).await;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 async fn library_pull(

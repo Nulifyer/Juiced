@@ -50,36 +50,82 @@ fn checked_scale(scale: Option<f64>) -> Result<Option<f64>, ApiError> {
     }
 }
 
+fn adapter_architecture(spec: &crate::config::ModelSpec) -> Result<String, ApiError> {
+    if companions::adapter_support(spec.execution_profile.adapter) != companions::Support::Supported
+    {
+        return Err(unprocessable(
+            "adapter_engine_unsupported",
+            "Only models that run on llama.cpp take an adapter.",
+        ));
+    }
+    if spec.artifact.is_none()
+        || spec.execution_profile.native_model_id().is_some()
+        || spec.resource_profile.is_some()
+    {
+        return Err(unprocessable(
+            "adapter_model_unsupported",
+            "Adapters attach to models Juiced stores. Add this model through Discover or Add model first.",
+        ));
+    }
+    companions::read_header(&spec.model_file)
+        .and_then(|header| header.architecture)
+        .ok_or_else(|| {
+            unprocessable(
+                "model_metadata_unavailable",
+                "The model file is not a readable GGUF, so its architecture is unknown.",
+            )
+        })
+}
+
 impl Manager {
     fn adapter_target(&self, id: &str) -> Result<(Arc<Worker>, String), ApiError> {
         let worker = self.worker(id)?;
-        let spec = &worker.spec;
-        if companions::adapter_support(spec.execution_profile.adapter)
-            != companions::Support::Supported
-        {
-            return Err(unprocessable(
-                "adapter_engine_unsupported",
-                "Only models that run on llama.cpp take an adapter.",
-            ));
-        }
-        if spec.artifact.is_none()
-            || spec.execution_profile.native_model_id().is_some()
-            || spec.resource_profile.is_some()
-        {
-            return Err(unprocessable(
-                "adapter_model_unsupported",
-                "Adapters attach to models Juiced stores. Add this model through Discover or Add model first.",
-            ));
-        }
-        let architecture = companions::read_header(&spec.model_file)
-            .and_then(|header| header.architecture)
-            .ok_or_else(|| {
-                unprocessable(
-                    "model_metadata_unavailable",
-                    "The model file is not a readable GGUF, so its architecture is unknown.",
-                )
-            })?;
+        let architecture = adapter_architecture(&worker.spec)?;
         Ok((worker, architecture))
+    }
+
+    /// Adds to each adapter in a library result the installed models it can attach to.
+    pub async fn annotate_adapter_targets(&self, result: &mut Value) {
+        let Some(entries) = result["data"].as_array_mut() else {
+            return;
+        };
+        if !entries.iter().any(|entry| {
+            entry["adapters"]
+                .as_array()
+                .is_some_and(|list| !list.is_empty())
+        }) {
+            return;
+        }
+        let specs: Vec<crate::config::ModelSpec> = self
+            .workers
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .map(|worker| worker.spec.clone())
+            .collect();
+        let Ok(architectures) = tokio::task::spawn_blocking(move || {
+            specs
+                .iter()
+                .filter_map(|spec| Some((spec.id.clone(), adapter_architecture(spec).ok()?)))
+                .collect::<Vec<_>>()
+        })
+        .await
+        else {
+            return;
+        };
+        for entry in entries {
+            let Some(adapters) = entry["adapters"].as_array_mut() else {
+                continue;
+            };
+            for adapter in adapters {
+                let targets: Vec<&str> = architectures
+                    .iter()
+                    .filter(|(_, architecture)| adapter["architecture"] == architecture.as_str())
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                adapter["targets"] = json!(targets);
+            }
+        }
     }
 
     /// Attaches an adapter from Hugging Face (downloading it first), attaches a stored one,
