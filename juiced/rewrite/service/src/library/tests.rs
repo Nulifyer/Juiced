@@ -1009,7 +1009,7 @@ fn ista_listing_rows_offer_every_build_until_the_repository_opens() {
     let part_one = super::listing::estimate(&moe.id, Some(20_480_458_752), &variants).unwrap();
     assert_eq!(
         part_one.bytes,
-        35_000_000_000 * 25 / 80,
+        35_000_000_000 * 273 / 800,
         "a hub count of part 1 only gives way to the 35B the name states, not its 3B active"
     );
     assert_eq!(
@@ -1116,7 +1116,7 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
         Some("Q4_K_M"),
         "beside an incomplete split, the lone IQ4_NL file may be its table"
     );
-    assert_eq!(guess.bytes, 4_890_000_000);
+    assert_eq!(guess.bytes, 5_050_000_000);
     assert_eq!(estimate("", None, &variants), None);
     let mut sized = variants.clone();
     for variant in &mut sized {
@@ -1311,7 +1311,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
     assert_eq!(fixture.fake.header_requests.load(Ordering::Acquire), 0);
     assert_eq!(
         split["estimate"],
-        json!({"bytes": 4_890_000_000_u64, "label": "Q4_K_M", "basis": "parameters"})
+        json!({"bytes": 5_050_000_000_u64, "label": "Q4_K_M", "basis": "parameters"})
     );
     let three = quant(split, "Split-Q4_K_M-00001-of-00003.gguf");
     assert_eq!(three["label"], "Q4_K_M");
@@ -3571,7 +3571,7 @@ fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_f
     let stated = estimate("", Some(26_817_024), &named).unwrap();
     assert_eq!(
         (stated.basis, stated.bytes),
-        ("parameters", 35_000_000_000 * 489 / 800),
+        ("parameters", 35_000_000_000 * 505 / 800),
         "35B in the name outweighs a hub count of 27M parameters"
     );
     let unnamed = [listed("model-Q4_K_M.gguf", "Q4_K_M")];
@@ -3582,7 +3582,7 @@ fn an_estimate_leaves_out_tables_and_distrusts_a_parameter_count_far_below_the_f
             &unnamed
         )
         .map(|guess| guess.bytes),
-        Some(35_000_000_000 * 489 / 800),
+        Some(35_000_000_000 * 505 / 800),
         "the repository name states the count too"
     );
     let adapter = quant::Variant {

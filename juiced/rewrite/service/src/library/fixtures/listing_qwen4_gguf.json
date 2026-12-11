@@ -1,0 +1,320 @@
+[
+ {
+  "id": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+  "trendingScore": 987,
+  "sha": "5ad37d0645bfce69cab202c1077fad1243e25bed",
+  "gguf": {
+   "total": 20480458752,
+   "totalFileSize": 40960917696
+  },
+  "tags": [
+   "gguf",
+   "gsq",
+   "rco",
+   "quantization",
+   "mixed-precision",
+   "ist-daslab",
+   "moe",
+   "qwen4",
+   "image-text-to-text",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "assets/banner.png"
+   },
+   {
+    "rfilename": "assets/banner.webp"
+   },
+   {
+    "rfilename": "assets/plots/Qwen4-35B-A3B-benchmarks_bars.png"
+   },
+   {
+    "rfilename": "mmproj-Qwen4-35B-A3B-BF16.gguf"
+   },
+   {
+    "rfilename": "mtp-patch/mtp-patch-20261207.bin"
+   },
+   {
+    "rfilename": "mtp-patch/mtp-patch-20261207.json"
+   },
+   {
+    "rfilename": "mtp-patch/patch_mtp.py"
+   },
+   {
+    "rfilename": "ngram/Qwen4-35B-A3B-ngram-BF16.gguf"
+   },
+   {
+    "rfilename": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"
+   },
+   {
+    "rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ2_S.rco-allocation.txt"
+   },
+   {
+    "rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_S.rco-allocation.txt"
+   },
+   {
+    "rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.rco-allocation.txt"
+   },
+   {
+    "rfilename": "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.rco-allocation.txt"
+   }
+  ]
+ },
+ {
+  "id": "unsloth/Qwen4-35B-A3B-GGUF",
+  "trendingScore": 2423,
+  "sha": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+  "gguf": {
+   "total": 56376690560,
+   "architecture": "qwen4exp",
+   "context_length": 1048576,
+   "totalFileSize": 112810988000
+  },
+  "tags": [
+   "gguf",
+   "unsloth",
+   "qwen",
+   "qwen4_moe",
+   "image-text-to-text",
+   "license:apache-2.0",
+   "endpoints_compatible",
+   "conversational"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "BF16/Qwen4-35B-A3B-BF16-00001-of-00003.gguf"
+   },
+   {
+    "rfilename": "BF16/Qwen4-35B-A3B-BF16-00002-of-00003.gguf"
+   },
+   {
+    "rfilename": "BF16/Qwen4-35B-A3B-BF16-00003-of-00003.gguf"
+   },
+   {
+    "rfilename": "LICENSE"
+   },
+   {
+    "rfilename": "MTP/DFLASH_LICENSE"
+   },
+   {
+    "rfilename": "MTP/DFLASH_NOTICE"
+   },
+   {
+    "rfilename": "MTP/README.md"
+   },
+   {
+    "rfilename": "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf"
+   },
+   {
+    "rfilename": "MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
+   },
+   {
+    "rfilename": "MTP/graft_mtp.py"
+   },
+   {
+    "rfilename": "MTP/mtp-Qwen4-35B-A3B-BF16.gguf"
+   },
+   {
+    "rfilename": "MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf"
+   },
+   {
+    "rfilename": "MTP/mtp-Qwen4-35B-A3B-Q5_K.gguf"
+   },
+   {
+    "rfilename": "MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf"
+   },
+   {
+    "rfilename": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+   },
+   {
+    "rfilename": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"
+   },
+   {
+    "rfilename": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf"
+   },
+   {
+    "rfilename": "engram/Qwen4-35B-A3B-engram-BF16.gguf_file"
+   },
+   {
+    "rfilename": "engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"
+   },
+   {
+    "rfilename": "engram/Qwen4-35B-A3B-engram-Q5_1.gguf_file"
+   },
+   {
+    "rfilename": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+   },
+   {
+    "rfilename": "engram/README.md"
+   },
+   {
+    "rfilename": "engram/set_split.py"
+   },
+   {
+    "rfilename": "imatrix_unsloth.gguf_file"
+   },
+   {
+    "rfilename": "mmproj-BF16.gguf"
+   },
+   {
+    "rfilename": "mmproj-F16.gguf"
+   },
+   {
+    "rfilename": "mmproj-F32.gguf"
+   }
+  ]
+ }
+]
