@@ -1,0 +1,1042 @@
+[
+ {
+  "id": "microsoft/Florence-2-large",
+  "trendingScore": 1,
+  "sha": "21a599d414c4d928c9032694c424fb94458e3594",
+  "config": {
+   "architectures": [
+    "Florence2ForConditionalGeneration"
+   ],
+   "model_type": "florence2",
+   "tokenizer_config": {}
+  },
+  "tags": [
+   "transformers",
+   "pytorch",
+   "safetensors",
+   "florence2",
+   "image-text-to-text",
+   "vision",
+   "custom_code",
+   "license:mit",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "CODE_OF_CONDUCT.md"
+   },
+   {
+    "rfilename": "LICENSE"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "SECURITY.md"
+   },
+   {
+    "rfilename": "SUPPORT.md"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "configuration_florence2.py"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "model.safetensors"
+   },
+   {
+    "rfilename": "modeling_florence2.py"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "processing_florence2.py"
+   },
+   {
+    "rfilename": "pytorch_model.bin"
+   },
+   {
+    "rfilename": "sample_inference.ipynb"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   },
+   {
+    "rfilename": "vocab.json"
+   }
+  ]
+ },
+ {
+  "id": "stepfun-ai/GOT-OCR-2.0-hf",
+  "trendingScore": 0,
+  "sha": "d3017ef2c2c1395888c8d635c5e0508bcb0ac78d",
+  "config": {
+   "architectures": [
+    "GotOcr2ForConditionalGeneration"
+   ],
+   "model_type": "got_ocr2",
+   "tokenizer_config": {
+    "bos_token": "<|endoftext|>",
+    "eos_token": "<|endoftext|>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "got_ocr2",
+   "image-text-to-text",
+   "got",
+   "vision-language",
+   "ocr2.0",
+   "multilingual",
+   "license:apache-2.0",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "model.safetensors"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "special_tokens_map.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   }
+  ]
+ },
+ {
+  "id": "google/paligemma2-3b-pt-224",
+  "trendingScore": 0,
+  "sha": "96eeb174da13ca1a2b247e4d0867436296c36420",
+  "config": {
+   "architectures": [
+    "PaliGemmaForConditionalGeneration"
+   ],
+   "model_type": "paligemma",
+   "tokenizer_config": {
+    "bos_token": "<bos>",
+    "eos_token": "<eos>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "paligemma",
+   "image-text-to-text",
+   "license:gemma",
+   "text-generation-inference",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "model-00001-of-00002.safetensors"
+   },
+   {
+    "rfilename": "model-00002-of-00002.safetensors"
+   },
+   {
+    "rfilename": "model.safetensors.index.json"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "special_tokens_map.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   }
+  ]
+ },
+ {
+  "id": "vikhyatk/moondream2",
+  "trendingScore": 0,
+  "sha": "5d6c926f44e26b07957b0dd315bbedcb4c17a5fe",
+  "config": {
+   "architectures": [
+    "HfMoondream"
+   ],
+   "model_type": "moondream1",
+   "tokenizer_config": {
+    "bos_token": "<|endoftext|>",
+    "eos_token": "<|endoftext|>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "moondream1",
+   "text-generation",
+   "image-text-to-text",
+   "custom_code",
+   "doi:10.57967/hf/6762",
+   "license:apache-2.0",
+   "eval-results",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "added_tokens.json"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "config.py"
+   },
+   {
+    "rfilename": "configuration_moondream.py"
+   },
+   {
+    "rfilename": "fourier_features.py"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "handler.py"
+   },
+   {
+    "rfilename": "hf_moondream.py"
+   },
+   {
+    "rfilename": "image_crops.py"
+   },
+   {
+    "rfilename": "layers.py"
+   },
+   {
+    "rfilename": "lora.py"
+   },
+   {
+    "rfilename": "merges.txt"
+   },
+   {
+    "rfilename": "model.safetensors"
+   },
+   {
+    "rfilename": "moondream.py"
+   },
+   {
+    "rfilename": "region.py"
+   },
+   {
+    "rfilename": "region_model.py"
+   },
+   {
+    "rfilename": "requirements.txt"
+   },
+   {
+    "rfilename": "rope.py"
+   },
+   {
+    "rfilename": "special_tokens_map.json"
+   },
+   {
+    "rfilename": "text.py"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   },
+   {
+    "rfilename": "utils.py"
+   },
+   {
+    "rfilename": "versions.txt"
+   },
+   {
+    "rfilename": "vision.py"
+   },
+   {
+    "rfilename": "vision_encoder.py"
+   },
+   {
+    "rfilename": "vocab.json"
+   },
+   {
+    "rfilename": "weights.py"
+   }
+  ]
+ },
+ {
+  "id": "deepseek-ai/DeepSeek-OCR",
+  "trendingScore": 3,
+  "sha": "9f30c71f441d010e5429c532364a86705536c53a",
+  "config": {
+   "architectures": [
+    "DeepseekOCRForCausalLM"
+   ],
+   "model_type": "deepseek_vl_v2",
+   "tokenizer_config": {
+    "bos_token": "<\uff5cbegin\u2581of\u2581sentence\uff5c>",
+    "eos_token": "<\uff5cend\u2581of\u2581sentence\uff5c>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "deepseek_vl_v2",
+   "feature-extraction",
+   "deepseek",
+   "vision-language",
+   "ocr",
+   "custom_code",
+   "image-text-to-text",
+   "multilingual",
+   "license:mit",
+   "eval-results",
+   "deploy:sagemaker"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": ".ipynb_checkpoints/README-checkpoint.md"
+   },
+   {
+    "rfilename": "LICENSE"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "assets/fig1.png"
+   },
+   {
+    "rfilename": "assets/show1.jpg"
+   },
+   {
+    "rfilename": "assets/show2.jpg"
+   },
+   {
+    "rfilename": "assets/show3.jpg"
+   },
+   {
+    "rfilename": "assets/show4.jpg"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "configuration_deepseek_v2.py"
+   },
+   {
+    "rfilename": "conversation.py"
+   },
+   {
+    "rfilename": "deepencoder.py"
+   },
+   {
+    "rfilename": "model-00001-of-000001.safetensors"
+   },
+   {
+    "rfilename": "model.safetensors.index.json"
+   },
+   {
+    "rfilename": "modeling_deepseekocr.py"
+   },
+   {
+    "rfilename": "modeling_deepseekv2.py"
+   },
+   {
+    "rfilename": "processor_config.json"
+   },
+   {
+    "rfilename": "special_tokens_map.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   }
+  ]
+ },
+ {
+  "id": "Qwen/Qwen2.5-VL-7B-Instruct",
+  "trendingScore": 8,
+  "sha": "cc594898137f460bfe9f0759e9844b3ce807cfb5",
+  "config": {
+   "architectures": [
+    "Qwen2_5_VLForConditionalGeneration"
+   ],
+   "model_type": "qwen2_5_vl",
+   "tokenizer_config": {
+    "bos_token": null,
+    "eos_token": "<|im_end|>",
+    "chat_template": "{{ messages }}"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "qwen2_5_vl",
+   "image-text-to-text",
+   "multimodal",
+   "conversational",
+   "en",
+   "license:apache-2.0",
+   "eval-results",
+   "text-generation-inference",
+   "endpoints_compatible",
+   "deploy:azure"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "chat_template.json"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "merges.txt"
+   },
+   {
+    "rfilename": "model-00001-of-00005.safetensors"
+   },
+   {
+    "rfilename": "model-00002-of-00005.safetensors"
+   },
+   {
+    "rfilename": "model-00003-of-00005.safetensors"
+   },
+   {
+    "rfilename": "model-00004-of-00005.safetensors"
+   },
+   {
+    "rfilename": "model-00005-of-00005.safetensors"
+   },
+   {
+    "rfilename": "model.safetensors.index.json"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   },
+   {
+    "rfilename": "vocab.json"
+   }
+  ]
+ },
+ {
+  "id": "ibm-granite/granite-docling-v2-2b",
+  "trendingScore": 175,
+  "sha": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+  "config": {
+   "architectures": [
+    "GraniteDoclingForConditionalGeneration"
+   ],
+   "model_type": "granite_docling",
+   "tokenizer_config": {
+    "bos_token": "<|end_of_text|>",
+    "eos_token": "<|end_of_text|>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "granite_docling",
+   "image-text-to-text",
+   "granite",
+   "docling",
+   "doclang",
+   "ocr",
+   "document-parsing",
+   "document-conversion",
+   "layout-analysis",
+   "table-recognition",
+   "formula-recognition",
+   "vllm",
+   "mlx",
+   "conversational",
+   "en",
+   "zh",
+   "ja",
+   "ko",
+   "ar",
+   "de",
+   "es",
+   "fr",
+   "it",
+   "nl",
+   "pl",
+   "pt",
+   "license:apache-2.0",
+   "eval-results",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "assets/accuracy_vs_speed_v4.png"
+   },
+   {
+    "rfilename": "assets/doclang.png"
+   },
+   {
+    "rfilename": "assets/granite_docling_v2.png"
+   },
+   {
+    "rfilename": "assets/prompts.png"
+   },
+   {
+    "rfilename": "chat_template.jinja"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "docling_technical_report_p1.png"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "model.safetensors"
+   },
+   {
+    "rfilename": "model.sig"
+   },
+   {
+    "rfilename": "processor_config.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   }
+  ]
+ },
+ {
+  "id": "moonshotai/Kimi-K3.1-Pro",
+  "trendingScore": 95,
+  "sha": "80aff651e9b2d2f5b9f70f92a0a7a77054418e16",
+  "config": {
+   "architectures": [
+    "KimiK31ForConditionalGeneration"
+   ],
+   "model_type": "kimi_k31",
+   "tokenizer_config": {
+    "bos_token": "[BOS]",
+    "eos_token": "[EOS]"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "kimi_k31",
+   "text-generation",
+   "compressed-tensors",
+   "conversational",
+   "image-text-to-text",
+   "custom_code",
+   "license:other",
+   "eval-results",
+   "endpoints_compatible",
+   "8-bit"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "LICENSE"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "assets/kimi-logo.png"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "configuration_kimi_k3.py"
+   },
+   {
+    "rfilename": "encoding_k3.py"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "kimi_k3_processor.py"
+   },
+   {
+    "rfilename": "kimi_k3_vision_processing.py"
+   },
+   {
+    "rfilename": "media_utils.py"
+   },
+   {
+    "rfilename": "model-00001-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00002-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00003-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00004-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00005-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00006-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00007-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00008-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00009-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00010-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00011-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00012-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00013-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00014-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00015-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00016-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00017-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00018-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00019-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00020-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00021-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00022-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00023-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00024-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00025-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00026-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00027-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00028-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00029-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00030-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00031-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00032-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00033-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00034-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00035-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00036-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00037-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00038-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00039-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00040-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00041-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00042-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00043-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00044-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00045-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00046-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00047-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00048-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00049-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00050-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00051-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00052-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00053-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00054-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00055-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00056-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00057-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00058-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00059-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00060-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00061-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00062-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00063-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00064-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00065-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00066-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00067-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00068-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00069-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00070-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00071-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00072-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00073-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00074-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00075-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00076-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00077-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00078-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00079-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00080-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00081-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00082-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00083-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00084-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00085-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00086-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00087-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00088-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00089-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00090-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00091-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00092-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00093-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00094-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00095-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model-00096-of-000096.safetensors"
+   },
+   {
+    "rfilename": "model.safetensors.index.json"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "tiktoken.model"
+   },
+   {
+    "rfilename": "tokenization_kimi.py"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   }
+  ]
+ },
+ {
+  "id": "nanonets/Nanonets-OCR-s",
+  "trendingScore": 0,
+  "sha": "3baad182cc87c65a1861f0c30357d3467e978172",
+  "config": {
+   "architectures": [
+    "Qwen2_5_VLForConditionalGeneration"
+   ],
+   "model_type": "qwen2_5_vl",
+   "tokenizer_config": {
+    "bos_token": null,
+    "eos_token": "<|im_end|>"
+   }
+  },
+  "tags": [
+   "transformers",
+   "safetensors",
+   "qwen2_5_vl",
+   "image-text-to-text",
+   "OCR",
+   "pdf2markdown",
+   "conversational",
+   "en",
+   "eval-results",
+   "text-generation-inference",
+   "endpoints_compatible"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "siblings": [
+   {
+    "rfilename": ".gitattributes"
+   },
+   {
+    "rfilename": "Modelfile"
+   },
+   {
+    "rfilename": "README.md"
+   },
+   {
+    "rfilename": "added_tokens.json"
+   },
+   {
+    "rfilename": "chat_template.jinja"
+   },
+   {
+    "rfilename": "config.json"
+   },
+   {
+    "rfilename": "generation_config.json"
+   },
+   {
+    "rfilename": "merges.txt"
+   },
+   {
+    "rfilename": "model-00001-of-00002.safetensors"
+   },
+   {
+    "rfilename": "model-00002-of-00002.safetensors"
+   },
+   {
+    "rfilename": "model.safetensors.index.json"
+   },
+   {
+    "rfilename": "preprocessor_config.json"
+   },
+   {
+    "rfilename": "special_tokens_map.json"
+   },
+   {
+    "rfilename": "tokenizer.json"
+   },
+   {
+    "rfilename": "tokenizer_config.json"
+   },
+   {
+    "rfilename": "video_preprocessor_config.json"
+   },
+   {
+    "rfilename": "vocab.json"
+   }
+  ]
+ }
+]

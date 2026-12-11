@@ -84,7 +84,8 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
     })
 }
 
-/// The task of a listed repository. The pipeline tag decides when it names one Juiced runs;
+/// The task of a listed repository. The pipeline tag decides when it names one Juiced runs,
+/// except that a checkpoint must ship a chat format to chat;
 /// an untagged GGUF of an embedding architecture is an embedding model, an encoder Juiced
 /// doesn't serve has no task, and any other with a context length is a language model, so
 /// chat.
@@ -94,6 +95,12 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
         .as_deref()
         .and_then(Task::from_pipeline)
     {
+        // A checkpoint without a chat format, such as Florence-2 or an OCR model driven by task
+        // prompts, can't serve chat; a GGUF chats through llama.cpp's own template handling.
+        let checkpoint = summary.formats.is_some_and(|formats| !formats.gguf);
+        if task == Task::Chat && checkpoint && summary.chat_format == Some(false) {
+            return None;
+        }
         return Some(task);
     }
     if summary.pipeline_tag.is_some() || unserved_encoder(summary) {
@@ -159,6 +166,46 @@ pub(super) fn bits_per_weight(label: &str) -> Option<f64> {
     })
 }
 
+/// Bits per weight published builds of each llama.cpp preset measure, file bytes over the
+/// model's parameter count: medians over 30 GGUF repositories trending or most downloaded on
+/// Hugging Face (2026-12-10; bartowski, unsloth, mradermacher, ISTA-DASLab, ggml-org, Qwen and
+/// others). Presets keep the output head, embeddings and some attention tensors at higher
+/// types, so low-bit builds measure well above the preset's nominal bits.
+fn published_bits_per_weight(label: &str) -> Option<f64> {
+    let label = label.to_ascii_uppercase();
+    let label = label.strip_prefix("UD-").unwrap_or(&label);
+    Some(match label {
+        "Q8_0" => 8.51,
+        "Q6_K" => 6.66,
+        "Q5_K_XL" => 6.05,
+        "Q5_K_M" => 5.88,
+        "Q5_K_S" => 5.68,
+        "Q4_K_XL" => 5.25,
+        "Q4_1" => 5.16,
+        "Q4_K_M" => 5.05,
+        "Q4_K_S" => 4.8,
+        "IQ4_NL" => 4.74,
+        "Q4_0" => 4.73,
+        "IQ4_XS" => 4.6,
+        "Q3_K_L" => 4.39,
+        "IQ3_M" => 4.3,
+        "Q3_K_XL" => 4.09,
+        "Q3_K_M" => 4.04,
+        "Q3_K_S" => 3.77,
+        "IQ3_XS" => 3.77,
+        "IQ3_S" => 3.58,
+        "IQ3_XXS" => 3.58,
+        "Q2_K" | "Q2_K_M" => 3.26,
+        "IQ2_M" => 3.13,
+        "IQ2_XXS" => 2.78,
+        "IQ2_XS" => 2.77,
+        "IQ2_S" => 2.73,
+        "IQ1_M" => 2.39,
+        "IQ1_S" => 2.34,
+        _ => return bits_per_weight(label),
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Estimate {
     pub bytes: u64,
@@ -174,9 +221,11 @@ pub struct Estimate {
 /// leave out n-gram tables, which run from disk, and a GGUF whose name states no quantization,
 /// which is often an adapter.
 ///
-/// The parameter count is the larger of the hub's and the one `repo` or a file name states,
-/// since the hub's `gguf.total` may count one shard or an adapter. When the smallest known
-/// file is still far above the estimate, the estimate comes from that file.
+/// The parameter count is the one `repo` or a file name states when the hub's `gguf.total`
+/// is far from it: the hub may count one shard, an adapter or an n-gram table file, and in a
+/// model with per-layer tables it counts the tables too, which run from disk. Bits per weight
+/// are what published builds of the smallest preset measure. When the smallest known file is
+/// still far above the estimate, the estimate comes from that file.
 pub fn estimate(
     repo: &str,
     parameters: Option<u64>,
@@ -213,10 +262,12 @@ pub fn estimate(
     };
     let names =
         std::iter::once(repo).chain(models().map(|variant| quant::basename(&variant.primary)));
-    let Some(parameters) = stated_parameters(parameters, names) else {
+    let Some(parameters) = resident_parameters(parameters, names) else {
         return from_files();
     };
     let parameters = parameters as f64;
+    // The smallest preset by its nominal bits; medians over a few repositories don't keep
+    // every neighbouring preset in order.
     let Some((label, bits)) = models()
         .filter(|variant| variant.checkpoint.is_none())
         .filter_map(|variant| {
@@ -224,6 +275,7 @@ pub fn estimate(
             Some((label, bits_per_weight(label)?))
         })
         .min_by(|left, right| left.1.total_cmp(&right.1))
+        .and_then(|(label, _)| Some((label, published_bits_per_weight(label)?)))
     else {
         return from_files();
     };
@@ -241,6 +293,28 @@ pub fn estimate(
 /// How far a parameter count may fall below what the files measure before it stops being
 /// trusted.
 pub(super) const PARAMETER_DOUBT: u64 = 4;
+
+/// How far the hub's count may sit from a stated one and still be the same model's count.
+const PARAMETER_SLACK: f64 = 1.25;
+
+/// The parameters a listed model holds in memory: the hub's count when a name states none or
+/// one close to it, the stated count otherwise.
+fn resident_parameters<'a>(
+    parameters: Option<u64>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<u64> {
+    let named = names.into_iter().filter_map(named_parameters).max();
+    let hub = parameters.filter(|count| *count > 0);
+    match (hub, named) {
+        (Some(hub), Some(named))
+            if (hub as f64) > named as f64 * PARAMETER_SLACK
+                || (hub as f64) * PARAMETER_SLACK < named as f64 =>
+        {
+            Some(named)
+        }
+        (hub, named) => hub.or(named),
+    }
+}
 
 /// The larger of the hub's parameter count and the largest count one of `names` states as a
 /// word, such as the 35B total of `Qwen4-35B-A3B`: an active-parameter `A3B` never wins.
@@ -294,5 +368,108 @@ pub fn name_rank(repo: &str, text: &str) -> u8 {
         3
     } else {
         4
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(json: &str) -> Vec<RepoSummary> {
+        super::super::hub::parse_search(json.as_bytes(), 20, 256, None)
+            .expect("recorded listing")
+            .repos
+    }
+
+    fn variants(summary: &RepoSummary) -> Vec<quant::Variant> {
+        let files: Vec<quant::FileMeta> = summary
+            .siblings
+            .iter()
+            .flatten()
+            .map(|path| quant::FileMeta {
+                path: path.clone(),
+                ..quant::FileMeta::default()
+            })
+            .collect();
+        super::super::resolve::variants(&files, &Default::default(), false)
+    }
+
+    #[test]
+    fn vision_checkpoints_chat_only_with_a_chat_format() {
+        let repos = page(include_str!("fixtures/listing_vision_checkpoints.json"));
+        let task = |id: &str| {
+            let summary = repos.iter().find(|repo| repo.id == id).expect(id);
+            classify(summary)
+        };
+        for id in [
+            "microsoft/Florence-2-large",
+            "stepfun-ai/GOT-OCR-2.0-hf",
+            "google/paligemma2-3b-pt-224",
+            "vikhyatk/moondream2",
+            "deepseek-ai/DeepSeek-OCR",
+        ] {
+            assert_eq!(task(id), None, "{id} is driven by task prompts");
+        }
+        for id in [
+            "Qwen/Qwen2.5-VL-7B-Instruct",
+            "ibm-granite/granite-docling-v2-2b",
+            "moonshotai/Kimi-K3.1-Pro",
+            "nanonets/Nanonets-OCR-s",
+        ] {
+            assert_eq!(task(id), Some(Task::Chat), "{id} ships a chat format");
+        }
+    }
+
+    #[test]
+    fn a_listing_without_the_tokenizer_config_keeps_the_pipeline_task() {
+        let mut repos = page(include_str!("fixtures/listing_vision_checkpoints.json"));
+        let florence = repos
+            .iter_mut()
+            .find(|repo| repo.id == "microsoft/Florence-2-large")
+            .unwrap();
+        florence.chat_format = None;
+        assert_eq!(classify(florence), Some(Task::Chat));
+    }
+
+    #[test]
+    fn qwen4_listing_estimates_count_the_model_not_its_table_file() {
+        let repos = page(include_str!("fixtures/listing_qwen4_gguf.json"));
+        let estimate = |id: &str| {
+            let summary = repos.iter().find(|repo| repo.id == id).expect(id);
+            estimate(&summary.id, summary.parameters, &variants(summary)).expect(id)
+        };
+        // The hub's summary of the ISTA repository describes its 41 GB BF16 n-gram table
+        // (20.48B parameters, no architecture); the smallest build, IQ2_S, is a 13.39 GB file.
+        let ista = estimate("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF");
+        assert_eq!(ista.label.as_deref(), Some("IQ2_S"));
+        assert_eq!(ista.basis, "parameters");
+        let low = 1.0 - ista.bytes as f64 / 13_386_391_840.0;
+        assert!((0.0..0.12).contains(&low), "{low} below the IQ2_S file");
+        // unsloth's count of 56.4B includes the 20.48B per-layer table, which runs from disk;
+        // its smallest build, UD-IQ1_S, holds a 9.75 GB model part in memory.
+        let unsloth = estimate("unsloth/Qwen4-35B-A3B-GGUF");
+        assert_eq!(unsloth.label.as_deref(), Some("UD-IQ1_S"));
+        let off = unsloth.bytes as f64 / 9_752_076_384.0 - 1.0;
+        assert!(off.abs() < 0.12, "{off} from the UD-IQ1_S model part");
+    }
+
+    #[test]
+    fn a_hub_count_close_to_the_named_one_wins() {
+        assert_eq!(
+            resident_parameters(Some(30_532_122_624), ["Qwen3-Coder-30B-A3B"]),
+            Some(30_532_122_624)
+        );
+        assert_eq!(
+            resident_parameters(Some(56_376_690_560), ["Qwen4-35B-A3B"]),
+            Some(35_000_000_000)
+        );
+        assert_eq!(
+            resident_parameters(Some(26_817_024), ["Qwen4-35B-A3B"]),
+            Some(35_000_000_000)
+        );
+        assert_eq!(
+            resident_parameters(Some(4_000_000_000), ["model"]),
+            Some(4_000_000_000)
+        );
     }
 }

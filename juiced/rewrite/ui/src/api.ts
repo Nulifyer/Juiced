@@ -1,6 +1,7 @@
 import { parseSnapshot, type Snapshot, type Model } from "./domain";
 import { multipartPayloadBytes } from "./speech";
 import { REQUEST_LIMIT_BYTES, requestBytes, tooLarge, type MessageContent } from "./chatImages";
+import { readContext, type ResponseContext } from "./performance";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly body?: unknown) { super(message); }
@@ -68,6 +69,8 @@ export class Client {
             if (typeof delta?.reasoning_content === "string") state.reasoning += delta.reasoning_content;
             if (typeof chunk?.usage?.completion_tokens === "number") state.outputTokens = chunk.usage.completion_tokens;
             if (typeof chunk?.timings?.predicted_per_second === "number") state.decodeRate = chunk.timings.predicted_per_second;
+            const context = readContext(chunk?.juiced_context);
+            if (context) state.context = context;
           }
           onUpdate({ ...state });
         }
@@ -162,4 +165,4 @@ export class Client {
   }
 }
 
-export type ChatStreamUpdate = { content: string; reasoning: string; done: boolean; outputTokens: number | null; decodeRate: number | null };
+export type ChatStreamUpdate = { content: string; reasoning: string; done: boolean; outputTokens: number | null; decodeRate: number | null; context?: ResponseContext | null };

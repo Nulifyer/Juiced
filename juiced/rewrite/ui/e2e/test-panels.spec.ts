@@ -31,6 +31,7 @@ test("Compare streams one prompt to two models with timings and Stop cancels bot
     await expect(values.nth(0)).toHaveText(/^\d+ ms$/);
     await expect(values.nth(1)).toHaveText(/^\d+\.\d s$/);
     await expect(values.nth(2)).toHaveText("67 tok/s");
+    await expect(column.locator(".compare-context")).toHaveText("7 prompt · 200 generated");
     await expect(column.getByRole("alert")).toHaveCount(0);
   }
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0);

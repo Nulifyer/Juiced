@@ -37,6 +37,37 @@ profile these fields are refused.
 Set `stream` to `true` for a supported streaming path and use a client that reads
 server-sent events. Tool use and vision require model and backend support.
 
+## Read a reply's context numbers
+
+Chat and completion replies (`/v1/chat/completions` and `/v1/completions`) carry a
+Juiced extension field, `juiced_context`, with the numbers the engine reported:
+
+```json
+{"id": "chatcmpl-1", "object": "chat.completion",
+ "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi!"}, "finish_reason": "stop"}],
+ "usage": {"prompt_tokens": 1650, "completion_tokens": 4, "total_tokens": 1654},
+ "juiced_context": {"capacity_tokens": 32768, "prompt_tokens": 1650,
+                    "evaluated_tokens": 19, "cached_tokens": 1631, "generated_tokens": 4}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `capacity_tokens` | Tokens one request may hold: llama-server's slot `n_ctx`, or the context length a vLLM or SGLang worker was launched with |
+| `prompt_tokens` | Every prompt token, cached or not |
+| `evaluated_tokens` | Prompt tokens the engine processed for this request (llama.cpp `timings.prompt_n`) |
+| `cached_tokens` | Prompt tokens reused from the engine's cache |
+| `generated_tokens` | Tokens the reply generated |
+
+A number the engine didn't report is left out, never guessed, and a reply that
+reports none has no `juiced_context`. A non-streamed reply carries it at the top
+level. A streamed reply carries it on its last chunk before `data: [DONE]`: the
+chunk with `finish_reason`, or the usage chunk when you send
+`stream_options.include_usage`. Juiced holds only that chunk until the next one
+arrives, so tokens still stream as they come. Everything else in the reply stays
+as the engine sent it, and error replies get no field. OpenAI clients ignore
+unknown fields. Request history records `capacity_tokens` as `context_tokens`
+(see [Juiced management](juiced.md)).
+
 ## Choose a service
 
 | Method and path | Requirement |

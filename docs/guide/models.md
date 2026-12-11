@@ -38,7 +38,8 @@ with the loading policy you want.
 3. Each result is one row: the repository, one quant with its size and a fit dot,
    and one action. Hugging Face lists file names without sizes, so a row first
    shows an estimate, such as **≈ 4.0 GiB est.**, worked out from the
-   parameter count and the smallest quant. Hover it to see how it was estimated.
+   parameter count and what published builds of the smallest quant measure.
+   Hover it to see how it was estimated.
    Such a row offers **View**. Once you open a model, its row shows exact sizes.
    The quant shown is the one on disk if there is one. Once the model is open, it
    is the quant Juiced picks for this machine: the highest precision up to 8-bit
@@ -54,7 +55,21 @@ with the loading policy you want.
    state is that model's loading policy. An unfinished split download shows the
    parts on disk. **This machine** spells out the fit, such as
    **Fits in GPU memory** or **Runs on the CPU**. A model no Juiced engine
-   runs, such as a text-to-speech GGUF, says so and can't be downloaded.
+   runs, such as a text-to-speech GGUF, says so and can't be downloaded. So
+   does a vision or OCR checkpoint that ships no chat format, such as
+   Florence-2: vLLM can't chat with it, so Discover never offers it as chat.
+
+   Opening a GGUF quant reads its tensor table from Hugging Face. **Weights**
+   then shows its bits per weight, its main type and its output type, for
+   example **4.83 bpw, mostly Q4_K (71%), Q6_K output**, and **Tensor types**
+   breaks the model's bytes down by type. Bits per weight count the model's own
+   tensors and leave out a per-layer table. Until the table is read, **Weights**
+   reads **bpw unknown**: a quant name such as Q4_K_M names only the main type,
+   so Juiced never takes the bits from it. A type Juiced doesn't know is named
+   by its number, such as **uses ggml type 42, unknown to Juiced**. If Hugging
+   Face limits requests, select **Retry**. Each quant read shows its bits per
+   weight in the list. An EXL3 checkpoint shows the bitrate its branch states,
+   such as **4.00 bpw**.
    A quant on disk offers
    **Open model** and **Remove** instead of **Download**. **Remove** deletes the
    model that uses it and the files nothing else uses, after one confirmation.
@@ -68,11 +83,13 @@ with the loading policy you want.
    precisions, such as BF16 and Q8_0, choose one there. The engine reads the
    table from disk, so it needs disk space but no GPU or system memory, and
    the quant's size and fit leave it out. **Download** shows the total. A build
-   that keeps the table inside its own file has its fit marked **(estimate)**:
-   its size still counts the table, and its fit leaves out a table sized from
-   the other builds' table files. A model whose table is a separate file
-   outside Juiced's store, such as one added from a folder, runs on llama.cpp
-   only: other engines can't load a separate table file.
+   that keeps the table inside its own file has its fit marked **(estimate)**
+   until its tensor table is read: its size still counts the table, and its fit
+   leaves out a table sized from the other builds' table files. Once read, the
+   fit leaves out the table's exact size and loses the mark. A model whose
+   table is a separate file outside Juiced's store, such as one added from a
+   folder, runs on llama.cpp only: other engines can't load a separate table
+   file.
    If Hugging Face limits requests or a header can't be read, a note says the
    files are sorted by name only and when to retry.
    For a GGUF quant, **The model card suggests** lists the flags from the

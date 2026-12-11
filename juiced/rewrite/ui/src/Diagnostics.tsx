@@ -3,7 +3,7 @@ import type { Client } from "./api";
 import { Sparkline } from "./charts";
 import { bytes, type Model, type RequestRecord, type Snapshot } from "./domain";
 import { memorySize, parseLogPage, percent, rate, type LogLine, type StatsPoint, type SystemStats } from "./live";
-import { clock, count, failed, formatMs, modelPerformance, outcomeText, promptNote, sender, timing } from "./performance";
+import { clock, count, failed, formatMs, modelPerformance, outcomeText, promptNote, recordContext, sender, timing } from "./performance";
 import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
 import { ModelSelect } from "./ModelSelect";
 
@@ -137,13 +137,14 @@ function Requests({ client, snapshot }: { client: Client; snapshot: Snapshot }) 
       <div role="row" className="data-head"><span role="columnheader">Time</span><span role="columnheader">Model</span><span role="columnheader">Outcome</span><span role="columnheader" className="numeric">Prompt</span><span role="columnheader" className="numeric">Output</span><span role="columnheader" className="numeric">Speed</span><span role="columnheader">Duration</span></div>
       {snapshot.requests.map((request) => {
         const note = promptNote(request);
+        const context = recordContext(request);
         const from = sender(request);
         const expanded = open === request.id;
         return <Fragment key={request.id}><div role="row" className="data-row">
           <span role="cell" className="muted request-time">{request.completed_at_ms ? clock(request.completed_at_ms, now) : "—"}</span>
           <span role="cell" className="request-model"><span className="break-word">{request.model}</span><span className="cell-note"><code>{request.operation}</code>{from && ` · ${from}`}</span>{request.captured && <button type="button" className="link-button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : request.id)}>{expanded ? "Hide bodies" : "Bodies"}</button>}</span>
           <span role="cell"><Badge tone={failed(request) ? "bad" : request.outcome === "cancelled" ? "quiet" : "good"}>{outcomeText(request)}</Badge></span>
-          <span role="cell" className={`numeric ${request.input_tokens == null ? "no-data" : ""}`} data-label="Prompt">{count(request.input_tokens)}{note && <span className="cell-note">{note}</span>}</span>
+          <span role="cell" className={`numeric ${request.input_tokens == null ? "no-data" : ""}`} data-label="Prompt">{count(request.input_tokens)}{note && <span className="cell-note">{note}</span>}{context && <span className="cell-note">{context}</span>}</span>
           <span role="cell" className={`numeric ${request.output_tokens == null ? "no-data" : ""}`} data-label="Output">{count(request.output_tokens)}</span>
           <span role="cell" className={`numeric ${request.decode_tokens_per_second == null && request.prompt_tokens_per_second == null ? "no-data" : ""}`} data-label="Speed">{rate(request.decode_tokens_per_second)}{request.prompt_tokens_per_second != null && <span className="cell-note">prompt {rate(request.prompt_tokens_per_second)}</span>}</span>
           <span role="cell" className="timing-cell"><TimingBar request={request} longest={longest} /></span>

@@ -6,7 +6,7 @@ import { AddModel, type AddTarget } from "./AddModel";
 import { UrlDownload } from "./UrlDownload";
 import { engineName, parseEngines } from "./engines";
 import { parseArtifactInventory } from "./management";
-import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine as npu, parseFlm, parseSearch, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngineOptions, searchPath, sizeBuckets, sorts, tasks, unsupportedText, type Companion, type FitFilter, type FitTone, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
+import { effectiveSort, engineNames, fitBudget, fitLabel, flmJob, flmResults, mergePages, metadataNoteText, npuEngine as npu, parseFlm, parseSearch, bitsText, parseTensorRead, progress, quantFit, quantKey, quantNames, repoPath, rowQuant, searchEngineOptions, searchPath, sizeBuckets, sorts, tasks, tensorsReadable, unsupportedText, weightsText, withTensors, type Companion, type TensorRead, type FitFilter, type FitTone, type LibraryModel, type Machine, type Quant, type SearchResult, type SizeBucket, type Sort } from "./libraryData";
 import { Badge, Button, Empty, HelpTip, Icon, Menu } from "./ui";
 import { LocalProgress, ProjectorChoice, ServerFolder, localTarget, useLocalFile } from "./LocalFiles";
 import { splitPart } from "./localFilesData";
@@ -17,16 +17,20 @@ import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { notify } from "./toast";
 import { useResource } from "./useResource";
 import { DiscoverCard } from "./LaunchCommand";
+import { TensorTypes } from "./Weights";
 
 const fit = (size: number | null, machine: Machine, engine?: string | null) => fitLabel(quantFit(size, engine, machine), engine, machine);
 /** Where a hub quant would run; one no engine takes can't run anywhere. */
 function quantFitLabel(quant: Quant, machine: Machine): [string, FitTone] {
   if (quant.unsupported) return ["No engine runs this", "bad"];
   const [label, tone] = fit(quant.fitBytes, machine, quant.engine);
-  return [quant.tableInside && tone !== "quiet" ? `${label} (estimate)` : label, tone];
+  return [quant.tableInside && quant.sizeBasis !== "exact" && tone !== "quiet" ? `${label} (estimate)` : label, tone];
 }
 const companionName = (file: Companion) => file.label ?? file.file.split("/").pop() ?? file.file;
 const compact = (value: number | null) => value === null ? null : value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
+
+type TensorReadState = { state: "reading" } | { state: "done"; read: TensorRead } | { state: "failed"; message: string };
+const tensorKey = (repo: string, quant: Pick<Quant, "revision" | "file">) => `${repoKey(repo)}\n${quant.revision ?? ""}\n${quant.file}`;
 
 const taskNames: Record<string, string> = Object.fromEntries(tasks);
 const searchTimeout = 45000;
@@ -230,7 +234,29 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const rows = useMemo<Row[]>(() => found.map((item) => ({ model: item, quant: offered(item, machine, inventory) })), [found, machine, inventory]);
   const clear = () => { setTask(null); setEngine(null); setFitFilter(null); setSize(null); setSelected(null); };
   const model = local.file || !selected ? undefined : details[repoKey(selected.repo)]?.model ?? found.find((item) => item.id === selected.id);
-  const quant = model?.quants.find((item) => quantKey(item) === selected?.quant);
+  const [tensorReads, setTensorReads] = useState<Record<string, TensorReadState>>({});
+  const tensorsOf = (repo: string, entry: Quant) => { const read = tensorReads[tensorKey(repo, entry)]; return read?.state === "done" ? withTensors(entry, read.read) : entry; };
+  const listedQuant = model?.quants.find((item) => quantKey(item) === selected?.quant);
+  const quant = model && listedQuant ? tensorsOf(model.repo, listedQuant) : listedQuant;
+  const readKey = model?.source === "huggingface" && listedQuant && tensorsReadable(listedQuant) ? tensorKey(model.repo, listedQuant) : null;
+  const tensorRead = readKey ? tensorReads[readKey] : undefined;
+  const [tensorRetry, setTensorRetry] = useState(0);
+  const tensorReadsNow = useRef(tensorReads);
+  tensorReadsNow.current = tensorReads;
+  // Reading a tensor table costs Hugging Face requests, so only the variant the operator opens is read.
+  useEffect(() => {
+    if (!readKey || !online) return;
+    if (tensorReadsNow.current[readKey]) return;
+    const repo = model?.repo ?? "", revision = listedQuant?.revision ?? "", file = listedQuant?.file ?? "";
+    const controller = new AbortController();
+    const settle = (next: TensorReadState | null) => setTensorReads((current) => { const copy = { ...current }; if (next) copy[readKey] = next; else delete copy[readKey]; return copy; });
+    settle({ state: "reading" });
+    void client.request(`juiced/library/tensors?${new URLSearchParams({ repo, file, ...(revision ? { revision } : {}) })}`, undefined, controller.signal).then(parseTensorRead)
+      .then((read) => settle({ state: "done", read }))
+      .catch((failure) => settle(controller.signal.aborted ? null : { state: "failed", message: failure instanceof Error ? failure.message : "The tensor table couldn't be read." }));
+    return () => controller.abort();
+  }, [client, readKey, online, tensorRetry]);
+  const retryTensors = () => { if (readKey) { setTensorReads((current) => { const copy = { ...current }; delete copy[readKey]; return copy; }); setTensorRetry((value) => value + 1); } };
   const generation = result?.generation ?? (model ? details[repoKey(model.repo)]?.generation : undefined) ?? 0;
   const onNpu = model?.source === "flm";
   const job = onNpu && quant && flm.data ? flmJob(flm.data, quant.file) : undefined;
@@ -288,6 +314,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
   const names = useMemo(() => quantNames(model?.quants ?? []), [model]);
   const file = local.file;
   const checkpoint = quant?.kind === "checkpoint";
+  const weights = quant ? weightsText(quant) : null;
   const split = !checkpoint && (quant?.parts ?? 1) > 1;
   const target: AddTarget | null = file ? localTarget(file) : null;
   const targetId = file ? file.id.trim() : model && quant ? pullId(model, quant) : "";
@@ -412,11 +439,17 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
         <p className="field-help">{[model.publisher, model.license, model.gated ? "Gated" : null].filter(Boolean).join(" · ")}</p>
         {metadataNote && <p className="inline-warning" role="note">{metadataNote}</p>}
         <QuantList listRef={quantList} label={onNpu ? "Sizes" : "Quants"} selected={quantKey(quant)} onSelect={(key) => pick(model, model.quants.find((entry) => quantKey(entry) === key))} items={[...model.quants].sort((left, right) => (left.bytes ?? 0) - (right.bytes ?? 0)).map((entry): QuantItem => {
-          const [label, tone] = quantFitLabel(entry, machine);
-          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, note: entry.isDefault ? "Default" : entry.mtp ? "MTP" : null, bytes: entry.modelBytes, title: entry.file, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
+          const read = tensorsOf(model.repo, entry);
+          const [label, tone] = quantFitLabel(read, machine);
+          return { key: quantKey(entry), label: names.get(entry) ?? entry.label, note: [entry.isDefault ? "Default" : entry.mtp ? "MTP" : null, read.bitsPerWeight !== null ? bitsText(read.bitsPerWeight) : null].filter(Boolean).join(" · ") || null, bytes: entry.modelBytes, title: entry.file, fit: { tone, label }, progress: progress(entry), state: hubQuantState(entry, quantUsers(inventory, model.repo, entry), registered, diskQuant(inventory, model.repo, entry)) };
         })} />
         <dl className="facts">
           <div><dt>This machine</dt><dd><Badge tone={quantFitLabel(quant, machine)[1]}>{quantFitLabel(quant, machine)[0]}</Badge></dd></div>
+          {(weights || readKey) && <div><dt>Weights <HelpTip label="Weights">Bits per weight count the model's own tensors, read from the file's tensor table. Until the table is read they are unknown. A per-layer embedding table is left out.</HelpTip></dt>
+            <dd>{weights ? <span title={quant.bitsSource === "exl3_branch" ? "The bitrate this checkpoint's branch states" : undefined}>{weights}</span>
+              : tensorRead?.state === "failed" ? <>bpw unknown <button className="link-button" title={tensorRead.message} disabled={!online} onClick={retryTensors}>Retry</button></>
+              : tensorRead?.state === "reading" ? <span className="muted" role="status">Reading tensor table…</span>
+              : "bpw unknown"}</dd></div>}
           {(quant.engines.length > 0 || quant.engine) && <div><dt>Runs on</dt><dd>{(quant.engines.length ? quant.engines : [quant.engine!]).map((name) => engineList.data ? engineName(engineList.data, name) : engineNames[name] ?? name).join(", ")}</dd></div>}
           {(quant.traits.length > 0 || quant.mtp) && <div><dt>Features</dt><dd>{[...quant.traits, ...(quant.mtp ? ["Multi-token prediction (MTP)"] : [])].join(", ")}</dd></div>}
           {tableSlot && tableFile && <div className="fact-control"><dt>N-gram table <HelpTip label="N-gram table">Part {tableSlot.part} of {tableSlot.parts}. The engine reads it from disk while the model runs, so it takes disk space but no GPU or system memory.</HelpTip></dt>
@@ -431,7 +464,8 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           {users.length > 0 && <div><dt>Used by</dt><dd><span className="used-by">{users.map((id) => <button key={id} className="link-button" onClick={() => onOpenModel(id)}>{id}</button>)}</span></dd></div>}
         </dl>
         {quant.unsupported && <p className="inline-warning">{unsupportedText(quant.unsupported)}</p>}
-        {quant.tableInside && !quant.unsupported && <p className="field-help">This build likely holds its n-gram table inside its files. The engine reads the table from disk, so the size counts more memory than it needs and the fit leaves out an estimate of the table.</p>}
+        {quant.tensors && quant.tensors.types.length > 0 && <TensorTypes tensors={quant.tensors} />}
+        {quant.tableInside && !quant.unsupported && <p className="field-help">{quant.sizeBasis === "exact" && quant.tensors ? `This build holds its ${bytes(quant.tensors.tableBytes)} n-gram table inside its files. The engine reads the table from disk, so the fit leaves it out.` : "This build likely holds its n-gram table inside its files. The engine reads the table from disk, so the size counts more memory than it needs and the fit leaves out an estimate of the table."}</p>}
         {checkpoint && <div className="checkpoint-files"><span className="field-label">Files <HelpTip label="Checkpoint files">The weights, config and tokenizer files the engine reads as one folder. READMEs, images and other formats are skipped.</HelpTip></span><ul aria-label="Checkpoint files">{quant.files.map((part) => <li key={part.file}><span className="break-word">{part.member ?? part.file}</span><span className="numeric muted">{bytes(part.bytes)}</span></li>)}</ul></div>}
         {onNpu && flm.data?.problems.map((problem) => <p className="inline-warning" key={problem}>{problem}</p>)}
         {progress(quant) !== null && <><progress aria-label="Download progress" max={100} value={progress(quant)!} /><p className="field-help">{quantWords.downloading(progress(quant)!)}{thenPolicy ? ` · then installed as ${policyNames[thenPolicy as Policy] ?? thenPolicy}` : ""}</p></>}

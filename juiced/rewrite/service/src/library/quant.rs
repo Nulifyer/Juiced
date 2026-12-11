@@ -32,6 +32,8 @@ pub struct Variant {
     pub unsupported: Option<&'static str>,
     /// Whether the model carries an MTP head; `None` until a header or name says.
     pub mtp: Option<bool>,
+    /// The tensor tables of every model file, summed, once each was read in full.
+    pub tensors: Option<crate::tensors::TensorStats>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

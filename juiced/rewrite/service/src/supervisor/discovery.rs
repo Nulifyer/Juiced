@@ -265,6 +265,17 @@ impl Manager {
         Some(facts)
     }
 
+    /// The context one request may hold on a running llama-server worker: its slot `n_ctx`,
+    /// read from `/props` once per worker generation.
+    pub(crate) async fn slot_context(&self, id: &str) -> Option<u64> {
+        let worker = self.worker(id).ok()?;
+        if !worker.spec.execution_profile.adapter.llama_server() {
+            return None;
+        }
+        let running = Self::running_facts(&worker)?;
+        self.engine_facts_for(id, &running).await?.per_request
+    }
+
     fn running_facts(worker: &Worker) -> Option<RunningFacts> {
         let state = worker.state.try_lock().ok()?;
         let run = state.running.as_ref()?;

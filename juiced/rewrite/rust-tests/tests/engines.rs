@@ -1605,7 +1605,10 @@ async fn a_linked_split_with_a_separate_table_launches_with_it() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-    assert_eq!(refused["error"]["code"], "engine_table_unsupported", "{refused}");
+    assert_eq!(
+        refused["error"]["code"], "engine_table_unsupported",
+        "{refused}"
+    );
     let (status, added) = server
         .post(
             "juiced/models/add",

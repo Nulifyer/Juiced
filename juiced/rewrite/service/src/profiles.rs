@@ -1380,6 +1380,9 @@ pub struct GgufEvidence {
     /// Every tensor is a per-layer embedding table, as in an n-gram table part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table: bool,
+    /// The whole tensor table, read only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tensors: Option<crate::tensors::TensorStats>,
 }
 
 /// Files with at most this many tensors have their names read with their metadata; a table
@@ -1394,6 +1397,24 @@ pub fn read_gguf_evidence<R: Read + Seek>(
     reader: &mut R,
     file_bytes: u64,
     full: bool,
+) -> Result<GgufEvidence, Error> {
+    gguf_evidence(reader, file_bytes, full, false)
+}
+
+/// Every metadata entry and the whole tensor table: bits per weight, each type's bytes and the
+/// bytes of per-layer embedding tables. A big model's table ends about 11 MB into the file.
+pub fn read_gguf_tensors<R: Read + Seek>(
+    reader: &mut R,
+    file_bytes: u64,
+) -> Result<GgufEvidence, Error> {
+    gguf_evidence(reader, file_bytes, true, true)
+}
+
+fn gguf_evidence<R: Read + Seek>(
+    reader: &mut R,
+    file_bytes: u64,
+    full: bool,
+    tensors: bool,
 ) -> Result<GgufEvidence, Error> {
     let mut input = MetadataReader {
         reader: BufReader::with_capacity(16 * 1024, reader),
@@ -1419,6 +1440,7 @@ pub fn read_gguf_evidence<R: Read + Seek>(
     }
     let mut scoped: Vec<(String, String, Option<u64>)> = Vec::new();
     let mut table_prefixes: Vec<String> = Vec::new();
+    let mut alignment = None;
     let mut read = 0;
     while read < entries {
         let key = input.string(1024)?;
@@ -1441,6 +1463,7 @@ pub fn read_gguf_evidence<R: Read + Seek>(
             "split.no" if integer => evidence.split_no = Some(input.integer(kind)?.unwrap_or(0)),
             "split.count" if integer => evidence.split_count = input.integer(kind)?,
             "split.tensors.count" if integer => evidence.split_tensors = input.integer(kind)?,
+            "general.alignment" if integer => alignment = input.integer(kind)?,
             _ => {
                 let Some((prefix, rest)) = key.split_once('.') else {
                     input.skip_value(kind)?;
@@ -1458,7 +1481,22 @@ pub fn read_gguf_evidence<R: Read + Seek>(
         }
     }
     evidence.complete = read == entries;
-    if evidence.complete && evidence.tensor_count <= NAMED_TENSORS {
+    if tensors && evidence.complete {
+        let table = tensor_table(&mut input, evidence.tensor_count)?;
+        let start = input
+            .position
+            .div_ceil(alignment.unwrap_or(32).clamp(1, 1 << 20))
+            .saturating_mul(alignment.unwrap_or(32).clamp(1, 1 << 20));
+        let data = (file_bytes != u64::MAX)
+            .then(|| file_bytes.checked_sub(start))
+            .flatten();
+        evidence.tensors_named = true;
+        evidence.table = !table.is_empty()
+            && table
+                .iter()
+                .all(|tensor| tensor.name.starts_with(crate::engines::split::TABLE_TENSOR));
+        evidence.tensors = Some(crate::tensors::TensorStats::from_table(&table, data));
+    } else if evidence.complete && evidence.tensor_count <= NAMED_TENSORS {
         let mut names = || -> Result<bool, Error> {
             let mut table = evidence.tensor_count > 0;
             for _ in 0..evidence.tensor_count {
@@ -1494,6 +1532,46 @@ pub fn read_gguf_evidence<R: Read + Seek>(
         evidence.per_layer_table = table_prefixes.contains(&architecture);
     }
     Ok(evidence)
+}
+
+/// Every row of the tensor table that follows the metadata. Any ggml type id is accepted: a
+/// type newer than Juiced is reported, not refused.
+fn tensor_table<R: Read + Seek>(
+    input: &mut MetadataReader<'_, R>,
+    count: u64,
+) -> Result<Vec<crate::tensors::Tensor>, Error> {
+    if count > MAX_ARRAY_ELEMENTS {
+        return Err(Error::new(
+            "gguf_limit",
+            "The GGUF header exceeds its tensor count limit.",
+        ));
+    }
+    let mut table = Vec::with_capacity(count.min(65_536) as usize);
+    for _ in 0..count {
+        let name = input.string(1024)?;
+        let dimensions = input.u32()?;
+        if dimensions == 0 || dimensions > 8 {
+            return Err(Error::new(
+                "invalid_gguf",
+                "A GGUF tensor declares an unsupported dimension count.",
+            ));
+        }
+        let mut elements: u64 = 1;
+        for _ in 0..dimensions {
+            elements = elements.checked_mul(input.u64()?).ok_or_else(|| {
+                Error::new("invalid_gguf", "A GGUF tensor's element count overflows.")
+            })?;
+        }
+        let kind = input.u32()?;
+        let offset = input.u64()?;
+        table.push(crate::tensors::Tensor {
+            name,
+            kind,
+            elements,
+            offset,
+        });
+    }
+    Ok(table)
 }
 
 /// Visits at most `limit` tensor names after skipping the bounded metadata section.
@@ -1838,6 +1916,50 @@ mod tests {
         let mut bytes = Vec::new();
         string(&mut bytes, value.as_bytes());
         bytes
+    }
+
+    #[test]
+    fn a_tensor_read_reports_types_tables_and_unknown_types() {
+        use crate::library::test_gguf::Gguf;
+        let header = Gguf::model("qwen4exp", Some("Fixture"), 0)
+            .tokens(8)
+            .typed_tensors(&[
+                ("token_embd.weight", 12, &[256, 4]),
+                ("per_layer_token_embd.weight", 8, &[256, 8]),
+                ("output.weight", 77, &[256, 4]),
+            ]);
+        let mut bytes = header.header();
+        bytes.resize(bytes.len().div_ceil(32) * 32, 0);
+        let data = 576 + 2176 + 1024;
+        bytes.resize(bytes.len() + data, 0);
+        let evidence =
+            read_gguf_tensors(&mut std::io::Cursor::new(&bytes), bytes.len() as u64).unwrap();
+        assert!(evidence.complete);
+        assert_eq!(evidence.architecture.as_deref(), Some("qwen4exp"));
+        let tensors = evidence.tensors.expect("tensor table");
+        assert_eq!(tensors.unknown_types, [77]);
+        assert_eq!(tensors.table_bytes, 2176);
+        assert_eq!(
+            tensors.bytes,
+            576 + 1024,
+            "the unknown type runs to the end of the data"
+        );
+        assert_eq!(tensors.parameters, 2048);
+        assert_eq!(tensors.head(), Some("ggml type 77"));
+        assert!(
+            tensors
+                .summary()
+                .ends_with("uses ggml type 77, unknown to Juiced"),
+            "{}",
+            tensors.summary()
+        );
+
+        let role = read_gguf_evidence(&mut std::io::Cursor::new(&bytes), bytes.len() as u64, false)
+            .unwrap();
+        assert_eq!(
+            role.tensors, None,
+            "a role read stops before the tensor table"
+        );
     }
 
     #[test]

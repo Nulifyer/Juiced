@@ -53,6 +53,9 @@ pub const READ_ROUTES: [&str; 21] = [
 ];
 /// Read routes whose operator view adds process details; `Server::get` reads them as operator.
 pub const OPERATOR_DETAIL_ROUTES: [&str; 1] = ["/juiced/context"];
+/// Operator reads that fetch from Hugging Face, exercised against the hub fixture in
+/// `library_pipeline.rs`.
+pub const OPERATOR_HUB_ROUTES: [&str; 1] = ["/juiced/library/tensors"];
 pub const OPERATOR_READ_ROUTES: [&str; 33] = [
     "/juiced/cache/inspect",
     "/juiced/cache/sessions",
@@ -223,6 +226,7 @@ pub fn route_matrix() -> BTreeSet<(String, String)> {
     READ_ROUTES
         .iter()
         .chain(OPERATOR_READ_ROUTES.iter())
+        .chain(OPERATOR_HUB_ROUTES.iter())
         .chain(WEBSOCKET_INFERENCE_ROUTES.iter())
         .chain(WEBSOCKET_READ_ROUTES.iter())
         .map(|path| ("GET".into(), (*path).into()))

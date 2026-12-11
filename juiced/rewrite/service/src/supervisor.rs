@@ -1679,6 +1679,10 @@ impl RequestLease {
         self.worker.spec.execution_profile.adapter
     }
 
+    pub fn model_id(&self) -> &str {
+        &self.worker.spec.id
+    }
+
     pub fn worker_arguments(&self) -> &[String] {
         &self.worker.spec.execution_profile.args
     }

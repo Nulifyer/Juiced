@@ -12,8 +12,12 @@ export type TableSlot = { part: number; parts: number; file: string | null; cand
  * counts it. `fitBytes` is what fit uses: `modelBytes`, less the service's estimate of a table
  * inside, so that fit is an estimate.
  */
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; tensors: TensorView | null; bitsPerWeight: number | null; bitsSource: "tensors" | "exl3_branch" | null; sizeBasis: "exact" | "estimate" | null; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 /** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
+/** A GGUF build's tensor table: the bits per weight of its model tensors and their types by bytes. */
+export type TensorType = { type: string; tensors: number; bytes: number; percent: number };
+export type TensorView = { bitsPerWeight: number | null; parameters: number; bytes: number; types: TensorType[]; output: string | null; tableTensors: number; tableBytes: number; unknownTypes: number[] };
+export type TensorRead = { residentBytes: number | null; tensors: TensorView };
 export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
 /**
  * `listing` is a row from a hub page: file names without sizes until the repository is opened.
@@ -33,6 +37,50 @@ function record(value: unknown): Record<string, unknown> {
 }
 const list = (value: unknown, limit: number) => Array.isArray(value) ? value.slice(0, limit).map(record) : [];
 const companion = (file: Record<string, unknown>): Companion => ({ file: text(file.file) ?? "", bytes: number(file.bytes), label: text(file.label) });
+export function parseTensors(value: unknown): TensorView | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  const bits = number(item.bits_per_weight);
+  return {
+    bitsPerWeight: bits !== null && bits > 0 ? bits : null, parameters: number(item.parameters) ?? 0, bytes: number(item.bytes) ?? 0,
+    types: list(item.types, 64).map((kind) => ({ type: text(kind.type) ?? "?", tensors: number(kind.tensors) ?? 0, bytes: number(kind.bytes) ?? 0, percent: number(kind.percent) ?? 0 })),
+    output: text(item.output), tableTensors: number(item.table_tensors) ?? 0, tableBytes: number(item.table_bytes) ?? 0,
+    unknownTypes: Array.isArray(item.unknown_types) ? item.unknown_types.filter((id): id is number => Number.isSafeInteger(id)).slice(0, 16) : [],
+  };
+}
+
+export function parseTensorRead(value: unknown): TensorRead {
+  const item = record(value), tensors = parseTensors(item.tensors);
+  if (!tensors) throw new Error("The service returned an invalid tensor table.");
+  return { residentBytes: number(item.resident_bytes), tensors };
+}
+
+/** A GGUF build whose tensor table Discover can read: bits per weight are unknown until then. */
+export function tensorsReadable(quant: Pick<Quant, "kind" | "unsupported" | "file" | "tensors">): boolean {
+  return quant.kind === "quant" && !quant.unsupported && !quant.tensors && /\.gguf$/i.test(quant.file);
+}
+
+/** The quant once its tensor table is read: exact bits per weight and an exact embedded-table size. */
+export function withTensors(quant: Quant, read: TensorRead): Quant {
+  const { tensors } = read;
+  return { ...quant, tensors, bitsPerWeight: tensors.bitsPerWeight, bitsSource: tensors.bitsPerWeight === null ? null : "tensors", fitBytes: read.residentBytes ?? quant.fitBytes, sizeBasis: "exact", tableInside: tensors.tableBytes > 0 };
+}
+
+export const bitsText = (bits: number) => `${bits.toFixed(2)} bpw`;
+
+/** "4.83 bpw, mostly Q4_K (71%), Q6_K output". Null while the bits per weight are unknown. */
+export function weightsText(quant: Pick<Quant, "tensors" | "bitsPerWeight">): string | null {
+  const tensors = quant.tensors, bits = tensors?.bitsPerWeight ?? quant.bitsPerWeight;
+  const main = tensors?.types[0];
+  const parts = [
+    bits !== null ? bitsText(bits) : tensors ? "bpw unknown" : null,
+    main && tensors.bytes > 0 ? `mostly ${main.type} (${Math.round(main.bytes * 100 / tensors.bytes)}%)` : null,
+    tensors?.output ? `${tensors.output} output` : null,
+  ].filter(Boolean);
+  const unknown = (tensors?.unknownTypes ?? []).map((id) => `uses ggml type ${id}, unknown to Juiced`);
+  return parts.length ? [parts.join(", "), ...unknown].join("; ") : null;
+}
+
 function tableSlot(value: unknown): TableSlot | null {
   if (!value || typeof value !== "object") return null;
   const slot = record(value), candidates = list(slot.candidates, 16).map(companion).filter((file) => file.file);
@@ -56,6 +104,7 @@ export function parseSearch(value: unknown): SearchResult {
         return {
           label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), engines: Array.isArray(quant.engines) ? quant.engines.filter((name: unknown): name is string => typeof name === "string").slice(0, 16) : [], revision: text(quant.revision), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), fitBytes: number(quant.resident_bytes) ?? number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
           unsupported: text(quant.unsupported), mtp: quant.mtp === true, table: tableSlot(quant.table), tableInside: quant.table_inside === true, projectors: list(quant.projectors, 16).map(companion).filter((file) => file.file),
+          tensors: parseTensors(quant.tensors), bitsPerWeight: number(quant.bits_per_weight), bitsSource: quant.bits_source === "tensors" || quant.bits_source === "exl3_branch" ? quant.bits_source : null, sizeBasis: quant.size_basis === "exact" || quant.size_basis === "estimate" ? quant.size_basis : null,
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
           jobs: list(quant.jobs, 16).map((job) => ({ id: text(job.id) ?? "", state: text(job.state) ?? "", downloaded_bytes: number(job.downloaded_bytes) ?? 0, expected_bytes: number(job.expected_bytes) })),
@@ -174,7 +223,7 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [], tensors: null, bitsPerWeight: null, bitsSource: null, sizeBasis: null,
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }

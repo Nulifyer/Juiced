@@ -68,7 +68,7 @@ test.describe("Discover", () => {
 
     const atlas = result(page, /^Atlas-7B-GGUF$/);
     await expect(atlas).toContainText("fixture-labs · Chat");
-    await expect(atlas.locator(".result-quant"), "a listed repository shows an estimate until it is opened").toHaveText(/^Q4_K_M\s*≈ 4\.0 GiB est\.$/);
+    await expect(atlas.locator(".result-quant"), "a listed repository shows an estimate until it is opened").toHaveText(/^Q4_K_M\s*≈ 4\.1 GiB est\.$/);
     await expect(atlas.locator(".result-quant .numeric")).toHaveAttribute("title", /parameter count/);
     await expect(atlas.getByRole("button", { name: "View Atlas-7B-GGUF Q4_K_M" })).toBeVisible();
     await expect(atlas.getByRole("button", { name: /^Download/ }), "sizes and digests come with the detail").toHaveCount(0);
@@ -261,6 +261,38 @@ test.describe("Discover", () => {
     await (await back.isVisible() ? back : detail.getByRole("button", { name: "Close detail" })).click();
     await expect(detail).toHaveCount(0);
     await expect(qwen).toBeVisible();
+  });
+
+  test("opening a variant reads its tensor table for bits per weight and its tensor types", async ({ page }) => {
+    const reads: URLSearchParams[] = [];
+    await page.route("**/v1/juiced/library/tensors*", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      reads.push(params);
+      if (params.get("file")?.includes("Q2_K")) return route.fulfill({ status: 502, json: { error: { message: "Hugging Face did not return this model's tensor table. Retry.", code: "library_tensors_unread" } } });
+      await route.fulfill({ json: { repo: params.get("repo"), file: params.get("file"), resident_bytes: 4200, size_basis: "exact", tensors: {
+        bits_per_weight: 4.83, parameters: 600000, bytes: 362250, tensors: 310, output: "Q6_K", table_tensors: 0, table_bytes: 0, unknown_types: [42],
+        types: [{ type: "Q4_K", tensors: 196, bytes: 257198, percent: 71 }, { type: "Q6_K", tensors: 29, bytes: 94185, percent: 26 }, { type: "F32", tensors: 85, bytes: 10867, percent: 3 }] } } });
+    });
+    await discover(page);
+    await searchBox(page).fill("qwen3 0.6b");
+    await result(page, /^Qwen3-0\.6B-GGUF$/).getByRole("button", { name: "11 quants" }).click();
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    const quants = detail.getByRole("listbox", { name: "Quants" });
+    await quants.getByRole("option", { name: /Q4_K_M/ }).click();
+    const weights = detail.getByRole("definition").filter({ hasText: "bpw" });
+    await expect(weights).toHaveText("4.83 bpw, mostly Q4_K (71%), Q6_K output; uses ggml type 42, unknown to Juiced");
+    await expect(detail.getByRole("list", { name: "Tensor types by size" }).getByRole("listitem")).toHaveCount(3);
+    await expect(detail.getByRole("img", { name: /^Q4_K: 71% of the model's bytes/ })).toBeVisible();
+    await expect(quants.getByRole("option", { name: /Q4_K_M/ })).toContainText("4.83 bpw");
+    await expect(quants.getByRole("option", { name: /Q5_K_M/ }), "an unread variant shows no bits").not.toContainText("bpw");
+    expect(new Set(reads.map((params) => params.get("file"))), "only the variants opened are read").toEqual(new Set(["Qwen3-0.6B-Q8_0.gguf", "Qwen3-0.6B-Q4_K_M.gguf"]));
+    expect(reads.every((params) => params.get("repo") === "unsloth/Qwen3-0.6B-GGUF")).toBe(true);
+    await quants.getByRole("option", { name: /Q2_K/ }).click();
+    await expect(weights).toContainText("bpw unknown");
+    const count = reads.length;
+    await weights.getByRole("button", { name: "Retry" }).click();
+    await expect.poll(() => reads.length).toBe(count + 1);
+    await noHorizontalOverflow(page, "Find models detail");
   });
 
   test("a search finds an exact repository, a known layout by its file set and speech models by name", async ({ page }) => {
