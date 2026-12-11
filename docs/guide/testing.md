@@ -17,6 +17,13 @@ for the chosen model's service.
 **Thinking** off to ask a reasoning model to answer directly. Other models
 ignore it.
 
+Under each reply, the token count and speed are followed by the reply's context
+numbers when the engine reports them, for example **1,650 prompt · 1,631 cached
+· 19 evaluated · 4 generated · 5% of 32,768 context**. **cached** tokens came
+from the engine's prompt cache and **evaluated** ones were read for this reply.
+Numbers the engine doesn't report are left out. **Compare** shows the same line
+under each model's speed.
+
 Replies render as Markdown: tables, lists, links and code blocks with a copy
 button. When the model reasons first, a **Thinking** line shows while it works
 and becomes **Thought for Ns**. Select it to read the reasoning.

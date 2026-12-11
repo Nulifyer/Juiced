@@ -106,7 +106,10 @@ Each `GET /v1/juiced/requests` record carries `id`, `model`, `operation`,
 milliseconds), and the engine-reported `input_tokens`, `output_tokens`,
 `prompt_tokens_per_second` and `decode_tokens_per_second`; unknown values are
 `null`. Engines that report prompt reuse add `cached_tokens` and
-`prompt_processed_tokens`, and prompt-cache requests add `session_cache` with its
+`prompt_processed_tokens`. A chat or completion record adds `context_tokens`, the
+tokens one request could hold on the engine that served it (llama-server's slot
+`n_ctx`, or the context length a vLLM or SGLang worker was launched with), when
+Juiced knows it. Prompt-cache requests add `session_cache` with its
 `path`, `slot`, and `restore_ms` when restored. `path` says what happened:
 `restored` (Juiced loaded a saved state first), `slot-hit` (the engine still
 held the start of the prompt: the same conversation, or at least 64 reused
@@ -284,9 +287,15 @@ layouts first, then those checkpoints, add at most three rows beyond `limit`,
 after the GGUF results; they don't continue on later pages. When `q` is an
 `owner/name` identifier, that repository is looked up directly and listed first,
 one more row. A Transformers folder tagged for another pipeline, such as
-`fill-mask`, `feature-extraction`, `any-to-any` or `image-classification`, or a
-Florence-2 model, is not a vLLM checkpoint: searches skip it, and a repository
-opened with `repo=` lists it with `unsupported: "no_engine"`. Hugging Face
+`fill-mask`, `feature-extraction`, `any-to-any` or `image-classification`, is
+not a vLLM checkpoint: searches skip it, and a repository opened with `repo=`
+lists it with `unsupported: "no_engine"`. Neither is a checkpoint that ships no
+chat format: a vision or OCR model tagged `image-text-to-text` (such as
+Florence-2, GOT-OCR or a PaliGemma base model) whose `tokenizer_config.json` has
+no `chat_template`, with no `chat_template.*` or `encoding_*.py` file. vLLM can't
+answer a chat request for it, so it is skipped and listed as unsupported in the
+same way. Search pages for checkpoints ask Hugging Face for each repository's
+`tokenizer_config` to tell; a page without it keeps the pipeline task. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, following the Hugging Face cursor for up to three pages to
 fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
@@ -307,12 +316,17 @@ and similar) has no task and its quants are `unsupported: "no_engine"`. Any othe
 untagged GGUF with a context length is `chat`. Juiced adds
 `parameters`, `architecture`, `context_length`, `trending_score`,
 `last_modified`, `created_at`, `base_models` and an `estimate`:
-`{"bytes": 4278750000, "label": "Q4_K_M", "basis": "parameters"}`. `basis` is
+`{"bytes": 4418750000, "label": "Q4_K_M", "basis": "parameters"}`. `basis` is
 `files` when the smallest complete variant's sizes are known, and `parameters`
-when the estimate is the parameter count times the bits per weight of the
-smallest listed quant. The parameter count is the larger of Hugging Face's and
-the one the repository or a file name states, such as the 35B total in
-`Qwen4-35B-A3B`, since Hugging Face may count one shard or an adapter. When the
+when the estimate is the parameter count times the bits per weight published
+builds of the smallest listed quant measure. Those are medians of file bytes over
+parameters across popular GGUF repositories: a Q4_K_M build measures about 5.05
+bits per weight and an IQ2_S build about 2.73, because builds keep the output
+head, embeddings and some attention tensors at higher types. The parameter count
+is Hugging Face's unless the repository or a file name states one more than 25%
+away from it, such as the 35B total in `Qwen4-35B-A3B`; then the stated count
+wins, since Hugging Face may count one shard, an adapter, a per-layer table or a
+separate n-gram table file. When the
 smallest known file is more than four times the estimate, the estimate comes
 from that file. Estimates leave out n-gram tables and GGUF files whose name
 states no quantization, which are often adapters. Estimates undercount split and
@@ -360,13 +374,30 @@ A GGUF quant may also have:
 - `model_bytes`: the size that runs. It leaves out an n-gram table part, which
   the engine reads from disk without reserving GPU or system memory; `bytes`
   is the whole download. Fit and `default` use `model_bytes`.
-- `table_inside: true` when a sibling build has an n-gram table part and this
-  one has none, so it likely holds the table inside its own files. Its
-  `model_bytes` then counts the table. `resident_bytes` leaves out an estimate of
-  it: the sibling table nearest in precision, scaled to this build's bits per
-  weight but no lower than 4.5. Fit and `default` use `resident_bytes`, so fit
-  is an estimate. At load, Juiced reads the table tensors' sizes from the file
-  and reserves no memory for them.
+- `table_inside: true` when this build holds an n-gram table inside its own
+  files. Its `model_bytes` then counts the table and `resident_bytes` leaves it
+  out; fit and `default` use `resident_bytes`. Once the build's tensor table has
+  been read (see below), `table_inside` and `resident_bytes` come from the exact
+  bytes of its `per_layer_token_embd` tensors and `size_basis` is `exact`. Until
+  then `table_inside` means a sibling build has an n-gram table part and this one
+  has none, `resident_bytes` leaves out an estimate (the sibling table nearest in
+  precision, scaled to this build's bits per weight but no lower than 4.5) and
+  `size_basis` is `estimate`. At load, Juiced reads the table tensors' sizes from
+  the file and reserves no memory for them.
+- `tensors`, once the build's tensor table has been read: `bits_per_weight`,
+  `parameters`, `bytes` and `tensors` count the model's own tensors and leave
+  out per-layer table tensors, which `table_tensors` and `table_bytes` count.
+  `types` lists each ggml type with its `tensors`, `bytes` and `percent` of
+  `bytes`, largest first. `output` names the output head's type, or the token
+  embedding's when the head is tied to it. A type id Juiced doesn't know is
+  listed by number (`"ggml type 42"`) in `types` and `unknown_types`, and its
+  tensors are sized by their offsets in the file. `summary` reads like
+  `4.83 bpw, mostly Q4_K (71%), Q6_K output`.
+- `bits_per_weight` with `bits_source`: `tensors` from a read tensor table, or
+  `exl3_branch` for an EXL3 checkpoint whose branch states its bitrate, such as
+  `4.0bpw`. A GGUF quant label never sets it: `Q4_K_M` names only the main
+  tensor type, so a build's bits per weight are unknown until its tensor table
+  is read.
 - `mtp: true` when the build carries multi-token prediction layers.
 - `projectors`: vision projectors that apply to it, best first. A pull adds the
   first one unless `files` names another or the request sets
@@ -388,6 +419,22 @@ couldn't be read is listed by its name. The result then has `metadata_note`:
 `headers_rate_limited` (with `retry_after` in seconds), `headers_unread` or
 `headers_capped`, and no quant is marked `default`, since a file taken by its
 name may be a table. A drafter or importance matrix left unread sets no note.
+
+`GET /v1/juiced/library/tensors?repo=owner/name&file=…` reads one GGUF
+variant's tensor tables from Hugging Face and returns `repo`, `revision`, `file`,
+`label`, `files` (the model files read, without a separate n-gram table part),
+`model_bytes`, `resident_bytes`, `size_basis: "exact"` and `tensors` as above.
+`file` names any file of the variant; `revision` defaults to the current commit.
+Juiced reads each file's whole header with ranged requests, at most four at a time
+per repository, and keeps it by the file's SHA-256, so a later search of the
+repository carries `tensors` and exact sizes.
+It needs operator access. Errors: 404 `library_file_not_found` when `file` names
+no GGUF model of the repository (a projector, table part, checkpoint or bundle
+included), 422 `library_tensors_unavailable` for an incomplete split or a build
+no Juiced engine runs, 429 `library_rate_limited` with when to retry, and 502
+`library_tensors_unread` when Hugging Face didn't return the header. A file on
+this machine has its tensor table read in the background after a library scan;
+`GET /v1/juiced/library/local` then shows it as each quant's `tensors`.
 
 `POST /v1/juiced/library/pull` downloads one variant:
 

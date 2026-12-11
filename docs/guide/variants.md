@@ -29,7 +29,11 @@ in Discover** opens the repository's full list. A model that isn't from Hugging
 Face lists only the quants on this machine.
 
 Quant lists read the same in a model's **Overview** and in Discover: the quant,
-its state, its size and one action.
+its state, its size and one action. A quant whose tensor table Juiced has read
+also shows its bits per weight, such as **4.83 bpw**. A quant on this machine is
+read in the background, and a model's **Quants** then shows its weights and
+**Tensor types**. Compare bits per weight rather than quant names: two builds
+named Q4_K_M can keep different tensors at higher types.
 
 Two files in one repository can share a quant label. The Discover list then
 shows the part of each file name that differs.

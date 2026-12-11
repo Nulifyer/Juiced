@@ -60,7 +60,10 @@ Aggregate counters do not establish one worker's cache use or available context.
 
 The prompt column notes a prompt that was restored from disk or still loaded,
 and how many tokens came from the cache. A prompt without a note was read in
-full. A long prompt read in full usually explains a slow first reply.
+full. A long prompt read in full usually explains a slow first reply. When the
+engine reports its context size, the column also shows how much of it the
+request filled, such as **50% of 4,096 context**. A request near 100% is at
+the engine's context limit.
 
 Prompt and generate times come from the engine's token rates. Other covers
 restoring a saved conversation, audio work, and network time. Requests appear
