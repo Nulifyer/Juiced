@@ -455,10 +455,27 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
         variant.label = label(&variant.primary);
         variant.mtp = mtp(&variant.primary, header);
         variant.projectors = projectors_for(&variant.primary, &projectors, headers);
+        variant.tensors = model_tensors(variant, headers);
     }
     distinct_labels(&mut variants);
     variants.sort_by(|left, right| left.primary.cmp(&right.primary));
     variants
+}
+
+/// The tensor tables of a complete variant's model files, summed, when every one was read.
+/// A table part is left out: its bytes never count as the model's.
+fn model_tensors(variant: &Variant, headers: &Headers) -> Option<crate::tensors::TensorStats> {
+    if !variant.complete || variant.unsupported.is_some() {
+        return None;
+    }
+    let table = variant.table_file().map(|file| file.path.as_str());
+    let read: Vec<&crate::tensors::TensorStats> = variant
+        .files
+        .iter()
+        .filter(|file| Some(file.path.as_str()) != table)
+        .map(|file| headers.get(&file.path)?.tensors.as_ref())
+        .collect::<Option<_>>()?;
+    Some(crate::tensors::TensorStats::merge(&read))
 }
 
 /// Table files whose headers say they are part `part` of `parts` with no architecture of
@@ -604,11 +621,16 @@ pub fn inside_table_bytes(variant: &Variant, variants: &[Variant]) -> Option<u64
 /// table.
 const INSIDE_TABLE_MINIMUM_BITS: f64 = 4.5;
 
-/// The bytes a build holds in memory: its model files, less a table they likely hold inside,
-/// which is read from disk.
+/// The bytes a build holds in memory: its model files, less the per-layer table they hold
+/// inside, which is read from disk. Exact once the tensor tables were read; until then the
+/// table is estimated from a sibling's.
 pub fn resident_bytes(variant: &Variant, variants: &[Variant]) -> Option<u64> {
     let model = variant.model_bytes()?;
-    Some(model - inside_table_bytes(variant, variants).unwrap_or(0))
+    let table = match &variant.tensors {
+        Some(tensors) => tensors.table_bytes.min(model),
+        None => inside_table_bytes(variant, variants).unwrap_or(0),
+    };
+    Some(model - table)
 }
 
 /// Whether `bytes` plus a 15% context reserve fit the GPU, or system memory without one.

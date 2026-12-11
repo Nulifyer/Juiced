@@ -71,6 +71,7 @@ mod storage_api;
 pub mod strata;
 pub mod supervisor;
 pub mod system_stats;
+pub mod tensors;
 pub mod variants;
 pub mod vllm;
 pub mod voice;

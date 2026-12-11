@@ -690,14 +690,15 @@ impl Hub {
     }
 
     /// Reads one GGUF header with an open-ended ranged GET, stopping the transfer as soon as
-    /// the parser has what it needs. A 429 pauses every header read until the hub's reset
-    /// time; a mirror that ignores Range still streams from the first byte.
+    /// the parser has what it needs: the role keys, or with `tensors` every key and the whole
+    /// tensor table. A 429 pauses every header read until the hub's reset time; a mirror that
+    /// ignores Range still streams from the first byte.
     pub async fn read_header(
         &self,
         repo: &str,
         revision: &str,
         file: &quant::FileMeta,
-        full: bool,
+        tensors: bool,
     ) -> Result<crate::profiles::GgufEvidence, HubError> {
         if self
             .paused_until
@@ -761,7 +762,11 @@ impl Hub {
                         chunk: Vec::new(),
                         offset: 0,
                     };
-                    crate::profiles::read_gguf_evidence(&mut reader, file_bytes, full)
+                    if tensors {
+                        crate::profiles::read_gguf_tensors(&mut reader, file_bytes)
+                    } else {
+                        crate::profiles::read_gguf_evidence(&mut reader, file_bytes, false)
+                    }
                 });
                 while let Ok(Some(chunk)) = response.chunk().await {
                     if sender.send(chunk.to_vec()).await.is_err() {
@@ -777,7 +782,7 @@ impl Hub {
             }
             Err(HubError::Malformed)
         };
-        let deadline = if full {
+        let deadline = if tensors {
             FULL_HEADER_TIMEOUT
         } else {
             self.limits.request_timeout * 3

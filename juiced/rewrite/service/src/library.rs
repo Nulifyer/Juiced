@@ -79,9 +79,14 @@ const REMOVE_ATTEMPTS: usize = 40;
 
 struct CachedLocal {
     key: u64,
+    /// [`local::tensor_generation`] when the scan ran.
+    tensors: u64,
     at: Instant,
     inventory: Arc<LocalInventory>,
 }
+
+/// Set while a task reads the tensor tables a scan queued.
+static READING_TENSORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Cache-only hits for search: repository-relative paths and blob digests of adopted weights.
 #[derive(Default)]
@@ -295,6 +300,15 @@ fn hub_api_error(error: HubError) -> ApiError {
             "The model hub response could not be used.",
         ),
     }
+}
+
+/// One variant whose tensor tables to read, named by any of its model files.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TensorQuery {
+    pub repo: String,
+    pub file: String,
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -652,6 +666,8 @@ pub struct Library {
     finished: tokio::sync::Notify,
     headers: Mutex<BTreeMap<String, Arc<crate::profiles::GgufEvidence>>>,
     host: Mutex<resolve::Host>,
+    /// Header reads in flight per repository, shared by every opening and tensor read.
+    repo_reads: Mutex<BTreeMap<String, std::sync::Weak<tokio::sync::Semaphore>>>,
 }
 
 /// What opening a repository learned from its files' headers.
@@ -723,6 +739,7 @@ impl Library {
             finished: tokio::sync::Notify::new(),
             headers: Mutex::new(BTreeMap::new()),
             host: Mutex::new(resolve::Host::default()),
+            repo_reads: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -750,11 +767,28 @@ impl Library {
         headers
     }
 
+    /// The read limit shared by every header read of `repo`.
+    fn repo_permits(&self, repo: &str) -> Arc<tokio::sync::Semaphore> {
+        let key = repo.to_ascii_lowercase();
+        let mut reads = self
+            .repo_reads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(permits) = reads.get(&key).and_then(std::sync::Weak::upgrade) {
+            return permits;
+        }
+        reads.retain(|_, permits| permits.strong_count() > 0);
+        let permits = Arc::new(tokio::sync::Semaphore::new(HEADER_READS));
+        reads.insert(key, Arc::downgrade(&permits));
+        permits
+    }
+
+    /// A cached header; with `tensors`, only one whose whole tensor table was read.
     fn cached_header(
         &self,
         store: Option<&ArtifactStore>,
         file: &quant::FileMeta,
-        full: bool,
+        tensors: bool,
     ) -> Option<crate::profiles::GgufEvidence> {
         let digest = file.sha256.as_deref()?;
         let memory = self
@@ -774,7 +808,7 @@ impl Library {
         let named = evidence.tensors_named
             || !evidence.complete
             || evidence.tensor_count > crate::profiles::NAMED_TENSORS;
-        ((evidence.complete || !full) && named).then_some(evidence)
+        (named && (!tensors || evidence.tensors.is_some())).then_some(evidence)
     }
 
     fn keep_header(
@@ -798,8 +832,9 @@ impl Library {
         }
     }
 
-    /// Reads the headers of `wanted` files the cache lacks, at most four at a time. Failed
-    /// reads are not kept, so the next opening tries again; the pass counts them.
+    /// Reads the headers of `wanted` files the cache lacks, at most four at a time for the
+    /// repository; `true` beside a file reads its whole tensor table. Failed reads are not
+    /// kept, so the next opening tries again; the pass counts them.
     async fn read_headers(
         &self,
         store: Option<&Arc<ArtifactStore>>,
@@ -827,10 +862,15 @@ impl Library {
                 .count();
             return pass;
         }
+        let permits = self.repo_permits(repo);
         let mut reads = futures_util::stream::iter(missing)
-            .map(|(file, full)| async move {
-                let result = self.hub.read_header(repo, revision, &file, full).await;
-                (file, result)
+            .map(|(file, tensors)| {
+                let permits = permits.clone();
+                async move {
+                    let _permit = permits.acquire_owned().await;
+                    let result = self.hub.read_header(repo, revision, &file, tensors).await;
+                    (file, result)
+                }
             })
             .buffer_unordered(HEADER_READS);
         while let Some((file, result)) = reads.next().await {
@@ -891,6 +931,114 @@ impl Library {
         pass.capped = capped;
         pass.headers.extend(headers);
         pass
+    }
+
+    /// Reads the whole tensor table of each model file of one GGUF variant: bits per weight,
+    /// the bytes of each tensor type and the exact bytes of per-layer tables inside the files.
+    /// Read only when asked, since a big model's table ends about 11 MB into its first file;
+    /// kept by file SHA-256 like any header.
+    pub async fn tensors(
+        &self,
+        store: Option<Arc<ArtifactStore>>,
+        query: TensorQuery,
+    ) -> Result<Value, ApiError> {
+        let invalid = |message: &str| {
+            library_error(StatusCode::BAD_REQUEST, "invalid_library_tensors", message)
+        };
+        if !valid_repo(&query.repo) {
+            return Err(invalid("Use a repository identifier like owner/name."));
+        }
+        if !valid_file(&query.file) {
+            return Err(invalid("Use a repository-relative model file path."));
+        }
+        if query
+            .revision
+            .as_deref()
+            .is_some_and(|revision| !valid_revision(revision))
+        {
+            return Err(invalid("Use a full 40-character commit revision."));
+        }
+        if let Some(error) = self.hub.blocked() {
+            return Err(hub_api_error(error));
+        }
+        let (info, _) = self
+            .hub
+            .info(&query.repo, query.revision.as_deref(), false)
+            .await
+            .map_err(hub_api_error)?;
+        let revision = info.revision.clone().ok_or_else(|| {
+            library_error(
+                StatusCode::BAD_GATEWAY,
+                "library_revision_unknown",
+                "The hub did not report the commit for this repository.",
+            )
+        })?;
+        let pass = self.opened_headers(store.as_ref(), &info).await;
+        if let Some(wait) = pass.rate_limited {
+            return Err(rate_limited(wait));
+        }
+        let variants = resolve::variants(&info.files, &pass.headers, true);
+        let variant = variants
+            .iter()
+            .find(|variant| variant.primary == query.file)
+            .or_else(|| {
+                variants.iter().find(|variant| {
+                    variant.files.iter().any(|file| file.path == query.file)
+                        && variant.table_file().is_none_or(|table| table.path != query.file)
+                })
+            })
+            .filter(|variant| variant.checkpoint.is_none() && variant.roles.is_empty())
+            .ok_or_else(|| {
+                library_error(
+                    StatusCode::NOT_FOUND,
+                    "library_file_not_found",
+                    "Name a GGUF model file of this repository revision.",
+                )
+            })?;
+        if variant.unsupported.is_some() || !variant.complete {
+            return Err(library_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "library_tensors_unavailable",
+                "Only a complete model a Juiced engine can run has its tensor table read.",
+            ));
+        }
+        let table = variant.table_file().map(|file| file.path.clone());
+        let wanted: Vec<(quant::FileMeta, bool)> = variant
+            .files
+            .iter()
+            .filter(|file| Some(&file.path) != table.as_ref())
+            .map(|file| (file.clone(), true))
+            .collect();
+        let read = self
+            .read_headers(store.as_ref(), &info.id, &revision, wanted.clone())
+            .await;
+        if let Some(wait) = read.rate_limited {
+            return Err(rate_limited(wait));
+        }
+        let stats: Option<Vec<&crate::tensors::TensorStats>> = wanted
+            .iter()
+            .map(|(file, _)| read.headers.get(&file.path)?.tensors.as_ref())
+            .collect();
+        let Some(stats) = stats else {
+            return Err(library_error(
+                StatusCode::BAD_GATEWAY,
+                "library_tensors_unread",
+                "Hugging Face did not return this model's tensor table. Retry.",
+            ));
+        };
+        let stats = crate::tensors::TensorStats::merge(&stats);
+        let model = variant.model_bytes();
+        Ok(json!({
+            "repo": info.id,
+            "revision": revision,
+            "file": variant.primary,
+            "label": variant.label,
+            "files": wanted.iter().map(|(file, _)| &file.path).collect::<Vec<_>>(),
+            "model_bytes": model,
+            "resident_bytes": model.map(|bytes| bytes.saturating_sub(stats.table_bytes)),
+            "size_basis": "exact",
+            "tensors": stats.view(),
+        }))
     }
 
     /// Resolves each time a download stops running, finished or failed.
@@ -968,7 +1116,12 @@ impl Library {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .as_ref()
-                .filter(|cached| allow && cached.key == key && cached.at.elapsed() < LOCAL_TTL)
+                .filter(|cached| {
+                    allow
+                        && cached.key == key
+                        && cached.tensors == local::tensor_generation()
+                        && cached.at.elapsed() < LOCAL_TTL
+                })
                 .map(|cached| cached.inventory.clone())
         };
         if let Some(inventory) = current(!fresh) {
@@ -981,7 +1134,11 @@ impl Library {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .as_ref()
-            .filter(|cached| cached.key == key && cached.at >= started)
+            .filter(|cached| {
+                cached.key == key
+                    && cached.tensors == local::tensor_generation()
+                    && cached.at >= started
+            })
             .map(|cached| cached.inventory.clone())
         {
             return Ok(inventory);
@@ -990,6 +1147,7 @@ impl Library {
             return Ok(inventory);
         }
         let prefix = self.hub.base_prefix();
+        let tensors = local::tensor_generation();
         let inventory = tokio::task::spawn_blocking(move || {
             let inputs = inputs();
             let parse = |url: &str| hub::parse_resolve(prefix.as_deref()?, url);
@@ -1006,9 +1164,18 @@ impl Library {
         let inventory = Arc::new(inventory);
         *self.local.lock().unwrap_or_else(|error| error.into_inner()) = Some(CachedLocal {
             key,
+            tensors,
             at: Instant::now(),
             inventory: inventory.clone(),
         });
+        if local::tensors_wanted()
+            && !READING_TENSORS.swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            tokio::task::spawn_blocking(|| {
+                local::read_wanted_tensors();
+                READING_TENSORS.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
         Ok(inventory)
     }
 
@@ -3090,17 +3257,32 @@ fn entry_json(
             .map(|(index, variant)| {
                 let mut row = variant_json(entry, variant, presence, cache, pullable, store);
                 // A sibling with a table part shows the model has per-layer tables; a build
-                // without one keeps them inside its own files, so its size counts them.
+                // without one keeps them inside its own files, so its size counts them. A read
+                // tensor table says so exactly.
+                let inside = variant.tensors.as_ref().map(|tensors| tensors.table_bytes > 0);
                 if variant.table.is_none()
                     && variant.checkpoint.is_none()
-                    && variants.iter().any(|sibling| sibling.table.is_some())
+                    && inside.unwrap_or_else(|| {
+                        variants.iter().any(|sibling| sibling.table.is_some())
+                    })
                 {
                     row["table_inside"] = json!(true);
-                    if let Some(resident) = resolve::inside_table_bytes(variant, variants)
-                        .and(resolve::resident_bytes(variant, variants))
+                    let counted = variant.tensors.is_some()
+                        || resolve::inside_table_bytes(variant, variants).is_some();
+                    if let Some(resident) = resolve::resident_bytes(variant, variants)
+                        .filter(|_| counted)
                     {
                         row["resident_bytes"] = json!(resident);
+                        row["size_basis"] =
+                            json!(if variant.tensors.is_some() { "exact" } else { "estimate" });
                     }
+                }
+                if let Some(tensors) = &variant.tensors {
+                    row["tensors"] = tensors.view();
+                }
+                if let Some((bits, source)) = bits_per_weight(variant) {
+                    row["bits_per_weight"] = json!((bits * 100.0).round() / 100.0);
+                    row["bits_source"] = json!(source);
                 }
                 if let Some(pick) = preferred.filter(|pick| pick.index == index) {
                     row["default"] = json!({"fits": pick.fits});
@@ -3140,6 +3322,21 @@ fn entry_json(
         "files_truncated": entry.files_truncated,
         "quants": variants,
     })
+}
+
+/// A variant's measured bits per weight: from its read tensor tables, or the bitrate an EXL3
+/// checkpoint's branch states (`4.0bpw`). Never from a GGUF quant label, which only names the
+/// main tensor type.
+fn bits_per_weight(variant: &quant::Variant) -> Option<(f64, &'static str)> {
+    if let Some(bits) = variant.tensors.as_ref().and_then(|tensors| tensors.bits_per_weight()) {
+        return Some((bits, "tensors"));
+    }
+    if variant.checkpoint != Some(checkpoint::Kind::Exl3) {
+        return None;
+    }
+    let label = variant.label.as_deref()?.to_ascii_lowercase();
+    let bits: f64 = label.strip_suffix("bpw")?.trim_end_matches(['_', '-']).parse().ok()?;
+    (bits > 0.0 && bits <= 32.0).then_some((bits, "exl3_branch"))
 }
 
 fn variant_json(

@@ -8,7 +8,8 @@ const ARRAY: u32 = 9;
 pub struct Gguf {
     tensors: u64,
     entries: Vec<(String, u32, Vec<u8>)>,
-    names: Vec<String>,
+    /// `(name, ggml type, dimensions)` of each tensor, laid out back to back.
+    infos: Vec<(String, u32, Vec<u64>)>,
 }
 
 fn text(value: &str) -> Vec<u8> {
@@ -22,7 +23,7 @@ impl Gguf {
         Self {
             tensors,
             entries: Vec::new(),
-            names: Vec::new(),
+            infos: Vec::new(),
         }
     }
 
@@ -70,8 +71,35 @@ impl Gguf {
     /// Tensor infos with these names after the metadata; the tensor count becomes theirs.
     pub fn tensor_names(mut self, names: &[&str]) -> Self {
         self.tensors = names.len() as u64;
-        self.names = names.iter().map(|name| (*name).to_owned()).collect();
+        self.infos = names
+            .iter()
+            .map(|name| ((*name).to_owned(), 8, vec![128, 1024]))
+            .collect();
         self
+    }
+
+    /// Tensor infos of these types and shapes, laid out back to back with 32-byte alignment;
+    /// the tensor count becomes theirs.
+    pub fn typed_tensors(mut self, tensors: &[(&str, u32, &[u64])]) -> Self {
+        self.tensors = tensors.len() as u64;
+        self.infos = tensors
+            .iter()
+            .map(|(name, kind, dimensions)| ((*name).to_owned(), *kind, dimensions.to_vec()))
+            .collect();
+        self
+    }
+
+    /// Bytes of the tensor data after the header, when every type is known.
+    pub fn data_bytes(&self) -> u64 {
+        self.infos
+            .iter()
+            .map(|(_, kind, dimensions)| {
+                crate::tensors::tensor_bytes(*kind, dimensions.iter().product())
+                    .expect("known type")
+                    .div_ceil(32)
+                    * 32
+            })
+            .sum()
     }
 
     /// An n-gram table part as unsloth and ISTA publish it: split keys and one
@@ -102,13 +130,18 @@ impl Gguf {
             bytes.extend(kind.to_le_bytes());
             bytes.extend(value);
         }
-        for name in &self.names {
+        let mut offset = 0u64;
+        for (name, kind, dimensions) in &self.infos {
             bytes.extend(text(name));
-            bytes.extend(2u32.to_le_bytes());
-            bytes.extend(128u64.to_le_bytes());
-            bytes.extend(1024u64.to_le_bytes());
-            bytes.extend(8u32.to_le_bytes());
-            bytes.extend(0u64.to_le_bytes());
+            bytes.extend((dimensions.len() as u32).to_le_bytes());
+            for dimension in dimensions {
+                bytes.extend(dimension.to_le_bytes());
+            }
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(offset.to_le_bytes());
+            let size = crate::tensors::tensor_bytes(*kind, dimensions.iter().product())
+                .unwrap_or(1024);
+            offset += size.div_ceil(32) * 32;
         }
         bytes
     }
@@ -121,6 +154,14 @@ impl Gguf {
         bytes.extend(
             (header..length.max(header)).map(|index| (index as u8).wrapping_mul(31) ^ seed),
         );
+        bytes
+    }
+
+    /// The header padded to 32 bytes, then zeroed tensor data.
+    pub fn with_data(&self) -> Vec<u8> {
+        let mut bytes = self.header();
+        bytes.resize(bytes.len().div_ceil(32) * 32, 0);
+        bytes.resize(bytes.len() + self.data_bytes() as usize, 0);
         bytes
     }
 

@@ -491,6 +491,7 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                     super::test_gguf::Gguf::ngram_table(1, 2, 4).file(33, 3_000),
                 ),
                 file("Inside-IQ1_M.gguf", split(4).file(34, 5_000)),
+                file("Inside-Q4_K_M.gguf", embedded_table().with_data()),
             ],
         ),
         (
@@ -541,6 +542,20 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
             )],
         ),
     ])
+}
+
+/// A single-file build that holds its per-layer table inside, as bartowski publishes them:
+/// 15,904 bytes of model tensors at 5.12 bits per weight and an 8,704-byte Q8_0 table.
+fn embedded_table() -> super::test_gguf::Gguf {
+    super::test_gguf::Gguf::model("qwen4exp", Some("Inside"), 0)
+        .tokens(4)
+        .typed_tensors(&[
+            ("token_embd.weight", 12, &[256, 16]),
+            ("blk.0.ffn_down.weight", 12, &[256, 64]),
+            ("blk.0.attn_norm.weight", 0, &[256]),
+            ("output.weight", 14, &[256, 16]),
+            ("per_layer_token_embd.weight", 8, &[256, 32]),
+        ])
 }
 
 /// Builds beside a LoRA adapter published twice, whose name states no quantization, as in
@@ -3676,6 +3691,69 @@ async fn a_build_beside_a_table_part_says_its_size_counts_a_table_inside() {
         5_000 - 844,
         "the BF16 table part, scaled to 4.5 bits, is read from disk"
     );
+}
+
+#[tokio::test]
+async fn a_read_tensor_table_makes_an_embedded_table_size_exact() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let open = || {
+        library.search(
+            Some(store.clone()),
+            SearchQuery {
+                repo: Some("fixture/Inside-GGUF".into()),
+                ..query("")
+            },
+        )
+    };
+    let file_bytes = embedded_table().with_data().len() as u64;
+    let opened = open().await.unwrap();
+    let before = quant(entry(&opened, "fixture/Inside-GGUF"), "Inside-Q4_K_M.gguf").clone();
+    assert_eq!(before["table_inside"], true);
+    assert_eq!(before["size_basis"], "estimate");
+    assert_eq!(before.get("tensors"), None, "a tensor table is read only when asked");
+    assert_eq!(before.get("bits_per_weight"), None, "never guessed from the label");
+
+    let read = library
+        .tensors(
+            Some(store.clone()),
+            TensorQuery {
+                repo: "fixture/Inside-GGUF".into(),
+                file: "Inside-Q4_K_M.gguf".into(),
+                revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read["size_basis"], "exact");
+    assert_eq!(read["tensors"]["table_bytes"], 8_704);
+    assert_eq!(read["tensors"]["bytes"], 15_904);
+    assert_eq!(read["tensors"]["bits_per_weight"], 5.12);
+    assert_eq!(read["tensors"]["summary"], "5.12 bpw, mostly Q4_K (72%), Q6_K output");
+    assert_eq!(read["resident_bytes"], file_bytes - 8_704);
+
+    let reopened = open().await.unwrap();
+    let after = quant(entry(&reopened, "fixture/Inside-GGUF"), "Inside-Q4_K_M.gguf");
+    assert_eq!(after["size_basis"], "exact");
+    assert_eq!(after["resident_bytes"], file_bytes - 8_704);
+    assert_eq!(after["bits_per_weight"], 5.12);
+    assert_eq!(after["bits_source"], "tensors");
+    assert_eq!(after["tensors"]["types"][0]["type"], "Q4_K");
+
+    let missing = library
+        .tensors(
+            Some(store.clone()),
+            TensorQuery {
+                repo: "fixture/Inside-GGUF".into(),
+                file: "Inside-BF16-00002-of-00002.gguf".into(),
+                revision: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, "library_file_not_found", "a table part is no model");
 }
 
 #[tokio::test]

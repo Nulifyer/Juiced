@@ -2,6 +2,7 @@ use super::{quant, resolve};
 use crate::{
     artifacts::{ArtifactRole, StoreListing},
     profiles::GgufEvidence,
+    tensors::TensorStats,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -89,6 +90,9 @@ pub struct LocalQuant {
     pub used_by: Vec<String>,
     pub removable: bool,
     pub add: Option<Value>,
+    /// Bits per weight and tensor types of the model files, once their tensor tables were read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tensors: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -214,7 +218,97 @@ fn header_cache() -> &'static std::sync::Mutex<BTreeMap<HeaderKey, Option<GgufEv
 
 const HEADER_CACHE: usize = 8192;
 
-/// The role evidence in a local GGUF's header, read once per file size and modification time.
+fn tensor_cache() -> &'static std::sync::Mutex<BTreeMap<HeaderKey, Option<TensorStats>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<BTreeMap<HeaderKey, Option<TensorStats>>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Model files a scan found without a read tensor table, for [`read_wanted_tensors`].
+fn wanted_tensors() -> &'static std::sync::Mutex<BTreeSet<PathBuf>> {
+    static WANTED: std::sync::OnceLock<std::sync::Mutex<BTreeSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    WANTED.get_or_init(Default::default)
+}
+
+static TENSOR_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Changes whenever a tensor table read finishes, so a cached inventory picks it up.
+pub fn tensor_generation() -> u64 {
+    TENSOR_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn file_key(location: &Path) -> Option<HeaderKey> {
+    let metadata = std::fs::metadata(location).ok()?;
+    Some((
+        location.to_owned(),
+        metadata.len(),
+        metadata.modified().ok(),
+    ))
+}
+
+/// The tensor table of a local GGUF when it was read already; otherwise the file is queued.
+/// Scans only stat files, so the tables are read afterwards by [`read_wanted_tensors`].
+fn cached_tensors(location: &Path) -> Option<TensorStats> {
+    let key = file_key(location)?;
+    if let Some(known) = tensor_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+    {
+        return known.clone();
+    }
+    wanted_tensors()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(location.to_owned());
+    None
+}
+
+/// Reads the tensor tables a scan queued, one file at a time; `true` when any was read.
+pub fn read_wanted_tensors() -> bool {
+    let mut read = false;
+    loop {
+        let next = {
+            let mut wanted = wanted_tensors()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            wanted.pop_first()
+        };
+        let Some(location) = next else {
+            break;
+        };
+        let Some(key) = file_key(&location) else {
+            continue;
+        };
+        let stats = std::fs::File::open(&location).ok().and_then(|mut file| {
+            crate::profiles::read_gguf_tensors(&mut file, key.1)
+                .ok()?
+                .tensors
+        });
+        let mut cache = tensor_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if cache.len() >= HEADER_CACHE {
+            cache.clear();
+        }
+        cache.insert(key, stats);
+        read = true;
+    }
+    if read {
+        TENSOR_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+    read
+}
+
+/// Whether a scan queued tensor tables to read.
+pub fn tensors_wanted() -> bool {
+    !wanted_tensors()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_empty()
+}
+
 /// Every metadata key of a local GGUF, read past its tokenizer.
 fn full_local_header(location: &Path) -> Option<GgufEvidence> {
     let bytes = std::fs::metadata(location).ok()?.len();
@@ -772,7 +866,23 @@ fn finish(draft: Draft, store_in_use: &BTreeSet<String>) -> LocalGroup {
                     .collect::<Option<Vec<_>>>()
                     .map(|parts| json!({"parts": parts}))
             };
+            let weights: Vec<&&LocalFile> = members
+                .iter()
+                .filter(|file| matches!(file.role, "model" | "shard"))
+                .filter(|file| file.name.to_ascii_lowercase().ends_with(".gguf"))
+                .collect();
+            let tensors = (complete && !weights.is_empty())
+                .then(|| {
+                    let read: Vec<TensorStats> = weights
+                        .iter()
+                        .filter_map(|file| cached_tensors(&file.location))
+                        .collect();
+                    (read.len() == weights.len())
+                        .then(|| TensorStats::merge(&read.iter().collect::<Vec<_>>()).view())
+                })
+                .flatten();
             LocalQuant {
+                tensors,
                 label: label.unwrap_or_else(|| extension_label(&first.path)),
                 file: primary.clone(),
                 parts,

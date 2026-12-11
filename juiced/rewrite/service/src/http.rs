@@ -330,6 +330,7 @@ define_routes! {
     (get, "/system-stats", system_stats, "read"),
     (get, "/juiced/logs", logs, "operator"),
     (get, "/juiced/library/search", library_search, "operator"),
+    (get, "/juiced/library/tensors", library_tensors, "operator"),
     (post, "/juiced/library/pull", library_pull, "operator"),
     (get, "/juiced/library/pulls/{pull}", library_pull_status, "operator"),
     (post, "/juiced/library/pulls/{pull}", library_pull_action, "operator"),
@@ -644,6 +645,14 @@ async fn library_search(
     let _ = state.manager.local_library(false).await;
     state.manager.refresh_library_host().await;
     let result = state.manager.library().search(store, query).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+async fn library_tensors(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<crate::library::TensorQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let store = state.manager.artifacts().ok();
+    let result = state.manager.library().tensors(store, query).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 async fn library_pull(
