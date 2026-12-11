@@ -73,6 +73,10 @@ with the loading policy you want.
    the other builds' table files.
    If Hugging Face limits requests or a header can't be read, a note says the
    files are sorted by name only and when to retry.
+   For a GGUF quant, **The model card suggests** lists the flags from the
+   llama.cpp commands in the repository's README, without paths, hosts or
+   ports. Juiced doesn't apply them. See
+   [What the model card suggests](settings.md#what-the-model-card-suggests).
 6. Choose a **Loading policy**: **Disabled**, **On demand** or **Hot**.
    **On demand** is the default.
 7. Select **Download**. Progress shows in the panel and under **Downloads**.
