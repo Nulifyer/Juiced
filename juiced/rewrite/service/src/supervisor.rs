@@ -2675,7 +2675,9 @@ impl Manager {
         drop(config);
         view["companions"] = self.companions_view(id).await;
         if view["companions"]["projector"].is_null()
-            && let Some(fields) = view["engine_settings"]["schema"]["fields"].as_array_mut()
+            && let Some(fields) = view
+                .pointer_mut("/engine_settings/schema/fields")
+                .and_then(serde_json::Value::as_array_mut)
         {
             fields.retain(|field| field["key"] != "vision");
         }

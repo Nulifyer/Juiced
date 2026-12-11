@@ -86,7 +86,7 @@ impl Manager {
 
     /// Adds to each adapter in a library result the installed models it can attach to.
     pub async fn annotate_adapter_targets(&self, result: &mut Value) {
-        let Some(entries) = result["data"].as_array_mut() else {
+        let Some(entries) = result.get_mut("data").and_then(Value::as_array_mut) else {
             return;
         };
         if !entries.iter().any(|entry| {
@@ -114,7 +114,7 @@ impl Manager {
             return;
         };
         for entry in entries {
-            let Some(adapters) = entry["adapters"].as_array_mut() else {
+            let Some(adapters) = entry.get_mut("adapters").and_then(Value::as_array_mut) else {
                 continue;
             };
             for adapter in adapters {
