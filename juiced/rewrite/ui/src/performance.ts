@@ -90,6 +90,50 @@ export function promptNote(record: RequestRecord): string | null {
   return cached;
 }
 
+/** The context numbers Juiced adds to a chat or completion reply as `juiced_context`. */
+export type ResponseContext = { capacity_tokens?: number; prompt_tokens?: number; evaluated_tokens?: number; cached_tokens?: number; generated_tokens?: number };
+
+const contextKeys = ["capacity_tokens", "prompt_tokens", "evaluated_tokens", "cached_tokens", "generated_tokens"] as const;
+
+export function readContext(value: unknown): ResponseContext | null {
+  if (!value || typeof value !== "object") return null;
+  const context: ResponseContext = {};
+  for (const key of contextKeys) {
+    const number = (value as Record<string, unknown>)[key];
+    if (typeof number === "number" && Number.isSafeInteger(number) && number >= 0) context[key] = number;
+  }
+  return Object.keys(context).length ? context : null;
+}
+
+/** "5% of 32,768 context": how much of the slot the prompt and reply filled. */
+export function contextFill(used: number | null | undefined, capacity: number | null | undefined): string | null {
+  if (!capacity) return null;
+  if (used == null) return `${count(capacity)} context`;
+  const share = used / capacity * 100;
+  const shown = share > 0 && share < 1 ? "<1" : String(Math.round(share));
+  return `${shown}% of ${count(capacity)} context`;
+}
+
+/** One line for a reply: "1,650 prompt · 1,631 cached · 19 evaluated · 4 generated · 5% of 32,768 context". */
+export function contextSummary(context: ResponseContext | null | undefined): string | null {
+  if (!context) return null;
+  const used = context.prompt_tokens != null && context.generated_tokens != null ? context.prompt_tokens + context.generated_tokens : context.prompt_tokens;
+  const parts = [
+    context.prompt_tokens != null ? `${count(context.prompt_tokens)} prompt` : null,
+    context.cached_tokens ? `${count(context.cached_tokens)} cached` : null,
+    context.evaluated_tokens != null && context.cached_tokens ? `${count(context.evaluated_tokens)} evaluated` : null,
+    context.generated_tokens != null ? `${count(context.generated_tokens)} generated` : null,
+    contextFill(used, context.capacity_tokens),
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** The request history's share of the slot a request used. */
+export function recordContext(record: RequestRecord): string | null {
+  const used = record.input_tokens != null ? record.input_tokens + (record.output_tokens ?? 0) : null;
+  return contextFill(used, record.context_tokens);
+}
+
 const protocolNames: Record<string, string> = { openai: "OpenAI", ollama: "Ollama", anthropic: "Anthropic", automatic1111: "AUTOMATIC1111", mcp: "MCP", realtime: "Realtime", wyoming: "Wyoming", console: "Console", internal: "Juiced", native: "Juiced API" };
 
 /** Who sent a request: its protocol and the API key's name. */

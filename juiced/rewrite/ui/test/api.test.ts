@@ -81,3 +81,15 @@ test("malformed chat content becomes a static compatibility error instead of ren
   await expect(new Client("", "").testChat({ id: "one" }, "temporary")).rejects.toMatchObject({ code: "invalid_chat_response", status: 200 });
   try { await new Client("", "").testChat({ id: "one" }, "temporary"); } catch (error) { expect(String(error)).not.toContain("PRIVATE_UPSTREAM_MARKER"); }
 });
+
+test("a streamed chat keeps the context numbers of its final chunk", async () => {
+  const events = [
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { completion_tokens: 1 }, juiced_context: { capacity_tokens: 4096, prompt_tokens: 12, cached_tokens: 8, evaluated_tokens: 4, generated_tokens: 1 } })}\n\n`,
+    "data: [DONE]\n\n",
+  ].join("");
+  fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response(events, { headers: { "content-type": "text/event-stream" } }));
+  const final = await new Client("", "").streamChat("one", [{ role: "user", content: "hello" }], 16, () => {});
+  expect(final.content).toBe("Hi");
+  expect(final.context).toEqual({ capacity_tokens: 4096, prompt_tokens: 12, cached_tokens: 8, evaluated_tokens: 4, generated_tokens: 1 });
+});

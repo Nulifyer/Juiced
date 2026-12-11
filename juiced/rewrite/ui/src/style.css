@@ -576,6 +576,8 @@ legend { font-size: .8rem; font-weight: 500; margin-bottom: 8px; }
 .chat-turn.user { align-self: flex-end; background: var(--secondary); border-radius: 12px 12px 4px 12px; padding: 8px 12px; }
 .chat-turn.assistant { align-self: flex-start; }
 .chat-stats { display: block; margin-top: 4px; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-context { display: block; }
+.compare-context { margin: 0; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .composer { display: flex; gap: 8px; align-items: flex-end; border: 1px solid var(--border); border-radius: 12px; padding: 8px; background: var(--panel); }
 .composer textarea { border: 0; background: transparent; resize: none; padding: 6px; min-height: 44px; max-height: 200px; }
 .composer textarea:focus-visible { outline: none; }

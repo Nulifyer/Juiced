@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RequestRecord } from "../src/domain";
-import { clock, failed, formatMs, modelPerformance, outcomeText, promptNote, sender, timing } from "../src/performance";
+import { clock, contextSummary, failed, formatMs, modelPerformance, outcomeText, promptNote, readContext, recordContext, sender, timing } from "../src/performance";
 
 const chat = (id: number, fields: Partial<RequestRecord>): RequestRecord => ({ id, model: "Ornith-1.5-35B-A3B-GGUF", operation: "chat/completions", outcome: "completed", status: 200, elapsed_ms: 1000, queue_wait_ms: 0, ...fields });
 const cold = chat(13, { elapsed_ms: 16866, input_tokens: 6477, output_tokens: 110, cached_tokens: 0, prompt_processed_tokens: 6477, prompt_tokens_per_second: 507.50559004439674, decode_tokens_per_second: 27.11526425193215, session_cache: { key: "prefix", path: "cold", slot: 1, saved_previous: false } });
@@ -75,5 +75,22 @@ describe("request rows", () => {
     expect(sender(chat(1, { protocol: "ollama", key_name: "Home Assistant" }))).toBe("Ollama · Home Assistant");
     expect(sender(chat(1, { protocol: "console", key_name: null }))).toBe("Console");
     expect(sender(chat(1, {}))).toBeNull();
+  });
+});
+
+describe("context numbers", () => {
+  test("a reply's context reads as one line and leaves out what the engine didn't report", () => {
+    const context = readContext({ capacity_tokens: 32768, prompt_tokens: 1650, evaluated_tokens: 19, cached_tokens: 1631, generated_tokens: 4, extra: 1 });
+    expect(context).toEqual({ capacity_tokens: 32768, prompt_tokens: 1650, evaluated_tokens: 19, cached_tokens: 1631, generated_tokens: 4 });
+    expect(contextSummary(context)).toBe("1,650 prompt · 1,631 cached · 19 evaluated · 4 generated · 5% of 32,768 context");
+    expect(contextSummary(readContext({ prompt_tokens: 9, generated_tokens: 3 }))).toBe("9 prompt · 3 generated");
+    expect(contextSummary(readContext({ capacity_tokens: 4096 }))).toBe("4,096 context");
+    expect(readContext({ prompt_tokens: -1, cached_tokens: "3" })).toBeNull();
+    expect(readContext(null)).toBeNull();
+  });
+  test("request history shows how much of the slot a request filled", () => {
+    expect(recordContext(chat(1, { input_tokens: 30, output_tokens: 2, context_tokens: 32768 }))).toBe("<1% of 32,768 context");
+    expect(recordContext(chat(1, { input_tokens: 2000, output_tokens: 48, context_tokens: 4096 }))).toBe("50% of 4,096 context");
+    expect(recordContext(chat(1, { input_tokens: 2000 }))).toBeNull();
   });
 });

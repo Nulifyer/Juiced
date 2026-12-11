@@ -6,6 +6,7 @@ import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
 import { ModelSelect } from "./ModelSelect";
 import { AssistantBody, Composer, UserBody, thinkingClock, useAttachments } from "./ChatParts";
 import { withImages } from "./chatImages";
+import { contextSummary, type ResponseContext } from "./performance";
 import { TranscriptionTest } from "./TranscriptionTest";
 import { CompareTest, EmbeddingsTest } from "./TestPanels";
 import { ImagesTest, SpeakTest } from "./MediaTests";
@@ -61,7 +62,7 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
   </section>;
 }
 
-type Turn = { role: "user" | "assistant"; content: string; images?: string[]; reasoning?: string; since?: number; thoughtMs?: number; tokens?: number | null; rate?: number | null; error?: string; streaming?: boolean };
+type Turn = { role: "user" | "assistant"; content: string; images?: string[]; reasoning?: string; since?: number; thoughtMs?: number; tokens?: number | null; rate?: number | null; context?: ResponseContext | null; error?: string; streaming?: boolean };
 
 function ChatTest({ model: selected, client, online, maxTokens, thinking }: { model: Model; client: Client; online: boolean; maxTokens: number; thinking?: boolean }) {
   const [prompt, setPrompt] = useState("");
@@ -85,7 +86,7 @@ function ChatTest({ model: selected, client, online, maxTokens, thinking }: { mo
     const update = (patch: Partial<Turn>) => setTurns((current) => current.map((turn, index) => index === current.length - 1 ? { ...turn, ...patch } : turn));
     try {
       const final = await client.streamChat(selected.id, history, maxTokens, (state) => update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }), controller.signal, thinking);
-      update({ content: final.content || "The model returned no text.", reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, streaming: false });
+      update({ content: final.content || "The model returned no text.", reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, streaming: false });
     } catch (error) {
       update({ streaming: false, thoughtMs: clock.finish(), error: controller.signal.aborted ? "Stopped." : error instanceof Error ? error.message : "The request failed." });
     } finally {
@@ -98,7 +99,7 @@ function ChatTest({ model: selected, client, online, maxTokens, thinking }: { mo
       {turns.length === 0 ? <p className="muted chat-empty">Messages stay in this tab and aren't saved.{vision ? " This model accepts images." : ""}</p> : turns.map((turn, index) => <article key={index} className={`chat-turn ${turn.role}`} aria-label={turn.role === "user" ? "You" : "Model reply"}>
         {turn.role === "user" ? <UserBody text={turn.content} images={turn.images} /> : <AssistantBody text={turn.content} reasoning={turn.reasoning ?? ""} streaming={!!turn.streaming} since={turn.since} thoughtMs={turn.thoughtMs} />}
         {turn.error && <p className="inline-error" role="alert">{turn.error}</p>}
-        {turn.role === "assistant" && !turn.streaming && !turn.error && <span className="chat-stats">{turn.tokens ?? "—"} tokens{turn.rate ? ` · ${Math.round(turn.rate)} tok/s` : ""}</span>}
+        {turn.role === "assistant" && !turn.streaming && !turn.error && <span className="chat-stats">{turn.tokens ?? "—"} tokens{turn.rate ? ` · ${Math.round(turn.rate)} tok/s` : ""}{turn.context && <span className="chat-context">{contextSummary(turn.context)}</span>}</span>}
       </article>)}
     </div>
     <Composer label="Prompt" placeholder={vision ? "Message the model, or add images" : "Message the model"} value={prompt} onChange={setPrompt} onSubmit={() => void send()} busy={busy} onStop={() => request.current?.abort()} canSend={(!!prompt.trim() || attachments.list.length > 0) && online} attachments={attachments} vision={vision} />

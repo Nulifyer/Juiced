@@ -27,6 +27,7 @@ test.describe("Chat", () => {
     await expect(reply).toContainText("199", { timeout: 15000 });
     await expect(stop).toHaveCount(0);
     await expect(reply).toContainText("tokens");
+    await expect(reply.locator(".chat-context")).toHaveText("7 prompt · 200 generated");
 
     await chat.getByLabel("Prompt").fill("Second private prompt");
     await chat.getByLabel("Prompt").press("Enter");
