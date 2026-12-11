@@ -24,7 +24,14 @@ with the loading policy you want.
 
    Hugging Face applies the search text, size and order. Juiced applies the type
    and hardware filters to each page Hugging Face returns and reads up to three
-   pages to fill one. Results load 12 repositories at a time; when there are
+   pages to fill one. Without search text, **Embeddings** and **Images** ask
+   Hugging Face for GGUF repositories tagged for that task; search by name to
+   find one published without the tag. Hugging Face sizes some repositories by
+   an adapter or one file, so **Any size** also drops a row whose name or files
+   say it belongs to another size. Without search text, Discover lists only
+   models a Juiced engine runs; a search shows the others too, marked as not
+   runnable. A repository that holds only adapters reads **Adapter for an
+   installed model**. Results load 12 repositories at a time; when there are
    more, the count reads **First 12 models** and **Show more** loads the next
    page, which starts right after the last row shown. When Juiced stops reading
    before it found 12, the count reads, for example, **3 matches so far**, and

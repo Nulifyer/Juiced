@@ -305,7 +305,7 @@ with files on this machine attached. Query parameters:
 | `task` | `chat`, `embeddings`, `transcription`, `tts`, `image`, `audio-generation`, `3d` or `classify` |
 | `engine` | `vllm`, `exllamav3`, `onnxruntime` or `thenoise` list original checkpoints for that engine. An engine whose files no Hugging Face filter selects lists by its tag or format, described below. Any other engine lists GGUF repositories. Every row keeps only the files that engine runs. An unknown engine returns 400 `invalid_library_query`. |
 | `sort` | `trending`, `downloads`, `likes`, `updated`, `created` or `match`. The default is `match` with `q` and `trending` without; `match` without `q` is `trending`. |
-| `size` | Parameter count: `small` (up to 4B), `medium` (4B-14B), `large` (14B-40B) or `huge` (over 40B) |
+| `size` | Parameter count: `small` (up to 4B), `medium` (4B-14B), `large` (14B-40B) or `huge` (over 40B). Hugging Face filters by its own count, which may describe an adapter or one shard; Juiced drops a row whose stated count (as in the estimate below) or smallest known build lies more than 25% outside the class |
 | `fit_bytes` | Keep repositories whose estimated size plus 15% fits this many bytes; repositories without an estimate are left out |
 | `limit` | 1-20, default 10. A page holds at most this many entries |
 | `cursor` | `page.next_cursor` from the previous page, unchanged. Other query parameters must stay the same |
@@ -313,7 +313,13 @@ with files on this machine attached. Query parameters:
 
 Without `engine`, Juiced lists GGUF repositories, or speech models for
 `task=transcription`, text-to-speech models for `task=tts` and ONNX classifiers
-for `task=classify`. On the first page of a search with `q` and no `engine`,
+for `task=classify`. Without `q`, `task=embeddings` merges the GGUF repositories
+tagged `feature-extraction` with those tagged `sentence-similarity`, in Hugging
+Face's order, and `task=image` lists GGUF repositories tagged `text-to-image`;
+with `q` both search every GGUF repository, so a repository published without
+the tag is found by name. A listing without `q` leaves out repositories no
+Juiced engine runs, such as a text-to-speech GGUF outside a known layout; with
+`q` they stay, with `unsupported: "no_engine"` on their quants. On the first page of a search with `q` and no `engine`,
 Juiced also asks Hugging Face for every format. Repositories whose file layouts
 Juiced knows (such as Kokoro, Moonshine and whisper.cpp) are found when every
 word of `q`, at least three characters long, starts a word of the repository,
@@ -335,10 +341,12 @@ answer a chat request for it, so it is skipped and listed as unsupported in the
 same way. Search pages for checkpoints ask Hugging Face for each repository's
 `tokenizer_config` to tell; a page without it keeps the pipeline task. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
-`fit_bytes` itself, following the Hugging Face cursor for up to three pages to
-fill one, and reads 20 repositories from each Hugging Face page while it does.
+`fit_bytes` itself, and reads 20 repositories from each Hugging Face page while
+it does. Every page follows the Hugging Face cursor for up to three pages per
+stream until it holds `limit` rows, so rows Juiced leaves out (a repository with
+no model file, one no engine runs) don't shorten it.
 `page` reports `limit`, `next_cursor`, `pages_read` and `partial`; `partial` is
-true when Juiced stopped at three pages with fewer than `limit` matches.
+true when Juiced stopped at that cap with fewer than `limit` matches.
 `next_cursor` resumes right after the last repository the page listed, so no
 repository is skipped or repeated, and a Hugging Face page can end up split
 across two of Juiced's pages. Treat it as opaque. `match` re-ranks each
@@ -396,7 +404,12 @@ wins, since Hugging Face may count one shard, an adapter, a per-layer table or a
 separate n-gram table file. When the
 smallest known file is more than four times the estimate, the estimate comes
 from that file. Estimates leave out n-gram tables and GGUF files whose name
-states no quantization, which are often adapters. Estimates undercount split and
+states no quantization, which are often adapters. A listing takes a lone GGUF
+for an adapter when its name has the word `lora` or `adapter`, or when it states
+no quantization in a repository Hugging Face lists as an `adapter` of its base
+model. Such a file is listed under `adapters`, with `bytes: null`, the
+repository's architecture and its first base model; a repository holding only
+adapters has no `task` and no quants. Estimates undercount split and
 multi-file repositories.
 A listing reads no GGUF headers, so it marks no `default` quant and can't tell
 whether a lone file fills a split's missing part: the split is listed with
@@ -433,7 +446,10 @@ A GGUF quant may also have:
 
 - `default: {"fits": true}` on the one quant Juiced would pick for this machine:
   the highest precision up to 8.5 bits per weight whose files plus 15% fit GPU
-  memory (RAM without a GPU). Bits per weight use the parameter count the
+  memory (RAM without a GPU). A build whose name states no quantization is the
+  default only in a repository without a labelled build. Labels cover
+  llama-quantize's presets and the ggml types of llama.cpp b13046, including
+  `MXFP4`, `NVFP4`, `Q1_0`, `Q2_0` and `F8_E4M3`. Bits per weight use the parameter count the
   estimate uses; a count under which even the smallest build measures over 34
   bits per weight is ignored, and then only 16- and 32-bit names count as above
   8.5. Juiced picks the plain build over an MTP build of the same quant. `fits`
@@ -478,7 +494,8 @@ A GGUF quant may also have:
   first, each with `file`, `bytes`, `sha256`, `label`, `kind` (`mtp`, `dflash`
   or `eagle3`) and `spec_type` (the llama.cpp `--spec-type` it drafts with).
   They rank by how close their folder is to the build's, then an exact quant
-  match, then the nearest bits per weight. `default_drafter` names the one the
+  match, then the nearest bits per weight. A quant compares as the preset it
+  builds on: `UD-Q6_K_XL` as `Q6_K`, and `Q4_K` as `Q4_K_M`. `default_drafter` names the one the
   console preselects: null when the repository mixes kinds, or when every
   drafter is an MTP sidecar and the build has its own MTP head. A pull adds a
   drafter only when `files` names it, and at most one.
