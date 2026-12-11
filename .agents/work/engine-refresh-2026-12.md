@@ -36,6 +36,13 @@ Integration: stack 83 runs v0.11.41 (2026-12-11). On main, sd.cpp now installs m
 Next action: fix the engine-builds publish step so each release holds only its own engine's complete set, then move sd.cpp to the newest complete build. Move ik_llama.cpp to engine-builds (main still installs from ikawrakow/ik_llama.cpp). Console display of `<engine>-<tag>` versions. Release pruning needs the user. Local e2e needs a short TMPDIR such as ~/.cache/jx: Chromium aborts when its socket path is too long.
 Target experience (user, 2026-12-07): search any model, run it on the best engine for the hardware, install/update engines inline, filter search by engine.
 Console gaps still open: G6 install cancel, G8 rerank/classify panels + Discover task list, G9 FLM in common flows, G7 per-build target notes; extra arguments editable only for llama.cpp models; removing a build that models keep only as rollback is refused.
+Follow-ups from the v0.11.42 Fable reviews (2026-12-11), none blocking:
+- The sd-cpp and whispercpp ROCm support rows in catalog-design/inventory.json come from the native backend table (checked against juiced/BACKENDS.md), so sd.cpp gfx908/gfx90a and whisper.cpp gfx103X/gfx908/gfx90a builds resolve but can't be installed (`backend_unavailable`). Fix needs the native metadata and a regenerated BACKENDS.md.
+- gfx1103 and gfx1033/1035/1036 no longer map to the gfx110X/gfx103X family builds (no device code for them). Hosts that set `HSA_OVERRIDE_GFX_VERSION` lose ROCm install and update there; installed packages keep working. Detection could report the overridden ISA.
+- hardware/backends.rs `family_matches("gfx110X", "gfx1103")` still marks ROCm available on those iGPUs while the catalog finds no build; the console shows `no_matching_gpu`.
+- vLLM ROCm (AMD's device-all environment) also lost gfx1103; restore per engine only after confirming the archive carries gfx1103 code.
+- No host-level test that a gfx1103 host resolves NoMatchingGpu for ROCm and recommends Vulkan.
+- The engine-builds publish step put other engines' assets into the sd.cpp master-1204 and master-1213 releases and left them missing targets; per-build updates still pick the newest release carrying each asset.
 
 ## Decisions
 | Decision | Reason | Evidence |
