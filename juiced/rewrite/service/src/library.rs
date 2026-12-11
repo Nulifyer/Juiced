@@ -533,6 +533,8 @@ struct Lane<'a> {
     page: Option<Arc<hub::SearchPage>>,
     /// Upstream pages this request read for it.
     reads: usize,
+    /// Rows this request took from it.
+    passed: usize,
 }
 
 impl Lane<'_> {
@@ -540,11 +542,17 @@ impl Lane<'_> {
         self.page.as_ref()?.repos.get(self.resume.as_ref()?.skip)
     }
 
+    /// Stopped at this request's read cap with more of the stream left.
+    fn capped(&self) -> bool {
+        self.resume.is_some() && self.head().is_none()
+    }
+
     /// Takes the head row and moves past it, onto the next upstream page after the last row.
     fn advance(&mut self) {
         let (Some(resume), Some(page)) = (&mut self.resume, &self.page) else {
             return;
         };
+        self.passed += 1;
         resume.skip += 1;
         if resume.skip >= page.repos.len() {
             self.resume = page.next_cursor.clone().map(|next| Resume {
@@ -2360,6 +2368,8 @@ impl Library {
         let mut skipped = None;
         let mut pages_read = 0;
         let mut next_cursor = None;
+        // The rows of the task's stream read before a browse ended for want of matches.
+        let mut ended: Option<usize> = None;
         let mut found: Vec<Entry> = Vec::new();
         let mut others: Vec<Entry> = Vec::new();
         if exact.is_none() && blocked.is_none() {
@@ -2379,6 +2389,7 @@ impl Library {
                     resume: resume.clone(),
                     page: None,
                     reads: 0,
+                    passed: 0,
                 })
                 .collect();
             // Rows the hub lists but no filter keeps (a repository without a model file, a
@@ -2439,6 +2450,9 @@ impl Library {
                         lane.page = Some(page);
                     }
                 }
+                // A stream stopped at its read cap sits out the rest of this request, so a
+                // dense stream of rows Juiced can't run doesn't hold back the others' rows; the
+                // merged order then depends on where pages end.
                 let mut next: Option<usize> = None;
                 for (index, lane) in lanes.iter().enumerate() {
                     let Some(head) = lane.head() else {
@@ -2485,6 +2499,18 @@ impl Library {
             }
             next_cursor = (pages_read > 0)
                 .then(|| Position(lanes.iter().map(|lane| lane.resume.clone()).collect()));
+            // Once the engines' own listings have run out, the task's stream is a long list of
+            // repositories Juiced mostly can't run; a request that reads its whole budget of it
+            // without filling the page ends the list instead of inviting endless Show more.
+            let (engine_lanes, task_lanes) = lanes.split_at(task_engines.len());
+            if !engine_lanes.is_empty()
+                && start.0[..engine_lanes.len()].iter().all(Option::is_none)
+                && task_lanes.iter().any(Lane::capped)
+                && found.len() < limit
+            {
+                next_cursor = None;
+                ended = Some(task_lanes.iter().map(|lane| lane.passed).sum::<usize>());
+            }
             if pages_read > 0 && !skip_hub {
                 hub_error = None;
             }
@@ -2798,7 +2824,13 @@ impl Library {
                 "local": {"status": if store.is_some() { "ok" } else { "unavailable" }},
             },
             "data": data,
-            "engine_note": plan.as_ref().map(|plan| plan.note.to_owned()).or(task_note),
+            "engine_note": plan.as_ref().map(|plan| plan.note.to_owned()).or(task_note.map(|note| match ended {
+                Some(read) => format!(
+                    "{note} The engines' own listings are exhausted, and the next {read} repositories tagged {} held fewer than a page of models Juiced runs, so the list ends here. Search by name to find others.",
+                    task.and_then(Task::pipeline_filter).unwrap_or_default()
+                ),
+                None => note,
+            })),
             "page": {
                 "limit": limit,
                 "next_cursor": next_cursor,

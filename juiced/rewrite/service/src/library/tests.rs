@@ -2879,6 +2879,88 @@ async fn an_adapter_only_repository_has_no_task_when_opened_or_named() {
     }
 }
 
+/// A transcription listing in trending order: whisper.cpp repositories, checkpoints no Juiced
+/// engine runs for the task, and one speech-recognition GGUF that runs on llama.cpp.
+fn transcription_listing() -> Vec<Value> {
+    let whisper = |id: &str, score: u64| {
+        json!({"id": id, "trendingScore": score, "pipeline_tag": "automatic-speech-recognition",
+               "tags": ["whisper.cpp"], "siblings": [{"rfilename": "ggml-base.bin"}]})
+    };
+    let checkpoint = |index: usize, score: u64| {
+        json!({"id": format!("fixture/Speech-Checkpoint-{index}"), "trendingScore": score,
+               "pipeline_tag": "automatic-speech-recognition", "tags": ["safetensors"],
+               "siblings": [{"rfilename": "config.json"}, {"rfilename": "model.safetensors"}]})
+    };
+    let mut rows = vec![whisper("fixture/Whisper-Hot-ggml", 30)];
+    rows.extend((0..20).map(|index| checkpoint(index, 20 - index as u64)));
+    rows.push(json!({"id": "fixture/Speech-LM-GGUF", "trendingScore": 1,
+        "pipeline_tag": "automatic-speech-recognition", "tags": ["gguf"],
+        "gguf": {"total": 2_000_000_000_u64, "architecture": "qwen3vl", "context_length": 65536},
+        "siblings": [{"rfilename": "Speech-LM-Q8_0.gguf"}, {"rfilename": "mmproj-Speech-LM-Q8_0.gguf"}]}));
+    rows.push(whisper("fixture/Whisper-Cold-ggml", 0));
+    rows.push(whisper("fixture/Whisper-Colder-ggml", 0));
+    rows.extend((20..50).map(|index| checkpoint(index, 0)));
+    rows
+}
+
+/// Every page of a browse until it ends, at most `pages`, with the last page's note.
+async fn walk(library: &Library, query: SearchQuery, pages: usize) -> (Vec<String>, Value) {
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    for _ in 0..pages {
+        let page = library
+            .search(
+                None,
+                SearchQuery {
+                    cursor: cursor.clone(),
+                    ..query.clone()
+                },
+            )
+            .await
+            .unwrap();
+        seen.extend(ids(&page).into_iter().map(str::to_owned));
+        cursor = page["page"]["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            return (seen, page["engine_note"].clone());
+        }
+    }
+    panic!("the browse did not end within {pages} pages: {seen:?}");
+}
+
+#[tokio::test]
+async fn a_merged_task_browse_ends_once_its_engine_listings_and_matches_run_out() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(transcription_listing());
+    let library = paged_library(&fixture, 4);
+    let mut expected = [
+        "fixture/Speech-LM-GGUF",
+        "fixture/Whisper-Cold-ggml",
+        "fixture/Whisper-Colder-ggml",
+        "fixture/Whisper-Hot-ggml",
+    ];
+    expected.sort_unstable();
+    for limit in [1, 2, 4] {
+        let (seen, note) = walk(
+            &library,
+            SearchQuery {
+                task: Some(Task::Transcription),
+                limit: Some(limit),
+                ..query("")
+            },
+            12,
+        )
+        .await;
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, expected, "limit {limit}: {seen:?}");
+        let note = note.as_str().unwrap_or_default();
+        assert!(
+            note.contains("the list ends here") && note.contains("automatic-speech-recognition"),
+            "limit {limit}: {note}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn bounded_upstream_failures_are_reported_without_failing_the_search() {
     let fixture = fixture().await;
