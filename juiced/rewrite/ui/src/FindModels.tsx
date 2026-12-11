@@ -392,7 +392,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       </div>
       <div className="result-line">
         <p className="searching muted" role="status">{status}</p>
-        {engine && result?.engineNote && rows.length > 0 && <HelpTip label="this engine's search">{result.engineNote}</HelpTip>}
+        {result?.engineNote && rows.length > 0 && <HelpTip label={engine ? "this engine's search" : "this list"}>{result.engineNote}</HelpTip>}
         {filtering && <button className="link-button" onClick={clear}>Clear filters</button>}
       </div>
       {urlOpen && <UrlDownload client={client} onClose={() => setUrlOpen(false)} onStarted={() => { setUrlOpen(false); notify("Download started. Follow it under Downloads."); onDownloads(); }} />}
@@ -404,7 +404,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     <div className="find-main">
       {!npuOnly && !result ? null : rows.length === 0
         ? more ? <Empty title="No match yet">Hugging Face has more models to check. <button className="link-button" disabled={moreBusy} onClick={() => void showMore()}>{moreBusy ? "Searching…" : "Search more"}</button></Empty>
-          : <Empty title="No models found">{engine && result?.engineNote ? result.engineNote : filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
+          : <Empty title="No models found">{result?.engineNote ? result.engineNote : filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
       : <ul className={`model-results ${loading ? "stale" : ""}`} aria-label="Search results" aria-busy={loading}>
         {rows.map(({ model: item, quant: entry }) => {
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];

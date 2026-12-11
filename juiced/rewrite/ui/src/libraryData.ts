@@ -32,7 +32,7 @@ export type Estimate = { bytes: number; label: string | null; basis: "files" | "
 export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; adapters: Adapter[]; quants: Quant[]; branches: string[] | null };
 /**
  * `partial`: the service stopped at its page cap with fewer matches than asked for.
- * `engineNote`: how the hub was searched for an engine whose format no hub filter selects.
+ * `engineNote`: how the hub was searched for an engine, or for a task, whose files no hub filter selects.
  */
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean; engineNote: string | null };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
