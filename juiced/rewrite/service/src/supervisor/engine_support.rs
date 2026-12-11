@@ -25,6 +25,40 @@ fn display(engine: &str) -> String {
     )
 }
 
+/// The files and launch arguments a model-scoped refusal was recorded against: the model
+/// file (its size and time too, for a file Juiced does not store by digest), its stored
+/// artifacts, its arguments with launch options and tuning, and its companions.
+fn launch_identity(spec: &crate::config::ModelSpec) -> String {
+    use sha2::{Digest, Sha256};
+    let stamp = std::fs::metadata(&spec.model_file).ok().map(|metadata| {
+        (
+            metadata.len(),
+            metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|time| time.as_nanos()),
+        )
+    });
+    let arguments = spec
+        .execution_profile
+        .resolved_arguments()
+        .map(|(template, _)| template.arguments().to_vec())
+        .unwrap_or_else(|_| spec.execution_profile.args.clone());
+    let identity = json!([
+        spec.model_file,
+        stamp,
+        spec.artifact,
+        spec.artifact_set,
+        arguments,
+        spec.current_tuning(),
+        spec.juiced_defaults,
+        spec.adapter_scale,
+        spec.companions,
+    ]);
+    format!("{:x}", Sha256::digest(identity.to_string().as_bytes()))
+}
+
 /// Engines an operator can pick for the same GGUF files instead of `engine`, which run
 /// `architecture`.
 fn alternatives(engine: Engine, architecture: Option<&str>) -> impl Iterator<Item = Engine> {
@@ -39,7 +73,8 @@ fn alternatives(engine: Engine, architecture: Option<&str>) -> impl Iterator<Ite
 }
 
 impl Manager {
-    /// The failure this model's engine build recorded for its architecture, if any.
+    /// The failure this model's engine build recorded for its architecture, or for this model
+    /// as it launches now.
     pub(super) fn known_engine_failure(&self, worker: &Worker) -> Option<Failure> {
         let package = worker.spec.execution_profile.runtime_package()?;
         if !gguf_engine(worker.spec.execution_profile.adapter)
@@ -48,8 +83,12 @@ impl Manager {
             return None;
         }
         let architecture = self.engine_support.architecture(&worker.spec.model_file);
-        self.engine_support
-            .lookup(package, architecture.as_deref(), &worker.spec.id)
+        self.engine_support.lookup(
+            package,
+            architecture.as_deref(),
+            &worker.spec.id,
+            &launch_identity(&worker.spec),
+        )
     }
 
     /// Reads why a GGUF engine exited during its load; records a refusal it recognises.
@@ -106,6 +145,7 @@ impl Manager {
             detail: diagnosis.detail,
             line: diagnosis.line,
             model: worker.spec.id.clone(),
+            launch: Some(launch_identity(&worker.spec)),
             failed_at_unix_ms: unix_time_ms(),
         };
         self.logs.service(
@@ -169,7 +209,12 @@ impl Manager {
                     let refused = !builds.is_empty()
                         && builds.iter().all(|package| {
                             self.engine_support
-                                .lookup(&package.package, architecture, &failure.model)
+                                .lookup(
+                                    &package.package,
+                                    architecture,
+                                    &failure.model,
+                                    failure.launch.as_deref().unwrap_or_default(),
+                                )
                                 .is_some()
                         });
                     let installable = offered.iter().any(|row| {
@@ -237,5 +282,52 @@ impl Manager {
     pub(super) fn engine_updated(&self, engine: Engine, backend: &str) {
         self.engine_support
             .forget_backend(engine.name(), backend, self.config_root.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(file: &std::path::Path, extra: &[&str]) -> crate::config::ModelSpec {
+        let mut args = vec![
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "{port}",
+            "--model",
+            "{model}",
+        ];
+        args.extend(extra);
+        let crate::config::Registration(spec) = serde_json::from_value(json!({
+            "id": "one", "model_file": file,
+            "execution_profile": {"schema_version": 1, "adapter": "llama-cpp",
+                "implementation_id": "llama-cpp", "command": "/opt/llama/llama-server",
+                "args": args, "options": {"context_tokens": 4096, "gpu_layers": 0,
+                "parallel_slots": 1}},
+            "resident_bytes": 1, "max_inflight": 1, "operations": ["chat/completions"],
+        }))
+        .unwrap();
+        spec
+    }
+
+    #[test]
+    fn a_models_launch_identity_changes_with_its_arguments_files_and_companions() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("m.gguf");
+        std::fs::write(&file, b"GGUF one").unwrap();
+        let base = spec(&file, &[]);
+        assert_eq!(launch_identity(&base), launch_identity(&base.clone()));
+        let flagged = spec(&file, &["--jinja"]);
+        assert_ne!(launch_identity(&base), launch_identity(&flagged));
+        let mut stored = base.clone();
+        stored.artifact = Some("a".repeat(64));
+        assert_ne!(launch_identity(&base), launch_identity(&stored));
+        let mut scaled = base.clone();
+        scaled.adapter_scale = Some(0.5);
+        assert_ne!(launch_identity(&base), launch_identity(&scaled));
+        let before = launch_identity(&base);
+        std::fs::write(&file, b"GGUF replaced in place").unwrap();
+        assert_ne!(before, launch_identity(&base));
     }
 }

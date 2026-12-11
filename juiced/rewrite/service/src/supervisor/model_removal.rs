@@ -927,6 +927,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removal_cancels_an_adapter_download_for_the_model() {
+        let (_directory, manager) = manager();
+        manager.library().insert_test_pull(
+            "adapter",
+            &"2".repeat(64),
+            true,
+            Some(crate::library::FollowUp::Attach {
+                model: "one".into(),
+                architecture: "llama".into(),
+                scale: None,
+            }),
+        );
+        let preview = manager.removal_plan("one").await.unwrap();
+        assert_eq!(preview["downloads"][0]["pull"], "adapter", "{preview}");
+        let removed = manager
+            .remove_model(ModelRemoval {
+                model: "one".into(),
+                expected_revision: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            removed["downloads_cancelled"],
+            json!(["acme/Tiny Q4_K_M"]),
+            "{removed}"
+        );
+        assert!(manager.library().pull_view("adapter").is_err());
+    }
+
+    #[tokio::test]
     async fn refusals_change_nothing_and_name_their_reason() {
         let (_directory, manager) = manager();
         let error = manager

@@ -1,14 +1,15 @@
 use super::{AddModelError, EngineInstall, Manager, ModelAdd, publication};
 use crate::{
     ApiError,
+    artifacts::ArtifactRole,
     config::Policy,
-    library::{FollowUp, FollowUpOutcome, PullRequest},
+    library::{FollowUp, FollowUpOutcome, KeptCompanions, PullRequest},
 };
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path},
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -279,9 +280,30 @@ fn failed(error: ApiError) -> FollowUpOutcome {
     FollowUpOutcome::failed(error.code, error.message)
 }
 
+/// The downloaded set with what the model keeps, and the adapter change when it was detached.
+struct Carried {
+    set: Option<String>,
+    adapter: Option<(Option<f64>, i64)>,
+    notes: Vec<String>,
+}
+
+/// Arguments that bound companion `old` (`{member:OLD}`) bind `new` instead.
+fn renamed_member(arguments: &[String], old: &str, new: &str) -> Vec<String> {
+    let (old, new) = (
+        crate::runtime_arguments::member_placeholder(old),
+        crate::runtime_arguments::member_placeholder(new),
+    );
+    arguments
+        .iter()
+        .map(|argument| argument.replace(&old, &new))
+        .collect()
+}
+
 impl Manager {
-    /// Downloads the current upstream revision of a stored model's main file and, once it is
-    /// complete, moves the model to it with its settings. The pull shows in Downloads.
+    /// Downloads the current upstream revision of a stored model's files, with the projector,
+    /// drafter and table it has, and once they are complete moves the model to them with its
+    /// settings and adapter. Refuses before downloading when the update can't apply. The pull
+    /// shows in Downloads.
     pub async fn update_model(
         self: &Arc<Self>,
         id: &str,
@@ -331,20 +353,55 @@ impl Manager {
             )
         })?;
         let store = self.artifacts()?;
+        let members = match worker.spec.artifact_set.clone() {
+            Some(set) => {
+                let store = store.clone();
+                tokio::task::spawn_blocking(move || {
+                    store
+                        .artifact_set(&set)
+                        .map(|view| view.specification.members.clone())
+                })
+                .await
+                .map_err(|_| interrupted())?
+                .map_err(ApiError::from)?
+            }
+            None => Vec::new(),
+        };
+        let upstream = |artifact: &str| {
+            managed_origin(&library, &sources, artifact)
+                .filter(|known| known.repo == origin.repo)
+                .map(|known| known.file)
+        };
+        let mut kept = KeptCompanions::default();
+        for member in &members {
+            match member.role {
+                ArtifactRole::Projector => kept.projector = upstream(&member.artifact),
+                ArtifactRole::DraftModel => kept.drafter = upstream(&member.artifact),
+                ArtifactRole::WeightShard => kept.parts.extend(upstream(&member.artifact)),
+                _ => {}
+            }
+        }
+        let update = library
+            .update_files(&store, &origin.repo, &origin.file, &kept)
+            .await?;
         let then = FollowUp::Update {
             model: id.to_owned(),
             from_artifact: artifact,
         };
+        let (file, files) = match update.files.as_slice() {
+            [one] => (Some(one.clone()), None),
+            _ => (None, Some(update.files.clone())),
+        };
         let mut attempt = 0;
-        let view = loop {
+        let mut view = loop {
             let pull = PullRequest {
                 repo: origin.repo.clone(),
-                file: Some(origin.file.clone()),
-                files: None,
+                file: file.clone(),
+                files: files.clone(),
                 revision: None,
                 expected_generation: store.generation(),
                 then: None,
-                skip_projector: true,
+                skip_projector: update.skip_projector,
             };
             match library
                 .pull_with(store.clone(), pull, Some(then.clone()))
@@ -360,6 +417,7 @@ impl Manager {
         if let Some(pull) = view["pull"].as_str() {
             self.follow_pull(pull.to_owned());
         }
+        view["notes"] = json!(update.notes);
         Ok(view)
     }
 
@@ -437,8 +495,9 @@ impl Manager {
                 model,
                 from_artifact,
             } => {
+                let repo = view["repo"].as_str().unwrap_or_default().to_owned();
                 let outcome = self
-                    .switch_downloaded(&model, &from_artifact, first, set)
+                    .switch_downloaded(&model, &from_artifact, first, set, &repo)
                     .await;
                 if outcome.state == crate::library::FollowUpState::Done {
                     self.library()
@@ -547,17 +606,123 @@ impl Manager {
             return;
         };
         let id = format!("artifact:{artifact}");
+        // A projector the new files share stays: deleting skips each file still in use.
         let files: Vec<String> = inventory
             .groups
             .iter()
             .flat_map(|group| &group.quants)
             .find(|quant| quant.files.contains(&id))
-            .filter(|quant| quant.used_by.is_empty())
             .map(|quant| quant.files.clone())
             .unwrap_or_default();
         if !files.is_empty() {
             let _ = self.delete_unused(&files).await;
         }
+    }
+
+    /// Adds to the downloaded files what the model keeps across an update: its adapter while
+    /// it suits the new files' architecture, and companions that came from elsewhere (a
+    /// projector attached from another repository).
+    async fn carried_companions(
+        self: &Arc<Self>,
+        model: &str,
+        primary: &str,
+        set: Option<String>,
+        repo: &str,
+    ) -> Result<Carried, ApiError> {
+        let worker = self.worker(model)?;
+        let Some(current) = worker.spec.artifact_set.clone() else {
+            return Ok(Carried {
+                set,
+                adapter: None,
+                notes: Vec::new(),
+            });
+        };
+        let library = self.library().clone();
+        let from_repo: BTreeSet<String> = self
+            .hub_sources()
+            .await
+            .into_iter()
+            .filter(|record| {
+                library
+                    .hub()
+                    .parse_resolve_url(&record.source_url)
+                    .is_some_and(|(known, _, _)| known == repo)
+            })
+            .map(|record| record.sha256)
+            .collect();
+        let store = self.artifacts()?;
+        let primary = primary.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<Carried, ApiError> {
+            let old = store
+                .artifact_set(&current)
+                .map_err(ApiError::from)?
+                .specification
+                .members
+                .clone();
+            let present: Vec<ArtifactRole> = match &set {
+                Some(id) => store
+                    .artifact_set(id)
+                    .map_err(ApiError::from)?
+                    .specification
+                    .members
+                    .iter()
+                    .map(|member| member.role)
+                    .collect(),
+                None => Vec::new(),
+            };
+            let architecture = |digest: &str| {
+                store.reserve_lease(digest).ok().and_then(|lease| {
+                    crate::companions::read_header(lease.path())
+                        .and_then(|header| header.architecture)
+                })
+            };
+            let mut carried = Carried {
+                set,
+                adapter: None,
+                notes: Vec::new(),
+            };
+            for member in old {
+                match member.role {
+                    ArtifactRole::Model | ArtifactRole::WeightShard => {}
+                    ArtifactRole::Adapter => {
+                        let adapter = architecture(&member.artifact);
+                        let model = architecture(&primary);
+                        if adapter.is_some() && adapter == model {
+                            carried.set = Some(super::companion_sets::with_member(
+                                &store,
+                                &primary,
+                                carried.set.as_deref(),
+                                ArtifactRole::Adapter,
+                                Some(&member.artifact),
+                                super::model_companions::ADAPTER_NAME,
+                            )?);
+                        } else {
+                            carried.adapter =
+                                Some((None, -i64::try_from(member.bytes).unwrap_or(i64::MAX)));
+                            carried.notes.push(format!(
+                                "The adapter was detached: it is for {}, and the new files are {}.",
+                                adapter.as_deref().unwrap_or("an unknown architecture"),
+                                model.as_deref().unwrap_or("of an unknown architecture"),
+                            ));
+                        }
+                    }
+                    role if present.contains(&role) || from_repo.contains(&member.artifact) => {}
+                    role => {
+                        carried.set = Some(super::companion_sets::with_member(
+                            &store,
+                            &primary,
+                            carried.set.as_deref(),
+                            role,
+                            Some(&member.artifact),
+                            &member.name,
+                        )?);
+                    }
+                }
+            }
+            Ok(carried)
+        })
+        .await
+        .map_err(|_| interrupted())?
     }
 
     async fn switch_downloaded(
@@ -566,6 +731,7 @@ impl Manager {
         from: &str,
         first: String,
         set: Option<String>,
+        repo: &str,
     ) -> FollowUpOutcome {
         let artifact = match &set {
             None => first,
@@ -591,15 +757,35 @@ impl Manager {
                 }
             }
         };
-        if artifact == from {
+        let carried = match self.carried_companions(model, &artifact, set, repo).await {
+            Ok(carried) => carried,
+            Err(error) => return failed(error),
+        };
+        let unchanged = self.worker(model).is_ok_and(|worker| {
+            worker.spec.artifact.as_deref() == Some(artifact.as_str())
+                && worker.spec.artifact_set == carried.set
+        });
+        if unchanged {
             return FollowUpOutcome::done(model);
         }
         for _ in 0..BUSY_ATTEMPTS {
             match self
-                .switch_model_files(model, from, artifact.clone(), set.clone(), None)
+                .switch_model_files(
+                    model,
+                    from,
+                    artifact.clone(),
+                    carried.set.clone(),
+                    carried.adapter,
+                )
                 .await
             {
-                Ok(()) => return FollowUpOutcome::done(model),
+                Ok(()) => {
+                    let mut outcome = FollowUpOutcome::done(model);
+                    if !carried.notes.is_empty() {
+                        outcome.message = Some(carried.notes.join(" "));
+                    }
+                    return outcome;
+                }
                 Err(error) if matches!(error.code, "worker_busy" | "preparation_pending") => {
                     if self.shutting_down.load(Ordering::Acquire) {
                         return failed(error);
@@ -635,12 +821,6 @@ impl Manager {
                 "The model's files changed while the update downloaded. It keeps its current files.",
             ));
         }
-        if worker.spec.artifact_set.is_some() && set.is_none() {
-            return Err(conflict(
-                "update_unsupported",
-                "This model's files were combined when it was added. Add the new files as a new model.",
-            ));
-        }
         Self::reap(&mut state);
         if worker.active.load(Ordering::Acquire) != 0 || worker.preparing.load(Ordering::Acquire) {
             return Err(conflict(
@@ -652,9 +832,10 @@ impl Manager {
         let store = self.artifacts()?;
         let reference = format!("model:{id}");
         let companions = worker.spec.execution_profile.adapter.holds_companion_sets();
-        let held = {
+        let (held, renamed) = {
             let store = store.clone();
             let (artifact, set, reference) = (artifact.clone(), set.clone(), reference.clone());
+            let current = worker.spec.artifact_set.clone();
             tokio::task::spawn_blocking(move || {
                 let held = store.hold_binding_with(&artifact, set.as_deref(), companions)?;
                 store.reference_binding(
@@ -664,7 +845,12 @@ impl Manager {
                     true,
                     store.generation(),
                 )?;
-                Ok::<_, crate::artifacts::ArtifactError>(held)
+                let renamed = super::companion_sets::renamed_members(
+                    &store,
+                    current.as_deref(),
+                    set.as_deref(),
+                );
+                Ok::<_, crate::artifacts::ArtifactError>((held, renamed))
             })
             .await
             .map_err(|_| interrupted())?
@@ -702,6 +888,16 @@ impl Manager {
             spec.artifact_set = set.clone();
             spec.previous_artifact_set = None;
             spec.model_file = held.path().to_owned();
+            for (old, new) in &renamed {
+                spec.execution_profile.args =
+                    renamed_member(&spec.execution_profile.args, old, new);
+                if let Some(origin) = spec.launch_origin.as_mut() {
+                    origin.arguments = renamed_member(&origin.arguments, old, new);
+                }
+                if let Some(tuned) = spec.tuned.as_mut() {
+                    tuned.arguments = renamed_member(&tuned.arguments, old, new);
+                }
+            }
             if let Some((scale, bytes)) = adapter {
                 spec.adapter_scale = scale;
                 spec.resident_bytes = spec.resident_bytes.saturating_add_signed(bytes);

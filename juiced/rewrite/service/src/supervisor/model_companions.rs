@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const ADAPTER_NAME: &str = "adapter.gguf";
+pub(super) const ADAPTER_NAME: &str = "adapter.gguf";
 /// llama.cpp takes any scale; past this an adapter swamps the model it adjusts.
 const MAXIMUM_SCALE: f64 = 4.0;
 

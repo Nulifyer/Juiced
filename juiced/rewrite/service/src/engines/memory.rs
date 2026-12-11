@@ -669,7 +669,12 @@ const FIT_VALUES: &[&str] = &[
     "--override-tensor",
     "-ncmoe",
     "--n-cpu-moe",
+    "--ple",
+    "--shard",
 ];
+/// Files the tool must load beside the model; a value still naming a set member cannot be
+/// opened, so the flag is left out rather than failing the probe.
+const FIT_FILES: &[&str] = &["--ple", "--shard"];
 const FIT_SWITCHES: &[&str] = &[
     "--swa-full",
     "-kvu",
@@ -683,7 +688,7 @@ const FIT_SWITCHES: &[&str] = &[
 ];
 
 /// The subset of a resolved launch vector that `llama-fit-params` takes, with the model
-/// placeholder replaced by the model path.
+/// placeholder replaced by the model path. Companion files (`--ple`) must already name paths.
 pub fn fit_arguments(args: &[String], model: &str) -> Vec<String> {
     let mut selected = vec!["-m".to_owned(), model.to_owned()];
     let mut position = 0;
@@ -698,7 +703,9 @@ pub fn fit_arguments(args: &[String], model: &str) -> Vec<String> {
             position += 1;
         } else if FIT_VALUES.contains(&flag) {
             let value = inline.or_else(|| args.get(position + 1).map(String::as_str));
-            if let Some(value) = value {
+            if let Some(value) = value
+                && !(FIT_FILES.contains(&flag) && value.contains("{member:"))
+            {
                 selected.extend([flag.to_owned(), value.to_owned()]);
             }
             position += if inline.is_some() { 1 } else { 2 };
@@ -732,6 +739,10 @@ const FIT_TARGET_MIB: u64 = 1024;
 /// The arguments for `llama-fit-params` to choose a placement for the planned launch: the
 /// memory-relevant flags without any placement, so the tool fills it in. The tool sizes the
 /// model alone, so `companion_bytes` (drafter, adapter, projector) widen its margin.
+///
+/// A recipe's `-ot per_layer_token_embd=CPU` goes too: the tool refuses to place layers once
+/// any override is set, and llama.cpp keeps input-layer tensors such as that table in host
+/// memory whatever the overrides say, so the GPU layout it chooses is the same.
 pub fn placement_arguments(args: &[String], model: &str, companion_bytes: u64) -> Vec<String> {
     let mut selected = fit_arguments(args, model);
     selected.truncate(selected.len() - 2);

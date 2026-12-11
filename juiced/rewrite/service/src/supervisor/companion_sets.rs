@@ -261,6 +261,33 @@ pub(super) fn with_member(
     publish(store, primary, members, origin)
 }
 
+/// Companions a launch binds by name (`--mmproj`, `--ple`) whose member name differs
+/// between two sets, as `(old, new)`.
+pub(super) fn renamed_members(
+    store: &ArtifactStore,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Vec<(String, String)> {
+    let members = |id: Option<&str>| {
+        id.and_then(|id| store.artifact_set(id).ok())
+            .map(|view| view.specification.members.clone())
+            .unwrap_or_default()
+    };
+    let (old, new) = (members(old), members(new));
+    let only = |members: &[ArtifactSetMember], role| {
+        let mut found = members.iter().filter(|member| member.role == role);
+        let first = found.next()?;
+        found.next().is_none().then(|| first.name.clone())
+    };
+    [ArtifactRole::Projector, ArtifactRole::ExternalTensor]
+        .into_iter()
+        .filter_map(|role| {
+            let (before, after) = (only(&old, role)?, only(&new, role)?);
+            (before != after).then_some((before, after))
+        })
+        .collect()
+}
+
 fn projector_member(
     store: &Arc<ArtifactStore>,
     digest: &str,

@@ -214,6 +214,10 @@ above the list, such as **Experts split with system memory**.
 - `llama-fit-params` sizes the model alone. Juiced widens the memory it leaves
   free on each GPU (`--fit-target`) by the drafter, the adapter and, unless
   **Image input** is off, the projector, so they fit beside the placement.
+- A per-layer table given with `--ple` is passed to `llama-fit-params` too, so it
+  measures the files the model starts with. llama.cpp keeps that table in system
+  memory either way, so a recipe's `-ot per_layer_token_embd=CPU` is left out of
+  the measurement, which refuses any `-ot`, and stays in the launch.
 
 The memory estimate above the settings uses the same placement.
 

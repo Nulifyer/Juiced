@@ -147,6 +147,44 @@ fn managed_companions(worker: Option<&Worker>) -> Vec<(String, ArtifactRole, Pat
         .unwrap_or_default()
 }
 
+/// The launch arguments with each `{member:NAME}` replaced by that companion's path, so
+/// `llama-fit-params` loads the files the launch loads (a per-layer table given with `--ple`).
+fn with_member_paths(spec: &ModelSpec, worker: Option<&Worker>, args: &[String]) -> Vec<String> {
+    let members: Vec<(String, PathBuf)> = spec
+        .companions
+        .iter()
+        .map(|companion| (companion.name.clone(), companion.path.clone()))
+        .chain(
+            managed_companions(worker)
+                .into_iter()
+                .map(|(name, _, path)| (name, path)),
+        )
+        .collect();
+    let path = |name: &str| {
+        members
+            .iter()
+            .find(|(known, _)| known == name)
+            .and_then(|(_, path)| path.to_str())
+    };
+    args.iter()
+        .map(|argument| {
+            let (prefix, value) = argument
+                .split_once('=')
+                .filter(|(flag, _)| flag.starts_with('-'))
+                .map_or(("", argument.as_str()), |(flag, value)| (flag, value));
+            match value
+                .strip_prefix("{member:")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .and_then(path)
+            {
+                Some(path) if prefix.is_empty() => path.to_owned(),
+                Some(path) => format!("{prefix}={path}"),
+                None => argument.clone(),
+            }
+        })
+        .collect()
+}
+
 /// What the launch does with the attached drafter and adapter, decided as the launch plan
 /// decides it.
 pub(super) fn companion_launch(
@@ -698,7 +736,13 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
             },
             Some(bundle),
         ) => placement_outcome(
-            placement_probe(bundle, &spec.model_file, &args, companion_bytes).await,
+            placement_probe(
+                bundle,
+                &spec.model_file,
+                &with_member_paths(spec, worker, &args),
+                companion_bytes,
+            )
+            .await,
             layers,
         ),
     }
@@ -854,7 +898,13 @@ impl Manager {
             _ if query.gpu_layers.is_some() => Placement::NotApplicable,
             (PlacementPlan::Skip(placement), _) => placement,
             (PlacementPlan::Probe { layers, .. }, Some(bundle)) => placement_outcome(
-                placement_probe(bundle, &spec.model_file, &args, margin).await,
+                placement_probe(
+                    bundle,
+                    &spec.model_file,
+                    &with_member_paths(spec, Some(&worker), &args),
+                    margin,
+                )
+                .await,
                 layers,
             ),
             (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
@@ -887,7 +937,13 @@ impl Manager {
         let estimate = formula(&plan);
         let mut warnings = Vec::new();
         let (breakdown, source, devices) = match spec.execution_profile.runtime_bundle() {
-            Some(bundle) => match fit_probe(bundle, &spec.model_file, &args).await {
+            Some(bundle) => match fit_probe(
+                bundle,
+                &spec.model_file,
+                &with_member_paths(spec, Some(&worker), &args),
+            )
+            .await
+            {
                 Ok(devices) => (
                     memory::with_fit(&estimate, &devices),
                     "llama-fit-params",
@@ -1362,6 +1418,64 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_probe_names_each_companion_by_its_path() {
+        let crate::config::Registration(mut spec) = serde_json::from_value(json!({
+            "id": "table", "model_file": "/models/q4-00001-of-00002.gguf",
+            "execution_profile": {"schema_version": 1, "adapter": "llama-cpp",
+                "implementation_id": "llama-cpp", "command": "/opt/llama/llama-server",
+                "args": ["--host", "127.0.0.1", "--port", "{port}", "--model", "{model}"],
+                "options": {"context_tokens": 4096, "gpu_layers": 99, "parallel_slots": 1}},
+            "resident_bytes": 1, "max_inflight": 1, "operations": ["chat/completions"],
+        }))
+        .unwrap();
+        spec.companions = vec![crate::config::CompanionFile {
+            name: "table-Q8_0.gguf".into(),
+            role: ArtifactRole::ExternalTensor,
+            path: "/tables/table-Q8_0.gguf".into(),
+        }];
+        let launch: Vec<String> = [
+            "-c",
+            "4096",
+            "--ple",
+            "{member:table-Q8_0.gguf}",
+            "--shard={member:table-Q8_0.gguf}",
+            "--mmproj",
+            "{member:absent.gguf}",
+        ]
+        .map(str::to_owned)
+        .into();
+        assert_eq!(
+            with_member_paths(&spec, None, &launch),
+            [
+                "-c",
+                "4096",
+                "--ple",
+                "/tables/table-Q8_0.gguf",
+                "--shard=/tables/table-Q8_0.gguf",
+                "--mmproj",
+                "{member:absent.gguf}",
+            ]
+        );
+        assert_eq!(
+            memory::placement_arguments(
+                &with_member_paths(&spec, None, &launch),
+                "/models/q4-00001-of-00002.gguf",
+                0
+            ),
+            [
+                "-m",
+                "/models/q4-00001-of-00002.gguf",
+                "-c",
+                "4096",
+                "--ple",
+                "/tables/table-Q8_0.gguf",
+                "--shard",
+                "/tables/table-Q8_0.gguf",
+            ]
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires JUICED_TEST_LLAMA_DIR (an extracted llama.cpp release) and JUICED_TEST_GGUF"]

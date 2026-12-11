@@ -2,6 +2,8 @@
 //! metadata key, tensor, tokenizer or command-line flag added after the engine was built.
 //! Engines update at runtime, so support is learned from their own load errors rather than a
 //! compiled list, and each failure is kept per engine build until that build is replaced.
+//! Only an unknown architecture speaks for every model of that architecture; the other
+//! refusals belong to one model's files and launch arguments, and lapse when those change.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,6 +29,15 @@ pub enum Kind {
     MissingTensor,
     Tokenizer,
     Argument,
+}
+
+impl Kind {
+    /// llama.cpp checks tensor types per tensor while reading any GGUF, and keys, tensors and
+    /// the pre-tokenizer come from one file's conversion, so another model of the same
+    /// architecture may load; an unknown architecture refuses all of them.
+    pub fn architecture_wide(self) -> bool {
+        self == Kind::Architecture
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,7 +127,7 @@ pub fn classify<S: AsRef<str>>(lines: &[S]) -> Option<Diagnosis> {
     fallback
 }
 
-/// One engine build's recorded refusal of an architecture.
+/// One engine build's recorded refusal of an architecture, or of one model's launch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     pub engine: String,
@@ -128,17 +139,39 @@ pub struct Failure {
     pub detail: String,
     pub line: String,
     pub model: String,
+    /// The model's files and launch arguments when it failed, for a refusal of that model
+    /// alone; it no longer applies once they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<String>,
     pub failed_at_unix_ms: u64,
 }
 
 impl Failure {
-    /// What the operator reads: the build, what it could not read, and that a newer one may.
-    fn same_case(&self, other: &Failure) -> bool {
-        self.package == other.package
-            && self.architecture == other.architecture
-            && (other.architecture.is_some() || self.model == other.model)
+    fn architecture_wide(&self) -> bool {
+        self.kind.architecture_wide() && self.architecture.is_some()
     }
 
+    fn same_case(&self, other: &Failure) -> bool {
+        self.package == other.package
+            && match (self.architecture_wide(), other.architecture_wide()) {
+                (true, true) => self.architecture == other.architecture,
+                (false, false) => self.model == other.model,
+                _ => false,
+            }
+    }
+
+    /// Whether this refusal speaks for a model of `architecture` launched as `launch`.
+    fn applies(&self, architecture: Option<&str>, model: &str, launch: &str) -> bool {
+        if self.architecture_wide() {
+            return match architecture {
+                Some(wanted) => self.architecture.as_deref() == Some(wanted),
+                None => self.model == model,
+            };
+        }
+        self.model == model && self.launch.as_deref().is_none_or(|known| known == launch)
+    }
+
+    /// What the operator reads: the build, what it could not read, and that a newer one may.
     pub fn message(&self, display: &str) -> String {
         format!("{} A newer build may.", self.reason(display))
     }
@@ -222,7 +255,8 @@ impl Support {
         }
     }
 
-    /// Keeps `failure`, replacing an earlier one of the same build and architecture.
+    /// Keeps `failure`, replacing an earlier one of the same build and architecture, or of
+    /// the same build and model.
     pub fn record(&self, failure: Failure, root: Option<&crate::storage::DirectoryLease>) {
         let mut failures = self.lock();
         failures.retain(|known| !known.same_case(&failure));
@@ -232,23 +266,20 @@ impl Support {
         Self::save(&failures, root);
     }
 
-    /// The failure recorded for this build and architecture, or for this model when its
-    /// architecture is unknown.
+    /// The failure recorded for this build and architecture, or for this model as it is
+    /// launched now (`launch`).
     pub fn lookup(
         &self,
         package: &str,
         architecture: Option<&str>,
         model: &str,
+        launch: &str,
     ) -> Option<Failure> {
         self.lock()
             .iter()
             .rev()
             .find(|failure| {
-                failure.package == package
-                    && match (failure.architecture.as_deref(), architecture) {
-                        (Some(known), Some(wanted)) => known == wanted,
-                        _ => failure.model == model,
-                    }
+                failure.package == package && failure.applies(architecture, model, launch)
             })
             .cloned()
     }
@@ -257,7 +288,6 @@ impl Support {
         self.lock().iter().any(|failure| failure.package == package)
     }
 
-    /// Forgets every failure of one engine backend, once a newer build of it installs.
     /// Drops a refusal the build has since been seen to overcome.
     pub fn forget(&self, failure: &Failure, root: Option<&crate::storage::DirectoryLease>) {
         let mut failures = self.lock();
@@ -268,6 +298,7 @@ impl Support {
         }
     }
 
+    /// Forgets every failure of one engine backend, once a newer build of it installs.
     pub fn forget_backend(
         &self,
         engine: &str,
@@ -475,6 +506,7 @@ mod tests {
             detail: architecture.unwrap_or("x").into(),
             line: String::new(),
             model: model.into(),
+            launch: Some("launch-1".into()),
             failed_at_unix_ms: 1,
         }
     }
@@ -485,27 +517,94 @@ mod tests {
         support.record(failure("pkg-a", Some("qwen9"), "one"), None);
         assert_eq!(
             support
-                .lookup("pkg-a", Some("qwen9"), "another")
+                .lookup("pkg-a", Some("qwen9"), "another", "launch-2")
                 .unwrap()
                 .model,
             "one",
             "another model of the same architecture on the same build is warned"
         );
-        assert!(support.lookup("pkg-b", Some("qwen9"), "one").is_none());
-        assert!(support.lookup("pkg-a", Some("llama"), "one").is_none());
+        assert!(
+            support
+                .lookup("pkg-b", Some("qwen9"), "one", "launch-1")
+                .is_none()
+        );
+        assert!(
+            support
+                .lookup("pkg-a", Some("llama"), "one", "launch-1")
+                .is_none()
+        );
         support.record(failure("pkg-a", None, "loose"), None);
-        assert!(support.lookup("pkg-a", None, "loose").is_some());
-        assert!(support.lookup("pkg-a", None, "other").is_none());
+        assert!(support.lookup("pkg-a", None, "loose", "launch-1").is_some());
+        assert!(support.lookup("pkg-a", None, "other", "launch-1").is_none());
         support.record(failure("pkg-a", Some("gemma9"), "three"), None);
         support.forget(&failure("pkg-a", Some("gemma9"), "loaded-anyway"), None);
         assert!(
-            support.lookup("pkg-a", Some("gemma9"), "three").is_none(),
+            support
+                .lookup("pkg-a", Some("gemma9"), "three", "launch-1")
+                .is_none(),
             "a build that ran the architecture after all no longer refuses it"
         );
         support.forget_backend("llama.cpp", "rocm", None);
         assert_eq!(support.failures().len(), 2);
         support.forget_backend("llama.cpp", "vulkan", None);
         assert!(support.failures().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_of_one_models_files_or_flags_stays_with_that_model_as_launched() {
+        let support = Support::default();
+        for (kind, model) in [
+            (Kind::TensorType, "bonsai"),
+            (Kind::MissingKey, "keyless"),
+            (Kind::MissingTensor, "tableless"),
+            (Kind::Tokenizer, "new-vocab"),
+            (Kind::Argument, "flagged"),
+        ] {
+            let mut refused = failure("pkg-a", Some("qwen3"), model);
+            refused.kind = kind;
+            refused.detail = "detail".into();
+            support.record(refused, None);
+            assert!(
+                support
+                    .lookup("pkg-a", Some("qwen3"), "plain-qwen3", "launch-1")
+                    .is_none(),
+                "{kind:?} on {model} must not refuse another qwen3 model"
+            );
+            assert_eq!(
+                support
+                    .lookup("pkg-a", Some("qwen3"), model, "launch-1")
+                    .map(|known| known.kind),
+                Some(kind)
+            );
+            assert!(
+                support
+                    .lookup("pkg-a", Some("qwen3"), model, "launch-2")
+                    .is_none(),
+                "{kind:?} lapses once {model}'s files or arguments change"
+            );
+        }
+        assert_eq!(support.failures().len(), 5);
+        let mut again = failure("pkg-a", Some("qwen3"), "flagged");
+        again.kind = Kind::Argument;
+        again.launch = Some("launch-2".into());
+        support.record(again, None);
+        assert_eq!(support.failures().len(), 5, "a model keeps one refusal");
+        support.record(failure("pkg-a", Some("qwen3"), "flagged"), None);
+        assert_eq!(
+            support.failures().len(),
+            6,
+            "an architecture refusal does not replace a model's own"
+        );
+        let mut saved = failure("pkg-a", Some("qwen3"), "older");
+        saved.kind = Kind::MissingKey;
+        saved.launch = None;
+        support.record(saved, None);
+        assert!(
+            support
+                .lookup("pkg-a", Some("llama"), "older", "anything")
+                .is_some(),
+            "a refusal saved before launches were recorded still applies to its model"
+        );
     }
 
     #[test]

@@ -81,15 +81,21 @@ under **Engine log**.
 - If no newer build is published, the notice names the other installed or
   installable engines that read the same files. Select **Open** to go to that
   engine, then add the model again with it.
-- **Try anyway** starts the load again without the warning. Use it after changing
-  the model's settings or files.
+- **Try anyway** starts the load again without the warning.
 
-Juiced remembers the refusal for that build and architecture in
-`engine-support.json` in the configuration folder. Another model of the same
-architecture on the same build shows the warning before it loads, so a load that
-will fail does not unload other models first. Updating the engine's backend
-clears what Juiced remembered for it, and so does a successful **Try anyway**.
-Only the log text is used. Juiced keeps no list of supported architectures.
+Juiced remembers the refusal in `engine-support.json` in the configuration
+folder, so a load that will fail does not unload other models first. What it
+covers depends on the reason:
+
+- An unknown architecture covers that build and architecture. Another model of
+  the same architecture on the same build shows the warning before it loads.
+- An unknown tensor type, metadata key, tensor, tokenizer or launch flag covers
+  only that model as it was set up. Other models of the same architecture load
+  as usual. Changing the model's settings or files clears the warning.
+
+Updating the engine's backend clears what Juiced remembered for it, and so does a
+successful **Try anyway**. Only the log text is used. Juiced keeps no list of
+supported architectures.
 
 ## Text engines
 

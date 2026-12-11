@@ -374,6 +374,23 @@ pub struct SearchQuery {
     pub fit_bytes: Option<u64>,
 }
 
+/// Repository paths of the companions a stored model was downloaded with.
+#[derive(Debug, Default)]
+pub struct KeptCompanions {
+    pub projector: Option<String>,
+    pub drafter: Option<String>,
+    /// The other parts of a split model, one of which may be its per-layer table.
+    pub parts: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct UpdateFiles {
+    pub files: Vec<String>,
+    pub skip_projector: bool,
+    /// What changed from the companions the model had, for the operator.
+    pub notes: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PullRequest {
@@ -2548,6 +2565,153 @@ impl Library {
         self.pull_with(store, request, then).await
     }
 
+    /// The repository at `revision` (the current commit when `None`) and its variants, as a
+    /// pull resolves them.
+    async fn revision_variants(
+        self: &Arc<Self>,
+        store: &Arc<ArtifactStore>,
+        repo: &str,
+        revision: Option<&str>,
+    ) -> Result<(Arc<RepoInfo>, String, resolve::Headers, Vec<quant::Variant>), ApiError> {
+        if let Some(error) = self.hub.blocked() {
+            return Err(hub_api_error(error));
+        }
+        let (info, _) = self
+            .hub
+            .info(repo, revision, revision.is_none())
+            .await
+            .map_err(hub_api_error)?;
+        let commit = info.revision.clone().ok_or_else(|| {
+            library_error(
+                StatusCode::BAD_GATEWAY,
+                "library_revision_unknown",
+                "The hub did not report the commit for this repository.",
+            )
+        })?;
+        let pass = self.opened_headers(Some(store), &info).await;
+        if let Some(wait) = pass.rate_limited {
+            return Err(rate_limited(wait));
+        }
+        let mut variants = resolve::variants(&info.files, &pass.headers, true);
+        let bundles = layouts::known().bundles(repo, &info.files);
+        let covered = covered_files(&bundles);
+        variants.retain(|variant| !covered.contains(&variant.primary));
+        variants.splice(0..0, bundles);
+        variants.extend(checkpoint::variants(&info.files, &info.summary));
+        mark_engineless(
+            repo,
+            listing::classify(&info.summary),
+            Some(&info.summary),
+            &mut variants,
+        );
+        Ok((info, commit, pass.headers, variants))
+    }
+
+    /// The files an update of a stored model downloads from the current revision: its main
+    /// file with the companions it has, each the same file while the revision still publishes
+    /// it, else the one a new download would take. Refuses when the update would lose
+    /// something the model's launch binds.
+    pub(crate) async fn update_files(
+        self: &Arc<Self>,
+        store: &Arc<ArtifactStore>,
+        repo: &str,
+        main: &str,
+        kept: &KeptCompanions,
+    ) -> Result<UpdateFiles, ApiError> {
+        let gone = |code: &'static str, message: String| {
+            library_error(StatusCode::CONFLICT, code, &message)
+        };
+        let (_, _, _, variants) = self.revision_variants(store, repo, None).await?;
+        let variant = variants
+            .iter()
+            .find(|variant| variant.primary == main)
+            .or_else(|| {
+                variants.iter().find(|variant| {
+                    let table = variant.table_file().map(|file| file.path.as_str());
+                    variant
+                        .files
+                        .iter()
+                        .any(|file| file.path == main && Some(file.path.as_str()) != table)
+                })
+            })
+            .ok_or_else(|| {
+                gone(
+                    "update_file_gone",
+                    format!(
+                        "{} is no longer in {repo}. Download a current file from Discover.",
+                        quant::basename(main)
+                    ),
+                )
+            })?;
+        let mut update = UpdateFiles {
+            files: vec![main.to_owned()],
+            skip_projector: kept.projector.is_none(),
+            notes: Vec::new(),
+        };
+        if let Some(slot) = &variant.table {
+            match kept
+                .parts
+                .iter()
+                .find(|part| slot.candidates.iter().any(|known| &known.path == *part))
+            {
+                Some(part) => update.files.push(part.clone()),
+                None if !kept.parts.is_empty() => update.notes.push(
+                    "The per-layer table the model used is no longer published, so the update takes the one a new download would."
+                        .to_owned(),
+                ),
+                None => {}
+            }
+        }
+        if let Some(projector) = &kept.projector {
+            if variant
+                .projectors
+                .iter()
+                .any(|file| &file.path == projector)
+            {
+                update.files.push(projector.clone());
+            } else if let Some(other) = variant.projectors.first() {
+                update.files.push(other.path.clone());
+                update.notes.push(format!(
+                    "Projector {} is no longer published, so the update uses {}.",
+                    quant::basename(projector),
+                    quant::basename(&other.path)
+                ));
+            } else {
+                return Err(gone(
+                    "update_projector_gone",
+                    format!(
+                        "{repo} no longer publishes a projector for this model, so updating would turn off image input. Download the new files from Discover as a new model."
+                    ),
+                ));
+            }
+        }
+        if let Some(drafter) = &kept.drafter {
+            if variant
+                .drafters
+                .iter()
+                .any(|known| &known.file.path == drafter)
+            {
+                update.files.push(drafter.clone());
+            } else if let Some(other) = variant
+                .default_drafter
+                .and_then(|index| variant.drafters.get(index))
+            {
+                update.files.push(other.file.path.clone());
+                update.notes.push(format!(
+                    "Drafter {} is no longer published, so the update uses {}.",
+                    quant::basename(drafter),
+                    quant::basename(&other.file.path)
+                ));
+            } else {
+                update.notes.push(format!(
+                    "Drafter {} is no longer published, so the model updates without a drafter.",
+                    quant::basename(drafter)
+                ));
+            }
+        }
+        Ok(update)
+    }
+
     /// Starts or joins a pull; a follow-up attaches to a joined pull that has none yet.
     pub(crate) async fn pull_with(
         self: &Arc<Self>,
@@ -2580,37 +2744,11 @@ impl Library {
         if store.source_policy() == SourcePolicy::Offline {
             return Err(ArtifactError::Offline.into());
         }
-        if let Some(error) = self.hub.blocked() {
-            return Err(hub_api_error(error));
-        }
-        let (info, _) = self
-            .hub
-            .info(
-                &request.repo,
-                request.revision.as_deref(),
-                request.revision.is_none(),
-            )
-            .await
-            .map_err(hub_api_error)?;
-        let revision = info.revision.clone().ok_or_else(|| {
-            library_error(
-                StatusCode::BAD_GATEWAY,
-                "library_revision_unknown",
-                "The hub did not report the commit for this repository.",
-            )
-        })?;
-        let pass = self.opened_headers(Some(&store), &info).await;
-        if let Some(wait) = pass.rate_limited {
-            return Err(rate_limited(wait));
-        }
-        let mut variants = resolve::variants(&info.files, &pass.headers, true);
-        let bundles = layouts::known().bundles(&request.repo, &info.files);
-        let covered = covered_files(&bundles);
-        variants.retain(|variant| !covered.contains(&variant.primary));
-        variants.splice(0..0, bundles);
-        variants.extend(checkpoint::variants(&info.files, &info.summary));
+        let (info, revision, headers, mut variants) = self
+            .revision_variants(&store, &request.repo, request.revision.as_deref())
+            .await?;
         if let [file] = requested.as_slice()
-            && let Some(adapter) = resolve::adapters(&info.files, &pass.headers)
+            && let Some(adapter) = resolve::adapters(&info.files, &headers)
                 .into_iter()
                 .find(|adapter| &adapter.file.path == file)
         {
@@ -2636,12 +2774,6 @@ impl Library {
                 ..quant::Variant::default()
             });
         }
-        mark_engineless(
-            &request.repo,
-            listing::classify(&info.summary),
-            Some(&info.summary),
-            &mut variants,
-        );
         let accepts = |variant: &quant::Variant, file: &String| {
             variant
                 .files

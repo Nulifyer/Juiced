@@ -27,7 +27,7 @@ export function ModelUpdate({ client, model, online, available, compact, onDone 
   useEffect(() => {
     if (!pull || state !== "done" || finished.current === pull.id) return;
     finished.current = pull.id;
-    if (started) notify(`Updated ${model.id}. Its old files were deleted unless another model uses them.`);
+    if (started) notify(`Updated ${model.id}. ${pull.then?.message ? `${pull.then.message} ` : ""}Its old files were deleted unless another model uses them.`);
     onDone?.();
     if (available === undefined) void listed.reload();
   }, [pull, state, started, model.id, onDone, available, listed]);
@@ -42,9 +42,10 @@ export function ModelUpdate({ client, model, online, available, compact, onDone 
   async function update() {
     setBusy(true);
     try {
-      await client.request(`models/${encodeURIComponent(model.id)}/update`, { expected_revision: model.revision });
+      const reply = await client.request<{ notes?: unknown }>(`models/${encodeURIComponent(model.id)}/update`, { expected_revision: model.revision });
+      const notes = Array.isArray(reply?.notes) ? reply.notes.filter((note): note is string => typeof note === "string") : [];
       setStarted(true);
-      notify(`Updating ${model.id}. Follow it under Downloads.`);
+      notify(`Updating ${model.id}. ${notes.length ? `${notes.join(" ")} ` : ""}Follow it under Downloads.`);
       await pulls.reload();
     } catch (error) { notify(error instanceof Error ? error.message : "The update didn't start.", "error"); }
     finally { setBusy(false); }
@@ -52,7 +53,7 @@ export function ModelUpdate({ client, model, online, available, compact, onDone 
   if (compact) return <>{state === "failed" ? <span className="update-note">update failed</span> : <span className="update-note">update available</span>} <button className="link-button" aria-label={`Update ${model.id}`} disabled={!online || busy} onClick={(event) => { event.stopPropagation(); void update(); }}>Update</button></>;
   const button = <Button disabled={!online || busy} onClick={() => void update()}>Update</Button>;
   return <div className="model-update">
-    <div className="action-row">{state === "failed" ? <span className="inline-warning">{pull?.then?.message ?? "The update didn't finish."} The model keeps its old files.</span> : <span className="update-note">Update available</span>}{button}<HelpTip label="Update">Downloads the new files and moves this model to them. Its settings stay.</HelpTip></div>
+    <div className="action-row">{state === "failed" ? <span className="inline-warning">{pull?.then?.message ?? "The update didn't finish."} The model keeps its old files.</span> : <span className="update-note">Update available</span>}{button}<HelpTip label="Update">Downloads the new files, with the same projector, drafter and table where they are still published, and moves this model to them. Its settings and adapter stay.</HelpTip></div>
     <p className="field-help">{model.loaded ? "It reloads on the new files. " : ""}Then the old files are deleted, unless another model uses them.</p>
   </div>;
 }

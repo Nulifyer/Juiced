@@ -65,7 +65,7 @@ number. Fields not listed here are operator details and may change.
 | `loading_started_unix_ms` | While `state` is `loading`, when the engine process was started; absent otherwise |
 | `last_load_ms` | How long the last successful load of this model on its current engine took, in milliseconds. Kept in memory until the service restarts; absent before the first load |
 | `forced_load` | While a load forced past a prediction runs: `reasons` (`memory_estimate`, `engine_support`), `reservation_bytes`, `free_bytes` (budget left when it was forced) and `forced_at_unix_ms`; `null` otherwise |
-| `engine_support` | When this model's engine build refused its architecture before; see [load past a prediction](#load-past-a-prediction). `null` otherwise |
+| `engine_support` | When this model's engine build refused its architecture, or this model as it is set up now, before; see [load past a prediction](#load-past-a-prediction). `null` otherwise |
 
 Context is never a naive division of the launch total: llama-server pads the total
 to 256 tokens, divides it between slots unless the cache is unified, pads again and
@@ -93,8 +93,9 @@ predictions:
 - `503 resident_budget`: the model's reservation does not fit the memory budget
   after evicting idle models. This is Juiced's estimate, not a measurement.
 - `422 engine_unsupported_model`: the installed engine build refused this model's
-  architecture before. The same code answers the load that sees a llama.cpp,
-  ik_llama.cpp or mistral.rs worker exit with such an error in its log.
+  architecture, or this model with its current files and arguments, before. The
+  same code answers the load that sees a llama.cpp, ik_llama.cpp or mistral.rs
+  worker exit with such an error in its log.
 
 Add `"load_anyway": true` to load regardless of either prediction. Juiced logs a
 warning, reserves past the budget if needed, and sets the model's `forced_load`.
@@ -115,9 +116,12 @@ A model's `engine_support` object describes the recorded refusal:
 | `updates_checked` | Whether Juiced has looked for newer builds yet |
 | `alternatives` | `[{engine, display, installed}]` other engines that read the same files |
 
-Refusals are kept per engine package and architecture in `engine-support.json` in
-the configuration folder, at most 256 of them. Installing a build of the same
-engine and backend clears them, and so does a successful `load_anyway`.
+Refusals are kept in `engine-support.json` in the configuration folder, at most
+256 of them. An `architecture` refusal is kept per engine package and
+architecture and answers for every model of that architecture. The other kinds
+are kept per engine package and model, and stop applying once the model's files,
+arguments, tuning or companions change. Installing a build of the same engine and
+backend clears them, and so does a successful `load_anyway`.
 
 ## Read operational inventories
 
@@ -755,16 +759,33 @@ The files it leaves in Juiced's storage or a Hugging Face cache are registered
 again as a Disabled model.
 
 `POST /v1/models/{id}/update` with `{"expected_revision": 4}` downloads the
-current upstream revision of a stored model's main file and then moves the model
-to it. It returns the pull, whose `then` is `{kind: "update", model,
-from_artifact, state, …}`. The model keeps its settings and policy; a loaded
-worker stops and starts again on the new files, after its running requests
-finish. On failure the model keeps its old files. After a successful update the
-old files are deleted unless another model uses them. Errors: 409
-`revision_conflict` (stale revision), 409 `update_unsupported` (the model's files
-were not downloaded from Hugging Face by Juiced, or were combined into a set at
-add time), 409 `update_check_offline` (hub unavailable) and, in the pull's `then`,
-`model_files_changed` when the model's files changed during the download.
+current upstream revision of a stored model's files and then moves the model to
+them. The download repeats the model's companion choice:
+
+- Every part of a split model, with the per-layer table file it used.
+- The projector and drafter it was downloaded with, each the same file while the
+  repository still publishes it. Otherwise the update takes the file a new
+  download would take.
+- No projector for a model that had none.
+
+It returns the pull, whose `then` is `{kind: "update", model, from_artifact,
+state, …}`, and `notes`: sentences naming each companion that changed, such as a
+projector that is no longer published. The model keeps its settings and policy.
+Arguments that named a renamed projector or table (`{member:NAME}`) name the new
+file. An attached adapter stays attached while the new files have its
+architecture; otherwise it is detached and the finished `then.message` says so. A
+projector or drafter attached from another repository stays too. A loaded worker
+stops and starts again on the new files, after its running requests finish. On
+failure the model keeps its old files. After a successful update the old files
+are deleted unless another model uses them.
+
+Errors, all before anything downloads: 409 `revision_conflict` (stale revision),
+409 `update_unsupported` (the model's files were not downloaded from Hugging Face
+by Juiced), 409 `update_file_gone` (the model's file is no longer in the
+repository), 409 `update_projector_gone` (the model has a projector and the
+repository no longer publishes one, so the update would turn off image input) and
+409 `update_check_offline` (hub unavailable). In the pull's `then`,
+`model_files_changed` means the model's files changed during the download.
 
 `POST /v1/juiced/flm/pull` takes `then: {"policy": "hot"}` the same way and
 registers the checkpoint when FastFlowLM finishes. FastFlowLM pulls live in memory, so this
@@ -831,6 +852,8 @@ GPU and system memory:
 Each status carries a `reason`. `llama-fit-params` sizes the model alone, so
 Juiced raises its `--fit-target` margin (1024 MiB per device by default) by the
 bytes of the drafter, the adapter and, unless `vision` is off, the projector.
+It passes a `--ple` table at its stored path and leaves out the launch's own `-ot`
+patterns, which `llama-fit-params` refuses when it places layers.
 `GET /v1/models/{model}/fit` returns the same `placement` and estimates memory
 with it.
 
