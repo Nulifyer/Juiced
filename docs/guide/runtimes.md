@@ -64,6 +64,33 @@ updates**. The offline artifact source policy turns checks off.
 The vLLM ROCm environment does not check for updates yet: its build pins AMD's
 own packages, so it updates with Juiced releases.
 
+## When an engine build can't run a model
+
+A new model family often needs a newer engine build than the one installed.
+When a llama.cpp, ik_llama.cpp or mistral.rs worker exits during a load, Juiced
+reads the worker's log. It names the reason if the engine says it does not know
+the model's architecture, a tensor type, a metadata key, a tensor, the tokenizer
+or a launch flag. The model's **Overview** tab then shows, for example, "This
+llama.cpp build (version b13046) can't run qwen9", with the engine's own log line
+under **Engine log**.
+
+- If a newer build is published, select **Update llama.cpp to b13146** to install
+  it in place. The note says whether that build is the one this Juiced release was
+  tested with. Load the model again once the update finishes.
+- If Juiced has not checked for builds yet, select **Check for updates**.
+- If no newer build is published, the notice names the other installed or
+  installable engines that read the same files. Select **Open** to go to that
+  engine, then add the model again with it.
+- **Try anyway** starts the load again without the warning. Use it after changing
+  the model's settings or files.
+
+Juiced remembers the refusal for that build and architecture in
+`engine-support.json` in the configuration folder. Another model of the same
+architecture on the same build shows the warning before it loads, so a load that
+will fail does not unload other models first. Updating the engine's backend
+clears what Juiced remembered for it, and so does a successful **Try anyway**.
+Only the log text is used. Juiced keeps no list of supported architectures.
+
 ## Text engines
 
 | Engine | Backends | Runs | Needs |

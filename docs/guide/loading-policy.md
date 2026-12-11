@@ -38,7 +38,9 @@ sends Ollama `keep_alive` overrides it until the model's next request.
 Open the model under **Models**. On the **Overview** tab, select **Load**
 or **Unload** under **Worker**. Loading starts the engine process. Unloading
 releases its memory and keeps its weights. **Stop waiting** stops the console
-from waiting for a slow load.
+from waiting for a slow load. When Juiced refuses a load over its memory
+estimate, **Load anyway** loads it regardless. See
+[a model will not load](troubleshooting.md#a-model-will-not-load).
 
 To stop a Hot model, set it to Disabled. That unloads it in one step, and the
 notice offers **Undo** to put the earlier policy back. A model

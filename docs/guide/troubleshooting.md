@@ -36,9 +36,24 @@ clients cache their model list.
 4. Open **Diagnostics → Logs** and choose the model as the source.
 5. Try a smaller quant if memory is still insufficient.
 
-Installing an engine cannot add a missing host driver or support an unsupported
-model architecture. A model that no installed engine can run may need a
-different published file. See [runtimes and hardware](runtimes.md).
+If the error says the engine build can't run the model, update the engine from
+the notice or choose another engine. See
+[when an engine build can't run a model](runtimes.md#when-an-engine-build-cant-run-a-model).
+Installing an engine cannot add a missing host driver. A model that no published
+build can run may need a different file.
+
+If Juiced refuses the load because memory is full, **Load anyway** loads it past
+Juiced's memory estimate. The estimate can be wrong in either direction. Past it,
+the system may swap or the engine may fail to allocate memory. While the model
+runs, its **Overview** tab says it was loaded anyway and by how much. Later loads
+see the budget as full until it unloads. **Load anyway** does not override a
+Disabled policy, missing files or the protected host memory pool.
+
+Under a container or a systemd `MemoryMax=`, Juiced reads the tightest cgroup v2
+`memory.max` between the service and the root. It uses that limit when the limit
+is smaller than the host's memory, and counts page cache the kernel can drop as
+free. An integrated GPU counts its dedicated carve-out plus its shared memory
+(GTT), because the GTT is not charged to the cgroup.
 
 ## A request waits or returns a capacity error
 
