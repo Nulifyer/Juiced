@@ -170,9 +170,43 @@ const ENCODER_ARCHITECTURES: &[&str] = &[
 
 /// Whether a repository's GGUF architecture is an encoder no Juiced engine serves.
 pub fn unserved_encoder(summary: &RepoSummary) -> bool {
-    summary.architecture.as_deref().is_some_and(|architecture| {
-        ENCODER_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
-    })
+    summary
+        .architecture
+        .as_deref()
+        .is_some_and(encoder_architecture)
+}
+
+/// Whether a GGUF architecture is an encoder no Juiced engine serves.
+pub fn encoder_architecture(architecture: &str) -> bool {
+    ENCODER_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+}
+
+/// Whether the hub's GGUF summary describes a projector rather than the repository's models.
+/// The hub summarises one file, and a projector's architecture is `clip`; beside model files
+/// by name, that summary says nothing about them.
+pub fn summarises_projector<'a>(
+    summary: &RepoSummary,
+    files: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    if !summary
+        .architecture
+        .as_deref()
+        .is_some_and(|architecture| architecture.eq_ignore_ascii_case("clip"))
+    {
+        return false;
+    }
+    let (mut projector, mut model) = (false, false);
+    for file in files {
+        if !quant::basename(file).to_ascii_lowercase().ends_with(".gguf") {
+            continue;
+        }
+        match resolve::name_role(file) {
+            resolve::Role::Projector => projector = true,
+            resolve::Role::Model | resolve::Role::SplitPart => model = true,
+            _ => {}
+        }
+    }
+    projector && model
 }
 
 /// The task of a listed repository. The pipeline tag decides when it names one Juiced runs,
@@ -181,6 +215,17 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
 /// doesn't serve has no task, and any other with a context length is a language model, so
 /// chat.
 pub fn classify(summary: &RepoSummary) -> Option<Task> {
+    classify_files(
+        summary,
+        summary.siblings.iter().flatten().map(String::as_str),
+    )
+}
+
+/// [`classify`] for a repository whose file names are known apart from the summary.
+pub fn classify_files<'a>(
+    summary: &RepoSummary,
+    files: impl IntoIterator<Item = &'a str>,
+) -> Option<Task> {
     if let Some(task) = summary
         .pipeline_tag
         .as_deref()
@@ -193,6 +238,9 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
             return None;
         }
         return Some(task);
+    }
+    if summary.pipeline_tag.is_none() && summarises_projector(summary, files) {
+        return Some(Task::Chat);
     }
     if summary.pipeline_tag.is_some() || unserved_encoder(summary) {
         return None;

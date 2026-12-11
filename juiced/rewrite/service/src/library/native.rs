@@ -148,7 +148,7 @@ impl Library {
         variants.splice(0..0, bundles);
         super::mark_engineless(
             repo,
-            super::listing::classify(&info.summary),
+            super::listing::classify_files(&info.summary, info.files.iter().map(|file| file.path.as_str())),
             Some(&info.summary),
             &mut variants,
         );

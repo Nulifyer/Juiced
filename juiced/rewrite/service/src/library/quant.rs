@@ -40,6 +40,16 @@ pub struct Variant {
     /// The drafter a pull adds unless told otherwise: `None` when the repository offers
     /// drafters of several kinds, or only MTP sidecars beside a model that may carry its own head.
     pub default_drafter: Option<usize>,
+    /// What the primary file's header says it is, once read.
+    pub header: Option<ModelHeader>,
+}
+
+/// A model file's architecture and whether it is a language model: llama.cpp loads a model
+/// only when its header carries `<architecture>.context_length`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelHeader {
+    pub architecture: String,
+    pub language: bool,
 }
 
 /// How llama.cpp drafts with a separate drafter file: the `--spec-type` it needs.

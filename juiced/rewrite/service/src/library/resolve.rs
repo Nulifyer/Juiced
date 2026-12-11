@@ -582,6 +582,14 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
     }
     for variant in &mut variants {
         let header = headers.get(&variant.primary);
+        variant.header = header.and_then(|header| {
+            let language = header.context_length.is_some();
+            let architecture = header.architecture.clone()?;
+            (language || header.complete).then_some(quant::ModelHeader {
+                architecture,
+                language,
+            })
+        });
         variant.label = label(&variant.primary);
         variant.mtp = mtp(&variant.primary, header);
         variant.projectors = projectors_for(&variant.primary, &projectors, headers);

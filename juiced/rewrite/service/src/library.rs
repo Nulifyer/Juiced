@@ -570,6 +570,15 @@ impl Entry {
     }
 
     fn runs_on(&self, variant: Option<&quant::Variant>) -> Vec<Engine> {
+        if let Some(variant) =
+            variant.filter(|variant| variant.checkpoint.is_none() && variant.roles.is_empty())
+        {
+            let summary = model_summary(
+                self.summary.as_ref(),
+                self.variants.as_deref().unwrap_or_default(),
+            );
+            return gguf_engines(&self.repo, self.task, summary, variant);
+        }
         runs_on(
             self.task,
             self.pinned(variant),
@@ -602,8 +611,8 @@ fn no_engine() -> ApiError {
 }
 
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
-/// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine, nor does a GGUF
-/// encoder no engine serves, nor a file no engine takes for the repository's task.
+/// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine. Any other GGUF build
+/// runs where [`gguf_engines`] finds an engine.
 fn mark_engineless(
     repo: &str,
     task: Option<Task>,
@@ -611,58 +620,83 @@ fn mark_engineless(
     variants: &mut [quant::Variant],
 ) {
     let speech = task == Some(Task::Tts) && layouts::known().repo(repo).is_none();
-    let unserved = speech || summary.is_some_and(listing::unserved_encoder);
-    let architecture = summary.and_then(|summary| summary.architecture.as_deref());
+    let summary = model_summary(summary, variants);
     for variant in variants {
         if variant.checkpoint.is_some() || !variant.roles.is_empty() {
             continue;
         }
-        let pinned = layouts::known()
-            .engine(repo)
-            .or_else(|| file_engine(task, summary, variant));
-        if unserved || runs_on(task, pinned, None, architecture).is_empty() {
+        if speech || gguf_engines(repo, task, summary, variant).is_empty() {
             variant.unsupported.get_or_insert(NO_ENGINE);
         }
     }
 }
 
-/// A GGUF whose whole header names an architecture but no context length is a companion,
-/// such as an audio encoder: llama.cpp loads no model without `<architecture>.context_length`.
-/// The hub reports one architecture per repository, which can be such a companion's, while
-/// the repository's other files run.
-fn mark_companion_models(
-    entry: &Entry,
-    headers: &resolve::Headers,
-    variants: &mut [quant::Variant],
-) {
-    for variant in variants {
-        if variant.checkpoint.is_some() || !variant.roles.is_empty() {
-            continue;
+/// The hub's summary when it can describe the repository's model files: not when it
+/// summarises the projector beside them.
+fn model_summary<'a>(
+    summary: Option<&'a RepoSummary>,
+    variants: &[quant::Variant],
+) -> Option<&'a RepoSummary> {
+    let files = || {
+        variants.iter().flat_map(|variant| {
+            std::iter::once(variant.primary.as_str())
+                .chain(variant.projectors.iter().map(|file| file.path.as_str()))
+        })
+    };
+    summary.filter(|summary| !listing::summarises_projector(summary, files()))
+}
+
+/// The engines that run a GGUF build, decided by the file's own evidence before the
+/// repository's task. A file whose header carries `<architecture>.context_length` is a
+/// language model, which llama.cpp runs whatever the repository is tagged, chatting for a
+/// task whose answer is text (a speech-recognition model takes audio input beside its
+/// projector); a task whose answer is media it can't serve alone. A complete header without
+/// one is a companion, such as an audio encoder, that llama.cpp can't load. Until the header
+/// is read, the hub's summary of a model file stands in for it, then the task.
+fn gguf_engines(
+    repo: &str,
+    task: Option<Task>,
+    summary: Option<&RepoSummary>,
+    variant: &quant::Variant,
+) -> Vec<Engine> {
+    let summarised = summary.and_then(|summary| summary.architecture.as_deref());
+    let pinned = layouts::known()
+        .engine(repo)
+        .or_else(|| file_engine(task, summary, variant));
+    if pinned.is_some() {
+        return runs_on(task, pinned, None, summarised);
+    }
+    let header = variant
+        .header
+        .as_ref()
+        .map(|header| (header.architecture.as_str(), header.language));
+    let stated = summary
+        .filter(|summary| summary.context_length.is_some())
+        .and_then(|summary| Some((summary.architecture.as_deref()?, true)));
+    match header.or(stated) {
+        Some((architecture, true)) if listing::encoder_architecture(architecture) => Vec::new(),
+        Some((architecture, true)) => {
+            let task = match task {
+                Some(Task::Transcription | Task::Classify) => Some(Task::Chat),
+                task => task,
+            };
+            runs_on(task, None, None, Some(architecture))
         }
-        let Some(header) = headers.get(&variant.primary) else {
-            continue;
-        };
-        let Some(architecture) = header.architecture.as_deref() else {
-            continue;
-        };
-        if !header.complete || header.context_length.is_some() {
-            continue;
-        }
-        let engines = runs_on(
-            entry.task,
-            entry.pinned(Some(variant)),
-            None,
-            Some(architecture),
-        );
-        if engines.first() == Some(&Engine::LlamaCpp)
-            && engines.iter().all(|engine| {
+        Some((architecture, false)) => {
+            let engines = runs_on(task, None, None, Some(architecture));
+            let unclaimed = engines.iter().all(|engine| {
                 engine
                     .architectures()
                     .is_none_or(|known| !known.contains(&architecture))
-            })
-        {
-            variant.unsupported.get_or_insert(NO_ENGINE);
+            });
+            if engines.first() == Some(&Engine::LlamaCpp) && unclaimed {
+                Vec::new()
+            } else {
+                engines
+            }
         }
+        None if summary.is_some_and(listing::unserved_encoder) => Vec::new(),
+        None => runs_on(task, None, None, summarised),
     }
 }
 
@@ -755,10 +789,14 @@ fn runs_with(entry: &mut Entry, engine: Engine) -> bool {
     if entry.branches.is_some() {
         return checkpoint::Kind::for_engine(engine) == Some(checkpoint::Kind::Exl3);
     }
-    let Some(mut variants) = entry.variants.take() else {
+    let Some(variants) = &entry.variants else {
         return entry.runs_on(None).contains(&engine);
     };
-    variants.retain(|variant| entry.runs_on(Some(variant)).contains(&engine));
+    let variants: Vec<quant::Variant> = variants
+        .iter()
+        .filter(|variant| entry.runs_on(Some(variant)).contains(&engine))
+        .cloned()
+        .collect();
     let kept = !variants.is_empty();
     entry.variants = Some(variants);
     kept
@@ -787,7 +825,7 @@ fn repo_entry(repo: &str, info: &RepoInfo) -> Entry {
             .split_once('/')
             .map_or(repo, |(_, name)| name)
             .to_owned(),
-        task: listing::classify(&info.summary),
+        task: listing::classify_files(&info.summary, info.files.iter().map(|file| file.path.as_str())),
         source: "huggingface",
         summary: None,
         revision: None,
@@ -2871,7 +2909,7 @@ impl Library {
         variants.extend(checkpoint::variants(&info.files, &info.summary));
         mark_engineless(
             repo,
-            listing::classify(&info.summary),
+            listing::classify_files(&info.summary, info.files.iter().map(|file| file.path.as_str())),
             Some(&info.summary),
             &mut variants,
         );
@@ -3932,7 +3970,12 @@ fn apply_info(
                         }),
                 );
             }
-            mark_companion_models(entry, headers, &mut variants);
+            mark_engineless(
+                &entry.repo,
+                entry.task,
+                entry.summary.as_ref().or(Some(&info.summary)),
+                &mut variants,
+            );
             entry.variants = Some(variants);
             entry.adapters = resolve::adapters(&info.files, headers);
             if entry.summary.is_none() {

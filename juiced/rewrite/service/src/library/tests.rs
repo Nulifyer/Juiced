@@ -29,6 +29,12 @@ const COMPANION_REPO: &str = "fixture/Omni-Embedding-GGUF";
 const ADAPTER_REPO: &str = "fixture/Qwen4-35B-A3B-Uncensored-GGUF";
 const DRAFT_REPO: &str = "fixture/Draft-GGUF";
 const TEXT_ONLY: &[&str] = &[ADAPTER_REPO, DRAFT_REPO, "fixture/umt5-xxl-encoder-gguf"];
+/// A speech-recognition language model with an audio projector, as in
+/// `ggml-org/Qwen3-ASR-1.7B-GGUF`: the hub tags it automatic-speech-recognition.
+const ASR_REPO: &str = "fixture/Speech-ASR-GGUF";
+/// Vision chat builds whose hub summary describes the projector (`clip`, no context length),
+/// as in `esatapedico/Qwen3.8-27B-NVFP4-MTP-GGUF`.
+const CLIP_SUMMARY_REPO: &str = "fixture/Vision-NVFP4-GGUF";
 /// Lone files beside an incomplete series in `MANY_REPO`, more than one opening reads.
 const MANY_FILES: usize = 100;
 
@@ -294,11 +300,17 @@ async fn info_response(fake: &Fake, repo: &str, revision: Option<&str>) -> Respo
         "id": repo, "sha": REVISION, "downloads": 900, "likes": 12,
         "cardData": {"license": "apache-2.0"}, "gated": false, "siblings": siblings,
     });
-    if let Some(item) = listed().into_iter().find(|item| item["id"] == repo) {
+    let source = fake.listing.lock().unwrap().clone();
+    let summarised = source.is_some();
+    if let Some(item) = source
+        .unwrap_or_else(listed)
+        .into_iter()
+        .find(|item| item["id"] == repo)
+    {
         if let Some(pipeline) = item.get("pipeline_tag") {
             body["pipeline_tag"] = pipeline.clone();
         }
-        if TEXT_ONLY.contains(&repo) {
+        if summarised || TEXT_ONLY.contains(&repo) {
             body["gguf"] = item["gguf"].clone();
         }
     }
@@ -591,6 +603,42 @@ fn repos() -> BTreeMap<&'static str, Vec<FakeFile>> {
                     .text("general.architecture", "kokoro")
                     .file(10, 2_000),
             )],
+        ),
+        (
+            ASR_REPO,
+            vec![
+                file(
+                    "Speech-ASR-Q8_0.gguf",
+                    model("qwen3vl", "Speech-ASR", 3).file(31, 6_000),
+                ),
+                file(
+                    "mmproj-Speech-ASR-Q8_0.gguf",
+                    Gguf::new(4)
+                        .text("general.architecture", "clip")
+                        .text("general.type", "mmproj")
+                        .file(32, 1_000),
+                ),
+            ],
+        ),
+        (
+            CLIP_SUMMARY_REPO,
+            vec![
+                file(
+                    "Vision-NVFP4-HIGH.gguf",
+                    model("qwen35", "Vision", 3).file(33, 6_000),
+                ),
+                file(
+                    "Vision-NVFP4-LOW.gguf",
+                    model("qwen35", "Vision", 3).file(34, 5_000),
+                ),
+                file(
+                    "mmproj-BF16.gguf",
+                    Gguf::new(4)
+                        .text("general.architecture", "clip")
+                        .text("general.type", "mmproj")
+                        .file(35, 1_000),
+                ),
+            ],
         ),
         (
             COMPANION_REPO,
@@ -2644,6 +2692,143 @@ async fn a_companion_gguf_without_a_context_length_has_no_engine() {
     let language = quant(row, "language-Q8_0.gguf");
     assert!(language["unsupported"].is_null(), "{row}");
     assert_eq!(language["engines"][0], "llama.cpp");
+}
+
+/// The recorded hub rows of speech-recognition GGUF repositories and of vision chat builds
+/// whose summary describes their projector.
+fn recorded_language_models() -> Vec<Value> {
+    let recorded: Value =
+        serde_json::from_str(include_str!("fixtures/asr-vision-gguf.json")).unwrap();
+    recorded["rows"].as_array().unwrap().clone()
+}
+
+fn runnable(row: &Value) -> Vec<&Value> {
+    row["quants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|quant| quant["unsupported"].is_null())
+        .collect()
+}
+
+#[tokio::test]
+async fn gguf_language_models_run_on_llama_cpp_whatever_the_hub_tags_or_summarises() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(recorded_language_models());
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let speech = [
+        "ggml-org/Qwen3-ASR-1.7B-GGUF",
+        "AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF",
+        "microsoft/VibeVoice-ASR-BitNet",
+    ];
+    let transcription = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Transcription),
+                limit: Some(20),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    for repo in speech {
+        let row = entry(&transcription, repo);
+        let builds = runnable(row);
+        assert!(!builds.is_empty(), "{row}");
+        assert!(
+            builds.iter().all(|quant| quant["engines"][0] == "llama.cpp"),
+            "{row}"
+        );
+    }
+    assert!(
+        !ids(&transcription).contains(&"esatapedico/Qwen3.8-27B-NVFP4-MTP-GGUF"),
+        "{transcription}"
+    );
+    let browse = library.search(None, query("")).await.unwrap();
+    let vision = entry(&browse, "esatapedico/Qwen3.8-27B-NVFP4-MTP-GGUF");
+    assert_eq!(vision["task"], "chat");
+    assert_eq!(runnable(vision).len(), 9, "{vision}");
+    let named = library.search(None, query("qwen3.8")).await.unwrap();
+    let vision = entry(&named, "esatapedico/Qwen3.8-27B-NVFP4-MTP-GGUF");
+    assert_eq!(runnable(vision).len(), 9, "{vision}");
+}
+
+#[tokio::test]
+async fn a_speech_recognition_language_model_opens_pulls_and_updates_on_llama_cpp() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(vec![
+        json!({"id": ASR_REPO, "pipeline_tag": "automatic-speech-recognition", "tags": ["gguf"],
+               "gguf": {"total": 2_031_739_904_u64, "architecture": "qwen3vl", "context_length": 65536}}),
+        json!({"id": CLIP_SUMMARY_REPO, "pipeline_tag": "text-generation", "tags": ["gguf"],
+               "gguf": {"total": 460_730_096, "architecture": "clip"}}),
+    ]);
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let opened = |repo: &str| {
+        let library = library.clone();
+        let repo = repo.to_owned();
+        async move {
+            library
+                .search(
+                    None,
+                    SearchQuery {
+                        repo: Some(repo),
+                        ..query("")
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let speech = opened(ASR_REPO).await;
+    let row = entry(&speech, ASR_REPO);
+    assert_eq!(row["task"], "transcription");
+    let build = quant(row, "Speech-ASR-Q8_0.gguf");
+    assert!(build["unsupported"].is_null(), "{row}");
+    assert_eq!(build["engines"][0], "llama.cpp");
+    assert_eq!(build["projectors"][0]["file"], "mmproj-Speech-ASR-Q8_0.gguf");
+    let vision = opened(CLIP_SUMMARY_REPO).await;
+    let row = entry(&vision, CLIP_SUMMARY_REPO);
+    assert_eq!(row["task"], "chat");
+    for file in ["Vision-NVFP4-HIGH.gguf", "Vision-NVFP4-LOW.gguf"] {
+        let build = quant(row, file);
+        assert!(build["unsupported"].is_null(), "{row}");
+        assert_eq!(build["engines"][0], "llama.cpp");
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+    let pulled = library
+        .pull(
+            store.clone(),
+            PullRequest {
+                repo: ASR_REPO.into(),
+                file: Some("Speech-ASR-Q8_0.gguf".into()),
+                files: None,
+                revision: None,
+                expected_generation: 0,
+                then: None,
+                skip_projector: false,
+            },
+        )
+        .await;
+    assert!(pulled.is_ok(), "{pulled:?}");
+    let update = library
+        .update_files(
+            &store,
+            ASR_REPO,
+            "Speech-ASR-Q8_0.gguf",
+            &super::KeptCompanions {
+                projector: Some("mmproj-Speech-ASR-Q8_0.gguf".into()),
+                ..super::KeptCompanions::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        update.files,
+        ["Speech-ASR-Q8_0.gguf", "mmproj-Speech-ASR-Q8_0.gguf"]
+    );
 }
 
 #[tokio::test]
