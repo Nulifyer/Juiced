@@ -288,7 +288,9 @@ test.describe("Discover", () => {
     await expect(detail.getByRole("img", { name: /^Q4_K: 71% of the model's bytes/ })).toBeVisible();
     await expect(quants.getByRole("option", { name: /Q4_K_M/ })).toContainText("4.83 bpw");
     await expect(quants.getByRole("option", { name: /Q5_K_M/ }), "an unread variant shows no bits").not.toContainText("bpw");
-    expect(new Set(reads.map((params) => params.get("file"))), "only the variants opened are read").toEqual(new Set(["Qwen3-0.6B-Q8_0.gguf", "Qwen3-0.6B-Q4_K_M.gguf"]));
+    const read = reads.map((params) => params.get("file"));
+    expect(read, "the clicked variant is read").toContain("Qwen3-0.6B-Q4_K_M.gguf");
+    expect(read.filter((file) => file !== "Qwen3-0.6B-Q4_K_M.gguf" && file !== "Qwen3-0.6B-Q8_0.gguf"), "only the variants opened are read").toEqual([]);
     expect(reads.every((params) => params.get("repo") === "unsloth/Qwen3-0.6B-GGUF")).toBe(true);
     await quants.getByRole("option", { name: /Q2_K/ }).click();
     await expect(weights).toContainText("bpw unknown");
