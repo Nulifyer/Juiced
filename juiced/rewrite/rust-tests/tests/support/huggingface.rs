@@ -29,12 +29,14 @@ pub struct Observed {
 }
 
 type Replaced = Arc<Mutex<BTreeMap<(String, String), Vec<u8>>>>;
+type Hidden = Arc<Mutex<std::collections::BTreeSet<(String, String)>>>;
 
 pub struct Hub {
     pub base: String,
     pub repos: Arc<BTreeMap<String, Vec<HubFile>>>,
     observed: Arc<Mutex<Vec<Observed>>>,
     replaced: Replaced,
+    hidden: Hidden,
     task: JoinHandle<()>,
 }
 
@@ -89,9 +91,11 @@ fn current(repo: &str, file: &HubFile, replaced: &Replaced) -> HubFile {
     }
 }
 
-fn info(repo: &str, files: &[HubFile], replaced: &Replaced) -> Value {
+fn info(repo: &str, files: &[HubFile], replaced: &Replaced, hidden: &Hidden) -> Value {
+    let hidden = hidden.lock().unwrap().clone();
     let siblings: Vec<Value> = files
         .iter()
+        .filter(|file| !hidden.contains(&(repo.to_owned(), file.path.clone())))
         .map(|file| current(repo, file, replaced))
         .map(|file| json!({"rfilename": file.path, "size": file.bytes.len(), "lfs": {"sha256": file.sha256(), "size": file.bytes.len(), "pointerSize": 134}}))
         .chain([json!({"rfilename": ".gitattributes", "size": 1519})])
@@ -104,6 +108,7 @@ async fn serve(
     repos: Arc<BTreeMap<String, Vec<HubFile>>>,
     observed: Arc<Mutex<Vec<Observed>>>,
     replaced: Replaced,
+    hidden: Hidden,
 ) {
     let mut request = Vec::new();
     while request.len() < 16384 && !request.ends_with(b"\r\n\r\n") {
@@ -190,7 +195,7 @@ async fn serve(
             let repo = format!("{owner}/{name}");
             match repos.get(&repo) {
                 Some(files) => {
-                    let body = serde_json::to_vec(&info(&repo, files, &replaced)).unwrap();
+                    let body = serde_json::to_vec(&info(&repo, files, &replaced, &hidden)).unwrap();
                     respond(
                         &mut socket,
                         "200 OK",
@@ -204,8 +209,13 @@ async fn serve(
         }
         [owner, name, "resolve", REVISION, file] => {
             let repo = format!("{owner}/{name}");
+            let shown = !hidden
+                .lock()
+                .unwrap()
+                .contains(&(repo.clone(), (*file).to_owned()));
             match repos
                 .get(&repo)
+                .filter(|_| shown)
                 .and_then(|files| files.iter().find(|known| known.path == *file))
                 .map(|found| current(&repo, found, &replaced))
             {
@@ -259,16 +269,18 @@ impl Hub {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let observed = Arc::new(Mutex::new(Vec::new()));
         let replaced: Replaced = Arc::new(Mutex::new(BTreeMap::new()));
+        let hidden: Hidden = Arc::default();
         let served = repos.clone();
         let recorded = observed.clone();
         let swapped = replaced.clone();
+        let concealed = hidden.clone();
         let task = tokio::spawn(async move {
             let mut clients = JoinSet::new();
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
                         let (socket, _) = accepted.unwrap();
-                        clients.spawn(serve(socket, served.clone(), recorded.clone(), swapped.clone()));
+                        clients.spawn(serve(socket, served.clone(), recorded.clone(), swapped.clone(), concealed.clone()));
                     }
                     _ = clients.join_next(), if !clients.is_empty() => {}
                 }
@@ -279,7 +291,19 @@ impl Hub {
             repos,
             observed,
             replaced,
+            hidden,
             task,
+        }
+    }
+
+    /// Takes a file out of the repository listing and downloads, or puts it back.
+    pub fn set_published(&self, repo: &str, path: &str, published: bool) {
+        let key = (repo.to_owned(), path.to_owned());
+        let mut hidden = self.hidden.lock().unwrap();
+        if published {
+            hidden.remove(&key);
+        } else {
+            hidden.insert(key);
         }
     }
 

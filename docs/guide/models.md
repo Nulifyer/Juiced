@@ -370,6 +370,14 @@ restarts.
 Select **Update** beside **update available**, in the list or in the model's
 details. Juiced downloads the new files and moves the model to them. Its
 settings and loading policy stay. A loaded model reloads on the new files.
+
+The update downloads the same projector, drafter and per-layer table the model
+has, while the repository still publishes them. If one is gone, Juiced takes the
+one a new download would and says so when the update starts. If the repository
+no longer has any projector for a model that uses one, Juiced refuses the update
+before downloading, because the model would lose image input. An attached
+adapter stays attached if the new files have the same architecture. Otherwise
+Juiced detaches it and says why when the update finishes.
 Progress shows under **Downloads**. If the update fails, the model keeps its old
 files. After a successful update Juiced deletes the old files unless another
 model uses them. **Update** works for models whose files Juiced downloaded from Hugging

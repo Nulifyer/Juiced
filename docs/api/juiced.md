@@ -759,16 +759,33 @@ The files it leaves in Juiced's storage or a Hugging Face cache are registered
 again as a Disabled model.
 
 `POST /v1/models/{id}/update` with `{"expected_revision": 4}` downloads the
-current upstream revision of a stored model's main file and then moves the model
-to it. It returns the pull, whose `then` is `{kind: "update", model,
-from_artifact, state, …}`. The model keeps its settings and policy; a loaded
-worker stops and starts again on the new files, after its running requests
-finish. On failure the model keeps its old files. After a successful update the
-old files are deleted unless another model uses them. Errors: 409
-`revision_conflict` (stale revision), 409 `update_unsupported` (the model's files
-were not downloaded from Hugging Face by Juiced, or were combined into a set at
-add time), 409 `update_check_offline` (hub unavailable) and, in the pull's `then`,
-`model_files_changed` when the model's files changed during the download.
+current upstream revision of a stored model's files and then moves the model to
+them. The download repeats the model's companion choice:
+
+- Every part of a split model, with the per-layer table file it used.
+- The projector and drafter it was downloaded with, each the same file while the
+  repository still publishes it. Otherwise the update takes the file a new
+  download would take.
+- No projector for a model that had none.
+
+It returns the pull, whose `then` is `{kind: "update", model, from_artifact,
+state, …}`, and `notes`: sentences naming each companion that changed, such as a
+projector that is no longer published. The model keeps its settings and policy.
+Arguments that named a renamed projector or table (`{member:NAME}`) name the new
+file. An attached adapter stays attached while the new files have its
+architecture; otherwise it is detached and the finished `then.message` says so. A
+projector or drafter attached from another repository stays too. A loaded worker
+stops and starts again on the new files, after its running requests finish. On
+failure the model keeps its old files. After a successful update the old files
+are deleted unless another model uses them.
+
+Errors, all before anything downloads: 409 `revision_conflict` (stale revision),
+409 `update_unsupported` (the model's files were not downloaded from Hugging Face
+by Juiced), 409 `update_file_gone` (the model's file is no longer in the
+repository), 409 `update_projector_gone` (the model has a projector and the
+repository no longer publishes one, so the update would turn off image input) and
+409 `update_check_offline` (hub unavailable). In the pull's `then`,
+`model_files_changed` means the model's files changed during the download.
 
 `POST /v1/juiced/flm/pull` takes `then: {"policy": "hot"}` the same way and
 registers the checkpoint when FastFlowLM finishes. FastFlowLM pulls live in memory, so this
