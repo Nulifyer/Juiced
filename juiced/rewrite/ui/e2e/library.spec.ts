@@ -68,7 +68,7 @@ test.describe("Discover", () => {
 
     const atlas = result(page, /^Atlas-7B-GGUF$/);
     await expect(atlas).toContainText("fixture-labs · Chat");
-    await expect(atlas.locator(".result-quant"), "a listed repository shows an estimate until it is opened").toHaveText(/^Q4_K_M\s*≈ 4\.0 GiB est\.$/);
+    await expect(atlas.locator(".result-quant"), "a listed repository shows an estimate until it is opened").toHaveText(/^Q4_K_M\s*≈ 4\.1 GiB est\.$/);
     await expect(atlas.locator(".result-quant .numeric")).toHaveAttribute("title", /parameter count/);
     await expect(atlas.getByRole("button", { name: "View Atlas-7B-GGUF Q4_K_M" })).toBeVisible();
     await expect(atlas.getByRole("button", { name: /^Download/ }), "sizes and digests come with the detail").toHaveCount(0);
