@@ -575,9 +575,9 @@ pub const THEROCK_HOST: &str = "https://stable.repo.amd.com";
 /// AMD's framework nightlies, which publish the portable vLLM ROCm environments.
 pub const ROCM_FRAMEWORKS_HOST: &str = "https://rocm.frameworks-nightlies.amd.com";
 
-/// The shared libraries `libggml-hip.so` of the TheRock-linked llama.cpp, sd.cpp and TRELLIS
-/// builds needs (transitive `DT_NEEDED`), the rocBLAS/hipBLASLt kernel data, and the device-code
-/// archives rocBLAS and rocSOLVER resolve at `../.kpack/` beside their library directory.
+/// The shared libraries `libggml-hip.so` of the TheRock-linked TRELLIS build needs (transitive
+/// `DT_NEEDED`), the rocBLAS/hipBLASLt kernel data, and the device-code archives rocBLAS and
+/// rocSOLVER resolve at `../.kpack/` beside their library directory.
 /// TRELLIS's `libggml-base` and `libggml-cpu` also link LLVM's OpenMP runtime, `libomp.so`.
 const THEROCK_MEMBERS: &[&str] = &[
     ".info/version",
@@ -656,14 +656,14 @@ pub fn canonical_backend(engine: Engine, backend: &str) -> &str {
     }
 }
 
-/// Concrete ISAs that releases publish under a family asset; others ship verbatim.
+/// Concrete ISAs that releases publish under a family asset; others ship verbatim. The family
+/// builds carry device code only for these ISAs, so the integrated gfx1103 and gfx1033/1035/1036
+/// are not mapped: without their code a HIP build cannot run there.
 pub fn rocm_asset_family(target: &str) -> &str {
     match target {
         "gfx1200" | "gfx1201" => "gfx120X",
-        "gfx1100" | "gfx1101" | "gfx1102" | "gfx1103" => "gfx110X",
-        "gfx1030" | "gfx1031" | "gfx1032" | "gfx1033" | "gfx1034" | "gfx1035" | "gfx1036" => {
-            "gfx103X"
-        }
+        "gfx1100" | "gfx1101" | "gfx1102" => "gfx110X",
+        "gfx1030" | "gfx1031" | "gfx1032" | "gfx1034" => "gfx103X",
         other => other,
     }
 }

@@ -36,6 +36,9 @@ Most binary engines come from
 upstream release, it either builds the release from source or copies upstream's
 own files unchanged. Each GPU build targets one CUDA architecture or ROCm GPU
 family, so downloads stay small. Juiced reads the repository's `index.json` to find new releases.
+The family builds hold code for gfx1030, gfx1031, gfx1032, gfx1034, gfx1100,
+gfx1101, gfx1102, gfx1200 and gfx1201. Radeon iGPUs such as the 780M (gfx1103)
+and the 680M (gfx1035) have no ROCm build, so they use Vulkan.
 FUTO transcribe still comes from its own repository,
 [futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
 each new FUTO commit the same way. ik_llama.cpp comes from its project's

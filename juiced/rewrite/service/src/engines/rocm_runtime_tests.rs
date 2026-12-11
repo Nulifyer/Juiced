@@ -69,7 +69,7 @@ fn gfx1150_with_xdna2_recommends_rocm_chat_and_vulkan_media_like_native() {
 }
 
 #[test]
-fn gfx1150_resolves_a_self_contained_rocm_build_and_sd_keeps_the_therock_runtime() {
+fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_runtime() {
     let host = strix();
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
@@ -321,7 +321,7 @@ impl Tar {
     }
 }
 
-/// A llama.cpp ROCm build that needs the TheRock runtime beside it, as sd.cpp's gfx1150 build does.
+/// A llama.cpp ROCm build that needs the TheRock runtime beside it, as TRELLIS's gfx1150 build does.
 fn rocm_build() -> Build {
     Build {
         runtime: Some(&THEROCK_GFX1150),
@@ -535,7 +535,7 @@ fn real_gfx1150_rocm_archives_match_their_pins_and_assemble_into_bundles() {
     );
     for (engine, entrypoint) in [
         (Engine::LlamaCpp, "llama-server"),
-        (Engine::StableDiffusionCpp, "bin/sd-server"),
+        (Engine::StableDiffusionCpp, "sd-server"),
         (Engine::Trellis, "trellis-server"),
     ] {
         let build = resolve(engine, "rocm", &host).unwrap();
@@ -544,7 +544,8 @@ fn real_gfx1150_rocm_archives_match_their_pins_and_assemble_into_bundles() {
         let scratch = tempfile::tempdir_in(&directory).unwrap();
         let tree = scratch.path().join("tree");
         std::fs::create_dir(&tree).unwrap();
-        let described = assemble(&build, &archive_path, Some(&runtime_path), &tree, &stop).unwrap();
+        let runtime = build.runtime.map(|_| runtime_path.as_path());
+        let described = assemble(&build, &archive_path, runtime, &tree, &stop).unwrap();
         let bundle = &described.bundle;
         assert_eq!(bundle.entrypoint, PathBuf::from(entrypoint));
         bundle.validate(engine.provider()).unwrap();
@@ -552,16 +553,18 @@ fn real_gfx1150_rocm_archives_match_their_pins_and_assemble_into_bundles() {
             .verify(std::time::Instant::now() + std::time::Duration::from_secs(600))
             .unwrap();
         let has = |path: &str| bundle.files.iter().any(|file| file.path == Path::new(path));
-        for path in [
-            "rocm/lib/libamdhip64.so.7",
-            "rocm/lib/libhipblas.so.3",
-            "rocm/lib/librocblas.so.5",
-            "rocm/lib/libhsa-runtime64.so.1",
-            "rocm/lib/libamd_comgr.so.3",
-            "rocm/lib/llvm/lib/libLLVM.so.24.0git",
-            "rocm/lib/llvm/lib/libomp.so",
-            "rocm/.kpack/blas_lib_gfx1150.kpack",
-        ] {
+        for path in runtime.map_or(&[][..], |_| {
+            &[
+                "rocm/lib/libamdhip64.so.7",
+                "rocm/lib/libhipblas.so.3",
+                "rocm/lib/librocblas.so.5",
+                "rocm/lib/libhsa-runtime64.so.1",
+                "rocm/lib/libamd_comgr.so.3",
+                "rocm/lib/llvm/lib/libLLVM.so.24.0git",
+                "rocm/lib/llvm/lib/libomp.so",
+                "rocm/.kpack/blas_lib_gfx1150.kpack",
+            ][..]
+        }) {
             assert!(has(path), "{engine:?} lacks {path}");
         }
         let bytes: u64 = described.sizes.iter().map(|(_, bytes)| bytes).sum();

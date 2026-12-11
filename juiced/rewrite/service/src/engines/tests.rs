@@ -137,7 +137,9 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
         })
     );
     assert_eq!(catalog::rocm_asset_family("gfx1201"), "gfx120X");
-    assert_eq!(catalog::rocm_asset_family("gfx1103"), "gfx110X");
+    assert_eq!(catalog::rocm_asset_family("gfx1102"), "gfx110X");
+    assert_eq!(catalog::rocm_asset_family("gfx1103"), "gfx1103");
+    assert_eq!(catalog::rocm_asset_family("gfx1035"), "gfx1035");
     assert_eq!(catalog::rocm_asset_family("gfx90a"), "gfx90a");
 }
 
