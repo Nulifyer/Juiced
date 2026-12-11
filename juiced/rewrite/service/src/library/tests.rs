@@ -1679,6 +1679,42 @@ async fn an_engine_search_lists_only_files_that_engine_runs() {
 }
 
 #[tokio::test]
+async fn an_engine_filter_narrows_the_trending_listing_and_fills_its_page() {
+    let fixture = fixture().await;
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let trending = |engine: &str| SearchQuery {
+        engine: Some(engine.to_owned()),
+        ..query("")
+    };
+    let mistral = library.search(None, trending("mistralrs")).await.unwrap();
+    assert_eq!(mistral["sort"], "trending");
+    let rows = mistral["data"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|row| row["repo"] == SPLIT_REPO),
+        "{mistral}"
+    );
+    for row in rows {
+        assert_ne!(row["repo"], "fixture/Embed-GGUF");
+        assert_ne!(row["repo"], "fixture/Image-GGUF");
+        for quant in row["quants"].as_array().unwrap() {
+            assert!(
+                quant["engines"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("mistralrs")),
+                "{quant}"
+            );
+        }
+    }
+    let strata = library.search(None, trending("strata")).await.unwrap();
+    assert_eq!(strata["data"], json!([]), "no fixture GGUF is qwen35moe");
+    assert!(
+        strata["page"]["pages_read"].as_u64().unwrap() > 1,
+        "an engine filter reads on to fill its page: {strata}"
+    );
+}
+
+#[tokio::test]
 async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pages() {
     let fixture = fixture().await;
     let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
