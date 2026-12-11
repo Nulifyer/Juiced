@@ -1,8 +1,9 @@
 //! What a hub listing row says before its repository is opened: the task, the order and a
 //! size estimate, all from one `GET /api/models` page.
 
-use super::{Task, hub::RepoSummary, quant};
+use super::{Task, hub::RepoSummary, quant, resolve};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,6 +48,96 @@ impl Size {
             Self::Huge => "min:40B",
         }
     }
+
+    fn bounds(self) -> (u64, u64) {
+        const BILLION: u64 = 1_000_000_000;
+        match self {
+            Self::Small => (0, 4 * BILLION),
+            Self::Medium => (4 * BILLION, 14 * BILLION),
+            Self::Large => (14 * BILLION, 40 * BILLION),
+            Self::Huge => (40 * BILLION, u64::MAX),
+        }
+    }
+}
+
+/// Whether `left` comes before `right` in the hub's order for `sort`, which is descending; a
+/// row missing the key comes last.
+pub fn listed_before(sort: Sort, left: &RepoSummary, right: &RepoSummary) -> bool {
+    let score = |repo: &RepoSummary| repo.trending_score.unwrap_or(f64::NEG_INFINITY);
+    let order = match sort {
+        Sort::Trending => score(left).total_cmp(&score(right)),
+        Sort::Downloads | Sort::Match => left.downloads.cmp(&right.downloads),
+        Sort::Likes => left.likes.cmp(&right.likes),
+        Sort::Updated => left.last_modified.cmp(&right.last_modified),
+        Sort::Created => left.created_at.cmp(&right.created_at),
+    };
+    order == Ordering::Greater
+}
+
+/// Whether a row's evidence puts it outside the parameter class the hub filtered by. The hub
+/// filters by its own `gguf.total`, which may count one adapter or shard of a far larger model:
+/// the count a name states wins when the two disagree, and the smallest build with known size
+/// implies a floor at its quant's bits per weight.
+pub fn outside_size(
+    size: Size,
+    parameters: Option<u64>,
+    repo: &str,
+    variants: &[quant::Variant],
+) -> bool {
+    let models = || {
+        variants
+            .iter()
+            .filter(|variant| variant.roles.is_empty() && variant.checkpoint.is_none())
+    };
+    let names =
+        std::iter::once(repo).chain(models().map(|variant| quant::basename(&variant.primary)));
+    let counted = resident_parameters(parameters, names);
+    let implied = models()
+        .filter(|variant| variant.complete)
+        .filter_map(|variant| {
+            let bits = bits_per_weight(variant.label.as_deref()?)?;
+            let bytes = resolve::resident_bytes(variant, variants)?;
+            Some((bytes as f64 * 8.0 / bits) as u64)
+        })
+        .min();
+    let (low, high) = size.bounds();
+    let above = |count: u64| count as f64 > high as f64 * PARAMETER_SLACK;
+    counted.is_some_and(|count| above(count) || (count as f64) * PARAMETER_SLACK < low as f64)
+        || implied.is_some_and(above)
+}
+
+/// Splits the adapters out of a listing's variants. Without headers, a lone GGUF is an adapter
+/// when its name says `lora` or `adapter` as a word, or when it has no quantization in its
+/// name in a repository the hub says is an adapter of its base model.
+pub(super) fn listed_adapters(
+    summary: &RepoSummary,
+    variants: Vec<quant::Variant>,
+) -> (Vec<quant::Variant>, Vec<resolve::Adapter>) {
+    let declared = summary.base_relation.as_deref() == Some("adapter");
+    let (adapters, builds): (Vec<_>, Vec<_>) = variants.into_iter().partition(|variant| {
+        let name = quant::basename(&variant.primary).to_ascii_lowercase();
+        let named = name
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|word| word == "lora" || word == "adapter");
+        variant.files.len() == 1
+            && variant.roles.is_empty()
+            && variant.checkpoint.is_none()
+            && variant.table.is_none()
+            && quant::split_part(&variant.primary).is_none()
+            && name.ends_with(".gguf")
+            && (named || declared && variant.label.is_none())
+    });
+    let adapters = adapters
+        .into_iter()
+        .map(|variant| resolve::Adapter {
+            file: variant.files[0].clone(),
+            architecture: summary.architecture.clone(),
+            adapter_type: None,
+            alpha: None,
+            base_model: summary.base_models.first().cloned(),
+        })
+        .collect();
+    (builds, adapters)
 }
 
 /// Architectures of GGUF image models, which carry no context length.
@@ -127,15 +218,29 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
 /// Average bits per weight of llama.cpp's quantization presets, from `llama-quantize`'s
 /// published sizes. Files mix tensor types, so this only estimates.
 pub(super) fn bits_per_weight(label: &str) -> Option<f64> {
-    let label = label.to_ascii_uppercase();
-    let label = label.strip_prefix("UD-").unwrap_or(&label);
-    let base = label
-        .strip_suffix("_XL")
-        .map(|stem| format!("{stem}_M"))
-        .unwrap_or_else(|| label.to_owned());
-    Some(match base.as_str() {
+    preset_bits(&preset_name(label))
+}
+
+/// The preset a label names: its [`quant::base_label`], with a bare K-quant such as `Q4_K`
+/// naming llama-quantize's medium mix as `llama-quantize` aliases it.
+pub(super) fn preset_name(label: &str) -> String {
+    let base = quant::base_label(label);
+    if base.ends_with("_K") && preset_bits(&base).is_none() {
+        let medium = format!("{base}_M");
+        if preset_bits(&medium).is_some() {
+            return medium;
+        }
+    }
+    base
+}
+
+/// Average bits per weight of a preset name or a ggml type: block bytes over block size for
+/// the types llama.cpp b13046 lists in `ggml_type`.
+fn preset_bits(label: &str) -> Option<f64> {
+    Some(match label {
         "F32" => 32.0,
         "F16" | "BF16" => 16.0,
+        "F8_E4M3" => 8.0,
         "Q8_0" => 8.5,
         "Q6_K" => 6.56,
         "Q5_1" => 6.0,
@@ -145,7 +250,8 @@ pub(super) fn bits_per_weight(label: &str) -> Option<f64> {
         "Q4_K_M" => 4.89,
         "Q4_K_S" => 4.58,
         "Q4_0" | "IQ4_NL" => 4.5,
-        "IQ4_XS" | "MXFP4" => 4.25,
+        "NVFP4" => 4.5,
+        "IQ4_XS" | "MXFP4" | "MXFP4_MOE" => 4.25,
         "Q3_K_L" => 4.27,
         "Q3_K_M" => 3.91,
         "IQ3_M" => 3.66,
@@ -158,10 +264,12 @@ pub(super) fn bits_per_weight(label: &str) -> Option<f64> {
         "IQ2_M" => 2.7,
         "IQ2_S" => 2.5,
         "IQ2_XS" => 2.31,
+        "Q2_0" => 2.25,
         "IQ2_XXS" | "TQ2_0" => 2.06,
         "IQ1_M" => 1.75,
         "TQ1_0" => 1.69,
         "IQ1_S" => 1.56,
+        "Q1_0" => 1.125,
         _ => return None,
     })
 }

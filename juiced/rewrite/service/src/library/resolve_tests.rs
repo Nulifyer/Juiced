@@ -1017,6 +1017,87 @@ fn a_repository_with_only_dflash_drafters_defaults_to_the_nearest_one() {
 }
 
 #[test]
+fn current_ggml_types_are_quantizations_and_unlabelled_builds_never_lead_the_default() {
+    let files = [
+        file("Qwen3.8-27B-BF16.gguf", 53_810_000_000),
+        file("Qwen3.8-27B-NVFP4.gguf", 18_970_000_000),
+        file("Qwen3.8-27B-Q4_K_M.gguf", 19_400_000_000),
+        file("Qwen3.8-27B-Q8_0.gguf", 28_600_000_000),
+    ];
+    let variants = variants(&files, &Headers::new(), false);
+    assert_eq!(
+        labels(&variants),
+        ["BF16", "NVFP4", "Q4_K_M", "Q8_0"],
+        "ggml-org names its NVFP4 build after the ggml type"
+    );
+    let gpu = |bytes: u64| Host {
+        gpu_bytes: Some(bytes),
+        ram_bytes: Some(64 * GIB),
+    };
+    assert_eq!(
+        picked(&variants, gpu(16 * GIB), Some(27_000_000_000)),
+        ("NVFP4", false),
+        "nothing fits 16 GiB, so the smallest build"
+    );
+    assert_eq!(
+        picked(&variants, gpu(24 * GIB), Some(27_000_000_000)),
+        ("Q4_K_M", true)
+    );
+    for (label, bits) in [
+        ("NVFP4", 4.5),
+        ("MXFP4_MOE", 4.25),
+        ("Q1_0", 1.125),
+        ("Q2_0", 2.25),
+        ("F8_E4M3", 8.0),
+    ] {
+        assert_eq!(listing::bits_per_weight(label), Some(bits), "{label}");
+    }
+
+    let files = [
+        file("Model-custom.gguf", 10 * GIB),
+        file("Model-Q4_K_M.gguf", 5 * GIB),
+    ];
+    let variants = super::variants(&files, &Headers::new(), false);
+    assert_eq!(picked(&variants, gpu(16 * GIB), None), ("Q4_K_M", true));
+    assert_eq!(
+        picked(&variants, gpu(GIB), None),
+        ("Q4_K_M", false),
+        "a build the rule can't read the quantization of isn't the smallest pick either"
+    );
+    let lone: Vec<Variant> = variants
+        .iter()
+        .filter(|variant| variant.label.is_none())
+        .cloned()
+        .collect();
+    assert_eq!(picked(&lone, gpu(16 * GIB), None), ("", true));
+}
+
+#[test]
+fn dynamic_xl_builds_rank_drafters_by_the_preset_they_build_on() {
+    let files = [
+        file("Model-UD-Q6_K_XL.gguf", 30_000_000_000),
+        file("Model-UD-Q4_K_XL.gguf", 21_000_000_000),
+        file("MTP/dflash-Model-Q4_K_M.gguf", 900_000_000),
+        file("MTP/mtp-Model-Q6_K.gguf", 800_000_000),
+        file("MTP/mtp-Model-Q4_K.gguf", 600_000_000),
+    ];
+    let variants = variants(&files, &Headers::new(), false);
+    assert_eq!(
+        drafter_paths(find(&variants, "UD-Q6_K_XL"))[0],
+        ("MTP/mtp-Model-Q6_K.gguf", DraftKind::Mtp),
+        "UD-Q6_K_XL builds on Q6_K"
+    );
+    assert_eq!(
+        drafter_paths(find(&variants, "UD-Q4_K_XL"))[..2],
+        [
+            ("MTP/dflash-Model-Q4_K_M.gguf", DraftKind::Dflash),
+            ("MTP/mtp-Model-Q4_K.gguf", DraftKind::Mtp),
+        ],
+        "Q4_K is llama-quantize's alias of Q4_K_M, so both match and the path decides"
+    );
+}
+
+#[test]
 fn unsloth_mtp_folder_pairs_with_every_quant_but_never_replaces_an_embedded_head() {
     let info = unsloth_35b();
     let none = Headers::new();

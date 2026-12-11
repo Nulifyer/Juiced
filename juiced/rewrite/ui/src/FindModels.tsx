@@ -392,7 +392,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       </div>
       <div className="result-line">
         <p className="searching muted" role="status">{status}</p>
-        {engine && result?.engineNote && rows.length > 0 && <HelpTip label="this engine's search">{result.engineNote}</HelpTip>}
+        {result?.engineNote && rows.length > 0 && <HelpTip label={engine ? "this engine's search" : "this list"}>{result.engineNote}</HelpTip>}
         {filtering && <button className="link-button" onClick={clear}>Clear filters</button>}
       </div>
       {urlOpen && <UrlDownload client={client} onClose={() => setUrlOpen(false)} onStarted={() => { setUrlOpen(false); notify("Download started. Follow it under Downloads."); onDownloads(); }} />}
@@ -404,7 +404,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     <div className="find-main">
       {!npuOnly && !result ? null : rows.length === 0
         ? more ? <Empty title="No match yet">Hugging Face has more models to check. <button className="link-button" disabled={moreBusy} onClick={() => void showMore()}>{moreBusy ? "Searching…" : "Search more"}</button></Empty>
-          : <Empty title="No models found">{engine && result?.engineNote ? result.engineNote : filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
+          : <Empty title="No models found">{result?.engineNote ? result.engineNote : filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
       : <ul className={`model-results ${loading ? "stale" : ""}`} aria-label="Search results" aria-busy={loading}>
         {rows.map(({ model: item, quant: entry }) => {
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];
@@ -432,10 +432,10 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
                 <span className="result-label">{label(entry)}{entry.kind === "checkpoint" && entry.engine && <span className="muted"> · {engineNames[entry.engine] ?? entry.engine}</span>}</span>
                 <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.modelBytes !== null ? bytes(entry.modelBytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
                 {state && percent === null && <span className="muted">{state}</span>}
-              </span> : <span className="muted result-quant">{branched ? `${item.branches!.length} ${item.branches!.length === 1 ? "bitrate" : "bitrates"} on branches` : "No downloadable files"}</span>}
+              </span> : <span className="muted result-quant">{branched ? `${item.branches!.length} ${item.branches!.length === 1 ? "bitrate" : "bitrates"} on branches` : item.adapters.length ? `${item.adapters.length === 1 ? "Adapter" : `${item.adapters.length} adapters`} for an installed model` : "No downloadable files"}</span>}
               {item.quants.length > 1 ? <button className="link-button result-count" onClick={() => pick(item, entry)}>{item.quants.length} {item.source === "flm" ? "sizes" : "quants"}</button> : <span className="result-count" />}
             </div>
-            <div className="result-action">{!entry ? branched && <Button className="row-action" aria-label={`View ${item.name}`} disabled={opening === item.repo} onClick={open}>{opening === item.repo ? "Opening…" : "View"}</Button>
+            <div className="result-action">{!entry ? (branched || item.adapters.length > 0) && <Button className="row-action" aria-label={`View ${item.name}`} disabled={opening === item.repo} onClick={open}>{opening === item.repo ? "Opening…" : "View"}</Button>
               : percent !== null ? <span className="muted result-progress" role="status">{quantWords.downloading(percent)}</span>
               : users.length ? <Button className="row-action" aria-label={`Open model ${users[0]}`} onClick={() => onOpenModel(users[0]!)}>Open model</Button>
               : direct ? <Button className="row-action" aria-label={`Download ${name}`} disabled={!online || starting !== ""} onClick={() => void start(item, entry)}>Download</Button>

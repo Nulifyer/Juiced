@@ -69,7 +69,7 @@ const hubRepos = new Map<string, HubRepo>([
   ["unsloth/Qwen3-1.7B-GGUF", { pipeline: "text-generation", downloads: 247000, files: [{ path: "Qwen3-1.7B-Q4_0.gguf", bytes: metadataGguf(4096, 48 * 1024) }, { path: "Qwen3-1.7B-Q8_0.gguf", bytes: new Uint8Array(), declared: 1834426016 }] }],
   ["nomic-ai/nomic-embed-text-v1-GGUF", { pipeline: "sentence-similarity", downloads: 61000, files: [{ path: "nomic-embed-text-v1.Q4_K_S.gguf", bytes: metadataGguf(2048, 32 * 1024) }, { path: "nomic-embed-text-v1.Q8_0.gguf", bytes: new Uint8Array(), declared: 146146432 }] }],
   ["fixture-labs/Untagged-Chat-GGUF", { pipeline: null, downloads: 900, trending: 44, gguf: { total: 3e9, architecture: "qwen3", context_length: 8192 }, files: declaredGguf("Untagged-Chat", 3e9, [["Q4_K_M", 4.89], ["Q8_0", 8.5]]) }],
-  ["fixture-labs/Flux-Mini-GGUF", { pipeline: null, downloads: 700, trending: 43, gguf: { total: 12e9, architecture: "flux" }, files: declaredGguf("flux-mini", 12e9, [["Q4_0", 4.5], ["Q8_0", 8.5]]) }],
+  ["fixture-labs/Flux-Mini-GGUF", { pipeline: "text-to-image", downloads: 700, trending: 43, gguf: { total: 12e9, architecture: "flux" }, files: declaredGguf("flux-mini", 12e9, [["Q4_0", 4.5], ["Q8_0", 8.5]]) }],
   ["fixture-labs/Hidden-Exact-GGUF", { pipeline: "text-generation", downloads: 12, unlisted: true, files: declaredGguf("Hidden-Exact", 1e9, [["Q4_K_M", 4.89]]) }],
   ["mikkoph/kokoro-onnx", { pipeline: null, downloads: 30, unlisted: true, tags: ["onnx"], files: [declared("kokoro-v1.0.onnx", 310 * 1024 ** 2), declared("voices-v1.0.bin", 27 * 1024 ** 2)] }],
   ["fixture-labs/Kokoro-82M-GGUF", { pipeline: "text-to-speech", downloads: 20, files: declaredGguf("Kokoro-82M", 82e6, [["Q8_0", 8.5]]) }],

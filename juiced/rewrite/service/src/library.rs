@@ -436,7 +436,7 @@ struct Entry {
 #[derive(Clone, Debug)]
 struct Listed {
     ordinal: usize,
-    after: Option<Resume>,
+    after: Position,
 }
 
 /// Where a listing resumes: an upstream page (`None` for the first) and how many of its rows
@@ -475,6 +475,83 @@ impl Resume {
         match (&self.upstream, self.skip) {
             (Some(upstream), 0) => upstream.clone(),
             (upstream, skip) => format!("{skip}.{}", upstream.as_deref().unwrap_or("")),
+        }
+    }
+}
+
+/// Where a listing resumes in each upstream stream it merges, `None` for a stream read to its
+/// end. One stream encodes as its [`Resume`]; several join theirs with `~`, an empty field
+/// for a finished stream.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Position(Vec<Option<Resume>>);
+
+impl Position {
+    fn start(streams: usize) -> Self {
+        Self(vec![Some(Resume::default()); streams])
+    }
+
+    fn parse(value: &str, streams: usize) -> Option<Self> {
+        if streams == 1 {
+            return Resume::parse(value).map(|resume| Self(vec![Some(resume)]));
+        }
+        let fields: Vec<&str> = value.split('~').collect();
+        if fields.len() != streams {
+            return None;
+        }
+        let lanes = fields
+            .into_iter()
+            .map(|field| match field {
+                "" => Some(None),
+                field => Resume::parse(field).map(Some),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        lanes.iter().any(Option::is_some).then_some(Self(lanes))
+    }
+
+    /// `None` once every stream was read to its end.
+    fn encode(&self) -> Option<String> {
+        if self.0.iter().all(Option::is_none) {
+            return None;
+        }
+        Some(
+            self.0
+                .iter()
+                .map(|lane| lane.as_ref().map(Resume::encode).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("~"),
+        )
+    }
+}
+
+/// One upstream stream of a listing: the text it sends, which of its rows it keeps, where it
+/// resumes and the page holding that row.
+struct Lane<'a> {
+    stream: hub::Stream,
+    query: &'a str,
+    rows: &'a Rows,
+    resume: Option<Resume>,
+    page: Option<Arc<hub::SearchPage>>,
+    /// Upstream pages this request read for it.
+    reads: usize,
+}
+
+impl Lane<'_> {
+    fn head(&self) -> Option<&RepoSummary> {
+        self.page.as_ref()?.repos.get(self.resume.as_ref()?.skip)
+    }
+
+    /// Takes the head row and moves past it, onto the next upstream page after the last row.
+    fn advance(&mut self) {
+        let (Some(resume), Some(page)) = (&mut self.resume, &self.page) else {
+            return;
+        };
+        resume.skip += 1;
+        if resume.skip >= page.repos.len() {
+            self.resume = page.next_cursor.clone().map(|next| Resume {
+                upstream: Some(next),
+                skip: 0,
+            });
+            self.page = None;
         }
     }
 }
@@ -526,7 +603,7 @@ fn no_engine() -> ApiError {
 
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
 /// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine, nor does a GGUF
-/// encoder no engine serves.
+/// encoder no engine serves, nor a file no engine takes for the repository's task.
 fn mark_engineless(
     repo: &str,
     task: Option<Task>,
@@ -534,11 +611,56 @@ fn mark_engineless(
     variants: &mut [quant::Variant],
 ) {
     let speech = task == Some(Task::Tts) && layouts::known().repo(repo).is_none();
-    if !speech && !summary.is_some_and(listing::unserved_encoder) {
-        return;
-    }
+    let unserved = speech || summary.is_some_and(listing::unserved_encoder);
+    let architecture = summary.and_then(|summary| summary.architecture.as_deref());
     for variant in variants {
-        if variant.checkpoint.is_none() && variant.roles.is_empty() {
+        if variant.checkpoint.is_some() || !variant.roles.is_empty() {
+            continue;
+        }
+        let pinned = layouts::known()
+            .engine(repo)
+            .or_else(|| file_engine(task, summary, variant));
+        if unserved || runs_on(task, pinned, None, architecture).is_empty() {
+            variant.unsupported.get_or_insert(NO_ENGINE);
+        }
+    }
+}
+
+/// A GGUF whose whole header names an architecture but no context length is a companion,
+/// such as an audio encoder: llama.cpp loads no model without `<architecture>.context_length`.
+/// The hub reports one architecture per repository, which can be such a companion's, while
+/// the repository's other files run.
+fn mark_companion_models(
+    entry: &Entry,
+    headers: &resolve::Headers,
+    variants: &mut [quant::Variant],
+) {
+    for variant in variants {
+        if variant.checkpoint.is_some() || !variant.roles.is_empty() {
+            continue;
+        }
+        let Some(header) = headers.get(&variant.primary) else {
+            continue;
+        };
+        let Some(architecture) = header.architecture.as_deref() else {
+            continue;
+        };
+        if !header.complete || header.context_length.is_some() {
+            continue;
+        }
+        let engines = runs_on(
+            entry.task,
+            entry.pinned(Some(variant)),
+            None,
+            Some(architecture),
+        );
+        if engines.first() == Some(&Engine::LlamaCpp)
+            && engines.iter().all(|engine| {
+                engine
+                    .architectures()
+                    .is_none_or(|known| !known.contains(&architecture))
+            })
+        {
             variant.unsupported.get_or_insert(NO_ENGINE);
         }
     }
@@ -617,9 +739,14 @@ struct Rows {
     task: Option<Task>,
     wanted_kind: Option<checkpoint::Kind>,
     fit_bytes: Option<u64>,
+    /// The parameter class asked of the hub, whose count may describe an adapter or one shard.
+    size: Option<listing::Size>,
     engine: Option<Engine>,
     /// The engine's files decide which rows stay, not the hub's pipeline tag.
     by_files: bool,
+    /// Leaves out rows no Juiced engine runs. A text search keeps them, with the reason,
+    /// since the words named them.
+    runnable_only: bool,
 }
 
 /// Keeps only the variants `engine` runs; `false` when none remain. The architecture is the
@@ -1895,6 +2022,21 @@ impl Library {
         {
             return None;
         }
+        if let Some(size) = rows.size
+            && listing::outside_size(
+                size,
+                entry.parameters,
+                &entry.repo,
+                entry.variants.as_deref().unwrap_or_default(),
+            )
+        {
+            return None;
+        }
+        // An adapter-only repository lists its adapters, which attach to an installed model.
+        if entry.variants.as_ref().is_some_and(Vec::is_empty) && !entry.adapters.is_empty() {
+            return (rows.task.is_none() && rows.fit_bytes.is_none() && rows.engine.is_none())
+                .then_some(entry);
+        }
         // Its branches are read once the page is collected.
         if rows.checkpoints
             && rows
@@ -1936,8 +2078,27 @@ impl Library {
         {
             return None;
         }
+        if let Some(variants) = &mut entry.variants {
+            mark_engineless(&entry.repo, entry.task, entry.summary.as_ref(), variants);
+            if rows.runnable_only && variants.iter().all(|variant| variant.unsupported.is_some()) {
+                return None;
+            }
+        }
         if rows.by_files {
-            entry.task = rows.engine.and_then(Task::of_engine).or(entry.task);
+            let served = rows.engine.and_then(Task::of_engine);
+            // An engine with several tasks runs a row for the one its pipeline tag names.
+            if served.is_none()
+                && let Some(task) = rows.task
+                && entry
+                    .summary
+                    .as_ref()
+                    .and_then(|summary| summary.pipeline_tag.as_deref())
+                    .and_then(Task::from_pipeline)
+                    .is_some_and(|own| own != task)
+            {
+                return None;
+            }
+            entry.task = served.or(rows.task).or(entry.task);
         }
         Some(entry)
     }
@@ -1985,13 +2146,21 @@ impl Library {
                 .collect();
             entry.metadata = "listing";
             entry.files_truncated = Some(names.len() >= self.hub.limits.maximum_files);
-            entry.variants = Some(grouped(
-                &repo.id,
-                &files,
-                Some(repo),
-                &resolve::Headers::new(),
-                false,
-            ));
+            let (variants, adapters) = listing::listed_adapters(
+                repo,
+                grouped(
+                    &repo.id,
+                    &files,
+                    Some(repo),
+                    &resolve::Headers::new(),
+                    false,
+                ),
+            );
+            if variants.is_empty() && !adapters.is_empty() {
+                entry.task = None;
+            }
+            entry.variants = Some(variants);
+            entry.adapters = adapters;
         }
         entry
     }
@@ -2015,11 +2184,6 @@ impl Library {
                 self.hub.limits.maximum_repos
             )));
         }
-        let start = match query.cursor.as_deref() {
-            None => Resume::default(),
-            Some(cursor) => Resume::parse(cursor)
-                .ok_or_else(|| invalid("Use the next_cursor value from a previous page."))?,
-        };
         if query.fit_bytes == Some(0) {
             return Err(invalid("Use a fit_bytes budget above zero."));
         }
@@ -2064,14 +2228,76 @@ impl Library {
             (None, Some(Task::Classify)) => hub::Stream::Checkpoint("onnx"),
             (None, _) => hub::Stream::Gguf,
         };
+        // Embedding and image GGUF repositories are a few percent of the GGUF listing, so a
+        // browse asks for their pipeline tags; a text search keeps the whole stream so the
+        // name still finds a repository published without the tag.
+        let streams: Vec<hub::Stream> = match (stream, task) {
+            (hub::Stream::Gguf, Some(Task::Embeddings)) if text.is_empty() => vec![
+                hub::Stream::GgufPipeline("feature-extraction"),
+                hub::Stream::GgufPipeline("sentence-similarity"),
+            ],
+            (hub::Stream::Gguf, Some(Task::Image)) if text.is_empty() => {
+                vec![hub::Stream::GgufPipeline("text-to-image")]
+            }
+            (stream, _) => vec![stream],
+        };
+        // Hugging Face can't filter a task by the files its task-only engines load, so a
+        // browse also reads each such engine's own listing.
+        let task_engines: Vec<(Engine, EngineListing)> = match task {
+            Some(task) if engine.is_none() && text.is_empty() && exact.is_none() => Engine::all()
+                .filter(|engine| task.served_by(*engine))
+                .filter_map(|engine| Some((engine, engine_listing(engine)?)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let lane_count = streams.len() + task_engines.len();
+        let start = match query.cursor.as_deref() {
+            None => Position::start(lane_count),
+            Some(cursor) => Position::parse(cursor, lane_count)
+                .ok_or_else(|| invalid("Use the next_cursor value from a previous page."))?,
+        };
         let rows = Rows {
             checkpoints: matches!(stream, hub::Stream::Checkpoint(_)),
             task,
             wanted_kind,
             fit_bytes: query.fit_bytes,
+            size: query.size,
             engine,
             by_files: plan.is_some(),
+            runnable_only: text.is_empty(),
         };
+        let engine_rows: Vec<Rows> = task_engines
+            .iter()
+            .map(|(engine, _)| Rows {
+                checkpoints: false,
+                task,
+                wanted_kind: checkpoint::Kind::for_engine(*engine),
+                fit_bytes: query.fit_bytes,
+                size: query.size,
+                engine: Some(*engine),
+                by_files: true,
+                runnable_only: true,
+            })
+            .collect();
+        let task_note = task.filter(|_| !task_engines.is_empty()).map(|task| {
+            let names: Vec<&str> = task_engines
+                .iter()
+                .map(|(engine, _)| engine.info().display)
+                .collect();
+            let tagged = task.pipeline_filter().unwrap_or_default();
+            let plain = match stream {
+                hub::Stream::Any => format!("repositories tagged {tagged}"),
+                _ => format!("GGUF repositories tagged {tagged}"),
+            };
+            let engines = match names.split_last() {
+                Some((last, [])) => (*last).to_owned(),
+                Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                None => String::new(),
+            };
+            format!(
+                "Hugging Face can't filter by the files Juiced's engines for this task load, so the list merges {plain} with Juiced's searches for {engines}, keeping the repositories an engine runs."
+            )
+        });
         let listed_text = match &plan {
             Some(EngineListing {
                 text: Some(stand_in),
@@ -2086,8 +2312,6 @@ impl Library {
         } else {
             limit
         };
-        // Filters the hub can't apply drop rows, so more pages are read to fill this one.
-        let fills = fills_query(&rows, query.fit_bytes);
         // A text search's first page also lists what runs in other formats, and the repository
         // the text names exactly.
         let wide = first_page && !text.is_empty() && exact.is_none() && wanted_kind.is_none();
@@ -2102,81 +2326,127 @@ impl Library {
         let mut others: Vec<Entry> = Vec::new();
         if exact.is_none() && blocked.is_none() {
             let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
-            let mut cursor = start.upstream.clone();
-            let mut skip = start.skip;
-            let mut scanned = Some(start.clone());
-            'pages: loop {
-                let listing = hub::Listing {
-                    query: listed_text,
-                    task,
-                    sort,
-                    size: query.size,
-                    limit: page_size,
-                    cursor: cursor.as_deref(),
+            // An engine's own listing comes first: it reaches the rows it shares with the
+            // task's stream sooner, so those are listed from it.
+            let mut lanes: Vec<Lane> = task_engines
+                .iter()
+                .zip(&engine_rows)
+                .map(|((_, plan), rows)| (plan.stream, plan.text.unwrap_or(""), rows))
+                .chain(streams.iter().map(|stream| (*stream, listed_text, &rows)))
+                .zip(&start.0)
+                .map(|((stream, query, rows), resume)| Lane {
                     stream,
-                };
-                let page = if skip_hub {
-                    match self.hub.cached_search(&listing) {
-                        Some(page) => page,
-                        None => break,
-                    }
-                } else {
-                    match tokio::time::timeout_at(deadline, self.hub.search(&listing)).await {
-                        Ok(Ok((page, hit))) => {
-                            cached = Some(cached.unwrap_or(true) && hit);
-                            page
+                    query,
+                    rows,
+                    resume: resume.clone(),
+                    page: None,
+                    reads: 0,
+                })
+                .collect();
+            // Rows the hub lists but no filter keeps (a repository without a model file, a
+            // build no engine runs) would leave a page short, so reading goes on to fill it.
+            // Each stream stops at its own cap, so a stream of rows Juiced can't run doesn't
+            // starve the others; it resumes on the next page.
+            'rows: loop {
+                for lane in &mut lanes {
+                    while let Some(resume) = &lane.resume {
+                        if let Some(page) = &lane.page {
+                            if resume.skip < page.repos.len() {
+                                break;
+                            }
+                            lane.resume = page.next_cursor.clone().map(|next| Resume {
+                                upstream: Some(next),
+                                skip: 0,
+                            });
+                            lane.page = None;
+                            continue;
                         }
-                        Ok(Err(error)) => {
-                            hub_error = (pages_read == 0).then_some(error);
+                        if lane.reads == FILL_PAGES {
                             break;
                         }
-                        Err(_) => {
-                            hub_error = (pages_read == 0).then_some(HubError::Timeout);
-                            break;
-                        }
+                        let listing = hub::Listing {
+                            query: lane.query,
+                            task,
+                            sort,
+                            size: query.size,
+                            limit: page_size,
+                            cursor: resume.upstream.as_deref(),
+                            stream: lane.stream,
+                        };
+                        let page = if skip_hub {
+                            match self.hub.cached_search(&listing) {
+                                Some(page) => page,
+                                None => break 'rows,
+                            }
+                        } else {
+                            match tokio::time::timeout_at(deadline, self.hub.search(&listing)).await
+                            {
+                                Ok(Ok((page, hit))) => {
+                                    cached = Some(cached.unwrap_or(true) && hit);
+                                    page
+                                }
+                                Ok(Err(error)) => {
+                                    hub_error = (pages_read == 0).then_some(error);
+                                    break 'rows;
+                                }
+                                Err(_) => {
+                                    hub_error = (pages_read == 0).then_some(HubError::Timeout);
+                                    break 'rows;
+                                }
+                            }
+                        };
+                        pages_read += 1;
+                        lane.reads += 1;
+                        *skipped.get_or_insert(0) += page.skipped;
+                        lane.page = Some(page);
                     }
-                };
-                pages_read += 1;
-                *skipped.get_or_insert(0) += page.skipped;
-                let past_page = page.next_cursor.clone().map(|next| Resume {
-                    upstream: Some(next),
-                    skip: 0,
-                });
-                let rows_read = page.repos.len();
-                if skip >= rows_read {
-                    scanned = past_page.clone();
                 }
-                for (index, repo) in page.repos.iter().enumerate().skip(skip) {
-                    let after = if index + 1 < rows_read {
-                        Some(Resume {
-                            upstream: cursor.clone(),
-                            skip: index + 1,
-                        })
-                    } else {
-                        past_page.clone()
-                    };
-                    scanned = after.clone();
-                    if found.iter().any(|known| known.repo == repo.id) {
+                let mut next: Option<usize> = None;
+                for (index, lane) in lanes.iter().enumerate() {
+                    let Some(head) = lane.head() else {
                         continue;
-                    }
-                    if let Some(mut entry) = self.admitted(store.as_deref(), repo, &rows) {
-                        entry.listed = Some(Listed {
-                            ordinal: found.len(),
-                            after,
-                        });
-                        found.push(entry);
-                        if found.len() == limit {
-                            break 'pages;
-                        }
+                    };
+                    if next
+                        .and_then(|best| lanes[best].head())
+                        .is_none_or(|best| listing::listed_before(sort, head, best))
+                    {
+                        next = Some(index);
                     }
                 }
-                skip = 0;
-                if !fills || page.next_cursor.is_none() || pages_read == FILL_PAGES {
+                let Some(index) = next else {
                     break;
+                };
+                let repo = lanes[index].head().cloned();
+                lanes[index].advance();
+                let Some(repo) = repo else {
+                    continue;
+                };
+                if found.iter().any(|known| known.repo == repo.id) {
+                    continue;
                 }
-                cursor = page.next_cursor.clone();
+                // A row an earlier stream also lists and keeps is listed there, so a later
+                // page never repeats it.
+                if lanes[..index].iter().any(|earlier| {
+                    earlier.stream.lists(task, earlier.query, &repo)
+                        && self
+                            .admitted(store.as_deref(), &repo, earlier.rows)
+                            .is_some()
+                }) {
+                    continue;
+                }
+                if let Some(mut entry) = self.admitted(store.as_deref(), &repo, lanes[index].rows) {
+                    entry.listed = Some(Listed {
+                        ordinal: found.len(),
+                        after: Position(lanes.iter().map(|lane| lane.resume.clone()).collect()),
+                    });
+                    found.push(entry);
+                    if found.len() == limit {
+                        break;
+                    }
+                }
             }
-            next_cursor = if pages_read > 0 { scanned } else { None };
+            next_cursor = (pages_read > 0)
+                .then(|| Position(lanes.iter().map(|lane| lane.resume.clone()).collect()));
             if pages_read > 0 && !skip_hub {
                 hub_error = None;
             }
@@ -2425,7 +2695,7 @@ impl Library {
                     .iter()
                     .filter_map(|entry| entry.listed.as_ref())
                     .find(|listed| listed.ordinal == last)
-                    .and_then(|listed| listed.after.clone()),
+                    .map(|listed| listed.after.clone()),
                 None => Some(start.clone()),
             };
             entries.retain(|entry| {
@@ -2467,7 +2737,8 @@ impl Library {
             Some(HubError::SourcePolicy | HubError::Unconfigured) => "blocked",
             Some(_) => "unavailable",
         };
-        let partial = fills && entries.len() < limit && next_cursor.is_some();
+        let next_cursor = next_cursor.as_ref().and_then(Position::encode);
+        let partial = entries.len() < limit && next_cursor.is_some();
         Ok(json!({
             "schema_version": 1,
             "query": text,
@@ -2489,10 +2760,10 @@ impl Library {
                 "local": {"status": if store.is_some() { "ok" } else { "unavailable" }},
             },
             "data": data,
-            "engine_note": plan.as_ref().map(|plan| plan.note),
+            "engine_note": plan.as_ref().map(|plan| plan.note.to_owned()).or(task_note),
             "page": {
                 "limit": limit,
-                "next_cursor": next_cursor.as_ref().map(Resume::encode),
+                "next_cursor": next_cursor,
                 "pages_read": pages_read,
                 "partial": partial,
             },
@@ -3661,6 +3932,7 @@ fn apply_info(
                         }),
                 );
             }
+            mark_companion_models(entry, headers, &mut variants);
             entry.variants = Some(variants);
             entry.adapters = resolve::adapters(&info.files, headers);
             if entry.summary.is_none() {

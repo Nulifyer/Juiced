@@ -175,6 +175,21 @@ pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// The quantization a label builds on: unsloth's dynamic `UD-` builds and `_XL` mixes keep
+/// their base preset's main tensor type, so `UD-Q6_K_XL` compares as `Q6_K`.
+pub fn base_label(label: &str) -> String {
+    let label = label.to_ascii_uppercase();
+    let label = label
+        .strip_prefix("UD-")
+        .or_else(|| label.strip_prefix("UD_"))
+        .unwrap_or(&label);
+    label
+        .strip_suffix("_XXL")
+        .or_else(|| label.strip_suffix("_XL"))
+        .unwrap_or(label)
+        .to_owned()
+}
+
 pub fn quant_label(name: &str) -> Option<String> {
     quant_span(name).map(|(start, end)| name[start..end].to_ascii_uppercase())
 }
@@ -234,6 +249,10 @@ fn suffix(bytes: &[u8], at: usize, options: &[&[u8]]) -> Vec<usize> {
 }
 
 fn core(bytes: &[u8], at: usize, ends: &mut Vec<usize>) {
+    if let Some(end) = literal(bytes, at, b"NVFP4").or_else(|| literal(bytes, at, b"F8_E4M3")) {
+        ends.push(end);
+        return;
+    }
     if let Some(after) = literal(bytes, at, b"MXFP").and_then(|at| digits(bytes, at)) {
         if let Some(moe) = literal(bytes, after, b"_MOE") {
             ends.push(moe);

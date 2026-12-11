@@ -183,6 +183,8 @@ pub struct RepoSummary {
     pub architecture: Option<String>,
     pub context_length: Option<u64>,
     pub base_models: Vec<String>,
+    /// How the repository relates to its base models: `adapter`, `quantized`, `finetune`…
+    pub base_relation: Option<String>,
     pub revision: Option<String>,
     /// File names a listing reported, without sizes; `None` when it reported none.
     pub siblings: Option<Vec<String>>,
@@ -204,6 +206,9 @@ pub struct Formats {
 pub enum Stream {
     /// `filter=gguf`; the task is classified from each row, never sent upstream.
     Gguf,
+    /// `filter=gguf` narrowed by this pipeline tag, for tasks too rare in the whole GGUF
+    /// listing to fill a page; each row's task is still classified.
+    GgufPipeline(&'static str),
     /// Every format, narrowed by the task's pipeline tag when one is set: speech models
     /// published as ggml files, ONNX text to speech, and the checkpoints a text search finds.
     Any,
@@ -213,6 +218,29 @@ pub enum Stream {
     /// Every repository with this tag, whatever its pipeline tag: the files an engine loads
     /// decide what is kept.
     Tag(&'static str),
+}
+
+impl Stream {
+    /// Whether the hub lists `repo` in this stream, judged by the tags and name it filters on.
+    pub fn lists(self, task: Option<Task>, query: &str, repo: &RepoSummary) -> bool {
+        let tagged = |name: &str| repo.tags.iter().any(|tag| tag == name);
+        let pipeline = |name: &str| repo.pipeline_tag.as_deref() == Some(name);
+        let filtered = match self {
+            Self::Gguf => tagged("gguf"),
+            Self::GgufPipeline(name) => tagged("gguf") && pipeline(name),
+            Self::Checkpoint(name) | Self::Tag(name) => tagged(name),
+            Self::Any => true,
+        };
+        let task_filtered = !matches!(self, Self::Any | Self::Checkpoint(_))
+            || task.and_then(Task::pipeline_filter).is_none_or(pipeline);
+        filtered
+            && task_filtered
+            && query.split_whitespace().all(|word| {
+                repo.id
+                    .to_ascii_lowercase()
+                    .contains(&word.to_ascii_lowercase())
+            })
+    }
 }
 
 /// One upstream listing request.
@@ -517,6 +545,11 @@ impl Hub {
                 Stream::Gguf => {
                     pairs.append_pair("filter", "gguf");
                 }
+                Stream::GgufPipeline(pipeline) => {
+                    pairs
+                        .append_pair("filter", "gguf")
+                        .append_pair("pipeline_tag", pipeline);
+                }
                 Stream::Checkpoint(filter) | Stream::Tag(filter) => {
                     pairs.append_pair("filter", filter);
                 }
@@ -540,7 +573,7 @@ impl Hub {
                 pairs.append_pair("expand[]", field);
             }
             // The tokenizer config tells a checkpoint that chats from one run with task prompts.
-            if listing.stream != Stream::Gguf {
+            if !matches!(listing.stream, Stream::Gguf | Stream::GgufPipeline(_)) {
                 pairs.append_pair("expand[]", "config");
             }
             if let Some(cursor) = listing.cursor {
@@ -1040,6 +1073,7 @@ fn summary(item: &Value) -> Option<RepoSummary> {
             .map(str::to_owned)
             .take(8)
             .collect(),
+        base_relation: short_text(&item["baseModels"]["relation"], 32),
         revision: item["sha"]
             .as_str()
             .filter(|revision| valid_revision(revision))
