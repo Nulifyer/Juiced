@@ -375,16 +375,12 @@ fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
 
 /// Every checkpoint variant of a repository revision. ONNX graphs count as classifiers only
 /// when the hub tags the repository for text classification, since Kokoro and other ONNX
-/// exports share the layout. A Transformers folder vLLM doesn't generate with stays listed,
-/// marked as having no engine. A Transformers layout tagged EXL3 is ExLlamaV3's.
+/// exports share the layout. A Transformers folder vLLM doesn't generate with, or one that
+/// ships no chat format, stays listed, marked as having no engine. A Transformers layout tagged EXL3 is ExLlamaV3's.
 pub fn variants(files: &[FileMeta], summary: &super::hub::RepoSummary) -> Vec<Variant> {
     let pipeline = summary.pipeline_tag.as_deref();
     let exl3 = summary.formats.is_some_and(|formats| formats.exl3);
-    let generates = pipeline.is_none_or(generative)
-        && !summary
-            .tags
-            .iter()
-            .any(|tag| NOT_GENERATIVE_TYPES.contains(&tag.as_str()));
+    let generates = pipeline.is_none_or(generative) && summary.chat_format != Some(false);
     let mut found: Vec<Variant> = transformers(files)
         .map(|mut variant| {
             if exl3 {
@@ -412,9 +408,6 @@ fn generative(pipeline: &str) -> bool {
         "text-generation" | "image-text-to-text" | "text2text-generation"
     )
 }
-
-/// Model types tagged for a generative pipeline that vLLM has no chat model for.
-const NOT_GENERATIVE_TYPES: &[&str] = &["florence2"];
 
 /// The member names a pull publishes for this variant's files, in file order.
 pub fn member_names(variant: &Variant) -> Option<&[String]> {
@@ -490,11 +483,11 @@ mod tests {
             file("model.safetensors", 1_000, true),
             file("tokenizer.json", 100, true),
         ];
-        let unsupported = |pipeline: Option<&str>, tags: &[String]| {
+        let unsupported = |pipeline: Option<&str>, chat_format: Option<bool>| {
             let found = variants(
                 &files,
                 &crate::library::hub::RepoSummary {
-                    tags: tags.to_vec(),
+                    chat_format,
                     ..summary(pipeline)
                 },
             );
@@ -509,17 +502,19 @@ mod tests {
             "time-series-forecasting",
         ] {
             assert_eq!(
-                unsupported(Some(pipeline), &[]),
+                unsupported(Some(pipeline), None),
                 Some("no_engine"),
                 "{pipeline}"
             );
         }
         for pipeline in [Some("text-generation"), Some("image-text-to-text"), None] {
-            assert_eq!(unsupported(pipeline, &[]), None, "{pipeline:?}");
+            assert_eq!(unsupported(pipeline, None), None, "{pipeline:?}");
+            assert_eq!(unsupported(pipeline, Some(true)), None, "{pipeline:?}");
         }
         assert_eq!(
-            unsupported(Some("image-text-to-text"), &["florence2".to_owned()]),
-            Some("no_engine")
+            unsupported(Some("image-text-to-text"), Some(false)),
+            Some("no_engine"),
+            "a checkpoint without a chat format, such as Florence-2, doesn't chat"
         );
     }
 

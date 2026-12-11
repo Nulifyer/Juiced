@@ -84,7 +84,8 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
     })
 }
 
-/// The task of a listed repository. The pipeline tag decides when it names one Juiced runs;
+/// The task of a listed repository. The pipeline tag decides when it names one Juiced runs,
+/// except that a checkpoint must ship a chat format to chat;
 /// an untagged GGUF of an embedding architecture is an embedding model, an encoder Juiced
 /// doesn't serve has no task, and any other with a context length is a language model, so
 /// chat.
@@ -94,6 +95,12 @@ pub fn classify(summary: &RepoSummary) -> Option<Task> {
         .as_deref()
         .and_then(Task::from_pipeline)
     {
+        // A checkpoint without a chat format, such as Florence-2 or an OCR model driven by task
+        // prompts, can't serve chat; a GGUF chats through llama.cpp's own template handling.
+        let checkpoint = summary.formats.is_some_and(|formats| !formats.gguf);
+        if task == Task::Chat && checkpoint && summary.chat_format == Some(false) {
+            return None;
+        }
         return Some(task);
     }
     if summary.pipeline_tag.is_some() || unserved_encoder(summary) {
@@ -385,6 +392,43 @@ mod tests {
             })
             .collect();
         super::super::resolve::variants(&files, &Default::default(), false)
+    }
+
+    #[test]
+    fn vision_checkpoints_chat_only_with_a_chat_format() {
+        let repos = page(include_str!("fixtures/listing_vision_checkpoints.json"));
+        let task = |id: &str| {
+            let summary = repos.iter().find(|repo| repo.id == id).expect(id);
+            classify(summary)
+        };
+        for id in [
+            "microsoft/Florence-2-large",
+            "stepfun-ai/GOT-OCR-2.0-hf",
+            "google/paligemma2-3b-pt-224",
+            "vikhyatk/moondream2",
+            "deepseek-ai/DeepSeek-OCR",
+        ] {
+            assert_eq!(task(id), None, "{id} is driven by task prompts");
+        }
+        for id in [
+            "Qwen/Qwen2.5-VL-7B-Instruct",
+            "ibm-granite/granite-docling-v2-2b",
+            "moonshotai/Kimi-K3.1-Pro",
+            "nanonets/Nanonets-OCR-s",
+        ] {
+            assert_eq!(task(id), Some(Task::Chat), "{id} ships a chat format");
+        }
+    }
+
+    #[test]
+    fn a_listing_without_the_tokenizer_config_keeps_the_pipeline_task() {
+        let mut repos = page(include_str!("fixtures/listing_vision_checkpoints.json"));
+        let florence = repos
+            .iter_mut()
+            .find(|repo| repo.id == "microsoft/Florence-2-large")
+            .unwrap();
+        florence.chat_format = None;
+        assert_eq!(classify(florence), Some(Task::Chat));
     }
 
     #[test]

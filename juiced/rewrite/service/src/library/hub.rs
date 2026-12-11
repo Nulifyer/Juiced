@@ -184,6 +184,10 @@ pub struct RepoSummary {
     pub revision: Option<String>,
     /// File names a listing reported, without sizes; `None` when it reported none.
     pub siblings: Option<Vec<String>>,
+    /// Whether the repository ships a chat format: a `chat_template` in its tokenizer config,
+    /// a `chat_template.*` file or an `encoding_*.py` chat encoder. `None` when the hub did
+    /// not report the tokenizer config and the file names.
+    pub chat_format: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -526,6 +530,10 @@ impl Hub {
                 );
             for field in EXPAND {
                 pairs.append_pair("expand[]", field);
+            }
+            // The tokenizer config tells a checkpoint that chats from one run with task prompts.
+            if listing.stream != Stream::Gguf {
+                pairs.append_pair("expand[]", "config");
             }
             if let Some(cursor) = listing.cursor {
                 pairs.append_pair("cursor", cursor);
@@ -988,8 +996,34 @@ fn summary(item: &Value) -> Option<RepoSummary> {
             .filter(|revision| valid_revision(revision))
             .map(str::to_owned),
         siblings: None,
+        chat_format: chat_format(item),
         tags,
     })
+}
+
+fn chat_format(item: &Value) -> Option<bool> {
+    let shipped = item["siblings"].as_array().map(|siblings| {
+        siblings
+            .iter()
+            .filter_map(|sibling| sibling["rfilename"].as_str())
+            .map(|path| quant::basename(path).to_ascii_lowercase())
+            .any(|name| {
+                name.starts_with("chat_template.")
+                    || (name.starts_with("encoding_") && name.ends_with(".py"))
+            })
+    });
+    let tokenizer = item["config"]["tokenizer_config"].as_object();
+    let declared = tokenizer.and_then(|config| config.get("chat_template")).is_some_and(
+        |template| match template {
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(templates) => !templates.is_empty(),
+            _ => false,
+        },
+    );
+    if declared || shipped == Some(true) {
+        return Some(true);
+    }
+    (tokenizer.is_some() && shipped.is_some()).then_some(false)
 }
 
 /// Listed file names a variant can come from, at most `maximum`.
