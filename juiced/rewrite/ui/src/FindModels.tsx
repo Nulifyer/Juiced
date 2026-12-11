@@ -432,10 +432,10 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
                 <span className="result-label">{label(entry)}{entry.kind === "checkpoint" && entry.engine && <span className="muted"> · {engineNames[entry.engine] ?? entry.engine}</span>}</span>
                 <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.modelBytes !== null ? bytes(entry.modelBytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
                 {state && percent === null && <span className="muted">{state}</span>}
-              </span> : <span className="muted result-quant">{branched ? `${item.branches!.length} ${item.branches!.length === 1 ? "bitrate" : "bitrates"} on branches` : "No downloadable files"}</span>}
+              </span> : <span className="muted result-quant">{branched ? `${item.branches!.length} ${item.branches!.length === 1 ? "bitrate" : "bitrates"} on branches` : item.adapters.length ? `${item.adapters.length === 1 ? "Adapter" : `${item.adapters.length} adapters`} for an installed model` : "No downloadable files"}</span>}
               {item.quants.length > 1 ? <button className="link-button result-count" onClick={() => pick(item, entry)}>{item.quants.length} {item.source === "flm" ? "sizes" : "quants"}</button> : <span className="result-count" />}
             </div>
-            <div className="result-action">{!entry ? branched && <Button className="row-action" aria-label={`View ${item.name}`} disabled={opening === item.repo} onClick={open}>{opening === item.repo ? "Opening…" : "View"}</Button>
+            <div className="result-action">{!entry ? (branched || item.adapters.length > 0) && <Button className="row-action" aria-label={`View ${item.name}`} disabled={opening === item.repo} onClick={open}>{opening === item.repo ? "Opening…" : "View"}</Button>
               : percent !== null ? <span className="muted result-progress" role="status">{quantWords.downloading(percent)}</span>
               : users.length ? <Button className="row-action" aria-label={`Open model ${users[0]}`} onClick={() => onOpenModel(users[0]!)}>Open model</Button>
               : direct ? <Button className="row-action" aria-label={`Download ${name}`} disabled={!online || starting !== ""} onClick={() => void start(item, entry)}>Download</Button>

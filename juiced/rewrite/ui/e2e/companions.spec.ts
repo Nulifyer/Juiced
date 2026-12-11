@@ -96,6 +96,10 @@ test("an adapter repository opens as an adapter and attaches to an installed mod
   });
   await open(browser);
   await modelsView(browser, "Discover");
+  await browser.getByRole("searchbox", { name: "Search models" }).fill("chat");
+  const row = browser.getByRole("list", { name: "Search results" }).getByRole("listitem").filter({ has: browser.getByText("Chat-Small-LoRA-GGUF", { exact: true }) });
+  await expect(row, "an adapter-only repository lists as an adapter").toContainText("Adapter for an installed model");
+  await expect(row.getByRole("button", { name: "View Chat-Small-LoRA-GGUF" })).toBeVisible();
   const detail = await openRow(browser, "Chat-Small-LoRA-GGUF");
   await expect(detail).toContainText("This file is an adapter, not a model. It attaches to an installed model such as its base model, fixture-labs/Chat-Small.");
   const section = detail.getByRole("region", { name: "Adapter" });

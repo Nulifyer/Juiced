@@ -73,15 +73,15 @@ test.describe("Discover", () => {
     await expect(atlas.getByRole("button", { name: "View Atlas-7B-GGUF Q4_K_M" })).toBeVisible();
     await expect(atlas.getByRole("button", { name: /^Download/ }), "sizes and digests come with the detail").toHaveCount(0);
     await expect(result(page, /^Untagged-Chat-GGUF$/), "a GGUF with a context length and no tag is chat").toContainText("Chat");
-    await expect(result(page, /^Flux-Mini-GGUF$/), "an image architecture is an image model").toContainText("Images");
+    await expect(result(page, /^Flux-Mini-GGUF$/), "a GGUF tagged text-to-image is an image model").toContainText("Images");
 
     const sort = page.getByRole("combobox", { name: "Sort" });
     await expect(sort).toBeEnabled();
     await expect(sort).toHaveValue("trending");
     await expect(sort.getByRole("option")).toHaveText(["Trending", "Most downloads", "Most liked", "Recently updated", "Newest"]);
     await page.getByRole("button", { name: "Show more" }).click();
-    await expect(rows).toHaveCount(23);
-    await expect(status(page), "the last page ends the list").toHaveText("23 models");
+    await expect(rows, "a browse leaves out the text-to-speech GGUF no engine runs").toHaveCount(22);
+    await expect(status(page), "the last page ends the list").toHaveText("22 models");
     await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
     expect(sent.at(-1)!.get("cursor"), "the hub's cursor").toBe("from-12");
 
