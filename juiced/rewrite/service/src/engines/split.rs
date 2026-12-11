@@ -1,7 +1,10 @@
 //! Split GGUF models. llama.cpp opens the first part and derives every other part's file name
 //! from it, so the names must keep the exact `-00001-of-00003.gguf` spelling.
 
-use std::{fs::File, path::Path};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
 
 /// Artifact sets hold at most 64 members, and one may be a projector.
 pub const MAXIMUM_PARTS: u32 = 63;
@@ -30,6 +33,39 @@ pub fn parse(name: &str) -> Option<(&str, u32, u32)> {
 
 pub fn name(prefix: &str, part: u32, parts: u32) -> String {
     format!("{prefix}-{part:05}-of-{parts:05}.gguf")
+}
+
+/// Links a stored split model into `directory` under the part names llama.cpp derives from
+/// the first part, since stored parts are named by digest. Returns the first part's link, or
+/// `None` unless `primary` and `shards` are exactly parts 1 to N of one N-part model.
+pub fn link_parts<'a>(
+    primary: &str,
+    model: &Path,
+    shards: impl IntoIterator<Item = (&'a str, &'a Path)>,
+    directory: &Path,
+) -> Option<PathBuf> {
+    let (_, first, parts) = parse(primary)?;
+    if first != 1 {
+        return None;
+    }
+    let link = |part: u32, target: &Path| {
+        let link = directory.join(name("model", part, parts));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &link).ok()?;
+        #[cfg(not(unix))]
+        std::fs::hard_link(target, &link).ok()?;
+        Some(link)
+    };
+    let model = link(1, model)?;
+    let mut linked = 1;
+    for (shard, target) in shards {
+        match parse(shard) {
+            Some((_, part, total)) if total == parts && part > 1 => link(part, target)?,
+            _ => return None,
+        };
+        linked += 1;
+    }
+    (linked == parts).then_some(model)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +114,54 @@ pub fn is_table(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_parts_link_under_part_names_only_when_complete() {
+        let store = tempfile::tempdir().unwrap();
+        let stored: Vec<PathBuf> = (1..=3)
+            .map(|part| {
+                let path = store.path().join(format!("artifact-{part}.bin"));
+                std::fs::write(&path, [part as u8]).unwrap();
+                path
+            })
+            .collect();
+        let shards = [
+            ("Big-Q4-00003-of-00003.gguf", stored[2].as_path()),
+            ("Big-Q4-00002-of-00003.gguf", stored[1].as_path()),
+        ];
+        let links = tempfile::tempdir().unwrap();
+        let model = link_parts(
+            "Big-Q4-00001-of-00003.gguf",
+            &stored[0],
+            shards,
+            links.path(),
+        )
+        .unwrap();
+        assert_eq!(model, links.path().join("model-00001-of-00003.gguf"));
+        for part in 1..=3u8 {
+            let link = links.path().join(name("model", part.into(), 3));
+            assert_eq!(std::fs::read(link).unwrap(), [part]);
+        }
+        for (primary, shards) in [
+            ("Big-Q4-00001-of-00003.gguf", &shards[..1]),
+            ("Big-Q4-00002-of-00003.gguf", &shards[..]),
+            ("Big-Q4.gguf", &shards[..]),
+            (
+                "Big-Q4-00001-of-00003.gguf",
+                &[
+                    shards[0],
+                    ("Big-Q4-00002-of-00004.gguf", stored[1].as_path()),
+                ][..],
+            ),
+        ] {
+            let links = tempfile::tempdir().unwrap();
+            assert_eq!(
+                link_parts(primary, &stored[0], shards.iter().copied(), links.path()),
+                None,
+                "{primary} {shards:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_part_holding_only_the_per_layer_table_is_a_table() {

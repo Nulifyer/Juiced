@@ -147,6 +147,56 @@ fn managed_companions(worker: Option<&Worker>) -> Vec<(String, ArtifactRole, Pat
         .unwrap_or_default()
 }
 
+/// The model file `llama-fit-params` opens. llama.cpp finds a split model's other parts from
+/// the first part's name, so a stored split model is linked under part names as its launch
+/// is; the stored path keys the cache so the temporary links do not defeat it.
+pub(super) struct ProbeModel {
+    stored: PathBuf,
+    opened: PathBuf,
+    _links: Option<tempfile::TempDir>,
+}
+
+impl ProbeModel {
+    pub(super) fn stored(path: &Path) -> Self {
+        Self {
+            stored: path.to_owned(),
+            opened: path.to_owned(),
+            _links: None,
+        }
+    }
+
+    fn of(spec: &ModelSpec, worker: Option<&Worker>) -> Result<Self, &'static str> {
+        let unlinked = Self::stored(&spec.model_file);
+        let Some(artifact) = worker.and_then(|worker| worker._artifact.as_ref()) else {
+            return Ok(unlinked);
+        };
+        let companions = artifact.companions();
+        let mut shards = companions
+            .iter()
+            .filter(|(_, role, _)| *role == ArtifactRole::WeightShard)
+            .map(|(name, _, path)| (*name, *path))
+            .peekable();
+        if shards.peek().is_none() {
+            return Ok(unlinked);
+        }
+        let links = tempfile::Builder::new()
+            .prefix("juiced-fit-")
+            .tempdir()
+            .map_err(|_| "fit_params_split")?;
+        let opened = artifact
+            .primary_name()
+            .and_then(|primary| {
+                crate::engines::split::link_parts(primary, artifact.path(), shards, links.path())
+            })
+            .ok_or("fit_params_split")?;
+        Ok(Self {
+            opened,
+            _links: Some(links),
+            ..unlinked
+        })
+    }
+}
+
 /// The launch arguments with each `{member:NAME}` replaced by that companion's path, so
 /// `llama-fit-params` loads the files the launch loads (a per-layer table given with `--ple`).
 fn with_member_paths(spec: &ModelSpec, worker: Option<&Worker>, args: &[String]) -> Vec<String> {
@@ -476,16 +526,23 @@ async fn run_fit_params(bundle: &BundleSpec, args: &[String]) -> Result<String, 
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
+fn path_text(path: &Path) -> Result<&str, &'static str> {
+    path.to_str().ok_or("fit_params_path_encoding")
+}
+
 /// Runs the runtime's own `llama-fit-params` for the planned launch without loading weights.
 pub(super) async fn fit_probe(
     bundle: &BundleSpec,
-    model: &Path,
+    model: &ProbeModel,
     launch_args: &[String],
 ) -> Result<Vec<FitDevice>, &'static str> {
     fit_executable(bundle).ok_or("fit_params_unavailable")?;
-    let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
-    let args = memory::fit_arguments(launch_args, model_text);
-    let key = fit_key(bundle, model, &args);
+    let key = fit_key(
+        bundle,
+        &model.stored,
+        &memory::fit_arguments(launch_args, path_text(&model.stored)?),
+    );
+    let args = memory::fit_arguments(launch_args, path_text(&model.opened)?);
     if let Some(devices) = fit_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -519,14 +576,17 @@ fn placement_cache() -> &'static PlacementCache {
 /// free now.
 pub(super) async fn placement_probe(
     bundle: &BundleSpec,
-    model: &Path,
+    model: &ProbeModel,
     launch_args: &[String],
     companion_bytes: u64,
 ) -> Result<memory::FitPlacement, &'static str> {
     fit_executable(bundle).ok_or("fit_params_unavailable")?;
-    let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
-    let args = memory::placement_arguments(launch_args, model_text, companion_bytes);
-    let key = fit_key(bundle, model, &args);
+    let key = fit_key(
+        bundle,
+        &model.stored,
+        &memory::placement_arguments(launch_args, path_text(&model.stored)?, companion_bytes),
+    );
+    let args = memory::placement_arguments(launch_args, path_text(&model.opened)?, companion_bytes);
     if let Some((stored, placement)) = placement_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -736,13 +796,18 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
             },
             Some(bundle),
         ) => placement_outcome(
-            placement_probe(
-                bundle,
-                &spec.model_file,
-                &with_member_paths(spec, worker, &args),
-                companion_bytes,
-            )
-            .await,
+            match ProbeModel::of(spec, worker) {
+                Ok(model) => {
+                    placement_probe(
+                        bundle,
+                        &model,
+                        &with_member_paths(spec, worker, &args),
+                        companion_bytes,
+                    )
+                    .await
+                }
+                Err(code) => Err(code),
+            },
             layers,
         ),
     }
@@ -891,6 +956,7 @@ impl Manager {
             &args,
             &launch_plan(spec, &args, &resolved.applied, &read.0),
         );
+        let model = ProbeModel::of(spec, Some(&worker));
         let placement = match (
             placement_plan(spec, Some(&worker), &read, gpu),
             spec.execution_profile.runtime_bundle(),
@@ -898,13 +964,18 @@ impl Manager {
             _ if query.gpu_layers.is_some() => Placement::NotApplicable,
             (PlacementPlan::Skip(placement), _) => placement,
             (PlacementPlan::Probe { layers, .. }, Some(bundle)) => placement_outcome(
-                placement_probe(
-                    bundle,
-                    &spec.model_file,
-                    &with_member_paths(spec, Some(&worker), &args),
-                    margin,
-                )
-                .await,
+                match &model {
+                    Ok(model) => {
+                        placement_probe(
+                            bundle,
+                            model,
+                            &with_member_paths(spec, Some(&worker), &args),
+                            margin,
+                        )
+                        .await
+                    }
+                    Err(code) => Err(*code),
+                },
                 layers,
             ),
             (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
@@ -937,13 +1008,17 @@ impl Manager {
         let estimate = formula(&plan);
         let mut warnings = Vec::new();
         let (breakdown, source, devices) = match spec.execution_profile.runtime_bundle() {
-            Some(bundle) => match fit_probe(
-                bundle,
-                &spec.model_file,
-                &with_member_paths(spec, Some(&worker), &args),
-            )
-            .await
-            {
+            Some(bundle) => match match &model {
+                Ok(model) => {
+                    fit_probe(
+                        bundle,
+                        model,
+                        &with_member_paths(spec, Some(&worker), &args),
+                    )
+                    .await
+                }
+                Err(code) => Err(*code),
+            } {
                 Ok(devices) => (
                     memory::with_fit(&estimate, &devices),
                     "llama-fit-params",
@@ -1514,10 +1589,11 @@ mod tests {
         .map(str::to_owned)
         .into();
         let started = Instant::now();
-        let devices = fit_probe(&bundle, &model, &args).await.unwrap();
+        let probe = ProbeModel::stored(&model);
+        let devices = fit_probe(&bundle, &probe, &args).await.unwrap();
         let first = started.elapsed();
         let started = Instant::now();
-        assert_eq!(fit_probe(&bundle, &model, &args).await.unwrap(), devices);
+        assert_eq!(fit_probe(&bundle, &probe, &args).await.unwrap(), devices);
         let cached = started.elapsed();
         assert!(cached < first);
         let (declared, shape) = read_shape(&model).unwrap();

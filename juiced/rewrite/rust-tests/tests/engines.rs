@@ -1397,6 +1397,51 @@ async fn uploaded_split_parts_and_projector_add_as_one_vision_model() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn the_fit_preview_opens_a_stored_split_model_by_its_part_names() {
+    // Like llama.cpp, the fake finds part 2 from part 1's name, so a digest-named file fails.
+    let fit_params: &[u8] = b"#!/bin/sh
+while [ $# -gt 0 ]; do [ \"$1\" = -m ] && model=\"$2\"; shift; done
+case \"$model\" in *-00001-of-00002.gguf) ;; *) exit 1 ;; esac
+[ -e \"${model%-00001-of-00002.gguf}-00002-of-00002.gguf\" ] || exit 1
+echo 'Host 1 2048 512'
+";
+    let server = engine_server_from(
+        metadata_gguf(2048),
+        &[("llama-fit-params", fit_params)],
+        |_| {},
+    )
+    .await;
+    install_llama(&server).await;
+    let mut parts = Vec::new();
+    for part in 1..=2 {
+        let name = format!("Pair-Q4_0-{part:05}-of-00002.gguf");
+        let (status, uploaded) = upload_file(&server, &name, &split_part(part, 2)).await;
+        assert_eq!(status, StatusCode::OK, "{uploaded}");
+        parts.push(uploaded["artifact"].as_str().unwrap().to_owned());
+    }
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"parts": parts, "policy": "on-demand"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let id = added["model"]["id"].as_str().unwrap();
+    let (status, fit) = server
+        .json(
+            Method::GET,
+            &format!("/v1/models/{id}/fit"),
+            None,
+            Some(ADMIN_KEY),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fit}");
+    assert_eq!(fit["source"], "llama-fit-params", "{fit}");
+    assert_eq!(fit["devices"][0]["device"], "Host");
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn linked_split_models_find_their_parts_and_projector_in_place() {
     let imports = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(imports.path()).unwrap();
