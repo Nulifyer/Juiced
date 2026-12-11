@@ -24,6 +24,8 @@ pub(super) struct JobStatus {
     finished_at_unix_ms: Option<u64>,
     /// Models moved onto the new build from the builds it updates.
     moved_models: Vec<String>,
+    /// Models that stayed on their build, with the reason.
+    skipped_models: Vec<Value>,
 }
 
 pub(super) struct EngineJob {
@@ -66,6 +68,7 @@ impl EngineJob {
             "digest_source": status.digest_source, "package": status.package,
             "error": status.error, "started_at_unix_ms": self.started_at_unix_ms,
             "moved_models": status.moved_models,
+            "skipped_models": status.skipped_models,
             "finished_at_unix_ms": status.finished_at_unix_ms,
         })
     }
@@ -134,6 +137,7 @@ impl EngineJobs {
                 ),
                 finished_at_unix_ms: None,
                 moved_models: Vec::new(),
+                skipped_models: Vec::new(),
             }),
         });
         while jobs.len() >= RETAINED_JOBS {
@@ -498,6 +502,7 @@ impl Manager {
             if let Ok(package) = &result {
                 manager.engine_updated(running.build.engine, running.build.backend);
                 let mut moved = Vec::new();
+                let mut skipped = Vec::new();
                 for from_package in previous.iter().filter(|previous| *previous != package) {
                     if let Ok(reply) = manager
                         .switch_engine_models(EngineSwitch {
@@ -513,9 +518,13 @@ impl Manager {
                                 .flatten()
                                 .filter_map(|model| model.as_str().map(str::to_owned)),
                         );
+                        skipped.extend(reply["skipped"].as_array().into_iter().flatten().cloned());
                     }
                 }
-                running.update(|status| status.moved_models = moved);
+                running.update(|status| {
+                    status.moved_models = moved;
+                    status.skipped_models = skipped;
+                });
                 manager.resume_native_adoption();
                 manager.retry_local_models();
             }
@@ -1854,21 +1863,11 @@ impl Manager {
         let mut skipped = Vec::new();
         for id in models {
             let result = async {
-                let selection = self.runtime_selection(&id).await?;
-                if selection["worker_in_use"] == true {
-                    self.unload(&id).await?;
-                }
                 let revision = self.runtime_selection(&id).await?["revision"]
                     .as_u64()
                     .unwrap_or_default();
-                self.set_runtime_selection(
-                    id.clone(),
-                    revision,
-                    super::RuntimeChange::Promote {
-                        package: request.to_package.clone(),
-                    },
-                )
-                .await
+                self.move_runtime(id.clone(), revision, request.to_package.clone())
+                    .await
             }
             .await;
             match result {

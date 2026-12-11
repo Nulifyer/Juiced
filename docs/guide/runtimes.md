@@ -52,8 +52,9 @@ release.
    engine to see the release date, a link to its release notes, and the version
    this Juiced release was tested with.
 3. Select **Update**. Juiced installs the new release beside the old one and moves
-   the models on the old build to it. Models that are serving a request stay
-   where they are; move them later from the engine's details.
+   the models on the old build to it. A loaded or Hot model restarts on the new
+   build. Models that are serving a request stay where they are; move them later
+   from the engine's details.
 4. If the new release misbehaves, select **Move models** on the old build in the
    engine's details, or **Install tested** to install the tested version.
    Remove the build you no longer want once no model uses it.

@@ -205,11 +205,39 @@ impl Manager {
         expected_revision: u64,
         change: RuntimeChange,
     ) -> Result<serde_json::Value, ApiError> {
+        self.publish_runtime_change(id, expected_revision, change, false)
+            .await
+    }
+
+    /// Moves a model to another installed build. A loaded or Hot worker idle of requests is
+    /// stopped, moved and started again on the new build.
+    pub(super) async fn move_runtime(
+        self: &Arc<Self>,
+        id: String,
+        expected_revision: u64,
+        package: String,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.publish_runtime_change(
+            id,
+            expected_revision,
+            RuntimeChange::Promote { package },
+            true,
+        )
+        .await
+    }
+
+    async fn publish_runtime_change(
+        self: &Arc<Self>,
+        id: String,
+        expected_revision: u64,
+        change: RuntimeChange,
+        restart: bool,
+    ) -> Result<serde_json::Value, ApiError> {
         let mut activity = self.publications.begin()?;
         activity.manager = Some(Arc::downgrade(self));
         let manager = self.clone();
         tokio::spawn(async move {
-            let result = manager.change_runtime_selection(&id, expected_revision, change).await;
+            let result = manager.change_runtime_selection(&id, expected_revision, change, restart).await;
             activity.finish();
             result
         }).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "runtime_revision_interrupted", "Runtime revision publication was interrupted. Refresh the saved model before retrying."))?
@@ -220,9 +248,10 @@ impl Manager {
         id: &str,
         expected_revision: u64,
         change: RuntimeChange,
+        restart: bool,
     ) -> Result<serde_json::Value, ApiError> {
         let worker = self.worker(id)?;
-        let state = worker.state.clone().lock_owned().await;
+        let mut state = worker.state.clone().lock_owned().await;
         self.ensure_registered(&worker)?;
         if state.revision != expected_revision {
             return Err(ApiError::new(
@@ -242,7 +271,17 @@ impl Manager {
                 "Runtime changes require a local concrete adapter without native-owned settings or a protected resource binding.",
             ));
         }
-        if state.running.is_some()
+        if restart {
+            Self::reap(&mut state);
+            if worker.active.load(Ordering::Acquire) != 0 {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "worker_busy",
+                    "Active requests are using this worker. Move it after they finish.",
+                ));
+            }
+            Self::process_available(&worker, state.running.is_some())?;
+        } else if state.running.is_some()
             || worker.preparing.load(Ordering::Acquire)
             || worker.active.load(Ordering::Acquire) != 0
             || self.processes.snapshot(id).is_some()
@@ -308,17 +347,42 @@ impl Manager {
             &self.processes,
             Some(worker.slots.clone()),
         )?;
-        let outcome = self
+        let policy = state.policy;
+        let stopped = state.running.is_some();
+        if let Some(run) = state.running.as_mut() {
+            if let Err(error) = run.child.stop().await {
+                state.error = Some("worker_cleanup_pending");
+                Self::publish(&worker, &state);
+                return Err(super::process_error(error));
+            }
+            state.running = None;
+            state.error = None;
+            Self::publish(&worker, &state);
+        }
+        let previous = worker.clone();
+        let outcome = match self
             .publish_configuration(
                 config,
                 next,
                 publication::Effect::Replace {
                     previous: worker,
                     state,
-                    replacement,
+                    replacement: replacement.clone(),
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if stopped {
+                    let _ = self.restart_worker(&previous).await;
+                }
+                return Err(error);
+            }
+        };
+        if restart && (stopped || policy == Policy::Hot) {
+            let _ = self.restart_worker(&replacement).await;
+        }
         if outcome.warning {
             self.verify_storage().await?;
             return Err(ApiError::new(

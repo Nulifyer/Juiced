@@ -2449,6 +2449,15 @@ async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() 
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{added}");
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.hot","policy":"hot"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let (status, loaded) = server.post("load", json!({"model":"user.hot"})).await;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
 
     for prefix in PREFIXES {
         let response = server
@@ -2506,9 +2515,26 @@ async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() 
     let job = wait_for_job(&server, update["job"]["id"].as_str().unwrap()).await;
     assert_eq!(job["state"], "complete", "{job}");
     assert_eq!(job["tag"], LLAMA_NEWER_TAG);
-    assert_eq!(job["moved_models"], json!(["user.fixture"]));
+    assert_eq!(
+        job["moved_models"],
+        json!(["user.fixture", "user.hot"]),
+        "{job}"
+    );
+    assert_eq!(job["skipped_models"], json!([]), "{job}");
     let newer = job["package"].as_str().unwrap().to_owned();
     assert_ne!(newer, tested);
+    let (status, hot) = server
+        .json(
+            Method::GET,
+            "/v1/models/user.hot/runtime",
+            None,
+            Some(ADMIN_KEY),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{hot}");
+    assert_eq!(hot["current"], newer);
+    assert_eq!(hot["policy"], "hot");
+    assert_eq!(hot["worker_in_use"], true, "{hot}");
 
     let document = engines(&server, "/v1").await;
     assert_eq!(
@@ -2527,7 +2553,10 @@ async fn upstream_updates_install_beside_the_tested_build_and_take_its_models() 
     assert_eq!(models(&newer)[0]["model"], "user.fixture");
     assert_eq!(
         models(&tested),
-        json!([{"model": "user.fixture", "selection": "previous"}])
+        json!([
+            {"model": "user.fixture", "selection": "previous"},
+            {"model": "user.hot", "selection": "previous"}
+        ])
     );
     let reply = server
         .post(
