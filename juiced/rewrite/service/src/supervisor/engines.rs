@@ -1878,32 +1878,33 @@ impl Manager {
         let mut skipped = Vec::new();
         let mut restart_failed = Vec::new();
         for id in models {
-            let mut result = Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "worker_busy",
-                "The model stayed busy, so it keeps its build. Move it later.",
-            ));
-            for _ in 0..MOVE_BUSY_ATTEMPTS {
+            let mut attempts = 0;
+            let result = loop {
+                attempts += 1;
                 let revision = match self.runtime_selection(&id).await {
                     Ok(selection) => selection["revision"].as_u64().unwrap_or_default(),
-                    Err(error) => {
-                        result = Err(error);
-                        break;
-                    }
+                    Err(error) => break Err(error),
                 };
-                result = self
+                match self
                     .move_runtime(id.clone(), revision, request.to_package.clone())
-                    .await;
-                match &result {
+                    .await
+                {
                     Err(error)
                         if matches!(error.code, "worker_busy" | "preparation_pending")
                             && !self.shutting_down.load(Ordering::Acquire) =>
                     {
+                        if attempts == MOVE_BUSY_ATTEMPTS {
+                            break Err(ApiError::new(
+                                StatusCode::CONFLICT,
+                                "worker_busy",
+                                "The model stayed busy, so it keeps its build. Move it later.",
+                            ));
+                        }
                         tokio::time::sleep(MOVE_BUSY_RETRY).await;
                     }
-                    _ => break,
+                    other => break other,
                 }
-            }
+            };
             match result {
                 Ok(view) => {
                     if let Some(error) = view.get("restart_error") {
