@@ -462,6 +462,23 @@ pub fn newer(build: &Build, listing: &Listing) -> Option<Update> {
     }
 }
 
+/// Whether release `candidate` is later than `installed` in the same series: tags of the same
+/// shape compare their version numbers in order. `None` when they cannot be compared.
+pub fn later(candidate: &str, installed: &str) -> Option<bool> {
+    if shape(candidate) != shape(installed) {
+        return None;
+    }
+    // Commit hashes do not order releases, so only the version numbers count.
+    let numbers = |tag: &str| -> Vec<u64> {
+        variables(tag)
+            .into_iter()
+            .flat_map(|range| tag[range].split('.').map(str::to_owned).collect::<Vec<_>>())
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    };
+    Some(numbers(candidate) > numbers(installed))
+}
+
 /// Whether `update` is a different release than the one `build` installs.
 pub fn differs(build: &Build, update: &Update) -> bool {
     update.tag != release_tag(build)
@@ -629,6 +646,22 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn later_compares_releases_of_one_series_only() {
+        assert_eq!(later("llama.cpp-b13146", "llama.cpp-b13046"), Some(true));
+        assert_eq!(later("llama.cpp-b13046", "llama.cpp-b13146"), Some(false));
+        assert_eq!(later("llama.cpp-b13046", "llama.cpp-b13046"), Some(false));
+        assert_eq!(
+            later("whisper.cpp-v1.10.0", "whisper.cpp-v1.9.6"),
+            Some(true)
+        );
+        assert_eq!(later("ik_llama.cpp-b5407", "llama.cpp-b13046"), None);
+        assert_eq!(
+            later("master-1213-4e1f8e1", "master-1204-682da3a"),
+            Some(true)
+        );
     }
 
     #[test]

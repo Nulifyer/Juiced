@@ -20,6 +20,7 @@ import { notify } from "./toast";
 import { useResource } from "./useResource";
 import { modelEngine, parseEngines } from "./engines";
 import type { LocalInventory } from "./localLibraryData";
+import { EngineSupportNotice, MemoryRefusal, forcedNote } from "./LoadProblem";
 
 export type Mutate = (path: string, body: unknown, success: string) => Promise<boolean>;
 
@@ -38,6 +39,7 @@ function workerFailure(code: string): string {
   if (code === "resident_budget") return "Memory is full and every loaded model is Hot or busy. Unload one, then retry.";
   if (code === "missing_weights") return "The model file is missing on the server.";
   if (code === "worker_exited") return "The engine exited. Review its launch configuration, then retry loading.";
+  if (code === "engine_unsupported_model") return "This engine build can't run this model. A newer build may. The engine log has the details.";
   return "The worker needs attention. Review its current state before retrying.";
 }
 
@@ -331,7 +333,10 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
         if (event.key === "End") { event.preventDefault(); pick(tabs.length - 1); }
       }}>{tabs.map(([id, label, changed]) => <button key={id} role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{label}{changed && <span className="tab-dot" aria-label="unsaved" />}</button>)}</div>
         <Switch checked={advanced} label="Show advanced settings" onChange={(next) => { setAdvanced(next); writeLocal("juiced.rewrite.inspectorAdvanced", next ? "1" : ""); }}>Advanced</Switch></div>
-      {model.error && <p className={["request_termination_unconfirmed", "state_termination_unconfirmed"].includes(model.error) ? "inline-warning" : "inline-error"} role="alert">{workerFailure(model.error)}</p>}
+      {model.engine_support && !model.loaded ? <EngineSupportNotice model={model} support={model.engine_support} client={client} online={online} busy={busy || dirty} mutate={mutate} onChanged={onChanged} onOpenEngine={onOpenEngine} />
+        : model.error === "resident_budget" ? <MemoryRefusal model={model} online={online} busy={busy || dirty} mutate={mutate} message={workerFailure(model.error)} />
+        : model.error && <p className={["request_termination_unconfirmed", "state_termination_unconfirmed"].includes(model.error) ? "inline-warning" : "inline-error"} role="alert">{workerFailure(model.error)}</p>}
+      {forcedNote(model) && <p className="inline-warning">{forcedNote(model)}</p>}
       <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" hidden={tab !== "overview"}>
       <section className="inspector-section"><span className="field-label" id="policy-label">Loading policy</span>
         <div className="segmented wide" role="radiogroup" aria-labelledby="policy-label">{(["hot", "on-demand", "disabled"] as Policy[]).map((policy) => <button key={policy} role="radio" aria-checked={model.policy === policy} disabled={busy || !online || dirty || (policy === "disabled" && model.active_requests > 0)} title={policy === "disabled" && model.active_requests > 0 ? "Requests are still running on this model" : policy === "disabled" && model.loaded ? "Disabling also unloads the model" : undefined} onClick={() => setPolicy(mutate, model, policy, client)}>{policyNames[policy]}</button>)}</div>

@@ -30,6 +30,17 @@ export type Model = {
   loading_started_unix_ms?: number;
   /** How long the last successful load on this engine took. */
   last_load_ms?: number;
+  /** Present while a load the operator forced past a prediction runs. */
+  forced_load?: ForcedLoad;
+  /** This model's engine build refused its architecture before, with what to do about it. */
+  engine_support?: EngineSupport;
+};
+export type ForcedLoad = { reasons: string[]; reservation_bytes: number; free_bytes: number; forced_at_unix_ms: number };
+export type EngineSupport = {
+  engine: string; display: string; backend: string | null; package: string; version: string | null; architecture: string | null;
+  kind: string; detail: string; log_line: string; model: string; failed_at_unix_ms: number; message: string;
+  update: { tag: string; tested: boolean } | null; tested_tag: string | null; updates_checked: boolean;
+  alternatives: { engine: string; display: string; installed: boolean }[];
 };
 export type SessionCache = { path: string; key: string | null; slot: number; restore_ms?: number; saved_previous: boolean };
 export type RequestRecord = {
@@ -174,6 +185,22 @@ function parseRuntimeControl(value: unknown): RuntimeControlMemory | undefined {
   return value as RuntimeControlMemory;
 }
 
+const text = (value: unknown) => typeof value === "string";
+const optionalText = (value: unknown) => value === null || typeof value === "string";
+
+/** Drops an engine refusal or forced-load record the console can't read, keeping the model. */
+export function cleanPredictions(model: Model): Model {
+  const support = model.engine_support as unknown as Record<string, unknown> | undefined;
+  const update = support?.update as Record<string, unknown> | null | undefined;
+  const supportValid = !!support && typeof support === "object" && text(support.engine) && text(support.display) && text(support.message) && text(support.kind) && optionalText(support.backend) && optionalText(support.version) && optionalText(support.tested_tag) && typeof support.updates_checked === "boolean"
+    && (update === null || (!!update && text(update.tag) && typeof update.tested === "boolean"))
+    && Array.isArray(support.alternatives) && support.alternatives.every((other) => other && text(other.engine) && text(other.display) && typeof other.installed === "boolean");
+  const forced = model.forced_load as unknown as Record<string, unknown> | undefined;
+  const forcedValid = !!forced && Array.isArray(forced.reasons) && forced.reasons.every(text) && Number.isSafeInteger(forced.reservation_bytes) && Number.isSafeInteger(forced.free_bytes);
+  const { engine_support: _support, forced_load: _forced, ...rest } = model;
+  return { ...rest, ...(supportValid ? { engine_support: model.engine_support } : {}), ...(forcedValid ? { forced_load: model.forced_load } : {}) };
+}
+
 export function parseSnapshot(catalog: unknown, state: unknown, requests: unknown): Snapshot {
   const c = catalog as { schema_version?: unknown; data?: unknown };
   const s = state as { schema_version?: unknown; implementation?: unknown; version?: unknown; resources?: Resources; release?: unknown };
@@ -198,7 +225,7 @@ export function parseSnapshot(catalog: unknown, state: unknown, requests: unknow
   }
   const control = parseCacheControl(s.resources.cache_control_memory);
   const runtime = parseRuntimeControl(s.resources.runtime_control_memory);
-  return { models: c.data, resources: { ...s.resources, ...(control ? { cache_control_memory: control } : {}), ...(runtime ? { runtime_control_memory: runtime } : {}) }, version: s.version, release: parseRelease(s.release), requests: r.data };
+  return { models: c.data.map(cleanPredictions), resources: { ...s.resources, ...(control ? { cache_control_memory: control } : {}), ...(runtime ? { runtime_control_memory: runtime } : {}) }, version: s.version, release: parseRelease(s.release), requests: r.data };
 }
 
 export function normalizeBase(value: string): string {

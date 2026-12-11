@@ -25,13 +25,20 @@ device_groups() {
     printf '%s' "$found"
 }
 
+# The tightest cgroup v2 memory.max from this process's group up to the namespace root: a
+# private cgroup namespace shows "0::/", a host namespace shows the full path.
 memory_bytes() {
     bytes=$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024))
-    limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)
-    case "$limit" in
-        "" | max | *[!0-9]*) ;;
-        *) [ "$limit" -lt "$bytes" ] && bytes=$limit ;;
-    esac
+    group=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+    while :; do
+        limit=$(cat "/sys/fs/cgroup${group}/memory.max" 2>/dev/null || true)
+        case "$limit" in
+            "" | max | *[!0-9]*) ;;
+            *) [ "$limit" -lt "$bytes" ] && bytes=$limit ;;
+        esac
+        case "$group" in "" | /) break ;; esac
+        group=${group%/*}
+    done
     printf '%s' "$bytes"
 }
 

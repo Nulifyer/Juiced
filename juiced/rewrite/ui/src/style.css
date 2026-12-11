@@ -224,6 +224,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice.success { color: var(--good); background: var(--good-bg); }
 .inline-error, .inline-warning { font-size: .8rem; margin-top: 12px; }
 .inline-error { color: var(--bad); }
+.load-problem { margin-top: 12px; }
+.load-problem > p { margin: 0 0 8px; }
+.load-problem .action-row { align-items: center; }
+.load-problem-log { margin-top: 8px; font-size: .75rem; }
+.load-problem-log code { display: block; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inline-warning { color: var(--warning); }
 .policy-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .policy-lane { background: var(--chrome); border: 1px solid var(--border); border-radius: 6px; padding: 12px; min-width: 0; }

@@ -126,6 +126,14 @@ struct ModelAction {
     model: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadAction {
+    model: String,
+    #[serde(default)]
+    load_anyway: bool,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pending registrations and download jobs.
 
@@ -1485,8 +1493,9 @@ pub(crate) async fn delete_model(manager: &Arc<Manager>, name: &str) -> Result<V
     Ok(body)
 }
 
-const LOAD_KEYS: [&str; 6] = [
+const LOAD_KEYS: [&str; 7] = [
     "model_name",
+    "load_anyway",
     "pinned",
     "save_options",
     "ctx_size",
@@ -1630,10 +1639,10 @@ pub(crate) async fn native_load(
     let reply: Result<Response, Response> = async move {
         let body = body_value(&bytes).map_err(IntoResponse::into_response)?;
         if body.get("model_name").is_none() {
-            let action: ModelAction = decode(body).map_err(IntoResponse::into_response)?;
+            let action: LoadAction = decode(body).map_err(IntoResponse::into_response)?;
             return state
                 .manager
-                .load(&action.model)
+                .load_with(&action.model, action.load_anyway)
                 .await
                 .map(|view| Json(json!(view)).into_response())
                 .map_err(IntoResponse::into_response);
@@ -1706,7 +1715,19 @@ async fn load_model(manager: &Arc<Manager>, name: &str, request: &Map<String, Va
                 .await
                 .map_err(reject)?;
         }
-        let loaded = manager.load(&id).await;
+        let load_anyway = match request.get("load_anyway") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "load_anyway must be true or false.",
+                )
+                .into_response());
+            }
+        };
+        let loaded = manager.load_with(&id, load_anyway).await;
         let mut view = loaded.map_err(reject)?;
         match request.get("pinned").and_then(Value::as_bool) {
             Some(true) if view.policy != Policy::Hot => {

@@ -20,6 +20,8 @@ const messages: Record<string, string> = {
   artifact_io: "Storage failed on the server. Check its disk, then retry.",
   artifact_persistence: "Storage failed on the server. Check its disk, then retry.",
   storage_root_unavailable: "A storage folder moved or disappeared. Restore it, then retry.",
+  engine_unsupported_model: "This engine build can't run the model. Open the model to update the engine.",
+  resident_budget: "The model doesn't fit the memory budget by Juiced's estimate. Open the model to load it anyway.",
 };
 
 export const codeMessage = (code: string): string | undefined => messages[code];

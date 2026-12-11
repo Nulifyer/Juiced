@@ -496,6 +496,7 @@ impl Manager {
         tokio::spawn(async move {
             let result = manager.run_install(&running, policy, expected).await;
             if let Ok(package) = &result {
+                manager.engine_updated(running.build.engine, running.build.backend);
                 let mut moved = Vec::new();
                 for from_package in previous.iter().filter(|previous| *previous != package) {
                     if let Ok(reply) = manager

@@ -546,6 +546,27 @@ mod linux {
                     if limit.is_some() && used.is_none() {
                         return Err(Failure::Invalid);
                     }
+                    // Page cache the kernel drops under pressure is charged to the group, so
+                    // mapped model files would otherwise read as used memory.
+                    let reclaimable = if limit.is_some() {
+                        reader
+                            .read(directory, "memory.stat", MAXIMUM_FILE_BYTES)
+                            .ok()
+                            .and_then(|stat| {
+                                let key = if v2 {
+                                    "inactive_file "
+                                } else {
+                                    "total_inactive_file "
+                                };
+                                stat.lines()
+                                    .take(MAXIMUM_LINES)
+                                    .find_map(|line| line.strip_prefix(key).and_then(number))
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let used = used.map(|used| used.saturating_sub(reclaimable));
                     observation.constraints.push(Constraint {
                         limit_bytes: limit,
                         used_bytes: used,
@@ -790,6 +811,22 @@ mod tests {
         assert_eq!(fixture.tree(), before);
         assert!(sample.files_read >= 6);
         assert!(sample.bytes_read > 0);
+    }
+
+    #[test]
+    fn droppable_page_cache_under_a_cgroup_limit_counts_as_free() {
+        let fixture = Fixture::new();
+        fixture.v2("/", "/");
+        fixture.scope("", "200000", "150000");
+        fixture.write(
+            "sys/fs/cgroup/memory.stat",
+            "anon 30000\nfile 120000\nactive_file 20000\ninactive_file 100000\n",
+        );
+        let sample = fixture.read();
+        assert_eq!(sample.constraints[0].used_bytes, Some(50000));
+        assert_eq!(sample.available_bytes(), Some(150000));
+        fixture.write("sys/fs/cgroup/memory.stat", "inactive_file 900000\n");
+        assert_eq!(fixture.read().available_bytes(), Some(200000));
     }
 
     #[test]

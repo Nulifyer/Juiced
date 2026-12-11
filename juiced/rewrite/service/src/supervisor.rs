@@ -39,6 +39,7 @@ mod companion_sets;
 mod discovery;
 pub use artifact_revision::ArtifactRevisionChange;
 pub(crate) use discovery::{Discovered, loaded_entry, model_type, revision as catalog_revision};
+mod engine_support;
 mod engine_updates;
 pub use engine_updates::EngineUpdateCheck;
 mod engines;
@@ -126,6 +127,22 @@ impl Budget {
             budget: Some(self.clone()),
             bytes,
         })
+    }
+}
+
+impl Budget {
+    /// Reserves past the limit for a load the operator forced; later loads see the budget full.
+    fn reserve_over(self: &Arc<Self>, bytes: u64) -> Reservation {
+        self.used.fetch_add(bytes, Ordering::AcqRel);
+        Reservation {
+            budget: (bytes > 0).then(|| self.clone()),
+            bytes,
+        }
+    }
+
+    fn free(&self) -> u64 {
+        self.limit()
+            .saturating_sub(self.used.load(Ordering::Acquire))
     }
 }
 
@@ -1151,6 +1168,7 @@ mod tests {
                 observed_at_unix_ms: 0,
                 verified_at_unix_ms: None,
             }),
+            forced: None,
         }
     }
 
@@ -1404,6 +1422,7 @@ struct Running {
     runtime_identity:
         Result<Arc<crate::runtime_identity::Observation>, crate::runtime_identity::Refusal>,
     runtime_summary: Mutex<RuntimeSummary>,
+    forced: Option<ForcedLoad>,
 }
 
 struct WorkerState {
@@ -1481,6 +1500,24 @@ pub struct ModelView {
     pub loading_started_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_load_ms: Option<u64>,
+    /// Present while a load the operator forced past a prediction is running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forced_load: Option<ForcedLoad>,
+    /// This model's engine build refused its architecture before; see `engine_support.rs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_support: Option<serde_json::Value>,
+}
+
+/// A load that went ahead although Juiced predicted it would fail.
+#[derive(Clone, Debug, Serialize)]
+pub struct ForcedLoad {
+    /// `memory_estimate` (the reservation did not fit the resident budget) and
+    /// `engine_support` (this engine build refused the model's architecture before).
+    pub reasons: Vec<&'static str>,
+    pub reservation_bytes: u64,
+    /// Budget left for this model when it was forced.
+    pub free_bytes: u64,
+    pub forced_at_unix_ms: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -1972,6 +2009,7 @@ pub struct Manager {
     /// The latest Tune job per model: `{state: running|done|failed, ...}`.
     tunes: Mutex<std::collections::HashMap<String, serde_json::Value>>,
     load_times: load_times::LoadTimes,
+    engine_support: crate::engine_support::Support,
 }
 
 const MODEL_CHECKS_FILE: &str = "model-checks.json";
@@ -2444,6 +2482,7 @@ impl Manager {
             ready_events: tokio::sync::broadcast::channel(64).0,
             tunes: Mutex::default(),
             load_times: load_times::LoadTimes::default(),
+            engine_support: crate::engine_support::Support::load(config_root.as_ref()),
             config: Arc::new(AsyncMutex::new(config)),
             publications: publication::Publications::new(),
             config_path,
@@ -2490,31 +2529,15 @@ impl Manager {
     }
 
     /// Gives the library the memory its host rule sizes default variants against: the
-    /// largest GPU's addressable memory and system memory.
+    /// largest GPU's model memory and the host's memory ceiling for models.
     pub async fn refresh_library_host(&self) {
-        let Ok(bytes) = self.system_info().await else {
+        let Ok(snapshot) = self.hardware.snapshot().await else {
             return;
         };
-        let Ok(system) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return;
-        };
-        let gpu_bytes = system["devices"]["gpus"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|gpu| {
-                let vram = gpu["vram_total_bytes"].as_u64();
-                let shared = (gpu["integrated"] == true)
-                    .then(|| gpu["gtt_total_bytes"].as_u64())
-                    .flatten();
-                (vram.is_some() || shared.is_some())
-                    .then(|| vram.unwrap_or(0).saturating_add(shared.unwrap_or(0)))
-            })
-            .max()
-            .filter(|bytes| *bytes > 0);
+        let (gpu_bytes, ram_bytes) = snapshot.report.model_memory();
         self.library.note_host(crate::library::resolve::Host {
             gpu_bytes,
-            ram_bytes: system["devices"]["memory"]["total_bytes"].as_u64(),
+            ram_bytes,
         });
     }
 
@@ -3365,6 +3388,8 @@ impl Manager {
             residency: None,
             loading_started_unix_ms: None,
             last_load_ms: None,
+            forced_load: state.running.as_ref().and_then(|run| run.forced.clone()),
+            engine_support: None,
             // Protected request profiles accept only text parts, so images would be refused.
             vision: worker.spec.execution_profile.binds_projector()
                 && !(worker.protected_memory && worker.spec.resource_profile.is_some()),
@@ -3536,6 +3561,7 @@ impl Manager {
             view.active_requests = worker.active.load(Ordering::Acquire);
             self.residency_overlay(&mut view);
             self.load_times.overlay(&worker, &mut view);
+            self.engine_support_overlay(&worker, &mut view).await;
             result.push(view);
         }
         result
@@ -3943,8 +3969,19 @@ impl Manager {
     async fn ensure_loaded<'a>(
         &self,
         worker: &'a Arc<Worker>,
+        state: MutexGuard<'a, WorkerState>,
+        expected_revision: Option<u64>,
+    ) -> Result<MutexGuard<'a, WorkerState>, ApiError> {
+        self.ensure_loaded_with(worker, state, expected_revision, false)
+            .await
+    }
+
+    async fn ensure_loaded_with<'a>(
+        &self,
+        worker: &'a Arc<Worker>,
         mut state: MutexGuard<'a, WorkerState>,
         expected_revision: Option<u64>,
+        load_anyway: bool,
     ) -> Result<MutexGuard<'a, WorkerState>, ApiError> {
         if self.native_import_only {
             return Err(ApiError::new(
@@ -4072,6 +4109,14 @@ impl Manager {
                     ));
                 }
                 self.verify_storage().await?;
+                let mut forced = Vec::new();
+                let refusal = self.known_engine_failure(worker);
+                if let Some(failure) = &refusal {
+                    if !load_anyway {
+                        return Err(self.engine_unsupported(failure).await);
+                    }
+                    forced.push("engine_support");
+                }
                 let host = self
                     .reserve_with_eviction(
                         worker,
@@ -4080,20 +4125,53 @@ impl Manager {
                     )
                     .await?;
                 let bytes = if self.memory_protected() { 0 } else { worker.spec.resident_bytes };
-                let reservation = self
+                let mut free_bytes = self.budget.free();
+                let reservation = match self
                     .reserve_with_eviction(
                         worker,
                         |error| error.code == "resident_budget",
                         || std::future::ready(self.budget.reserve(bytes)),
                     )
-                    .await?;
+                    .await
+                {
+                    // The reservation is Juiced's estimate, not a measurement, so the operator
+                    // may overrule it; the protected host pool above stays a hard limit.
+                    Err(error) if load_anyway && error.code == "resident_budget" => {
+                        free_bytes = self.budget.free();
+                        forced.push("memory_estimate");
+                        self.budget.reserve_over(bytes)
+                    }
+                    other => other?,
+                };
                 let preparation = Preparation::begin(attempt.clone(), reservation, permit);
                 *preparation.resources.host.lock().unwrap_or_else(|error| error.into_inner()) = host;
                 let dispatch_deadline = Instant::now()
                     .checked_add(Self::startup_timeout_for(self.startup_timeout, worker))
                     .unwrap_or_else(|| deadline.into_std())
                     .min(deadline.into_std());
-                self.start_prepared(worker, &mut state, preparation, dispatch_deadline).await
+                self.start_prepared(worker, &mut state, preparation, dispatch_deadline).await?;
+                if let Some(failure) = &refusal {
+                    self.engine_support.forget(failure, self.config_root.as_ref());
+                }
+                if !forced.is_empty()
+                    && let Some(run) = state.running.as_mut()
+                {
+                    self.logs.service(
+                        crate::logs::Level::Warning,
+                        &format!(
+                            "Worker {} was loaded anyway ({}); Juiced predicted it would fail",
+                            worker.spec.id,
+                            forced.join(", ")
+                        ),
+                    );
+                    run.forced = Some(ForcedLoad {
+                        reasons: forced,
+                        reservation_bytes: bytes,
+                        free_bytes,
+                        forced_at_unix_ms: unix_time_ms(),
+                    });
+                }
+                Ok(())
             }.await;
             attempt.finish(result.as_ref().map(|_| ()).map_err(LoadFailure::from));
             if let Err(error) = &result
@@ -4436,7 +4514,13 @@ impl Manager {
                     child.generation()
                 ),
             );
+            let generation = child.generation();
             let _ = child.stop().await;
+            if let Some(failure) = self.diagnose_engine_failure(worker, generation).await {
+                state.error = Some("engine_unsupported_model");
+                Self::publish(worker, state);
+                return Err(self.engine_unsupported(&failure).await);
+            }
             state.error = Some("worker_not_ready");
             Self::publish(worker, state);
             return Err(ApiError::new(
@@ -4610,6 +4694,7 @@ impl Manager {
             fingerprint,
             runtime_identity,
             runtime_summary: Mutex::new(runtime_summary),
+            forced: None,
         });
         state.error = None;
         *worker
@@ -4634,10 +4719,19 @@ impl Manager {
     }
 
     pub async fn load(&self, id: &str) -> Result<ModelView, ApiError> {
+        self.load_with(id, false).await
+    }
+
+    /// Loads a model; `load_anyway` goes ahead where Juiced only predicts failure: the memory
+    /// estimate exceeds the resident budget, or this engine build refused the architecture
+    /// before. Hard limits still refuse.
+    pub async fn load_with(&self, id: &str, load_anyway: bool) -> Result<ModelView, ApiError> {
         let worker = self.worker(id)?;
         let mut state = worker.state.lock().await;
         self.ensure_registered(&worker)?;
-        state = self.ensure_loaded(&worker, state, None).await?;
+        state = self
+            .ensure_loaded_with(&worker, state, None, load_anyway)
+            .await?;
         let mut view = Self::view(&worker, &state);
         self.residency_overlay(&mut view);
         Ok(view)

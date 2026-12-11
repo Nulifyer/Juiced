@@ -416,6 +416,62 @@ fn memory(reader: &mut Reader<'_>, report: &mut HostReport) {
     report.devices.memory.total_bytes = total;
     report.devices.memory.available_bytes = available.filter(|_| total.is_some());
     report.devices.memory.source = "/proc/meminfo";
+    if let Some((limit, available)) = cgroup_memory(reader) {
+        report.devices.memory.limit_bytes = Some(limit);
+        report.devices.memory.limit_available_bytes = Some(available);
+        report.devices.memory.limit_source = Some("cgroup-v2");
+    }
+}
+
+/// The tightest cgroup v2 `memory.max` from the service's own group up to the namespace root,
+/// and what is left under it. Page cache the kernel can drop (`inactive_file`) counts as free,
+/// as it does in `MemAvailable`; otherwise memory-mapped model files would read as used.
+fn cgroup_memory(reader: &mut Reader<'_>) -> Option<(u64, u64)> {
+    let membership = reader.text("proc/self/cgroup")?;
+    let group = membership
+        .lines()
+        .take(64)
+        .find_map(|line| line.strip_prefix("0::"))?
+        .trim();
+    let parts: Vec<&str> = group
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .take(64)
+        .collect();
+    let mut tightest: Option<(u64, u64)> = None;
+    for depth in (0..=parts.len()).rev() {
+        let directory = ["sys/fs/cgroup"]
+            .into_iter()
+            .chain(parts[..depth].iter().copied())
+            .collect::<Vec<_>>()
+            .join("/");
+        let Some(limit) = reader
+            .text(&format!("{directory}/memory.max"))
+            .and_then(|value| decimal_u64(&value))
+        else {
+            continue;
+        };
+        let current = reader
+            .text(&format!("{directory}/memory.current"))
+            .and_then(|value| decimal_u64(&value))
+            .unwrap_or(limit);
+        let reclaimable = reader
+            .text(&format!("{directory}/memory.stat"))
+            .and_then(|stat| {
+                stat.lines()
+                    .take(256)
+                    .find_map(|line| line.strip_prefix("inactive_file ").and_then(decimal_u64))
+            })
+            .unwrap_or(0);
+        let available = limit.saturating_sub(current.saturating_sub(reclaimable));
+        tightest = Some(match tightest {
+            Some((tight_limit, tight_available)) => {
+                (tight_limit.min(limit), tight_available.min(available))
+            }
+            None => (limit, available),
+        });
+    }
+    tightest
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
