@@ -296,3 +296,67 @@ async fn server_with_default_policy(hub: &Hub) -> Server {
     server.start().await;
     server
 }
+
+#[tokio::test]
+async fn a_variant_tensor_table_is_read_on_request_under_every_prefix() {
+    use support::{gguf, huggingface::HubFile};
+    const REPO: &str = "fixture/Tensor-GGUF";
+    let model = gguf::with_tensors(
+        &[("general.architecture", gguf::Entry::Text("llama"))],
+        &[
+            ("token_embd.weight", 12, &[256, 32]),
+            ("blk.0.attn_q.weight", 12, &[256, 16]),
+            ("blk.0.attn_norm.weight", 0, &[256]),
+            ("output.weight", 14, &[256, 32]),
+        ],
+    );
+    let hub = Hub::with_repos(std::collections::BTreeMap::from([(
+        REPO.to_owned(),
+        vec![HubFile {
+            path: "Tensor-Q4_K_M.gguf".to_owned(),
+            bytes: model,
+        }],
+    )]))
+    .await;
+    let server = server(&hub, "allow-loopback-http").await;
+    for prefix in PREFIXES {
+        let path = format!("{prefix}/juiced/library/tensors?repo={REPO}&file=Tensor-Q4_K_M.gguf");
+        for key in [None, Some(CLIENT_KEY)] {
+            let (status, _) = server.json(Method::GET, &path, None, key).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let (status, read) = server
+            .json(Method::GET, &path, None, server.admin_key())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{read}");
+        assert_eq!(read["revision"], REVISION);
+        assert_eq!(read["size_basis"], "exact");
+        let tensors = &read["tensors"];
+        assert_eq!(tensors["parameters"], 256 * 32 * 2 + 256 * 16 + 256);
+        assert_eq!(tensors["output"], "Q6_K");
+        assert_eq!(tensors["types"][0]["type"], "Q4_K");
+        assert_eq!(tensors["table_bytes"], 0);
+        let bits = tensors["bits_per_weight"].as_f64().unwrap();
+        assert!((5.0..6.0).contains(&bits), "{read}");
+    }
+    let found = search(&server, PREFIXES[0], &format!("repo={REPO}")).await;
+    let row = quant(entry(&found, REPO), "Tensor-Q4_K_M.gguf");
+    assert_eq!(
+        row["bits_source"], "tensors",
+        "a read table stays with the listing: {row}"
+    );
+    assert!(row["bits_per_weight"].as_f64().is_some());
+    let (status, missing) = server
+        .json(
+            Method::GET,
+            &format!(
+                "{}/juiced/library/tensors?repo={REPO}&file=Absent.gguf",
+                PREFIXES[0]
+            ),
+            None,
+            server.admin_key(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(missing["error"]["code"], "library_file_not_found");
+}

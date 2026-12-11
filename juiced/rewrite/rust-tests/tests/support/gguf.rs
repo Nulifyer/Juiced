@@ -36,6 +36,41 @@ pub fn build(entries: &[(&str, Entry)]) -> Vec<u8> {
     bytes
 }
 
+/// Bytes per block and elements per block of the ggml types these fixtures use.
+fn block(kind: u32) -> (u64, u64) {
+    match kind {
+        0 => (4, 1),
+        8 => (34, 32),
+        12 => (144, 256),
+        14 => (210, 256),
+        other => panic!("ggml type {other} has no fixture size"),
+    }
+}
+
+/// A GGUF with a tensor table of `(name, ggml type, dims)` and zeroed tensor data.
+pub fn with_tensors(entries: &[(&str, Entry)], tensors: &[(&str, u32, &[u64])]) -> Vec<u8> {
+    let mut bytes = build(entries);
+    bytes[8..16].copy_from_slice(&(tensors.len() as u64).to_le_bytes());
+    let mut offset = 0u64;
+    let mut data = 0u64;
+    for (name, kind, dims) in tensors {
+        string(&mut bytes, name);
+        bytes.extend((dims.len() as u32).to_le_bytes());
+        for dim in *dims {
+            bytes.extend(dim.to_le_bytes());
+        }
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend(offset.to_le_bytes());
+        let (size, elements) = block(*kind);
+        let length = dims.iter().product::<u64>() / elements * size;
+        data = offset + length;
+        offset = data.div_ceil(32) * 32;
+    }
+    bytes.resize(bytes.len().div_ceil(32) * 32, 0);
+    bytes.resize(bytes.len() + data as usize, 0);
+    bytes
+}
+
 /// `ornith-ai/Ornith-1.5-35B-A3B-GGUF` metadata: qwen35moe with 40 hybrid layers (one in four
 /// with attention) and one MTP block, trained for 262144 tokens.
 pub fn qwen35moe() -> Vec<u8> {
