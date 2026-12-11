@@ -2675,11 +2675,20 @@ impl Manager {
         drop(config);
         view["companions"] = self.companions_view(id).await;
         if view["companions"]["projector"].is_null()
-            && let Some(fields) = view
-                .pointer_mut("/engine_settings/schema/fields")
+            && let Some(schema) = view.pointer_mut("/engine_settings/schema")
+            && let Some(fields) = schema
+                .get_mut("fields")
                 .and_then(serde_json::Value::as_array_mut)
         {
             fields.retain(|field| field["key"] != "vision");
+            let used: Vec<serde_json::Value> =
+                fields.iter().map(|field| field["group"].clone()).collect();
+            if let Some(groups) = schema
+                .get_mut("groups")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                groups.retain(|group| used.contains(&group["id"]));
+            }
         }
         if let Some((fields, metrics, defaults)) = self.launch_provenance(id).await {
             view["fields"] = fields;
