@@ -327,13 +327,29 @@ listing each engine for that task uses with an `engine` filter (described
 below) and merge those streams with the task's own in Hugging Face's order;
 `next_cursor` then holds one resume point per stream. A repository that more
 than one stream lists comes from the first engine stream that keeps it, so no
-page repeats it, and `engine_note` says how the list was made. A listing without
+page repeats it, and `engine_note` says how the list was made. A stream that
+reaches its read cap sits out the rest of the request, so the merged order
+depends on where pages end: with a different `limit`, a row can land a few
+places earlier or later. Once every engine stream is exhausted, a page that reads
+its whole budget of the task's stream without reaching `limit` ends the list:
+`next_cursor` is null and `engine_note` adds how many more repositories Juiced
+read without finding a page of models it runs. A listing without
 `q` leaves out repositories no Juiced engine runs, such as a text-to-speech GGUF
-outside a known layout or a speech GGUF whose architecture no speech engine
-reads; with `q` they stay, with `unsupported: "no_engine"` on their quants. So
-does a GGUF whose whole header names an architecture but no context length, such
-as an audio encoder beside a language model: llama.cpp loads no model without
-one. On the first page of a search with `q` and no `engine`,
+outside a known layout; with `q` they stay, with `unsupported: "no_engine"` on
+their quants. A GGUF is judged by its own evidence before its repository's
+task: its header when read, else the Hugging Face summary when that describes a
+model file (a summary with architecture `clip` beside model files describes a
+projector and is ignored), else the task. A GGUF with
+`<architecture>.context_length` is a language model, which llama.cpp runs
+whatever the repository is tagged. For a speech-recognition repository (such as
+`ggml-org/Qwen3-ASR-1.7B-GGUF`) or a classifier, it chats: with its audio
+projector, llama.cpp takes audio input in `chat/completions`.
+`/v1/audio/transcriptions` doesn't route to such a model. A text-to-speech, audio
+generation or 3D repository's language model can't serve its task alone. A GGUF
+whose whole header names an architecture but no context length, such as an
+audio encoder beside a language model, is `unsupported: "no_engine"`: llama.cpp
+loads no model without one. A pull reads the header of each file it is asked for
+before deciding. On the first page of a search with `q` and no `engine`,
 Juiced also asks Hugging Face for every format. Repositories whose file layouts
 Juiced knows (such as Kokoro, Moonshine and whisper.cpp) are found when every
 word of `q`, at least three characters long, starts a word of the repository,
@@ -516,11 +532,13 @@ A GGUF quant may also have:
   drafter only when `files` names it, and at most one.
 - `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
   can't be pulled; a pull returns 422 `library_needs_joining`.
-- `unsupported: "no_engine"` for a text-to-speech file outside a known layout,
-  which no Juiced engine runs; a pull returns 422 `library_no_engine`.
+- `unsupported: "no_engine"` for a file no Juiced engine runs, such as a
+  text-to-speech GGUF outside a known layout or a companion without a context
+  length; a pull returns 422 `library_no_engine`.
 
 An opened repository also lists `adapters`, GGUF files whose header says
-`general.type` `adapter`. They are never quants. Each has `file`, `bytes`,
+`general.type` `adapter`. They are never quants. A repository with adapters and
+no quants has no `task`. Each has `file`, `bytes`,
 `sha256`, `architecture`, `adapter_type` (such as `lora`), `alpha`,
 `base_model` and `targets`, the installed llama.cpp models with the same
 architecture it can attach to. Pull one through
@@ -804,8 +822,10 @@ file. An attached adapter stays attached while the new files have its
 architecture; otherwise it is detached and the finished `then.message` says so. A
 projector or drafter attached from another repository stays too. A loaded worker
 stops and starts again on the new files, after its running requests finish. On
-failure the model keeps its old files. After a successful update the old files
-are deleted unless another model uses them.
+failure the model keeps its old files. After a successful update, the files the
+model ran from (its main file and its old set's members, apart from an adapter)
+are deleted unless another model uses them. Other files of the same download,
+such as a drafter the model never bound, stay.
 
 Errors, all before anything downloads: 409 `revision_conflict` (stale revision),
 409 `update_unsupported` (the model's files were not downloaded from Hugging Face

@@ -33,7 +33,10 @@ with the loading policy you want.
    runnable. **Text to speech**, **Speech to text**, **Audio** and **3D** without
    search text also list what each engine for that type finds with its engine
    filter, described below, merged in Hugging Face's order; the info button next
-   to the count says so. A repository that holds only adapters reads **Adapter for an
+   to the count says so. The order can shift by a few rows with the page size.
+   Once those engines' lists run out and a page of Hugging Face's list holds
+   too few models Juiced runs, the list ends there instead of offering **Show
+   more**, and the info button says so; search by name for others. A repository that holds only adapters reads **Adapter for an
    installed model**. Results load 12 repositories at a time; when there are
    more, the count reads **First 12 models** and **Show more** loads the next
    page, which starts right after the last row shown. When Juiced stops reading
@@ -88,6 +91,9 @@ with the loading policy you want.
    runs, such as a text-to-speech GGUF, says so and can't be downloaded. So
    does a vision or OCR checkpoint that ships no chat format, such as
    Florence-2: vLLM can't chat with it, so Discover never offers it as chat.
+   A speech-recognition GGUF language model, such as Qwen3-ASR, downloads with
+   its audio projector and runs on llama.cpp as a chat model that takes audio
+   input; Juiced's transcription endpoint doesn't use it.
 
    Opening a GGUF quant reads its tensor table from Hugging Face. **Weights**
    then shows its bits per weight, its main type and its output type, for
@@ -389,8 +395,9 @@ before downloading, because the model would lose image input. An attached
 adapter stays attached if the new files have the same architecture. Otherwise
 Juiced detaches it and says why when the update finishes.
 Progress shows under **Downloads**. If the update fails, the model keeps its old
-files. After a successful update Juiced deletes the old files unless another
-model uses them. **Update** works for models whose files Juiced downloaded from Hugging
+files. After a successful update Juiced deletes the files the model ran from
+unless another model uses them; an adapter, and other files of the same
+download that the model never used, stay. **Update** works for models whose files Juiced downloaded from Hugging
 Face. For other models, download the new files from Discover.
 
 When Juiced knows a model's repository, the model's details link to its model
