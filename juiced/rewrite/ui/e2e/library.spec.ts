@@ -140,11 +140,14 @@ test.describe("Discover", () => {
     const hardware = page.getByRole("combobox", { name: "Hardware" });
     await expect(hardware.getByRole("option", { name: "NPU" }), "no NPU choice without FastFlowLM").toHaveCount(0);
     await hardware.selectOption({ label: "Fits memory" });
-    await expect(result(page, /^Atlas-7B-GGUF$/)).toBeVisible();
-    await expect(result(page, /^Fjord-70B-GGUF$/), "a model too large for this machine's memory is left out").toHaveCount(0);
+    await expect(rows.first()).toContainText("Qwen3-1.7B-GGUF");
+    await expect(rows, "a page holds at most 12 repositories").toHaveCount(12);
     expect(Number(latest().get("fit_bytes")), "the console sends its memory budget").toBeGreaterThan(GiB);
     await noHorizontalOverflow(page, "Discover with filters");
     expect(await page.locator(".find-filters").boundingBox(), "filters move nothing in the bar").toEqual(bar);
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(result(page, /^Atlas-7B-GGUF$/), "the fewest downloads come last").toBeVisible();
+    await expect(result(page, /^Fjord-70B-GGUF$/), "a model too large for this machine's memory is left out").toHaveCount(0);
   });
 
   test("a filter the hub can't apply says when it stopped early and searches on", async ({ page }) => {
