@@ -1,6 +1,6 @@
 # Model variants, Discover and model management
 
-Status: releasing v0.11.40
+Status: done (v0.11.41 released and deployed 2026-12-11; follow-ups listed)
 Owner: primary agent (Opus 5.5 session 31b172a5)
 Repository: /home/kyle/Projects/juiced, shipped code in juiced/rewrite (Rust service, Bun console)
 Base: main at 38464f3a (stale); release line origin/explore/rust-bun-rewrite at d89c9dc6
@@ -15,13 +15,13 @@ Juiced finds, downloads and runs any model repo correctly with no research by th
 4. Model management covers delete and the rest of a model's lifecycle.
 
 ## Acceptance checks
-- [ ] Written reference of model repo variants and how each engine consumes them, checked against primary sources
-- [ ] Both ISTA GSQ-RCO repos (Qwen3.8-27B, Qwen4-35B-A3B) list correct variants, download complete files and launch with MTP and the n-gram table where the engine supports them
-- [ ] Discover opens on live catalog results with sort and filters, no query needed, no suggestions; filters apply across pages
-- [ ] No hard-coded model suggestions remain in console or service defaults
-- [ ] Model management: delete (whole model and a single quant/file set), with refusal reasons; gaps found in mapping closed
-- [ ] Fable has reviewed the final designs and its findings are addressed before any release
-- [ ] Full gate green (cargo test, clippy, fmt, UI unit, build, Playwright); docs under docs/ match behavior
+- [x] Written reference of model repo variants and how each engine consumes them, checked against primary sources
+- [ ] Both ISTA GSQ-RCO repos (Qwen3.8-27B, Qwen4-35B-A3B) list correct variants, download complete files and launch with MTP and the n-gram table where the engine supports them (listing, table choice and launch arguments verified; not yet launched on real hardware)
+- [x] Discover opens on live catalog results with sort and filters, no query needed, no suggestions; filters apply across pages
+- [x] No hard-coded model suggestions remain in console or service defaults
+- [x] Model management: delete (whole model and a single quant/file set), with refusal reasons; gaps found in mapping closed
+- [x] Fable has reviewed the final designs and its findings are addressed before any release
+- [x] Full gate green (cargo test, clippy, fmt, UI unit, build, Playwright); docs under docs/ match behavior
 
 ## Scope
 In: juiced/rewrite/service (variants, library, discovery, launch plans, remove), juiced/rewrite/ui (Discover, Installed, remove), docs/.
@@ -54,7 +54,10 @@ Base correction (2026-12-10): main (38464f3a) is stale; releases v0.11.21-v0.11.
 - Fix pass 7: `t3/model-variants-review-fixes-1` @ 31044c76, fast-forwarded (one header per name series on repo open; no-context-length build beside LM builds is a companion, `library_companion_file`; `attention.causal=false` never chat; removed queued pull never starts, mid-run removal discards its files; audio-generation browse ends on page 2; e2e fixture GGUFs get real headers). Nemotron nvidia: 2 builds + drafter, 20.35 GB estimate; mradermacher pairs the f16 audio projector (libmtmd `nemotron_transcribe`); `pee` encoders lack `clip.*` so those builds are text-only. Worker gate: service 1111+44, rust-tests 366, UI 213, Playwright 438/0.
 - Fable diff check 8 (live, 31044c76): **release-ready**. Verified: Nemotron repos, unsloth open costs 34 resolver + 1 API requests (0 cached), FLUX 11 builds, reranker no_engine, audio-generation ends page 2; pull removal keeps shared digests (code read).
 - Follow-ups (not blocking, from round 8 and earlier): text encoders without `general.architecture` listed as sd.cpp builds (second-state FLUX `clip_l` default); split F32 Wan video GGUFs shown as llama.cpp chat (pull refuses); `mtp` flag only on header-read siblings; diffusion arch outside IMAGE_ARCHITECTURES beside an LM encoder dropped as companion; `discard_started` claim snapshot race; trailing empty page on audio-generation; merged task order depends on `limit`; GGUF rerankers not registered for reranking; Juiced transcription route doesn't use llama.cpp audio models; drafter attach after install; split update when only part 2 changed; typed owner/name row can repeat on next page.
-Next action: release v0.11.40 (version bump, push to origin/explore/rust-bun-rewrite, tag, CI, deploy stack 83) of the whole integration diff (origin/explore/rust-bun-rewrite..integrate), fix, release onto integrate/model-variants-discover, full gate, Fable review, then release and deploy (user 2026-12-10: "Finish it all first, then we can do a release and deploy")
+- Release: f30762f5 (release commit on a0024061 ledger commit) pushed to origin/explore/rust-bun-rewrite (fast-forward from d89c9dc6); tag v0.11.40 pushed; CI run 48755790302 started on the tag push.
+- v0.11.40 CI 48755790302 failed: console-checks Playwright 436 pass / 2 fail (library.spec.ts:269 tensor read on tablet and phone: a quick click cancels the default variant's read before it is sent; test assumed it was sent). Image job skipped, nothing published. Fixed the assertion (9beaa375; 15/15 repeats, library.spec 54/54), released as v0.11.41 (e7cb6949) pushed to origin/explore/rust-bun-rewrite, tag v0.11.41 pushed.
+- v0.11.41 CI 48760120843 green (service-checks, console-checks, image). Deployed to stack 83 with deploy.sh; production health `ok` version 0.11.41; 3 Hot models loaded (Qwen3-4B-Instruct-2507, kokoro-v1, whisper-large-v3-turbo; Coder-Next is On demand). Read-only probes: trending 12 rows, unsloth Qwen4 23 quants default UD-Q8_K_XL with 3 projectors and 7 drafters, tts/transcription/embeddings 12 rows each, Qwen3-ASR pullable; one chat to Qwen3-4B returned `juiced_context` (capacity 8192, cached 1).
+Next action: none; follow-ups above are candidates for later work. Worker branches/worktrees and ../juiced-integrate can be cleaned up; main still lags the release line. to stack 83 (scratchpad deploy.sh), verify health version and a Discover/library probe on production read-only of the whole integration diff (origin/explore/rust-bun-rewrite..integrate), fix, release onto integrate/model-variants-discover, full gate, Fable review, then release and deploy (user 2026-12-10: "Finish it all first, then we can do a release and deploy")
 
 Integration log:
 - d6199ce5 merges phase 2 onto phases 1+3 (merge agent): catalog.rs deleted with phase 1's change ported to layouts.rs; listings read no headers; detail marks `default`; `rowQuant` preferred list removed. Gate: service 950, rust-tests 352, UI 181, Playwright 384 pass / 21 skip / 0 fail.
