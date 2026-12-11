@@ -184,3 +184,24 @@ test("the engine filter lists every engine and each file names the engines that 
   ], installed: [{ engine: "llama.cpp" }] };
   expect(searchEngineOptions(engines)).toEqual([["llama.cpp", "llama.cpp (GGUF)"], ["whisper.cpp", "whisper.cpp (whisper GGML) · not installed"]]);
 });
+
+test("a variant lists its drafters with their kind and the default, and a repository its adapters with their targets", () => {
+  const result = parseSearch({ data: [{ repo: "lab/Draft-GGUF", adapters: [
+    { file: "Draft-LoRA.gguf", bytes: 900, architecture: "qwen3", adapter_type: "lora", alpha: "16", base_model: "lab/Draft", targets: ["draft-q4", 7] },
+    { bytes: 3 },
+  ], quants: [
+    { label: "Q4_K_M", file: "Draft-Q4_K_M.gguf", bytes: 10, default_drafter: "dflash-Draft-Q8_0.gguf", drafters: [
+      { file: "dflash-Draft-Q8_0.gguf", bytes: 7, label: "Q8_0", kind: "dflash", spec_type: "draft-dflash" },
+      { file: "MTP/mtp-Draft-Q8_0.gguf", bytes: 2, label: "Q8_0", kind: "mtp" },
+      { file: "odd.gguf", bytes: 1, kind: "medusa" },
+    ] },
+  ] }] });
+  const model = result.models[0]!, quant = model.quants[0]!;
+  expect(quant.drafters).toEqual([
+    { file: "dflash-Draft-Q8_0.gguf", bytes: 7, label: "Q8_0", kind: "dflash", specType: "draft-dflash" },
+    { file: "MTP/mtp-Draft-Q8_0.gguf", bytes: 2, label: "Q8_0", kind: "mtp", specType: "draft-mtp" },
+  ]);
+  expect(quant.defaultDrafter).toBe("dflash-Draft-Q8_0.gguf");
+  expect(model.adapters).toEqual([{ file: "Draft-LoRA.gguf", bytes: 900, architecture: "qwen3", adapterType: "lora", baseModel: "lab/Draft", targets: ["draft-q4"] }]);
+  expect(parseSearch({ data: [{ repo: "lab/Plain", quants: [{ file: "p.gguf" }] }] }).models[0]).toMatchObject({ adapters: [], quants: [{ drafters: [], defaultDrafter: null }] });
+});

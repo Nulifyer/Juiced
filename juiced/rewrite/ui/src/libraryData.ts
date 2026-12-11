@@ -4,6 +4,10 @@ export type QuantFile = { file: string; bytes: number | null; member: string | n
 /** A file a pull adds beside the model: a vision projector or an n-gram table. */
 export type Companion = { file: string; bytes: number | null; label: string | null };
 /** A series part filled by one of `candidates`; `file` is the one a pull takes unless another is chosen. */
+/** A separate draft model for speculative decoding; `specType` is the llama.cpp `--spec-type` it drafts with. */
+export type Drafter = Companion & { kind: "mtp" | "dflash" | "eagle3"; specType: string };
+/** A LoRA adapter in the repository; `targets` are installed models of its architecture. */
+export type Adapter = { file: string; bytes: number | null; architecture: string | null; adapterType: string | null; baseModel: string | null; targets: string[] };
 export type TableSlot = { part: number; parts: number; file: string | null; candidates: Companion[] };
 /**
  * `isDefault`: the service's host-rule pick, set only once sizes are known. `modelBytes` leaves out
@@ -12,14 +16,14 @@ export type TableSlot = { part: number; parts: number; file: string | null; cand
  * counts it. `fitBytes` is what fit uses: `modelBytes`, less the service's estimate of a table
  * inside, so that fit is an estimate.
  */
-export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
+export type Quant = { label: string; kind: "quant" | "bundle" | "checkpoint"; engine: string | null; engines: string[]; revision: string | null; nativeId: string | null; file: string; parts: number; bytes: number | null; modelBytes: number | null; fitBytes: number | null; isDefault: boolean; pullable: boolean; unsupported: string | null; mtp: boolean; table: TableSlot | null; tableInside: boolean; projectors: Companion[]; drafters: Drafter[]; defaultDrafter: string | null; present: boolean; presentFiles: number; set: string | null; localPath: string | null; readOnly: boolean; sha256: string | null; files: QuantFile[]; jobs: QuantJob[]; users: string[] | null; traits: string[] };
 /** A size from the parameter count and the smallest quant's bits per weight (`parameters`), or from the files (`files`). */
 export type Estimate = { bytes: number; label: string | null; basis: "files" | "parameters" };
 /**
  * `listing` is a row from a hub page: file names without sizes until the repository is opened.
  * `metadataNote` says why some files are known by name only; `retryAfter` is in seconds.
  */
-export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[] };
+export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; adapters: Adapter[]; quants: Quant[] };
 /** `partial`: the service stopped at its page cap with fewer matches than asked for. */
 export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
@@ -33,6 +37,12 @@ function record(value: unknown): Record<string, unknown> {
 }
 const list = (value: unknown, limit: number) => Array.isArray(value) ? value.slice(0, limit).map(record) : [];
 const companion = (file: Record<string, unknown>): Companion => ({ file: text(file.file) ?? "", bytes: number(file.bytes), label: text(file.label) });
+const draftKinds = ["mtp", "dflash", "eagle3"] as const;
+const drafter = (file: Record<string, unknown>): Drafter | null => {
+  const kind = draftKinds.find((name) => name === file.kind);
+  return kind && text(file.file) ? { ...companion(file), kind, specType: text(file.spec_type) ?? `draft-${kind}` } : null;
+};
+const strings = (value: unknown, limit: number) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, limit) : [];
 function tableSlot(value: unknown): TableSlot | null {
   if (!value || typeof value !== "object") return null;
   const slot = record(value), candidates = list(slot.candidates, 16).map(companion).filter((file) => file.file);
@@ -51,11 +61,13 @@ export function parseSearch(value: unknown): SearchResult {
       downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true, architecture: text(model.architecture),
       estimate: estimate && number(estimate.bytes) !== null ? { bytes: number(estimate.bytes)!, label: text(estimate.label), basis: estimate.basis === "files" ? "files" as const : "parameters" as const } : null,
       metadataNote: text(model.metadata_note), retryAfter: number(model.retry_after),
+      adapters: list(model.adapters, 16).filter((adapter) => text(adapter.file)).map((adapter) => ({ file: text(adapter.file)!, bytes: number(adapter.bytes), architecture: text(adapter.architecture), adapterType: text(adapter.adapter_type), baseModel: text(adapter.base_model), targets: strings(adapter.targets, 64) })),
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
           label: text(quant.label) ?? "Unknown", kind: quant.kind === "checkpoint" || quant.kind === "bundle" ? quant.kind : "quant", engine: text(quant.engine), engines: Array.isArray(quant.engines) ? quant.engines.filter((name: unknown): name is string => typeof name === "string").slice(0, 16) : [], revision: text(quant.revision), nativeId: text(quant.native_id), file: text(quant.file) ?? "", parts: number(quant.parts) ?? 1, bytes: number(quant.bytes), modelBytes: number(quant.model_bytes) ?? number(quant.bytes), fitBytes: number(quant.resident_bytes) ?? number(quant.model_bytes) ?? number(quant.bytes), isDefault: !!quant.default && typeof quant.default === "object", pullable: quant.pullable === true,
           unsupported: text(quant.unsupported), mtp: quant.mtp === true, table: tableSlot(quant.table), tableInside: quant.table_inside === true, projectors: list(quant.projectors, 16).map(companion).filter((file) => file.file),
+          drafters: list(quant.drafters, 16).map(drafter).filter((file): file is Drafter => file !== null), defaultDrafter: text(quant.default_drafter),
           present: local.present === true, presentFiles: number(local.present_files) ?? 0, set: text(local.set), localPath: text(local.path), readOnly: local.read_only === true, sha256: text(quant.sha256),
           files: list(quant.files, 64).map((file) => ({ file: text(file.file) ?? "", bytes: number(file.bytes), member: text(file.member) })),
           jobs: list(quant.jobs, 16).map((job) => ({ id: text(job.id) ?? "", state: text(job.state) ?? "", downloaded_bytes: number(job.downloaded_bytes) ?? 0, expected_bytes: number(job.expected_bytes) })),
@@ -174,11 +186,11 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
     const job = flmJob(flm, item.checkpoint);
     const jobs = job?.state === "pulling" ? [{ id: item.checkpoint, state: "downloading", downloaded_bytes: (bytes ?? 0) * (job.percent ?? 0) / 100, expected_bytes: bytes }] : [];
     families.set(family, [...(families.get(family) ?? []), {
-      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [],
+      label: cut > 0 ? item.checkpoint.slice(cut + 1) : item.checkpoint, kind: "quant", engine: npuEngine, engines: [npuEngine], revision: null, nativeId: null, file: item.checkpoint, parts: 1, bytes, modelBytes: bytes, fitBytes: bytes, isDefault: false, pullable: true, unsupported: null, mtp: false, table: null, tableInside: false, projectors: [], drafters: [], defaultDrafter: null,
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, architecture: null, estimate: null, metadataNote: null, retryAfter: null, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, architecture: null, estimate: null, metadataNote: null, retryAfter: null, adapters: [], quants }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };

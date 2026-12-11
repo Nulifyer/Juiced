@@ -53,6 +53,7 @@ test("the removal confirmation says what is deleted and what stays", () => {
   expect(plan.revision).toBe(7);
   expect(removalSummary(plan)).toBe("Deletes 1 file and frees 3.0 GiB.");
   expect(plan.keeps.map(keepNote)).toEqual(["The vision projector mmproj.gguf stays. demo-vision uses it.", "The n-gram table ngram-BF16.gguf stays. a, b use it.", "shared.gguf stays. c uses it.", "linked.gguf stays in /models. Juiced links it and didn't put it there."]);
+  expect(keepNote({ name: "dflash-M-Q8_0.gguf", bytes: 1, reason: "shared", role: "drafter", usedBy: ["m-q4"], folder: null } as never)).toBe("The drafter dflash-M-Q8_0.gguf stays. m-q4 uses it.");
   expect(removalSummary({ deletes: 0, freedBytes: 0 })).toBe("Deletes no files.");
   const refused = parseRemoval({ removable: false, refusal: { code: "model_files_read_only", message: "a.gguf is in a read-only folder." }, deletes: [], keeps: [] });
   expect([refused.removable, refused.refusal]).toEqual([false, "a.gguf is in a read-only folder."]);
