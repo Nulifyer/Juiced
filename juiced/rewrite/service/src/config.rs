@@ -500,6 +500,28 @@ pub struct ModelSpec {
     /// Launch arguments Tune measured as faster on this host, applied before recipes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned: Option<TunedLaunch>,
+    /// The launch arguments as Juiced chose them when it added the model, so later views can
+    /// tell its choices from settings saved since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_origin: Option<LaunchOrigin>,
+}
+
+/// The arguments Juiced itself chose when it registered the model. Empty for a model a
+/// client registered with its own arguments; absent for one registered before Juiced
+/// recorded this.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchOrigin {
+    pub arguments: Vec<String>,
+}
+
+impl LaunchOrigin {
+    /// The profile's arguments, with launch options applied, as they stand now.
+    pub fn of(profile: &crate::execution_profile::ExecutionProfile) -> Option<Self> {
+        profile.resolved_arguments().ok().map(|(template, _)| Self {
+            arguments: template.arguments().to_vec(),
+        })
+    }
 }
 
 /// The result of a Tune run that Juiced applies at launch.
@@ -689,6 +711,7 @@ impl From<LegacyModelSpec> for ModelSpec {
             companions: Vec::new(),
             juiced_defaults: true,
             tuned: None,
+            launch_origin: None,
         }
     }
 }

@@ -55,6 +55,7 @@ pub use storage::Reclaim;
 mod fit;
 pub use fit::FitQuery;
 mod flm;
+mod launch;
 pub use flm::{FlmModelAdd, FlmPull};
 mod host;
 mod llama;
@@ -1096,6 +1097,7 @@ mod tests {
                 workspace: None,
                 public_directory: None,
                 configuration,
+                placement: Default::default(),
             },
         )
         .unwrap();
@@ -4196,6 +4198,7 @@ impl Manager {
             })?
             .port();
         let spec = worker.spec.clone();
+        let placement = fit::moe_placement(&spec).await;
         let artifact = worker._artifact.clone();
         let config_root = self.config_root.clone();
         let live_roots = self.live_roots.clone();
@@ -4306,6 +4309,7 @@ impl Manager {
                         workspace,
                         public_directory,
                         configuration,
+                        placement,
                     },
                 )
                 .map(Arc::new)

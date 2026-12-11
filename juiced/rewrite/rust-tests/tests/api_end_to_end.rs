@@ -21,6 +21,7 @@ fn concrete_route(path: &str) -> &str {
         "/models/{model}/runtime" => "/models/fixture.one/runtime",
         "/models/{model}/variants" => "/models/fixture.one/variants",
         "/models/{model}/fit" => "/models/fixture.one/fit",
+        "/models/{model}/launch" => "/models/fixture.one/launch",
         "/models/{model}/check" => "/models/fixture.one/check",
         "/models/{model}/tune" => "/models/fixture.one/tune",
         "/juiced/suitability" => "/juiced/suitability?model=fixture.one",

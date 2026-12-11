@@ -769,11 +769,16 @@ fn names(name: &str, flag: &str) -> bool {
 
 /// Whether `flag` belongs to one of the engine's settings rather than its extra arguments.
 pub fn manages(provider: Provider, flag: &str) -> bool {
+    settings(provider)
+        .iter()
+        .any(|setting| manages_setting(setting, flag))
+}
+
+/// Whether `flag` is one of the spellings `setting` writes.
+pub fn manages_setting(setting: &Setting, flag: &str) -> bool {
     let flag = split(flag).0;
-    settings(provider).iter().any(|setting| {
-        names(flag, setting.flag)
-            || matches!(setting.kind, Kind::Switch { off: Some(off) } if names(flag, off))
-    })
+    names(flag, setting.flag)
+        || matches!(setting.kind, Kind::Switch { off: Some(off) } if names(flag, off))
 }
 
 /// The field schema the console renders, in group order.

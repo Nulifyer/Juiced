@@ -1,7 +1,7 @@
 #[path = "launch_plan.rs"]
 mod launch_plan;
 pub(crate) use launch_plan::{
-    CapturedEnvironment, LaunchPlan, VerifiedLaunchBindings, phoneme_workspace,
+    CapturedEnvironment, LaunchPlan, VerifiedLaunchBindings, phoneme_workspace, preview,
 };
 
 use serde::{Deserialize, Serialize};
@@ -1133,6 +1133,9 @@ pub struct ModelShape {
     pub shortconv_cache: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vocab_size: Option<u64>,
+    /// `{arch}.expert_count`: experts per mixture-of-experts layer, absent for dense models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expert_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tied_embedding_bytes: Option<u64>,
     /// Bytes of `per_layer_token_embd*` tensors inside this file. llama.cpp keeps them on the
@@ -1179,7 +1182,7 @@ impl PublisherSampling {
 // Values are finite (the reader drops NaN and infinities), so equality is reflexive.
 impl Eq for PublisherSampling {}
 
-const SHAPE_KEYS: [&str; 18] = [
+const SHAPE_KEYS: [&str; 19] = [
     "block_count",
     "embedding_length",
     "attention.head_count",
@@ -1198,6 +1201,7 @@ const SHAPE_KEYS: [&str; 18] = [
     "ssm.state_size",
     "ssm.group_count",
     "vocab_size",
+    "expert_count",
 ];
 const SHORTCONV_KEY: &str = "shortconv.l_cache";
 const LOOP_KEYS: [&str; 3] = ["loop.start", "loop.end", "loop.count"];
@@ -1727,6 +1731,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
         ssm_group_count: shape_value(SHAPE_KEYS[16]),
         shortconv_cache: shape_value(SHORTCONV_KEY),
         vocab_size: shape_value(SHAPE_KEYS[17]).or(vocabulary),
+        expert_count: shape_value(SHAPE_KEYS[18]),
         tied_embedding_bytes: sizes.tied_embedding,
         per_layer_table_bytes: sizes.per_layer_table,
         publisher_sampling,

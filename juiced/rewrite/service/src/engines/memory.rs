@@ -679,6 +679,108 @@ pub fn fit_arguments(args: &[String], model: &str) -> Vec<String> {
     selected
 }
 
+/// Flags that decide where weights go; `llama-fit-params` refuses to choose a placement when
+/// any of them is already set.
+pub const PLACEMENT_FLAGS: &[&str] = &[
+    "-ngl",
+    "--gpu-layers",
+    "--n-gpu-layers",
+    "-ot",
+    "--override-tensor",
+    "-ts",
+    "--tensor-split",
+    "-ncmoe",
+    "--n-cpu-moe",
+    "-cmoe",
+    "--cpu-moe",
+];
+
+/// The arguments for `llama-fit-params` to choose a placement for the planned launch: the
+/// memory-relevant flags without any placement, so the tool fills it in.
+pub fn placement_arguments(args: &[String], model: &str) -> Vec<String> {
+    let mut selected = fit_arguments(args, model);
+    selected.truncate(selected.len() - 2);
+    let mut kept = Vec::with_capacity(selected.len());
+    let mut position = 0;
+    while position < selected.len() {
+        let flag = selected[position].as_str();
+        if PLACEMENT_FLAGS.contains(&flag) {
+            position += if matches!(flag, "-cmoe" | "--cpu-moe") {
+                1
+            } else {
+                2
+            };
+        } else {
+            kept.push(selected[position].clone());
+            position += 1;
+        }
+    }
+    kept
+}
+
+/// The placement `llama-fit-params` prints: `-c N -ngl N [-ts A,B] [-ot "PATTERN=BUFFER,…"]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FitPlacement {
+    pub context: u64,
+    /// `-1` leaves llama.cpp's automatic choice, which means everything fit.
+    pub gpu_layers: i64,
+    pub tensor_split: Option<String>,
+    pub overrides: Vec<String>,
+}
+
+impl FitPlacement {
+    /// Whether the model fit without moving any weights off the GPU.
+    pub fn fits(&self, layers: Option<u64>) -> bool {
+        self.overrides.is_empty()
+            && self.tensor_split.is_none()
+            && (self.gpu_layers < 0 || layers.is_some_and(|layers| self.gpu_layers as u64 > layers))
+    }
+}
+
+pub fn parse_fit_placement(output: &str) -> Option<FitPlacement> {
+    let line = output
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| line.starts_with("-c "))?;
+    let tokens = split_arguments(line);
+    let mut placement = FitPlacement {
+        context: 0,
+        gpu_layers: 0,
+        tensor_split: None,
+        overrides: Vec::new(),
+    };
+    let (mut context, mut layers) = (false, false);
+    let mut position = 0;
+    while position < tokens.len() {
+        let value = tokens.get(position + 1)?;
+        match tokens[position].as_str() {
+            "-c" => {
+                placement.context = value.parse().ok()?;
+                context = true;
+            }
+            "-ngl" => {
+                placement.gpu_layers = value.parse().ok()?;
+                layers = true;
+            }
+            "-ts" => placement.tensor_split = Some(value.clone()),
+            "-ot" => {
+                placement.overrides = value
+                    .split(',')
+                    .map(str::to_owned)
+                    .filter(|pattern| pattern.contains('='))
+                    .collect();
+                if placement.overrides.is_empty() || placement.overrides.len() > 1024 {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        position += 2;
+    }
+    (context && layers).then_some(placement)
+}
+
 /// Sampler and template defaults native Juiced applies per GGUF architecture
 /// (`architecture_defaults.json` `llamacpp_args`).
 pub fn architecture_arguments(architecture: Option<&str>) -> Vec<String> {
@@ -820,6 +922,8 @@ pub enum DefaultSource {
     Family,
     /// Something the model file declares, such as an MTP head.
     ModelFile,
+    /// A companion file chosen from the model's repository, such as a drafter.
+    Repo,
     /// A curated, measured recipe for this model.
     Recipe,
     /// What Tune measured as faster for this model on this host.
@@ -989,5 +1093,7 @@ impl LlamaDefaults {
     }
 }
 
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod tests;

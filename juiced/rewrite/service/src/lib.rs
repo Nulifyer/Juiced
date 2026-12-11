@@ -33,6 +33,7 @@ pub mod http;
 pub mod hybrid;
 pub mod identity;
 pub mod ik_llama;
+pub mod launch_provenance;
 pub mod library;
 mod llama_routes;
 pub mod logs;

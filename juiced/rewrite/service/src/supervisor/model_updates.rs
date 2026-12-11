@@ -100,6 +100,18 @@ fn managed_origin(
 }
 
 impl Manager {
+    /// The Hugging Face repository a registered model's weights came from, when known.
+    pub(super) async fn model_repository(&self, spec: &crate::config::ModelSpec) -> Option<String> {
+        if let Some(artifact) = spec.artifact.clone() {
+            let sources = self.hub_sources().await;
+            let library = self.library().clone();
+            if let Some(origin) = managed_origin(&library, &sources, &artifact) {
+                return Some(origin.repo);
+            }
+        }
+        cache_origin(&spec.model_file).map(|origin| origin.repo)
+    }
+
     async fn hub_sources(&self) -> Vec<crate::artifacts::SourceRecord> {
         match (self.artifacts(), self.library().hub().base_prefix()) {
             (Ok(store), Some(prefix)) => {

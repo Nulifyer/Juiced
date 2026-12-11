@@ -1452,6 +1452,7 @@ impl Manager {
                 )
             })?;
         spec.companions = in_place;
+        spec.launch_origin = crate::config::LaunchOrigin::of(&spec.execution_profile);
         {
             let config = self.config.lock().await;
             if config.admission.memory.mode == crate::admission::MemoryMode::Legacy

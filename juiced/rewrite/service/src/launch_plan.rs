@@ -274,6 +274,7 @@ pub(crate) struct VerifiedLaunchBindings {
     pub workspace: Option<tempfile::TempDir>,
     pub public_directory: Option<PathBuf>,
     pub configuration: crate::runtime_inputs::ConfigurationInputs,
+    pub placement: crate::launch_provenance::Placement,
 }
 
 pub(crate) struct LaunchPlan {
@@ -295,6 +296,8 @@ pub(crate) struct LaunchPlan {
     native_generation: Option<Arc<crate::native_store::generations::PreparedBinding>>,
     runtime_package: Option<Arc<crate::runtime_packages::Lease>>,
     adapter_environment: Vec<(String, String)>,
+    provenance: crate::launch_provenance::Provenance,
+    weight_placement: crate::launch_provenance::Placement,
 }
 
 #[derive(Serialize)]
@@ -314,55 +317,183 @@ pub(crate) struct Summary<'a> {
     runtime_package: Option<&'a str>,
 }
 
+/// The model defaults a launch adds, the ones a higher layer already set, and the trained
+/// context the model file declares.
+#[derive(Default)]
+pub(crate) struct ModelDefaults {
+    pub applied: Vec<crate::engines::memory::DefaultEntry>,
+    pub shadowed: Vec<crate::engines::memory::DefaultEntry>,
+    pub trained: Option<u64>,
+}
+
 /// The model defaults (recipe, model file, Juiced and family arguments) a llama.cpp launch adds
 /// to arguments that leave them unset. Native settings-store profiles keep native semantics, and
 /// an operator can turn the defaults off per model.
-fn model_defaults(
+pub(crate) fn model_defaults(
     spec: &ModelSpec,
-    bindings: &VerifiedLaunchBindings,
+    model: &Path,
     arguments: &[String],
     effective: Option<&crate::profiles::LaunchOptions>,
-) -> Vec<crate::engines::memory::DefaultEntry> {
+) -> ModelDefaults {
     let profile = &spec.execution_profile;
+    let llama = profile.adapter.llama_server();
+    let read = || {
+        std::fs::File::open(model)
+            .ok()
+            .and_then(|mut file| crate::profiles::read_gguf_shape(&mut file).ok())
+    };
     if profile.native_model_id().is_some() || !spec.juiced_defaults {
-        return Vec::new();
+        return ModelDefaults {
+            trained: llama
+                .then(read)
+                .flatten()
+                .and_then(|(declared, _)| declared.training_context_tokens),
+            ..ModelDefaults::default()
+        };
     }
     if profile.adapter == Provider::Vllm {
-        return vllm_defaults(spec, bindings, arguments);
+        return ModelDefaults {
+            applied: vllm_defaults(spec, model, arguments),
+            ..ModelDefaults::default()
+        };
     }
-    if !profile.adapter.llama_server() {
-        return Vec::new();
+    if !llama {
+        return ModelDefaults::default();
     }
-    let Some((declared, shape)) = std::fs::File::open(bindings.model.path())
-        .ok()
-        .and_then(|mut file| crate::profiles::read_gguf_shape(&mut file).ok())
-    else {
-        return Vec::new();
+    let Some((declared, shape)) = read() else {
+        return ModelDefaults::default();
     };
     let slots = effective
         .and_then(|options| options.parallel_slots)
         .map_or(u64::from(spec.max_inflight), u64::from);
-    let mut entries = crate::engines::memory::LlamaDefaults::for_model(
+    let defaults = crate::engines::memory::LlamaDefaults::for_model(
         &shape,
         declared.architecture.as_deref(),
         slots,
     )
-    .with_tuned(spec.current_tuning())
-    .apply(&mut arguments.to_vec());
+    .with_tuned(spec.current_tuning());
+    let mut applied = defaults.apply(&mut arguments.to_vec());
+    let mut shadowed: Vec<_> = defaults
+        .entries()
+        .into_iter()
+        .filter(|entry| !applied.contains(entry))
+        .collect();
     if profile.adapter == Provider::IkLlamaCpp {
-        entries.retain(crate::ik_llama::accepts_default);
+        applied.retain(crate::ik_llama::accepts_default);
+        shadowed.retain(crate::ik_llama::accepts_default);
     }
-    entries
+    ModelDefaults {
+        applied,
+        shadowed,
+        trained: declared.training_context_tokens,
+    }
+}
+
+/// The provenance of every argument Juiced passes, and the arguments it appends after the
+/// profile's own (with `{cache}` standing for the slot-save directory).
+pub(crate) fn plan_rows(
+    spec: &ModelSpec,
+    template: &[String],
+    defaults: &ModelDefaults,
+    alias: Option<&str>,
+    managed_cache: bool,
+    managed_prompt_cache: bool,
+) -> (crate::launch_provenance::Provenance, Vec<String>) {
+    use crate::launch_provenance::{self as provenance, Facts, Source};
+    let mut rows = provenance::template(
+        spec.execution_profile.adapter,
+        template,
+        spec.launch_origin
+            .as_ref()
+            .map(|origin| origin.arguments.as_slice()),
+        Facts {
+            trained_context: defaults.trained,
+        },
+    );
+    let mut tail = Vec::new();
+    for entry in &defaults.applied {
+        tail.push(entry.flag.clone());
+        tail.extend(entry.value.clone());
+        rows.push_default(entry);
+    }
+    for entry in &defaults.shadowed {
+        rows.overridden(
+            &entry.flag,
+            entry.value.clone(),
+            entry.source.into(),
+            entry.reason.clone(),
+        );
+    }
+    if let Some(alias) = alias {
+        tail.extend(["--alias".to_owned(), alias.to_owned()]);
+        rows.push(
+            "--alias",
+            Some(alias.to_owned()),
+            Source::Engine,
+            "The name clients use for this model.",
+        );
+    }
+    if managed_cache {
+        tail.extend(["--slot-save-path".to_owned(), "{cache}".to_owned()]);
+        rows.push(
+            "--slot-save-path",
+            Some("{cache}".to_owned()),
+            Source::Engine,
+            "Where Juiced saves and restores conversation caches.",
+        );
+    }
+    if managed_prompt_cache {
+        let mib = crate::engines::memory::JUICED_CACHE_RAM_MIB.to_string();
+        tail.extend(["--cache-ram".to_owned(), mib.clone()]);
+        rows.push(
+            "--cache-ram",
+            Some(mib),
+            Source::Engine,
+            "Prompt cache memory, so a returning conversation skips work it already did.",
+        );
+    }
+    (rows, tail)
+}
+
+/// The launch command Juiced would build for `spec` now, with each argument's provenance.
+/// Values the worker gets at each start (port, paths) stay as placeholders.
+pub(crate) fn preview(
+    spec: &ModelSpec,
+    placement: &crate::launch_provenance::Placement,
+) -> Result<crate::launch_provenance::Provenance, Error> {
+    let profile = &spec.execution_profile;
+    let (template, effective) = profile
+        .resolved_arguments()
+        .map_err(|error| Error::new(error.code, error.message))?;
+    let defaults = model_defaults(
+        spec,
+        &spec.model_file,
+        template.arguments(),
+        effective.as_ref(),
+    );
+    let llama = profile.adapter.llama_server();
+    let (mut rows, tail) = plan_rows(
+        spec,
+        template.arguments(),
+        &defaults,
+        llama.then_some(spec.id.as_str()),
+        llama && !template.has_cache_binding(),
+        llama && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram"),
+    );
+    let mut args = template.arguments().to_vec();
+    args.extend(tail);
+    placement.apply(&mut args, &mut rows);
+    Ok(rows)
 }
 
 /// The reasoning and tool parsers for the checkpoint's architecture, so a vLLM registration
 /// made before Juiced chose parsers gets them at launch. A saved parser flag wins.
 fn vllm_defaults(
     spec: &ModelSpec,
-    bindings: &VerifiedLaunchBindings,
+    model: &Path,
     arguments: &[String],
 ) -> Vec<crate::engines::memory::DefaultEntry> {
-    let Some(architecture) = std::fs::read(bindings.model.path())
+    let Some(architecture) = std::fs::read(model)
         .ok()
         .filter(|bytes| bytes.len() <= 1024 * 1024)
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -511,8 +642,13 @@ impl LaunchPlan {
         } else {
             None
         };
-        let model_defaults =
-            model_defaults(spec, &bindings, template.arguments(), effective.as_ref());
+        let defaults = model_defaults(
+            spec,
+            bindings.model.path(),
+            template.arguments(),
+            effective.as_ref(),
+        );
+        let model_defaults = &defaults.applied;
         let managed_cache = profile.adapter.llama_server() && !template.has_cache_binding();
         let managed_prompt_cache = profile.adapter.llama_server()
             && !crate::engines::memory::has_flag(template.arguments(), "--cache-ram");
@@ -560,11 +696,16 @@ impl LaunchPlan {
         if managed_prompt_cache {
             digest.update(b"\0juiced-launch-managed-prompt-cache-v1\0");
         }
-        for entry in &model_defaults {
+        for entry in model_defaults {
             digest.update(b"\0juiced-launch-model-default-v1\0");
             digest.update(entry.flag.as_bytes());
             digest.update(b"=");
             digest.update(entry.value.as_deref().unwrap_or_default().as_bytes());
+        }
+        if let crate::launch_provenance::Placement::Applied { placement, .. } = &bindings.placement
+        {
+            digest.update(b"\0juiced-launch-placement-v1\0");
+            digest.update(serde_json::to_vec(placement).unwrap_or_default());
         }
         for companion in &spec.companions {
             let metadata = std::fs::metadata(&companion.path)
@@ -779,22 +920,27 @@ impl LaunchPlan {
                 members: &members,
             })
             .map_err(|error| Error::new(error.code, error.message))?;
-        for entry in &model_defaults {
-            args.push(entry.flag.clone());
-            args.extend(entry.value.clone());
-        }
-        if let Some(alias) = public_alias {
-            args.extend(["--alias".to_owned(), alias.to_owned()]);
-        }
-        if managed_cache {
-            args.extend(["--slot-save-path".to_owned(), cache.to_owned()]);
-        }
-        if managed_prompt_cache {
-            args.extend([
-                "--cache-ram".to_owned(),
-                crate::engines::memory::JUICED_CACHE_RAM_MIB.to_string(),
-            ]);
-        }
+        let (mut provenance, tail) = plan_rows(
+            spec,
+            template.arguments(),
+            &defaults,
+            public_alias,
+            managed_cache,
+            managed_prompt_cache,
+        );
+        args.extend(tail.into_iter().map(|argument| {
+            if argument == "{cache}" {
+                cache.to_owned()
+            } else {
+                argument
+            }
+        }));
+        let placement = if profile.adapter == Provider::LlamaCpp {
+            bindings.placement.clone()
+        } else {
+            crate::launch_provenance::Placement::NotApplicable
+        };
+        placement.apply(&mut args, &mut provenance);
         crate::hybrid::apply(hybrid_root, &mut args)
             .map_err(|error| Error::new(error.code, error.message))?;
         if !hybrid.prefix.is_empty() {
@@ -857,6 +1003,7 @@ impl LaunchPlan {
             )
             .map_err(|error| Error::new(error.code, error.message))?;
         }
+        provenance.reconcile(profile.adapter, &args);
         let args = args.into_boxed_slice();
         Ok(Self {
             model: bindings.model,
@@ -877,6 +1024,8 @@ impl LaunchPlan {
             native_generation,
             runtime_package,
             adapter_environment,
+            provenance,
+            weight_placement: placement,
         })
     }
 
@@ -1049,6 +1198,14 @@ impl LaunchPlan {
     pub(crate) fn effective(&self) -> Option<&LaunchOptions> {
         self.effective.as_ref()
     }
+    pub(crate) fn provenance(&self) -> &crate::launch_provenance::Provenance {
+        &self.provenance
+    }
+
+    pub(crate) fn weight_placement(&self) -> &crate::launch_provenance::Placement {
+        &self.weight_placement
+    }
+
     pub(crate) fn fingerprint(&self) -> &Arc<str> {
         &self.fingerprint
     }

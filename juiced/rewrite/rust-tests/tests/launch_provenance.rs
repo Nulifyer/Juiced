@@ -4,7 +4,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use support::{
-    PREFIXES, Server,
+    PREFIXES, Server, gguf,
     huggingface::{Hub, HubFile},
 };
 
@@ -14,6 +14,65 @@ async fn get(server: &Server, path: &str) -> (StatusCode, Value) {
     server
         .json(Method::GET, path, None, server.admin_key())
         .await
+}
+
+fn row<'a>(launch: &'a Value, flag: &str) -> &'a Value {
+    launch["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["flag"] == flag)
+        .unwrap_or_else(|| panic!("{flag} missing from {launch}"))
+}
+
+#[tokio::test]
+async fn the_launch_command_names_a_source_and_reason_for_every_argument_under_all_prefixes() {
+    let mut server = Server::prepare(true, |config| {
+        let model = &mut config["models"][0];
+        model["provider"] = json!("llama-cpp");
+        model["model_file"] = json!("model.gguf");
+        model["args"]
+            .as_array_mut()
+            .unwrap()
+            .extend(["--ctx-size", "8192", "--temp", "0.6"].map(|argument| json!(argument)));
+    });
+    std::fs::write(server.directory.path().join("model.gguf"), gguf::dense()).unwrap();
+    server.start().await;
+    for prefix in PREFIXES {
+        let (status, launch) = get(&server, &format!("{prefix}/models/fixture.one/launch")).await;
+        assert_eq!(status, StatusCode::OK, "{launch}");
+        assert_eq!(launch["schema_version"], 1);
+        assert_eq!(launch["source"], "planned");
+        assert_eq!(launch["placement"]["status"], "not_applicable");
+        assert_eq!(launch["card"], Value::Null);
+        for argument in launch["arguments"].as_array().unwrap() {
+            assert!(argument["source"].is_string(), "{argument}");
+            assert!(
+                !argument["reason"].as_str().unwrap().is_empty(),
+                "{argument}"
+            );
+        }
+        assert_eq!(row(&launch, "--port")["value"], "(private port)");
+        assert_eq!(row(&launch, "--port")["source"], "engine");
+        assert_eq!(row(&launch, "--model")["value"], "model.gguf");
+        let context = row(&launch, "--ctx-size");
+        assert_eq!(context["value"], "8192");
+        assert_eq!(context["source"], "operator");
+        assert_eq!(context["overridden"][0]["source"], "header");
+        assert_eq!(context["overridden"][0]["value"], "131072");
+        assert_eq!(row(&launch, "--temp")["source"], "operator");
+    }
+    let (status, missing) = get(&server, "/v1/models/fixture.absent/launch").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, _) = server
+        .json(
+            Method::GET,
+            "/v1/models/fixture.one/launch",
+            None,
+            server.read_key(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

@@ -6,6 +6,7 @@ use crate::{
         memory::{self, Breakdown, CacheType, FitDevice, Plan},
         models::{self, ModelFormat},
     },
+    launch_provenance::Placement,
     profiles::{DeclaredContext, LaunchOptions, ModelShape},
     runtime_bundle::{BundleSpec, FileRole},
 };
@@ -273,23 +274,9 @@ fn fit_executable(bundle: &BundleSpec) -> Option<(PathBuf, String)> {
         .map(|file| (bundle.root.join(&relative), file.sha256.clone()))
 }
 
-/// Runs the runtime's own `llama-fit-params` for the planned launch without loading weights.
-pub(super) async fn fit_probe(
-    bundle: &BundleSpec,
-    model: &Path,
-    launch_args: &[String],
-) -> Result<Vec<FitDevice>, &'static str> {
+/// Runs the bundle's `llama-fit-params` with `args` and returns its standard output.
+async fn run_fit_params(bundle: &BundleSpec, args: &[String]) -> Result<String, &'static str> {
     let (executable, sha256) = fit_executable(bundle).ok_or("fit_params_unavailable")?;
-    let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
-    let args = memory::fit_arguments(launch_args, model_text);
-    let key = fit_key(bundle, model, &args);
-    if let Some(devices) = fit_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&key)
-    {
-        return Ok(devices.clone());
-    }
     let _permit = fit_gate()
         .acquire()
         .await
@@ -331,7 +318,7 @@ pub(super) async fn fit_probe(
         );
     }
     command
-        .args(&args)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -352,15 +339,34 @@ pub(super) async fn fit_probe(
             }
             output.extend_from_slice(&buffer[..count]);
         }
-        child.wait().await.ok()?;
-        Some(output)
+        child.wait().await.ok()?.success().then_some(output)
     };
     let output = tokio::time::timeout(FIT_TIMEOUT, read)
         .await
         .map_err(|_| "fit_params_timeout")?
         .ok_or("fit_params_failed")?;
-    let devices =
-        memory::parse_fit_print(&String::from_utf8_lossy(&output)).ok_or("fit_params_failed")?;
+    Ok(String::from_utf8_lossy(&output).into_owned())
+}
+
+/// Runs the runtime's own `llama-fit-params` for the planned launch without loading weights.
+pub(super) async fn fit_probe(
+    bundle: &BundleSpec,
+    model: &Path,
+    launch_args: &[String],
+) -> Result<Vec<FitDevice>, &'static str> {
+    fit_executable(bundle).ok_or("fit_params_unavailable")?;
+    let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
+    let args = memory::fit_arguments(launch_args, model_text);
+    let key = fit_key(bundle, model, &args);
+    if let Some(devices) = fit_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+    {
+        return Ok(devices.clone());
+    }
+    let output = run_fit_params(bundle, &args).await?;
+    let devices = memory::parse_fit_print(&output).ok_or("fit_params_failed")?;
     let mut cache = fit_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -369,6 +375,207 @@ pub(super) async fn fit_probe(
     }
     cache.insert(key, devices.clone());
     Ok(devices)
+}
+
+/// A placement depends on the memory free when it is measured, so it is reused only briefly.
+const PLACEMENT_TTL: Duration = Duration::from_secs(30);
+
+type PlacementCache = Mutex<HashMap<String, (Instant, memory::FitPlacement)>>;
+
+fn placement_cache() -> &'static PlacementCache {
+    static CACHE: OnceLock<PlacementCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Asks the runtime's `llama-fit-params` where the planned launch's weights fit in the memory
+/// free now.
+pub(super) async fn placement_probe(
+    bundle: &BundleSpec,
+    model: &Path,
+    launch_args: &[String],
+) -> Result<memory::FitPlacement, &'static str> {
+    fit_executable(bundle).ok_or("fit_params_unavailable")?;
+    let model_text = model.to_str().ok_or("fit_params_path_encoding")?;
+    let args = memory::placement_arguments(launch_args, model_text);
+    let key = fit_key(bundle, model, &args);
+    if let Some((stored, placement)) = placement_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        && stored.elapsed() < PLACEMENT_TTL
+    {
+        return Ok(placement.clone());
+    }
+    let output = run_fit_params(bundle, &args).await?;
+    let placement = memory::parse_fit_placement(&output).ok_or("fit_params_failed")?;
+    let mut cache = placement_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    cache.retain(|_, (stored, _)| stored.elapsed() < PLACEMENT_TTL);
+    if cache.len() >= FIT_CACHE_ENTRIES {
+        cache.clear();
+    }
+    cache.insert(key, (Instant::now(), placement.clone()));
+    Ok(placement)
+}
+
+/// Why the computed placement does not apply, or the inputs `llama-fit-params` needs.
+pub(super) enum PlacementPlan {
+    Skip(Placement),
+    Probe {
+        args: Vec<String>,
+        layers: Option<u64>,
+    },
+}
+
+/// Decides whether a launch needs a computed mixture-of-experts placement. Only llama.cpp's own
+/// builds ship `llama-fit-params`; ik_llama.cpp keeps its launch as registered.
+pub(super) fn placement_plan(
+    spec: &ModelSpec,
+    read: &(DeclaredContext, ModelShape),
+    gpu: bool,
+) -> PlacementPlan {
+    use crate::launch_provenance::Source;
+    let skip = PlacementPlan::Skip(Placement::NotApplicable);
+    let profile = &spec.execution_profile;
+    if profile.adapter != crate::config::Provider::LlamaCpp
+        || profile.native_model_id().is_some()
+        || !spec.juiced_defaults
+        || !read.1.expert_count.is_some_and(|experts| experts > 0)
+        || !gpu
+    {
+        return skip;
+    }
+    let Ok((template, options)) = profile.resolved_arguments() else {
+        return skip;
+    };
+    if options.as_ref().and_then(|options| options.gpu_layers) == Some(0) {
+        return skip;
+    }
+    let saved = crate::launch_provenance::template(
+        profile.adapter,
+        template.arguments(),
+        spec.launch_origin
+            .as_ref()
+            .map(|origin| origin.arguments.as_slice()),
+        crate::launch_provenance::Facts::default(),
+    );
+    let all_layers = |value: Option<&str>| {
+        value
+            .and_then(|value| value.parse::<u64>().ok())
+            .zip(read.1.engine_layers())
+            .is_some_and(|(value, layers)| value >= layers)
+    };
+    for flag in memory::PLACEMENT_FLAGS {
+        if let Some(argument) = saved.find(flag)
+            && argument.source == Source::Operator
+            && !(spec.launch_origin.is_none()
+                && memory::has_flag(std::slice::from_ref(&argument.flag), "-ngl")
+                && all_layers(argument.value.as_deref()))
+        {
+            return PlacementPlan::Skip(Placement::Kept {
+                source: Source::Operator,
+                reason: format!(
+                    "You set {} for this model, so Juiced keeps your placement.",
+                    argument.flag
+                ),
+            });
+        }
+    }
+    let slots = options
+        .as_ref()
+        .and_then(|options| options.parallel_slots)
+        .map_or(u64::from(spec.max_inflight), u64::from);
+    let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref(), slots)
+        .with_tuned(spec.current_tuning());
+    for entry in defaults.entries() {
+        let flag = entry.flag.as_str();
+        if PLACEMENT_FLAGS_BUT_OVERRIDES.contains(&flag) {
+            let source: Source = entry.source.into();
+            return PlacementPlan::Skip(Placement::Kept {
+                source,
+                reason: format!(
+                    "{} sets {} for this model, so Juiced keeps that placement.",
+                    match source {
+                        Source::Tune => "Tune",
+                        _ => "The measured recipe",
+                    },
+                    entry.flag
+                ),
+            });
+        }
+    }
+    PlacementPlan::Probe {
+        args: with_model_defaults(spec, template.arguments().to_vec(), read, options.as_ref()),
+        layers: read.1.engine_layers(),
+    }
+}
+
+/// Recipe and Tune tensor overrides (such as keeping a per-layer table on the CPU) combine with
+/// a computed placement; their layer counts and expert offloads replace it.
+const PLACEMENT_FLAGS_BUT_OVERRIDES: &[&str] = &[
+    "-ngl",
+    "--gpu-layers",
+    "--n-gpu-layers",
+    "-ts",
+    "--tensor-split",
+    "-ncmoe",
+    "--n-cpu-moe",
+    "-cmoe",
+    "--cpu-moe",
+];
+
+/// Turns `llama-fit-params`' answer into the placement the launch uses.
+pub(super) fn placement_outcome(
+    probe: Result<memory::FitPlacement, &'static str>,
+    layers: Option<u64>,
+) -> Placement {
+    match probe {
+        Ok(placement) if placement.fits(layers) => Placement::Fits {
+            reason: "llama-fit-params found room for every layer on the GPU.".into(),
+        },
+        Ok(placement) => {
+            let reason = match layers {
+                Some(layers) => format!(
+                    "llama-fit-params placed {} of {} layers on the GPU with the memory free now; the rest of the experts run from system memory.",
+                    placement.gpu_layers.max(0),
+                    layers + 1
+                ),
+                None => "llama-fit-params placed what fits on the GPU with the memory free now; the rest of the experts run from system memory.".into(),
+            };
+            Placement::Applied { placement, reason }
+        }
+        Err(code) => Placement::Unavailable {
+            code: code.to_owned(),
+            reason: match code {
+                "fit_params_unavailable" => "This engine build has no llama-fit-params, so the model starts with every layer on the GPU as before.",
+                _ => "llama-fit-params did not report a placement, so the model starts with every layer on the GPU as before.",
+            }
+            .into(),
+        },
+    }
+}
+
+/// The placement a launch of `spec` uses now.
+pub(super) async fn moe_placement(spec: &ModelSpec) -> Placement {
+    let model_file = spec.model_file.clone();
+    let Some(read) = tokio::task::spawn_blocking(move || read_shape(&model_file))
+        .await
+        .ok()
+        .flatten()
+    else {
+        return Placement::NotApplicable;
+    };
+    let bundle = spec.execution_profile.runtime_bundle();
+    let gpu = bundle_gpu(bundle).unwrap_or(false);
+    match (placement_plan(spec, &read, gpu), bundle) {
+        (PlacementPlan::Skip(placement), _) => placement,
+        (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
+        (PlacementPlan::Probe { args, layers }, Some(bundle)) => placement_outcome(
+            placement_probe(bundle, &spec.model_file, &args).await,
+            layers,
+        ),
+    }
 }
 
 impl Manager {
@@ -502,7 +709,25 @@ impl Manager {
                     "The model file is not a readable GGUF, so no memory layout is available.",
                 )
             })?;
-        let args = with_model_defaults(spec, args, &read, Some(&resolved.applied));
+        let mut args = with_model_defaults(spec, args, &read, Some(&resolved.applied));
+        let gpu = resolved.applied.gpu_layers != Some(0)
+            && bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(false);
+        let placement = match (
+            placement_plan(spec, &read, gpu),
+            spec.execution_profile.runtime_bundle(),
+        ) {
+            _ if query.gpu_layers.is_some() => Placement::NotApplicable,
+            (PlacementPlan::Skip(placement), _) => placement,
+            (PlacementPlan::Probe { layers, .. }, Some(bundle)) => placement_outcome(
+                placement_probe(bundle, &spec.model_file, &args).await,
+                layers,
+            ),
+            (PlacementPlan::Probe { .. }, None) => Placement::NotApplicable,
+        };
+        placement.apply(
+            &mut args,
+            &mut crate::launch_provenance::Provenance::default(),
+        );
         let (declared, shape) = read;
         let model_bytes = weight_bytes(spec, Some(&worker));
         let projector = projector_bytes(spec, Some(&worker));
@@ -573,7 +798,7 @@ impl Manager {
             "budget_bytes": budget_bytes, "available_bytes": available_bytes, "loaded": loaded,
             "fits": total_bytes <= available_bytes, "largest_context_that_fits": largest,
             "trained_context": trained, "plan": plan, "devices": devices, "draft": query.is_draft(),
-            "warnings": warnings,
+            "placement": placement, "warnings": warnings,
         }))
     }
 }

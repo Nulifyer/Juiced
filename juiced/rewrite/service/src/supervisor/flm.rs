@@ -612,7 +612,7 @@ impl Manager {
             "operations": ["chat/completions", "completions"],
             "policy": "disabled",
         });
-        let crate::config::Registration(spec) = serde_json::from_value(registration.clone())
+        let crate::config::Registration(mut spec) = serde_json::from_value(registration.clone())
             .map_err(|_| {
                 ApiError::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -620,6 +620,7 @@ impl Manager {
                     "The automatically built execution profile was rejected by the registration schema.",
                 )
             })?;
+        spec.launch_origin = crate::config::LaunchOrigin::of(&spec.execution_profile);
         let mut view = self.register(spec).await?;
         if let Some(policy) = request.policy.filter(|policy| *policy != Policy::Disabled) {
             view = self.set_policy(&id, policy, view.revision).await?;
