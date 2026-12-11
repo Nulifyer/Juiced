@@ -65,7 +65,7 @@ number. Fields not listed here are operator details and may change.
 | `loading_started_unix_ms` | While `state` is `loading`, when the engine process was started; absent otherwise |
 | `last_load_ms` | How long the last successful load of this model on its current engine took, in milliseconds. Kept in memory until the service restarts; absent before the first load |
 | `forced_load` | While a load forced past a prediction runs: `reasons` (`memory_estimate`, `engine_support`), `reservation_bytes`, `free_bytes` (budget left when it was forced) and `forced_at_unix_ms`; `null` otherwise |
-| `engine_support` | When this model's engine build refused its architecture before; see [load past a prediction](#load-past-a-prediction). `null` otherwise |
+| `engine_support` | When this model's engine build refused its architecture, or this model as it is set up now, before; see [load past a prediction](#load-past-a-prediction). `null` otherwise |
 
 Context is never a naive division of the launch total: llama-server pads the total
 to 256 tokens, divides it between slots unless the cache is unified, pads again and
@@ -93,8 +93,9 @@ predictions:
 - `503 resident_budget`: the model's reservation does not fit the memory budget
   after evicting idle models. This is Juiced's estimate, not a measurement.
 - `422 engine_unsupported_model`: the installed engine build refused this model's
-  architecture before. The same code answers the load that sees a llama.cpp,
-  ik_llama.cpp or mistral.rs worker exit with such an error in its log.
+  architecture, or this model with its current files and arguments, before. The
+  same code answers the load that sees a llama.cpp, ik_llama.cpp or mistral.rs
+  worker exit with such an error in its log.
 
 Add `"load_anyway": true` to load regardless of either prediction. Juiced logs a
 warning, reserves past the budget if needed, and sets the model's `forced_load`.
@@ -115,9 +116,12 @@ A model's `engine_support` object describes the recorded refusal:
 | `updates_checked` | Whether Juiced has looked for newer builds yet |
 | `alternatives` | `[{engine, display, installed}]` other engines that read the same files |
 
-Refusals are kept per engine package and architecture in `engine-support.json` in
-the configuration folder, at most 256 of them. Installing a build of the same
-engine and backend clears them, and so does a successful `load_anyway`.
+Refusals are kept in `engine-support.json` in the configuration folder, at most
+256 of them. An `architecture` refusal is kept per engine package and
+architecture and answers for every model of that architecture. The other kinds
+are kept per engine package and model, and stop applying once the model's files,
+arguments, tuning or companions change. Installing a build of the same engine and
+backend clears them, and so does a successful `load_anyway`.
 
 ## Read operational inventories
 
