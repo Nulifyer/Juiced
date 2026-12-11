@@ -38,6 +38,12 @@ Mirror repair (2026-12-11): engine-builds publish now downloads only `<engine>--
 Next action: move ik_llama.cpp to engine-builds (main still installs from ikawrakow/ik_llama.cpp). Console display of `<engine>-<tag>` versions. Release pruning needs the user. Local e2e needs a short TMPDIR such as ~/.cache/jx: Chromium aborts when its socket path is too long.
 Target experience (user, 2026-12-07): search any model, run it on the best engine for the hardware, install/update engines inline, filter search by engine.
 Console gaps still open: G6 install cancel, G8 rerank/classify panels + Discover task list, G9 FLM in common flows, G7 per-build target notes; extra arguments editable only for llama.cpp models; removing a build that models keep only as rollback is refused.
+Follow-ups from the v0.11.44 engine-move fix (Hot models were skipped by every engine update: unload refuses Hot; production's Hot Qwen3-4B-Instruct-2507 sat on b11580 until moved by hand on 2026-12-11), none blocking:
+- The console (EngineDetail.tsx) reads only `moved`/`skipped`; it doesn't show `restart_failed` or the install job's `skipped_models`/`restart_failed_models`.
+- POST /juiced/engines/switch is synchronous: ~62 s per busy model plus each reload; a dropped client leaves later models unmoved (re-posting is idempotent). Could become a job.
+- The durability-warning path restarts inside the publication activity and reports a moved model as skipped.
+- No test for the busy retry or a non-empty `restart_failed`.
+- Setting a model to Hot doesn't load it until the next load or restart (seen on stack 83).
 Follow-ups from the v0.11.42 Fable reviews (2026-12-11), none blocking:
 - The sd-cpp and whispercpp ROCm support rows in catalog-design/inventory.json come from the native backend table (checked against juiced/BACKENDS.md), so sd.cpp gfx908/gfx90a and whisper.cpp gfx103X/gfx908/gfx90a builds resolve but can't be installed (`backend_unavailable`). Fix needs the native metadata and a regenerated BACKENDS.md.
 - gfx1103 and gfx1033/1035/1036 no longer map to the gfx110X/gfx103X family builds (no device code for them). Hosts that set `HSA_OVERRIDE_GFX_VERSION` lose ROCm install and update there; installed packages keep working. Detection could report the overridden ISA.
