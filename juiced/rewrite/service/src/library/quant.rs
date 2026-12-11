@@ -32,6 +32,46 @@ pub struct Variant {
     pub unsupported: Option<&'static str>,
     /// Whether the model carries an MTP head; `None` until a header or name says.
     pub mtp: Option<bool>,
+    /// Separate drafter files this variant can draft with, best match first; none are in
+    /// `files` until a pull chooses one.
+    pub drafters: Vec<Drafter>,
+    /// The drafter a pull adds unless told otherwise: `None` when the repository offers
+    /// drafters of several kinds, or only MTP sidecars beside a model that may carry its own head.
+    pub default_drafter: Option<usize>,
+}
+
+/// How llama.cpp drafts with a separate drafter file: the `--spec-type` it needs.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftKind {
+    Mtp,
+    Dflash,
+    Eagle3,
+}
+
+impl DraftKind {
+    pub fn spec_type(self) -> &'static str {
+        match self {
+            Self::Mtp => "draft-mtp",
+            Self::Dflash => "draft-dflash",
+            Self::Eagle3 => "draft-eagle3",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mtp => "mtp",
+            Self::Dflash => "dflash",
+            Self::Eagle3 => "eagle3",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Drafter {
+    pub file: FileMeta,
+    pub kind: DraftKind,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

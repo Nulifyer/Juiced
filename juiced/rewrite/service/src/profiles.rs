@@ -1376,6 +1376,15 @@ pub struct GgufEvidence {
     /// Every tensor is a per-layer embedding table, as in an n-gram table part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table: bool,
+    /// `adapter.type` of an adapter GGUF, such as `lora`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_type: Option<String>,
+    /// `adapter.lora.alpha` as written, kept as text so the evidence stays comparable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lora_alpha: Option<String>,
+    /// The first `general.base_model.*` entry: its repository URL, else organization/name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_model: Option<String>,
 }
 
 /// Files with at most this many tensors have their names read with their metadata; a table
@@ -1415,6 +1424,7 @@ pub fn read_gguf_evidence<R: Read + Seek>(
     }
     let mut scoped: Vec<(String, String, Option<u64>)> = Vec::new();
     let mut table_prefixes: Vec<String> = Vec::new();
+    let (mut base_url, mut base_organization, mut base_name) = (None, None, None);
     let mut read = 0;
     while read < entries {
         let key = input.string(1024)?;
@@ -1434,6 +1444,15 @@ pub fn read_gguf_evidence<R: Read + Seek>(
                     .lenient_string(256)?
                     .filter(|name| !name.trim().is_empty())
             }
+            "adapter.type" if kind == 8 => evidence.adapter_type = input.lenient_string(64)?,
+            "adapter.lora.alpha" => {
+                evidence.lora_alpha = input.number(kind)?.map(|alpha| alpha.to_string())
+            }
+            "general.base_model.0.repo_url" if kind == 8 => base_url = input.lenient_string(512)?,
+            "general.base_model.0.organization" if kind == 8 => {
+                base_organization = input.lenient_string(256)?
+            }
+            "general.base_model.0.name" if kind == 8 => base_name = input.lenient_string(256)?,
             "split.no" if integer => evidence.split_no = Some(input.integer(kind)?.unwrap_or(0)),
             "split.count" if integer => evidence.split_count = input.integer(kind)?,
             "split.tensors.count" if integer => evidence.split_tensors = input.integer(kind)?,
@@ -1454,6 +1473,13 @@ pub fn read_gguf_evidence<R: Read + Seek>(
         }
     }
     evidence.complete = read == entries;
+    evidence.base_model = base_url.filter(|url| !url.trim().is_empty()).or_else(|| {
+        match (base_organization, base_name) {
+            (Some(organization), Some(name)) => Some(format!("{organization}/{name}")),
+            (None, name) => name,
+            (Some(_), None) => None,
+        }
+    });
     if evidence.complete && evidence.tensor_count <= NAMED_TENSORS {
         let mut names = || -> Result<bool, Error> {
             let mut table = evidence.tensor_count > 0;
