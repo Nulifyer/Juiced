@@ -22,10 +22,15 @@ export type Estimate = { bytes: number; label: string | null; basis: "files" | "
 /**
  * `listing` is a row from a hub page: file names without sizes until the repository is opened.
  * `metadataNote` says why some files are known by name only; `retryAfter` is in seconds.
+ * `branches` names the branches a listed repository publishes its bitrates on; their files are
+ * read when it is opened.
  */
-export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[] };
-/** `partial`: the service stopped at its page cap with fewer matches than asked for. */
-export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean };
+export type LibraryModel = { id: string; repo: string; name: string; publisher: string | null; task: string | null; source: "huggingface" | "local" | "flm"; listing: boolean; downloads: number | null; likes: number | null; license: string | null; gated: boolean; architecture: string | null; estimate: Estimate | null; metadataNote: string | null; retryAfter: number | null; quants: Quant[]; branches: string[] | null };
+/**
+ * `partial`: the service stopped at its page cap with fewer matches than asked for.
+ * `engineNote`: how the hub was searched for an engine whose format no hub filter selects.
+ */
+export type SearchResult = { generation: number; offline: boolean; hub: string; authenticated: boolean; models: LibraryModel[]; next: string | null; partial: boolean; engineNote: string | null };
 export type PullFile = { file: string; bytes: number | null; sha256: string | null; state: string; downloaded_bytes: number; job: string | null; error: string | null };
 export type Pull = { id: string; state: string; error: string | null; repo: string; label: string | null; files: PullFile[]; set: string | null };
 
@@ -90,7 +95,7 @@ function tableSlot(value: unknown): TableSlot | null {
 export function parseSearch(value: unknown): SearchResult {
   const item = record(value), sources = record(item.sources ?? {}), hub = record(sources.huggingface ?? {}), page = record(item.page ?? {});
   return {
-    generation: number(item.artifact_generation) ?? 0, offline: item.offline === true, hub: text(hub.status) ?? "unavailable", authenticated: hub.authenticated === true, next: text(page.next_cursor), partial: page.partial === true,
+    generation: number(item.artifact_generation) ?? 0, offline: item.offline === true, hub: text(hub.status) ?? "unavailable", authenticated: hub.authenticated === true, next: text(page.next_cursor), partial: page.partial === true, engineNote: text(item.engine_note),
     models: list(item.data, 64).map((model) => {
       const estimate = model.estimate && typeof model.estimate === "object" ? record(model.estimate) : null;
       return {
@@ -99,6 +104,7 @@ export function parseSearch(value: unknown): SearchResult {
       downloads: number(model.downloads), likes: number(model.likes), license: text(model.license), gated: model.gated === true, architecture: text(model.architecture),
       estimate: estimate && number(estimate.bytes) !== null ? { bytes: number(estimate.bytes)!, label: text(estimate.label), basis: estimate.basis === "files" ? "files" as const : "parameters" as const } : null,
       metadataNote: text(model.metadata_note), retryAfter: number(model.retry_after),
+      branches: Array.isArray(model.branches) ? model.branches.filter((name: unknown): name is string => typeof name === "string").slice(0, 64) : null,
       quants: list(model.quants, 64).map((quant) => {
         const local = record(quant.local ?? {});
         return {
@@ -177,7 +183,7 @@ export function searchEngineOptions(engines: { descriptors: { engine: string; di
   const installed = new Set(engines.installed.map((row) => row.engine));
   return engines.descriptors.filter((row) => row.engine !== "fastflowlm").map((row) => [row.engine, `${row.display} (${row.formats.join(", ")})${installed.has(row.engine) ? "" : " · not installed"}`]);
 }
-export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine" };
+export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine", "parakeet.cpp": "Parakeet", "futo-transcribe.cpp": "FUTO transcribe", "acestep.cpp": "ACE-Step", "thinksound.cpp": "ThinkSound", "trellis.cpp": "TRELLIS", openmoss: "OpenMOSS" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
 export const npuEngine = "flm";
@@ -227,7 +233,7 @@ export function flmResults(flm: Flm | null, query: string, task: string | null, 
       present: item.installed, presentFiles: item.installed ? 1 : 0, set: null, localPath: null, readOnly: false, sha256: null, files: [], jobs, users: item.registered, traits: item.labels,
     }]);
   }
-  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, architecture: null, estimate: null, metadataNote: null, retryAfter: null, quants }));
+  return [...families].map(([family, quants]) => ({ id: `flm:${family}`, repo: `flm:${family}`, name: family, publisher: "FastFlowLM", task: "chat", source: "flm" as const, listing: false, downloads: null, likes: null, license: null, gated: false, architecture: null, estimate: null, metadataNote: null, retryAfter: null, quants, branches: null }));
 }
 
 export type Machine = { gpu: number | null; ram: number | null };

@@ -303,12 +303,12 @@ with files on this machine attached. Query parameters:
 |---|---|
 | `q` | Words to match, at most 128 bytes. Without `q` the list is what is trending. |
 | `task` | `chat`, `embeddings`, `transcription`, `tts`, `image`, `audio-generation`, `3d` or `classify` |
-| `engine` | `vllm`, `onnxruntime` or `thenoise` list original checkpoints for that engine; any other engine lists GGUF repositories. An unknown engine returns 400 `invalid_library_query`. |
+| `engine` | `vllm`, `exllamav3`, `onnxruntime` or `thenoise` list original checkpoints for that engine. An engine whose files no Hugging Face filter selects lists by its tag or format, described below. Any other engine lists GGUF repositories. Every row keeps only the files that engine runs. An unknown engine returns 400 `invalid_library_query`. |
 | `sort` | `trending`, `downloads`, `likes`, `updated`, `created` or `match`. The default is `match` with `q` and `trending` without; `match` without `q` is `trending`. |
 | `size` | Parameter count: `small` (up to 4B), `medium` (4B-14B), `large` (14B-40B) or `huge` (over 40B) |
 | `fit_bytes` | Keep repositories whose estimated size plus 15% fits this many bytes; repositories without an estimate are left out |
-| `limit` | 1-20, default 10 |
-| `cursor` | `page.next_cursor` from the previous page |
+| `limit` | 1-20, default 10. A page holds at most this many entries |
+| `cursor` | `page.next_cursor` from the previous page, unchanged. Other query parameters must stay the same |
 | `hub=false` | Answer from cached Hugging Face pages and local files only |
 
 Without `engine`, Juiced lists GGUF repositories, or speech models for
@@ -320,10 +320,11 @@ word of `q`, at least three characters long, starts a word of the repository,
 one of its file sets or a non-GGUF alias, even when no Hugging Face page lists
 them. The all-format page adds repositories with a generative checkpoint (a
 `text-generation` or `image-text-to-text` model) and a task Juiced runs. Known
-layouts first, then those checkpoints, add at most three rows beyond `limit`,
-after the GGUF results; they don't continue on later pages. When `q` is an
-`owner/name` identifier, that repository is looked up directly and listed first,
-one more row. A Transformers folder tagged for another pipeline, such as
+layouts first, then those checkpoints, add at most three rows after the GGUF
+results; they don't continue on later pages. When `q` is an `owner/name`
+identifier, that repository is looked up directly and listed first. These rows
+count toward `limit`. The listing rows they leave no room for open the next
+page. A Transformers folder tagged for another pipeline, such as
 `fill-mask`, `feature-extraction`, `any-to-any` or `image-classification`, is
 not a vLLM checkpoint: searches skip it, and a repository opened with `repo=`
 lists it with `unsupported: "no_engine"`. Neither is a checkpoint that ships no
@@ -335,13 +336,42 @@ same way. Search pages for checkpoints ask Hugging Face for each repository's
 `tokenizer_config` to tell; a page without it keeps the pipeline task. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, following the Hugging Face cursor for up to three pages to
-fill one. `page` reports `limit`, `next_cursor`, `pages_read` and `partial`;
-`partial` is true when Juiced stopped at three pages with fewer than `limit`
-matches, and `next_cursor` continues from there. A filled page can hold more than
-`limit` entries, because Hugging Face pages are not split. `match` re-ranks each
+fill one, and reads 20 repositories from each Hugging Face page while it does.
+`page` reports `limit`, `next_cursor`, `pages_read` and `partial`; `partial` is
+true when Juiced stopped at three pages with fewer than `limit` matches.
+`next_cursor` resumes right after the last repository the page listed, so no
+repository is skipped or repeated, and a Hugging Face page can end up split
+across two of Juiced's pages. Treat it as opaque. `match` re-ranks each
 page by how well the repository name matches `q` (exact, prefix, word, then
 substring), keeping Hugging Face's download order within a rank. Files on this
 machine are listed with `q`, or when Hugging Face can't be reached.
+
+Hugging Face can't filter by the files some engines load, so an `engine`
+filter for one of them asks for a tag or format plus the engine's family name,
+then keeps the repositories laid out for that engine. The response's
+`engine_note` says how the search was made, and is absent for other engines.
+
+| `engine` | Hugging Face query | Kept when |
+|---|---|---|
+| `whisper.cpp` | tag `whisper.cpp` | it holds `ggml-*.bin` files |
+| `parakeet.cpp` | tag `parakeet.cpp` | Hugging Face reports the `parakeet` GGUF architecture |
+| `kokoros` | format `onnx`, text `kokoro` | an ONNX model sits beside a `voices*.bin` pack, in a folder without `tokens.txt` (a sherpa-onnx export) |
+| `moonshine` | format `onnx`, text `moonshine` | it is laid out like a Moonshine streaming set Juiced knows |
+| `futo-transcribe.cpp` | format `gguf`, text `asr4all` | Hugging Face reports the `asr4all` GGUF architecture |
+| `acestep.cpp`, `thinksound.cpp`, `trellis.cpp` | format `gguf`, text `ace-step`, `thinksound` or `trellis` | it is laid out like a file set Juiced knows for that engine |
+| `openmoss` | format `gguf`, text `moss` | a GGUF sits beside its `.extras.gguf` sidecar, or it matches a known set |
+
+A file set matches wherever its layout sits: in a mirror of the repository Juiced
+knows it from, or in another folder. Only complete sets match. Text in `q`
+replaces the family name. With `q`, `whisper.cpp` and `parakeet.cpp` search
+every format instead of their tag, so a repository published without the tag is
+found by name.
+
+A repository that publishes each EXL3 bitrate on its own branch lists the
+branch names in `branches`, such as `["3.0bpw", "4.0bpw"]`, and no quants. A
+search reads only these names. Juiced reads the checkpoints on the branches when
+the repository is opened with `repo=`. A repository with no branch besides
+`main` is left out.
 
 A listed repository has `metadata: "listing"`. Hugging Face lists its file names
 but not their sizes or digests, so its quants have `bytes: null` and

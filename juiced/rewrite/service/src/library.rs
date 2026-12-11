@@ -35,7 +35,7 @@ use crate::{
         ArtifactError, ArtifactRole, ArtifactSetMember, ArtifactSetOrigin, ArtifactSetSpec,
         ArtifactStore, DownloadRequest, JobState, Presence, SetOperation, SourcePolicy,
     },
-    engines::catalog::Engine,
+    engines::{catalog::Engine, models},
 };
 use axum::http::StatusCode;
 use futures_util::StreamExt;
@@ -215,6 +215,39 @@ fn runs_on(
         .collect()
 }
 
+/// The engine a variant's own files name before any task default: a bundle's layout, a
+/// whisper.cpp ggml file, or a GGUF architecture that only one speech engine reads. The
+/// architecture is the one the hub reports for the repository.
+fn file_engine(
+    task: Option<Task>,
+    summary: Option<&RepoSummary>,
+    variant: &quant::Variant,
+) -> Option<Engine> {
+    if let Some(engine) = layouts::known().bundle_engine(variant) {
+        return Some(engine);
+    }
+    if !variant.roles.is_empty() || variant.checkpoint.is_some() {
+        return None;
+    }
+    let name = quant::basename(&variant.primary).to_ascii_lowercase();
+    if name.starts_with("ggml-") && name.ends_with(".bin") {
+        let declared =
+            summary.is_some_and(|summary| summary.tags.iter().any(|tag| tag == WHISPER_TAG));
+        return (task == Some(Task::Transcription) || declared).then_some(Engine::WhisperCpp);
+    }
+    if !name.ends_with(".gguf") {
+        return None;
+    }
+    match summary?.architecture.as_deref()? {
+        models::PARAKEET_ARCHITECTURE => Some(Engine::Parakeet),
+        models::ASR4ALL_ARCHITECTURE => Some(Engine::Asr4all),
+        _ => None,
+    }
+}
+
+/// The library tag whisper.cpp model repositories declare on the hub.
+const WHISPER_TAG: &str = "whisper.cpp";
+
 fn name_part(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 96
@@ -312,7 +345,7 @@ pub struct TensorQuery {
     pub revision: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchQuery {
     pub q: Option<String>,
@@ -373,12 +406,81 @@ struct Entry {
     variants: Option<Vec<quant::Variant>>,
     parameters: Option<u64>,
     estimate: Option<listing::Estimate>,
+    /// Where this row sits in the hub listing, for rows that came from it.
+    listed: Option<Listed>,
+    /// Branches of an EXL3 repository that publishes each bitrate on its own branch; their
+    /// checkpoints are read when the repository is opened.
+    branches: Option<Vec<String>>,
+}
+
+/// A listed row's place in the hub listing: its order in this request and where the listing
+/// resumes right after it (`None` past the last row).
+#[derive(Clone, Debug)]
+struct Listed {
+    ordinal: usize,
+    after: Option<Resume>,
+}
+
+/// Where a listing resumes: an upstream page (`None` for the first) and how many of its rows
+/// were already read. Encoded as the upstream cursor alone when no row was read, else as
+/// `<rows>.<upstream cursor>`; the hub's cursors never hold a dot.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Resume {
+    upstream: Option<String>,
+    skip: usize,
+}
+
+impl Resume {
+    const MAX_SKIP: usize = 1000;
+
+    fn parse(value: &str) -> Option<Self> {
+        let Some((skip, upstream)) = value.split_once('.') else {
+            return hub::valid_cursor(value).then(|| Self {
+                upstream: Some(value.to_owned()),
+                skip: 0,
+            });
+        };
+        let skip =
+            (!skip.is_empty() && skip.len() <= 4 && skip.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| skip.parse().ok())
+                .flatten()
+                .filter(|skip| *skip <= Self::MAX_SKIP)?;
+        let upstream = match upstream {
+            "" => None,
+            cursor if hub::valid_cursor(cursor) => Some(cursor.to_owned()),
+            _ => return None,
+        };
+        Some(Self { upstream, skip })
+    }
+
+    fn encode(&self) -> String {
+        match (&self.upstream, self.skip) {
+            (Some(upstream), 0) => upstream.clone(),
+            (upstream, skip) => format!("{skip}.{}", upstream.as_deref().unwrap_or("")),
+        }
+    }
 }
 
 impl Entry {
     /// The GGUF architecture Hugging Face reports for the repository.
     fn architecture(&self) -> Option<&str> {
         self.summary.as_ref()?.architecture.as_deref()
+    }
+
+    /// The engine the repository's pin or a variant's files name.
+    fn pinned(&self, variant: Option<&quant::Variant>) -> Option<Engine> {
+        layouts::known().engine(&self.repo).or_else(|| {
+            variant.and_then(|variant| file_engine(self.task, self.summary.as_ref(), variant))
+        })
+    }
+
+    fn runs_on(&self, variant: Option<&quant::Variant>) -> Vec<Engine> {
+        runs_on(
+            self.task,
+            self.pinned(variant),
+            variant.and_then(|variant| variant.checkpoint),
+            self.architecture(),
+        )
     }
 }
 
@@ -413,6 +515,72 @@ fn mark_engineless(
     }
 }
 
+/// How Discover lists an engine whose format no hub filter selects: the hub stream, the text
+/// that narrows it when the search has none, and what the console says about the search.
+/// Each row is then kept only for the files the engine runs.
+struct EngineListing {
+    stream: hub::Stream,
+    text: Option<&'static str>,
+    note: &'static str,
+}
+
+fn engine_listing(engine: Engine) -> Option<EngineListing> {
+    let (stream, text, note) = match engine {
+        Engine::WhisperCpp => (
+            hub::Stream::Tag(WHISPER_TAG),
+            None,
+            "whisper.cpp runs ggml .bin files. Juiced lists repositories tagged whisper.cpp on Hugging Face; search by name for one without the tag.",
+        ),
+        Engine::Parakeet => (
+            hub::Stream::Tag("parakeet.cpp"),
+            None,
+            "Parakeet runs GGUF files of the parakeet architecture. Juiced lists repositories tagged parakeet.cpp on Hugging Face; search by name for one without the tag.",
+        ),
+        Engine::Kokoros => (
+            hub::Stream::Tag("onnx"),
+            Some("kokoro"),
+            "Hugging Face can't filter by Kokoro's layout, an ONNX model beside a voices .bin pack, so Juiced searches ONNX repositories for kokoro and keeps those laid out that way.",
+        ),
+        Engine::Moonshine => (
+            hub::Stream::Tag("onnx"),
+            Some("moonshine"),
+            "Hugging Face can't filter by Moonshine's layout, a folder of streaming .ort files with streaming_config.json, so Juiced searches ONNX repositories for moonshine and keeps those laid out that way.",
+        ),
+        Engine::Asr4all => (
+            hub::Stream::Gguf,
+            Some("asr4all"),
+            "Hugging Face can't filter by GGUF architecture, so Juiced searches GGUF repositories for asr4all and keeps those whose files are asr4all models.",
+        ),
+        Engine::AceStep => (
+            hub::Stream::Gguf,
+            Some("ace-step"),
+            "ACE-Step runs a set of GGUF files that only their headers tell apart, so Juiced lists repositories laid out like a set it knows.",
+        ),
+        Engine::ThinkSound => (
+            hub::Stream::Gguf,
+            Some("thinksound"),
+            "ThinkSound runs a set of GGUF files that only their headers tell apart, so Juiced lists repositories laid out like a set it knows.",
+        ),
+        Engine::Trellis => (
+            hub::Stream::Gguf,
+            Some("trellis"),
+            "TRELLIS runs a set of GGUF files that only their headers tell apart, so Juiced lists repositories laid out like a set it knows.",
+        ),
+        Engine::OpenMoss => (
+            hub::Stream::Gguf,
+            Some("moss"),
+            "OpenMOSS runs a GGUF beside its .extras.gguf sidecar. Hugging Face can't filter by that layout, so Juiced searches GGUF repositories for moss and keeps those laid out that way.",
+        ),
+        _ => return None,
+    };
+    Some(EngineListing { stream, text, note })
+}
+
+/// Whether filters the hub can't apply may drop rows, so more pages are read to fill one.
+fn fills_query(rows: &Rows, fit_bytes: Option<u64>) -> bool {
+    rows.checkpoints || fit_bytes.is_some() || rows.task.is_some() || rows.engine.is_some()
+}
+
 /// What a search keeps from each listed repository.
 struct Rows {
     /// Original checkpoints only, never GGUF repositories.
@@ -421,22 +589,23 @@ struct Rows {
     wanted_kind: Option<checkpoint::Kind>,
     fit_bytes: Option<u64>,
     engine: Option<Engine>,
+    /// The engine's files decide which rows stay, not the hub's pipeline tag.
+    by_files: bool,
 }
 
 /// Keeps only the variants `engine` runs; `false` when none remain. The architecture is the
 /// one the hub reports, so a row without it is kept only by engines that read any.
 fn runs_with(entry: &mut Entry, engine: Engine) -> bool {
-    let (task, known) = (entry.task, layouts::known().engine(&entry.repo));
-    let architecture = entry.architecture().map(str::to_owned);
-    let runs =
-        |checkpoint| runs_on(task, known, checkpoint, architecture.as_deref()).contains(&engine);
-    match &mut entry.variants {
-        Some(variants) => {
-            variants.retain(|variant| runs(variant.checkpoint));
-            !variants.is_empty()
-        }
-        None => runs(None),
+    if entry.branches.is_some() {
+        return checkpoint::Kind::for_engine(engine) == Some(checkpoint::Kind::Exl3);
     }
+    let Some(mut variants) = entry.variants.take() else {
+        return entry.runs_on(None).contains(&engine);
+    };
+    variants.retain(|variant| entry.runs_on(Some(variant)).contains(&engine));
+    let kept = !variants.is_empty();
+    entry.variants = Some(variants);
+    kept
 }
 
 /// An EXL3 repository whose default branch holds no checkpoint publishes its bitrates on
@@ -474,6 +643,8 @@ fn repo_entry(repo: &str, info: &RepoInfo) -> Entry {
         variants: None,
         parameters: None,
         estimate: None,
+        listed: None,
+        branches: None,
     }
 }
 
@@ -1600,6 +1771,36 @@ impl Library {
         found
     }
 
+    /// The branches of each repository other than the one at its listed commit, at most
+    /// [`BRANCH_VARIANTS`]; a repository whose branches couldn't be read is left out.
+    async fn branch_names(
+        &self,
+        repos: &[(String, Option<String>)],
+    ) -> BTreeMap<String, Vec<String>> {
+        let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
+        let mut reads = futures_util::stream::iter(repos.iter().cloned())
+            .map(|(repo, revision)| async move {
+                let branches = self.hub.branches(&repo).await.ok()?;
+                let names = branches
+                    .iter()
+                    .filter(|branch| {
+                        branch.name != "main" && revision.as_ref() != Some(&branch.commit)
+                    })
+                    .take(BRANCH_VARIANTS)
+                    .map(|branch| branch.name.clone())
+                    .collect::<Vec<_>>();
+                Some((repo, names))
+            })
+            .buffer_unordered(self.hub.limits.concurrency.max(1));
+        let mut found = BTreeMap::new();
+        while let Ok(Some(read)) = tokio::time::timeout_at(deadline, reads.next()).await {
+            if let Some((repo, names)) = read {
+                found.insert(repo, names);
+            }
+        }
+        found
+    }
+
     async fn infos(&self, repos: Vec<String>) -> BTreeMap<String, Result<Arc<RepoInfo>, HubError>> {
         let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
         let mut fetches = futures_util::stream::iter(repos.clone())
@@ -1658,7 +1859,10 @@ impl Library {
             return None;
         }
         let mut entry = self.listed_entry(store, repo);
-        if !rows.checkpoints && rows.task.is_some_and(|task| entry.task != Some(task)) {
+        if !rows.checkpoints
+            && !rows.by_files
+            && rows.task.is_some_and(|task| entry.task != Some(task))
+        {
             return None;
         }
         // Its branches are read once the page is collected.
@@ -1702,6 +1906,9 @@ impl Library {
         {
             return None;
         }
+        if rows.by_files {
+            entry.task = rows.engine.and_then(Task::of_engine).or(entry.task);
+        }
         Some(entry)
     }
 
@@ -1729,6 +1936,8 @@ impl Library {
             variants: None,
             parameters: repo.parameters,
             estimate: None,
+            listed: None,
+            branches: None,
         };
         if let Some(info) = self.hub.cached_info(&repo.id) {
             let headers = self.cached_headers(store, &info.files);
@@ -1775,13 +1984,11 @@ impl Library {
                 self.hub.limits.maximum_repos
             )));
         }
-        if query
-            .cursor
-            .as_deref()
-            .is_some_and(|cursor| !hub::valid_cursor(cursor))
-        {
-            return Err(invalid("Use the next_cursor value from a previous page."));
-        }
+        let start = match query.cursor.as_deref() {
+            None => Resume::default(),
+            Some(cursor) => Resume::parse(cursor)
+                .ok_or_else(|| invalid("Use the next_cursor value from a previous page."))?,
+        };
         if query.fit_bytes == Some(0) {
             return Err(invalid("Use a fit_bytes budget above zero."));
         }
@@ -1814,7 +2021,13 @@ impl Library {
             .take(QUERY_TERMS)
             .map(str::to_ascii_lowercase)
             .collect();
+        let plan = engine.and_then(engine_listing);
         let stream = match (wanted_kind, task) {
+            // A tag leaves out repositories published without it, which a name search finds.
+            _ if let Some(plan) = &plan => match plan.stream {
+                hub::Stream::Tag(_) if !text.is_empty() => hub::Stream::Any,
+                stream => stream,
+            },
             (Some(kind), _) => hub::Stream::Checkpoint(kind.hub_filter()),
             (None, Some(Task::Transcription | Task::Tts)) => hub::Stream::Any,
             (None, Some(Task::Classify)) => hub::Stream::Checkpoint("onnx"),
@@ -1826,10 +2039,24 @@ impl Library {
             wanted_kind,
             fit_bytes: query.fit_bytes,
             engine,
+            by_files: plan.is_some(),
+        };
+        let listed_text = match &plan {
+            Some(EngineListing {
+                text: Some(stand_in),
+                ..
+            }) if text.is_empty() => *stand_in,
+            _ => text.as_str(),
+        };
+        // A filtered page reads whole upstream pages of the hub's largest size, so a few
+        // reads find more matches.
+        let page_size = if fills_query(&rows, query.fit_bytes) {
+            self.hub.limits.maximum_repos
+        } else {
+            limit
         };
         // Filters the hub can't apply drop rows, so more pages are read to fill this one.
-        let fills =
-            rows.checkpoints || query.fit_bytes.is_some() || task.is_some() || engine.is_some();
+        let fills = fills_query(&rows, query.fit_bytes);
         // A text search's first page also lists what runs in other formats, and the repository
         // the text names exactly.
         let wide = first_page && !text.is_empty() && exact.is_none() && wanted_kind.is_none();
@@ -1844,14 +2071,16 @@ impl Library {
         let mut others: Vec<Entry> = Vec::new();
         if exact.is_none() && blocked.is_none() {
             let deadline = tokio::time::Instant::now() + self.hub.limits.search_deadline;
-            let mut cursor = query.cursor.clone();
-            loop {
+            let mut cursor = start.upstream.clone();
+            let mut skip = start.skip;
+            let mut scanned = Some(start.clone());
+            'pages: loop {
                 let listing = hub::Listing {
-                    query: &text,
+                    query: listed_text,
                     task,
                     sort,
                     size: query.size,
-                    limit,
+                    limit: page_size,
                     cursor: cursor.as_deref(),
                     stream,
                 };
@@ -1878,29 +2107,47 @@ impl Library {
                 };
                 pages_read += 1;
                 *skipped.get_or_insert(0) += page.skipped;
-                for repo in &page.repos {
+                let past_page = page.next_cursor.clone().map(|next| Resume {
+                    upstream: Some(next),
+                    skip: 0,
+                });
+                let rows_read = page.repos.len();
+                if skip >= rows_read {
+                    scanned = past_page.clone();
+                }
+                for (index, repo) in page.repos.iter().enumerate().skip(skip) {
+                    let after = if index + 1 < rows_read {
+                        Some(Resume {
+                            upstream: cursor.clone(),
+                            skip: index + 1,
+                        })
+                    } else {
+                        past_page.clone()
+                    };
+                    scanned = after.clone();
                     if found.iter().any(|known| known.repo == repo.id) {
                         continue;
                     }
-                    if let Some(entry) = self.admitted(store.as_deref(), repo, &rows) {
+                    if let Some(mut entry) = self.admitted(store.as_deref(), repo, &rows) {
+                        entry.listed = Some(Listed {
+                            ordinal: found.len(),
+                            after,
+                        });
                         found.push(entry);
+                        if found.len() == limit {
+                            break 'pages;
+                        }
                     }
                 }
-                next_cursor = page.next_cursor.clone();
-                if !fills
-                    || found.len() >= limit
-                    || next_cursor.is_none()
-                    || pages_read == FILL_PAGES
-                {
+                skip = 0;
+                if !fills || page.next_cursor.is_none() || pages_read == FILL_PAGES {
                     break;
                 }
-                cursor = next_cursor.clone();
+                cursor = page.next_cursor.clone();
             }
+            next_cursor = if pages_read > 0 { scanned } else { None };
             if pages_read > 0 && !skip_hub {
                 hub_error = None;
-            }
-            if pages_read == 0 && skip_hub {
-                next_cursor = None;
             }
             if wide && stream == hub::Stream::Gguf {
                 let listing = hub::Listing {
@@ -2058,32 +2305,28 @@ impl Library {
             }
         }
         let mut entries = found;
-        let branched: Vec<String> = entries
+        // A listing reads only the branch names of a repository that publishes its bitrates
+        // on branches; the checkpoints on them are read when the repository is opened.
+        let branched: Vec<(String, Option<String>)> = entries
             .iter()
-            .filter(|entry| entry.metadata != "huggingface" && branch_published(entry))
-            .map(|entry| entry.repo.clone())
+            .filter(|entry| exact.is_none() && branch_published(entry))
+            .map(|entry| (entry.repo.clone(), entry.revision.clone()))
             .collect();
         if !branched.is_empty() && !skip_hub && blocked.is_none() {
-            let infos = self.infos(branched.clone()).await;
-            let branches = self.branch_infos(&infos).await;
+            let names = self.branch_names(&branched).await;
             for entry in &mut entries {
-                if !branched.contains(&entry.repo) {
-                    continue;
-                }
-                if let Some(Ok(info)) = infos.get(&entry.repo) {
-                    let headers = self.cached_headers(store.as_deref(), &info.files);
-                    let found = branches.get(&entry.repo).map(Vec::as_slice);
-                    apply_info(entry, infos.get(&entry.repo), &headers, false, found);
+                if let Some(found) = names.get(&entry.repo) {
+                    entry.branches = Some(found.clone());
                 }
             }
         }
-        // A branch-published repository whose branches hold no checkpoint isn't listed.
+        // One without another branch, or whose branches couldn't be read, isn't listed.
         entries.retain(|entry| {
-            !branched.contains(&entry.repo)
+            !branched.iter().any(|(repo, _)| *repo == entry.repo)
                 || entry
-                    .variants
+                    .branches
                     .as_ref()
-                    .is_some_and(|variants| !variants.is_empty())
+                    .is_some_and(|names| !names.is_empty())
         });
         for entry in &mut entries {
             if let Some(variants) = &mut entry.variants {
@@ -2128,6 +2371,38 @@ impl Library {
         }
         if let Some(engine) = engine {
             entries.retain_mut(|entry| runs_with(entry, engine));
+        }
+        // Other rows come first; listed rows fill what is left of `limit`, in listing order,
+        // and the cursor resumes after the last one kept.
+        let mut extras = 0;
+        entries.retain(|entry| {
+            entry.listed.is_some() || {
+                extras += 1;
+                extras <= limit
+            }
+        });
+        let room = limit - extras.min(limit);
+        let mut ordinals: Vec<usize> = entries
+            .iter()
+            .filter_map(|entry| entry.listed.as_ref().map(|listed| listed.ordinal))
+            .collect();
+        if ordinals.len() > room {
+            ordinals.sort_unstable();
+            let first_left = ordinals[room];
+            next_cursor = match room.checked_sub(1).map(|last| ordinals[last]) {
+                Some(last) => entries
+                    .iter()
+                    .filter_map(|entry| entry.listed.as_ref())
+                    .find(|listed| listed.ordinal == last)
+                    .and_then(|listed| listed.after.clone()),
+                None => Some(start.clone()),
+            };
+            entries.retain(|entry| {
+                entry
+                    .listed
+                    .as_ref()
+                    .is_none_or(|listed| listed.ordinal < first_left)
+            });
         }
         let cache = self.cache_presence();
         let digests: BTreeSet<String> = entries
@@ -2183,9 +2458,10 @@ impl Library {
                 "local": {"status": if store.is_some() { "ok" } else { "unavailable" }},
             },
             "data": data,
+            "engine_note": plan.as_ref().map(|plan| plan.note),
             "page": {
                 "limit": limit,
-                "next_cursor": next_cursor,
+                "next_cursor": next_cursor.as_ref().map(Resume::encode),
                 "pages_read": pages_read,
                 "partial": partial,
             },
@@ -2314,11 +2590,9 @@ impl Library {
             return Err(rate_limited(wait));
         }
         let mut variants = resolve::variants(&info.files, &pass.headers, true);
-        let bundles: Vec<_> = layouts::known()
-            .sets(&request.repo)
-            .iter()
-            .filter_map(|set| set.bundle(&info.files))
-            .collect();
+        let bundles = layouts::known().bundles(&request.repo, &info.files);
+        let covered = covered_files(&bundles);
+        variants.retain(|variant| !covered.contains(&variant.primary));
         variants.splice(0..0, bundles);
         variants.extend(checkpoint::variants(&info.files, &info.summary));
         mark_engineless(
@@ -3116,26 +3390,36 @@ fn grouped(
     headers: &resolve::Headers,
     settled: bool,
 ) -> Vec<quant::Variant> {
-    let mut variants: Vec<quant::Variant> = layouts::known()
-        .sets(repo)
-        .iter()
-        .filter_map(|set| set.bundle(files))
-        .collect();
+    let mut variants = layouts::known().bundles(repo, files);
     let sets = variants.len();
     variants.extend(resolve::variants(files, headers, settled));
     if let Some(summary) = summary {
         variants.extend(checkpoint::variants(files, summary));
     }
-    let primaries: Vec<String> = variants[..sets]
-        .iter()
-        .map(|set| set.primary.clone())
-        .collect();
+    let covered = covered_files(&variants[..sets]);
     let mut index = 0;
     variants.retain(|variant| {
         index += 1;
-        index <= sets || !primaries.contains(&variant.primary)
+        index <= sets || !covered.contains(&variant.primary)
     });
     variants
+}
+
+/// Files no lone variant should stand for: every bundle's primary, every file of a complete
+/// bundle, whose components run only together, and the sidecar tensors of any.
+fn covered_files(bundles: &[quant::Variant]) -> Vec<String> {
+    bundles
+        .iter()
+        .flat_map(|bundle| {
+            bundle
+                .files
+                .iter()
+                .zip(&bundle.roles)
+                .filter(|(_, role)| bundle.complete || **role == ArtifactRole::ExternalTensor)
+                .map(|(file, _)| file.path.clone())
+                .chain([bundle.primary.clone()])
+        })
+        .collect()
 }
 
 fn apply_info(
@@ -3261,6 +3545,8 @@ fn attach_local(
             estimate: listing::estimate(&repo, None, &variants),
             variants: Some(variants),
             parameters: None,
+            listed: None,
+            branches: None,
         });
     }
 }
@@ -3354,6 +3640,7 @@ fn entry_json(
         "metadata_note": entry.metadata_note,
         "retry_after": entry.retry_after.map(|wait| wait.as_secs().max(1)),
         "files_truncated": entry.files_truncated,
+        "branches": entry.branches,
         "quants": variants,
     })
 }
@@ -3488,17 +3775,12 @@ fn variant_json(
         "engine": variant
             .checkpoint
             .map(|kind| kind.engine())
-            .or(layouts::known().engine(&entry.repo))
+            .or(entry.pinned(Some(variant)))
             .map(Engine::name),
         "engines": if variant.unsupported == Some(NO_ENGINE) {
             Vec::new()
         } else {
-            runs_on(
-                entry.task,
-                layouts::known().engine(&entry.repo),
-                variant.checkpoint,
-                entry.architecture(),
-            )
+            entry.runs_on(Some(variant))
         }
         .into_iter()
         .map(Engine::name)

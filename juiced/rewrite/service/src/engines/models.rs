@@ -29,6 +29,9 @@ pub const MESH_WORKSPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MOSS_WORKSPACE_BYTES: u64 = 1024 * 1024 * 1024;
 /// The primary GGUF of each generation engine; the other files of its set are companions.
 pub const ACESTEP_PRIMARY: &str = "acestep-dit";
+/// GGUF architectures of the speech engines that read one file each.
+pub const PARAKEET_ARCHITECTURE: &str = "parakeet";
+pub const ASR4ALL_ARCHITECTURE: &str = "asr4all";
 pub const THINKSOUND_PRIMARY: &str = "thinksound-mmdit";
 pub const TRELLIS_PRIMARY: &str = "trellis2-ss-flow";
 const GENERATION_COMPONENTS: &[&str] = &[
@@ -317,8 +320,8 @@ pub fn detect(path: &Path) -> Result<(ModelFormat, u64), FormatError> {
         let (declared, shape) = crate::profiles::read_gguf_shape(&mut file)
             .map_err(|error| FormatError::Invalid(error.code))?;
         match declared.architecture.as_deref() {
-            Some("parakeet") => return Ok((ModelFormat::ParakeetGguf {}, bytes)),
-            Some("asr4all") => return Ok((ModelFormat::Asr4allGguf {}, bytes)),
+            Some(PARAKEET_ARCHITECTURE) => return Ok((ModelFormat::ParakeetGguf {}, bytes)),
+            Some(ASR4ALL_ARCHITECTURE) => return Ok((ModelFormat::Asr4allGguf {}, bytes)),
             Some(ACESTEP_PRIMARY) => return Ok((ModelFormat::AceStepGguf {}, bytes)),
             Some(THINKSOUND_PRIMARY) => return Ok((ModelFormat::ThinkSoundGguf {}, bytes)),
             Some(TRELLIS_PRIMARY) => return Ok((ModelFormat::TrellisGguf {}, bytes)),

@@ -38,10 +38,18 @@ function modelId(file: string): string {
   const name = file.split(/[\\/]/).pop() ?? file;
   return (splitPart(name)?.prefix ?? name.replace(/\.(gguf|bin|safetensors|onnx)$/, "")).trim();
 }
-/** The name a downloaded quant is added under. */
 /** A GGUF chat quant, which other chat engines can run in place of llama.cpp. */
 const ggufChat = (model: LibraryModel, quant: Quant) => quant.kind === "quant" && model.task === "chat" && (quant.engine ?? "llama.cpp") === "llama.cpp" && /\.gguf$/i.test(quant.file);
-const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" && quant.nativeId ? quant.nativeId : modelId(quant.file);
+const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
+/** A set Juiced has no native name for takes the repository's name, with its folder or file where the repository holds several. */
+function bundleId(model: LibraryModel, quant: Quant): string {
+  const unnamed = model.quants.filter((item) => item.kind === "bundle" && !item.nativeId);
+  if (unnamed.length < 2) return model.name;
+  const folder = folderOf(quant.file), beside = unnamed.filter((item) => folderOf(item.file) === folder).length;
+  return beside === 1 && folder ? `${model.name}-${folder.split("/").pop()}` : `${model.name}-${modelId(quant.file)}`;
+}
+/** The name a downloaded quant is added under. */
+export const pullId = (model: LibraryModel, quant: Quant) => quant.kind === "checkpoint" ? model.name : quant.kind === "bundle" ? quant.nativeId ?? bundleId(model, quant) : modelId(quant.file);
 type Row = { model: LibraryModel; quant: Quant | undefined };
 const repoKey = (repo: string) => repo.toLowerCase();
 /**
@@ -215,6 +223,23 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     }).catch(() => undefined);
     return () => controller.abort();
   }, [client]);
+  // A repository whose bitrates are on branches lists no files until it is read in full, then opens on the best fit.
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    const controller = new AbortController();
+    void client.request(repoPath(opening), undefined, controller.signal).then(parseSearch).then((found) => {
+      if (controller.signal.aborted) return;
+      setOpening(null);
+      const item = found.models.find((entry) => repoKey(entry.repo) === repoKey(opening));
+      if (!item) return;
+      setDetails((current) => ({ ...current, [repoKey(item.repo)]: { model: item, generation: found.generation } }));
+      const entry = rowQuant(item.quants, machine);
+      if (entry) pick(item, entry);
+      else setError(`${item.name} has no bitrate Juiced can download.`);
+    }).catch((failure) => { if (!controller.signal.aborted) { setOpening(null); setError(plainError(failure, "The model couldn't be opened.")); } });
+    return () => controller.abort();
+  }, [client, opening]);
   const selectedRepo = selected && !selected.id.startsWith("flm:") ? selected.repo : null;
   // An opened repository is read in full: exact sizes, digests and what is on disk.
   useEffect(() => {
@@ -364,6 +389,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
       </div>
       <div className="result-line">
         <p className="searching muted" role="status">{status}</p>
+        {engine && result?.engineNote && rows.length > 0 && <HelpTip label="this engine's search">{result.engineNote}</HelpTip>}
         {filtering && <button className="link-button" onClick={clear}>Clear filters</button>}
       </div>
       {urlOpen && <UrlDownload client={client} onClose={() => setUrlOpen(false)} onStarted={() => { setUrlOpen(false); notify("Download started. Follow it under Downloads."); onDownloads(); }} />}
@@ -375,7 +401,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
     <div className="find-main">
       {!npuOnly && !result ? null : rows.length === 0
         ? more ? <Empty title="No match yet">Hugging Face has more models to check. <button className="link-button" disabled={moreBusy} onClick={() => void showMore()}>{moreBusy ? "Searching…" : "Search more"}</button></Empty>
-          : <Empty title="No models found">{filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
+          : <Empty title="No models found">{engine && result?.engineNote ? result.engineNote : filtering ? "No model matches every filter." : query.trim() ? "Try a shorter search." : "Hugging Face listed no models."}</Empty>
       : <ul className={`model-results ${loading ? "stale" : ""}`} aria-label="Search results" aria-busy={loading}>
         {rows.map(({ model: item, quant: entry }) => {
           const users = entry ? quantUsers(inventory, item.repo, entry) : [];
@@ -389,9 +415,11 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
           const state = entry ? hubQuantState(entry, users, registered) : "";
           const direct = !!entry && !entry.present && entry.presentFiles === 0 && entry.pullable && !(item.gated && !result?.authenticated) && where !== "none";
           const name = `${item.name}${entry ? ` ${label(entry)}` : ""}`;
+          const branched = !entry && !!item.branches?.length;
+          const open = () => branched ? setOpening(item.repo) : pick(item, entry);
           return <li key={`${item.source}:${item.id}`} className={`model-result ${item.id === selected?.id ? "selected" : ""}`}>
             <div className="result-name">
-              <button className="result-open" disabled={!entry} onClick={() => pick(item, entry)}><strong className="break-word">{item.name}</strong></button>
+              <button className="result-open" disabled={!entry && !branched} onClick={open}><strong className="break-word">{item.name}</strong></button>
               {have && <Badge tone="good">{have === entry ? "✓ On disk" : `✓ ${label(have)} on disk`}</Badge>}
             </div>
             <div className="result-facts">
@@ -401,10 +429,10 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
                 <span className="result-label">{label(entry)}{entry.kind === "checkpoint" && entry.engine && <span className="muted"> · {engineNames[entry.engine] ?? entry.engine}</span>}</span>
                 <span className="muted numeric" title={estimate ? estimate.basis === "files" ? "The smallest complete variant's files. Open the model for each quant's exact size." : "Estimated from the parameter count. Open the model for exact sizes." : undefined}>{entry.modelBytes !== null ? bytes(entry.modelBytes) : estimate ? `≈ ${bytes(estimate.bytes)} est.` : ""}</span>
                 {state && percent === null && <span className="muted">{state}</span>}
-              </span> : <span className="muted result-quant">No downloadable files</span>}
+              </span> : <span className="muted result-quant">{branched ? `${item.branches!.length} ${item.branches!.length === 1 ? "bitrate" : "bitrates"} on branches` : "No downloadable files"}</span>}
               {item.quants.length > 1 ? <button className="link-button result-count" onClick={() => pick(item, entry)}>{item.quants.length} {item.source === "flm" ? "sizes" : "quants"}</button> : <span className="result-count" />}
             </div>
-            <div className="result-action">{!entry ? null
+            <div className="result-action">{!entry ? branched && <Button className="row-action" aria-label={`View ${item.name}`} disabled={opening === item.repo} onClick={open}>{opening === item.repo ? "Opening…" : "View"}</Button>
               : percent !== null ? <span className="muted result-progress" role="status">{quantWords.downloading(percent)}</span>
               : users.length ? <Button className="row-action" aria-label={`Open model ${users[0]}`} onClick={() => onOpenModel(users[0]!)}>Open model</Button>
               : direct ? <Button className="row-action" aria-label={`Download ${name}`} disabled={!online || starting !== ""} onClick={() => void start(item, entry)}>Download</Button>
