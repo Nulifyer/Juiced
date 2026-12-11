@@ -317,9 +317,19 @@ for `task=classify`. Without `q`, `task=embeddings` merges the GGUF repositories
 tagged `feature-extraction` with those tagged `sentence-similarity`, in Hugging
 Face's order, and `task=image` lists GGUF repositories tagged `text-to-image`;
 with `q` both search every GGUF repository, so a repository published without
-the tag is found by name. A listing without `q` leaves out repositories no
-Juiced engine runs, such as a text-to-speech GGUF outside a known layout; with
-`q` they stay, with `unsupported: "no_engine"` on their quants. On the first page of a search with `q` and no `engine`,
+the tag is found by name. Without `q` or `engine`, `task=tts`,
+`task=transcription`, `task=audio-generation` and `task=3d` also read the
+listing each engine for that task uses with an `engine` filter (described
+below) and merge those streams with the task's own in Hugging Face's order;
+`next_cursor` then holds one resume point per stream. A repository that more
+than one stream lists comes from the first engine stream that keeps it, so no
+page repeats it, and `engine_note` says how the list was made. A listing without
+`q` leaves out repositories no Juiced engine runs, such as a text-to-speech GGUF
+outside a known layout or a speech GGUF whose architecture no speech engine
+reads; with `q` they stay, with `unsupported: "no_engine"` on their quants. So
+does a GGUF whose whole header names an architecture but no context length, such
+as an audio encoder beside a language model: llama.cpp loads no model without
+one. On the first page of a search with `q` and no `engine`,
 Juiced also asks Hugging Face for every format. Repositories whose file layouts
 Juiced knows (such as Kokoro, Moonshine and whisper.cpp) are found when every
 word of `q`, at least three characters long, starts a word of the repository,
@@ -342,7 +352,7 @@ same way. Search pages for checkpoints ask Hugging Face for each repository's
 `tokenizer_config` to tell; a page without it keeps the pipeline task. Hugging Face
 applies `q`, `size` and `sort`. Juiced applies `task` to GGUF listings and
 `fit_bytes` itself, and reads 20 repositories from each Hugging Face page while
-it does. Every page follows the Hugging Face cursor for up to three pages per
+it does. Every page follows the Hugging Face cursor for up to three pages of each
 stream until it holds `limit` rows, so rows Juiced leaves out (a repository with
 no model file, one no engine runs) don't shorten it.
 `page` reports `limit`, `next_cursor`, `pages_read` and `partial`; `partial` is
@@ -357,7 +367,8 @@ machine are listed with `q`, or when Hugging Face can't be reached.
 Hugging Face can't filter by the files some engines load, so an `engine`
 filter for one of them asks for a tag or format plus the engine's family name,
 then keeps the repositories laid out for that engine. The response's
-`engine_note` says how the search was made, and is absent for other engines.
+`engine_note` says how the search was made, and is absent for other engines and
+for listings that read no engine's stream.
 
 | `engine` | Hugging Face query | Kept when |
 |---|---|---|

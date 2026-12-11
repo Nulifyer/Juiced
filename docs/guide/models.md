@@ -30,7 +30,10 @@ with the loading policy you want.
    an adapter or one file, so **Any size** also drops a row whose name or files
    say it belongs to another size. Without search text, Discover lists only
    models a Juiced engine runs; a search shows the others too, marked as not
-   runnable. A repository that holds only adapters reads **Adapter for an
+   runnable. **Text to speech**, **Speech to text**, **Audio** and **3D** without
+   search text also list what each engine for that type finds with its engine
+   filter, described below, merged in Hugging Face's order; the info button next
+   to the count says so. A repository that holds only adapters reads **Adapter for an
    installed model**. Results load 12 repositories at a time; when there are
    more, the count reads **First 12 models** and **Show more** loads the next
    page, which starts right after the last row shown. When Juiced stops reading
