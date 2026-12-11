@@ -1,0 +1,41 @@
+11:32:26 === Inkling-2-Mini-UD-Q4_K_XL raw tools
+11:32:44 tools rep0 #00 simple      PASS   17.8s calls=[{"name": "get_weather", "args": {"city": "Tokyo", "unit": "fahrenheit"}}]
+11:32:53 tools rep0 #01 simple      PASS    8.9s calls=[{"name": "convert_currency", "args": {"amount": 250, "from_currency": "EUR", "to_currency": "JPY"}}]
+11:33:03 tools rep0 #02 simple      PASS   10.5s calls=[{"name": "kubectl_scale", "args": {"deployment": "api-gateway", "namespace": "prod", "replicas": 6}}]
+11:33:12 tools rep0 #03 simple      PASS    8.3s calls=[{"name": "get_stock_price", "args": {"ticker": "NVDA"}}]
+11:33:22 tools rep0 #04 simple      PASS   10.6s calls=[{"name": "calculate_mortgage", "args": {"annual_rate_percent": 6.25, "principal": 420000, "years": 30}}]
+11:33:31 tools rep0 #05 simple      PASS    9.4s calls=[{"name": "translate_text", "args": {"target_language": "de", "text": "where is the train station?"}}]
+11:33:41 tools rep0 #06 simple      PASS    9.9s calls=[{"name": "set_thermostat", "args": {"mode": "heat", "room": "bedroom", "temperature": 19.5}}]
+11:33:51 tools rep0 #07 simple      PASS    9.8s calls=[{"name": "search_files", "args": {"directory": "src", "pattern": "**/*.py", "recursive": true}}]
+11:34:05 tools rep0 #08 parallel    PASS   14.2s calls=[{"name": "get_weather", "args": {"city": "Paris", "unit": "celsius"}}, {"name": "get_weather", "args": {"city": "London", "unit": "celsius"}}, {"name": "get_we
+11:34:17 tools rep0 #09 parallel    PASS   11.5s calls=[{"name": "get_stock_price", "args": {"ticker": "AAPL"}}, {"name": "get_stock_price", "args": {"ticker": "MSFT"}}]
+11:34:29 tools rep0 #10 parallel    PASS   12.3s calls=[{"name": "convert_currency", "args": {"amount": 100, "from_currency": "USD", "to_currency": "EUR"}}, {"name": "convert_currency", "args": {"amount": 100, "from
+11:34:40 tools rep0 #11 parallel    PASS   10.4s calls=[{"name": "get_user", "args": {"user_id": 17}}, {"name": "get_user", "args": {"user_id": 42}}]
+11:34:53 tools rep0 #12 parallel    PASS   13.0s calls=[{"name": "get_weather", "args": {"city": "Oslo"}}, {"name": "get_stock_price", "args": {"ticker": "TSLA"}}]
+11:35:11 tools rep0 #13 parallel    PASS   18.9s calls=[{"name": "search_flights", "args": {"date": "2027-01-15", "destination": "JFK", "origin": "SFO", "passengers": 2}}, {"name": "search_flights", "args": {"date":
+11:35:37 tools rep0 #14 complex     PASS   25.4s calls=[{"name": "send_email", "args": {"body": "Hi Ana and Raj,\n\nThe Q4 plan draft is ready for review.\n\nThanks", "cc": ["lead@example.com"], "subject": "Q4 plan"
+11:35:51 tools rep0 #15 complex     PASS   13.9s calls=[{"name": "create_calendar_event", "args": {"attendees": ["alice@example.com", "bob@example.com"], "duration_minutes": 90, "start": "2027-01-10T14:00", "title":
+11:36:00 tools rep0 #16 complex     FAIL    9.2s calls=[{"name": "get_user", "args": {"user_id": 42}}]
+11:36:22 tools rep0 #17 complex     PASS   21.9s calls=[{"name": "create_github_issue", "args": {"body": "No issue description provided.", "labels": ["bug", "p1"], "repo": "nulifyer/juiced", "title": "Qwen4 MTP draf
+11:36:35 tools rep0 #18 complex     FAIL   12.9s calls=[{"name": "run_sql", "args": {"query": "SELECT * FROM orders LIMIT 5"}}]
+11:36:53 tools rep0 #19 complex     PASS   18.2s calls=[{"name": "search_flights", "args": {"cabin": "business", "date": "2026-12-11", "destination": "ORD", "origin": "BOS", "passengers": 1}}]
+11:37:01 tools rep0 #20 irrelevance PASS    7.7s calls=[]
+11:37:43 tools rep0 #21 irrelevance PASS   42.3s calls=[]
+11:37:53 tools rep0 #22 irrelevance PASS    9.5s calls=[]
+11:37:59 tools rep0 #23 irrelevance PASS    6.3s calls=[]
+11:38:11 tools rep0 #24 irrelevance FAIL   12.3s calls=[{"name": "get_user", "args": {"user_id": 42}}]
+11:38:35 tools rep0 #25 irrelevance PASS   24.0s calls=[]
+11:38:44 tools rep0 #26 multi_turn  PASS    8.5s calls=[{"name": "get_weather", "args": {"city": "Berlin"}}]
+11:39:06 tools rep0 #27 multi_turn  PASS   22.7s calls=[{"name": "send_email", "args": {"body": "Hi Dana,\n\nThis is a notification that your account review is complete.\n\nBest,", "subject": "Account review", "to":
+11:39:23 tools rep0 #28 multi_turn  PASS   16.5s calls=[{"name": "get_weather", "args": {"city": "Paris"}}]
+11:39:37 tools rep0 #29 multi_turn  PASS   14.1s calls=[]
+11:39:47 tools rep0 #30 multi_turn  PASS    9.7s calls=[{"name": "get_user", "args": {"user_id": 7}}]
+11:39:58 tools rep0 #31 multi_turn  PASS   10.9s calls=[{"name": "convert_currency", "args": {"amount": 921.4, "from_currency": "EUR", "to_currency": "JPY"}}]
+11:39:58 tools summary {'simple': '8/8', 'parallel': '6/6', 'complex': '4/6', 'irrelevance': '5/6', 'multi_turn': '6/6', 'total': '29/32'}
+11:39:58 === Inkling-2-Mini-UD-Q4_K_XL raw agent
+11:40:55 agent fix_median         PASS turns=6 calls=7 tok=698 57s 
+11:46:54 agent slugify            PASS turns=7 calls=8 tok=4844 359s 
+11:48:18 agent config_parser      FAIL turns=5 calls=7 tok=1060 84s 
+11:55:15 agent log_investigation  PASS turns=15 calls=17 tok=2744 418s 
+11:56:42 agent report_json        PASS turns=7 calls=8 tok=1066 87s 
+11:56:42 done

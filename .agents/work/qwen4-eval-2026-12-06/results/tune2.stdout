@@ -1,0 +1,31 @@
+[B2_true_no_mtp] load+first reply 4.9s 
+[B2_true_no_mtp] speed summary_2048     prompt=2118 prefill=479 tok/s decode=22.3 tok/s draft=None/None
+[B2_true_no_mtp] speed summary_8192     prompt=8274 prefill=475 tok/s decode=21.3 tok/s draft=None/None
+[B2_true_no_mtp] speed summary_32768    prompt=33005 prefill=395 tok/s decode=18.1 tok/s draft=None/None
+[B2_true_no_mtp] speed code_rewrite     decode=22.2 tok/s n=1500 draft=None/None
+[B2_true_no_mtp] speed fresh_code       decode=22.4 tok/s n=1500 draft=None/None
+[A2_mtp2_rep] load+first reply 5.3s 
+[A2_mtp2_rep] speed summary_2048     prompt=2118 prefill=462 tok/s decode=30.4 tok/s draft=230/336
+[A2_mtp2_rep] speed summary_8192     prompt=8274 prefill=458 tok/s decode=28.9 tok/s draft=227/344
+[A2_mtp2_rep] speed summary_32768    prompt=33005 prefill=374 tok/s decode=26.3 tok/s draft=235/326
+[A2_mtp2_rep] speed code_rewrite     decode=32.1 tok/s n=1500 draft=903/1192
+[A2_mtp2_rep] speed fresh_code       decode=27.2 tok/s n=1500 draft=779/1439
+[D2_mtp1_rep] load+first reply 4.9s 
+[D2_mtp1_rep] speed summary_2048     prompt=2118 prefill=458 tok/s decode=31.0 tok/s draft=191/208
+[D2_mtp1_rep] speed summary_8192     prompt=8274 prefill=458 tok/s decode=28.5 tok/s draft=182/216
+[D2_mtp1_rep] speed summary_32768    prompt=33005 prefill=364 tok/s decode=24.6 tok/s draft=182/217
+[D2_mtp1_rep] speed code_rewrite     decode=31.3 tok/s n=1500 draft=733/766
+[D2_mtp1_rep] speed fresh_code       decode=28.3 tok/s n=1500 draft=639/859
+[A3_mtp2_rep] load+first reply 6.0s 
+[A3_mtp2_rep] speed summary_2048     prompt=2118 prefill=440 tok/s decode=30.2 tok/s draft=229/339
+[A3_mtp2_rep] speed summary_8192     prompt=8274 prefill=458 tok/s decode=29.5 tok/s draft=231/335
+[A3_mtp2_rep] speed summary_32768    prompt=33005 prefill=373 tok/s decode=23.4 tok/s draft=187/316
+[A3_mtp2_rep] speed code_rewrite     decode=33.1 tok/s n=1500 draft=920/1156
+[A3_mtp2_rep] speed fresh_code       decode=27.1 tok/s n=1500 draft=775/1447
+[D3_mtp1_rep] load+first reply 5.5s 
+[D3_mtp1_rep] speed summary_2048     prompt=2118 prefill=462 tok/s decode=29.7 tok/s draft=182/217
+[D3_mtp1_rep] speed summary_8192     prompt=8274 prefill=458 tok/s decode=28.7 tok/s draft=184/214
+[D3_mtp1_rep] speed summary_32768    prompt=33005 prefill=376 tok/s decode=24.3 tok/s draft=180/218
+[D3_mtp1_rep] speed code_rewrite     decode=30.9 tok/s n=1500 draft=721/777
+[D3_mtp1_rep] speed fresh_code       decode=28.7 tok/s n=1500 draft=656/843
+done

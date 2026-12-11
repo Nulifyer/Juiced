@@ -1,0 +1,50 @@
+unload HTTP Error 404: Not Found
+[A_rocm_mtp2_engramCPU] load+first reply 6.6s 
+[A_rocm_mtp2_engramCPU] speed summary_2048     prompt=2118 prefill=461 tok/s decode=29.6 tok/s draft=229/340
+[A_rocm_mtp2_engramCPU] speed summary_8192     prompt=8274 prefill=458 tok/s decode=29.4 tok/s draft=230/337
+[A_rocm_mtp2_engramCPU] speed summary_32768    prompt=33005 prefill=373 tok/s decode=23.9 tok/s draft=226/344
+[A_rocm_mtp2_engramCPU] speed code_rewrite     decode=31.2 tok/s n=1500 draft=890/1216
+[A_rocm_mtp2_engramCPU] speed fresh_code       decode=28.0 tok/s n=1500 draft=805/1387
+[B_no_mtp] load+first reply 5.5s 
+[B_no_mtp] speed summary_2048     prompt=2118 prefill=422 tok/s decode=26.0 tok/s draft=246/456
+[B_no_mtp] speed summary_8192     prompt=8274 prefill=455 tok/s decode=27.3 tok/s draft=248/451
+[B_no_mtp] speed summary_32768    prompt=33005 prefill=374 tok/s decode=23.3 tok/s draft=245/461
+[B_no_mtp] speed code_rewrite     decode=28.8 tok/s n=1500 draft=940/1677
+[B_no_mtp] speed fresh_code       decode=23.5 tok/s n=1500 draft=796/2107
+[C_mtp3] load+first reply 5.9s 
+[C_mtp3] speed summary_2048     prompt=2118 prefill=459 tok/s decode=28.5 tok/s draft=247/454
+[C_mtp3] speed summary_8192     prompt=8274 prefill=458 tok/s decode=26.3 tok/s draft=240/475
+[C_mtp3] speed summary_32768    prompt=33005 prefill=375 tok/s decode=24.4 tok/s draft=250/446
+[C_mtp3] speed code_rewrite     decode=26.6 tok/s n=1500 draft=900/1793
+[C_mtp3] speed fresh_code       decode=23.5 tok/s n=1500 draft=802/2088
+[D_mtp1] load+first reply 5.3s 
+[D_mtp1] speed summary_2048     prompt=2118 prefill=459 tok/s decode=29.5 tok/s draft=180/219
+[D_mtp1] speed summary_8192     prompt=8274 prefill=457 tok/s decode=29.1 tok/s draft=186/213
+[D_mtp1] speed summary_32768    prompt=33005 prefill=374 tok/s decode=24.6 tok/s draft=183/215
+[D_mtp1] speed code_rewrite     decode=31.1 tok/s n=1500 draft=727/772
+[D_mtp1] speed fresh_code       decode=29.4 tok/s n=1500 draft=668/831
+[E_engram_gpu] load+first reply 11.5s 
+[E_engram_gpu] speed summary_2048     prompt=2118 prefill=462 tok/s decode=29.9 tok/s draft=204/310
+[E_engram_gpu] speed summary_8192     prompt=8274 prefill=421 tok/s decode=28.3 tok/s draft=231/336
+[E_engram_gpu] speed summary_32768    prompt=33005 prefill=375 tok/s decode=25.6 tok/s draft=231/335
+[E_engram_gpu] speed code_rewrite     decode=32.5 tok/s n=1500 draft=917/1162
+[E_engram_gpu] speed fresh_code       decode=26.0 tok/s n=1500 draft=761/1475
+[F_kv_q8] load+first reply 4.6s 
+[F_kv_q8] speed summary_2048     prompt=2118 prefill=453 tok/s decode=29.2 tok/s draft=224/350
+[F_kv_q8] speed summary_8192     prompt=8274 prefill=454 tok/s decode=27.8 tok/s draft=228/341
+[F_kv_q8] speed summary_32768    prompt=33005 prefill=372 tok/s decode=21.4 tok/s draft=226/346
+[F_kv_q8] speed code_rewrite     decode=31.9 tok/s n=1500 draft=913/1172
+[F_kv_q8] speed fresh_code       decode=27.6 tok/s n=1500 draft=793/1410
+[G_ubatch1024] load+first reply 6.8s 
+[G_ubatch1024] speed summary_2048     prompt=2118 prefill=422 tok/s decode=30.4 tok/s draft=230/338
+[G_ubatch1024] speed summary_8192     prompt=8274 prefill=426 tok/s decode=29.5 tok/s draft=231/334
+[G_ubatch1024] speed summary_32768    prompt=33005 prefill=355 tok/s decode=25.5 tok/s draft=231/336
+[G_ubatch1024] speed code_rewrite     decode=34.0 tok/s n=1500 draft=937/1124
+[G_ubatch1024] speed fresh_code       decode=26.5 tok/s n=1500 draft=763/1471
+[H_vulkan_mtp2] load+first reply 9.7s 
+[H_vulkan_mtp2] speed summary_2048     prompt=2118 prefill=353 tok/s decode=30.2 tok/s draft=238/322
+[H_vulkan_mtp2] speed summary_8192     prompt=8274 prefill=385 tok/s decode=27.2 tok/s draft=224/348
+[H_vulkan_mtp2] speed summary_32768    prompt=33005 prefill=318 tok/s decode=26.3 tok/s draft=227/342
+[H_vulkan_mtp2] speed code_rewrite     decode=30.6 tok/s n=1500 draft=907/1182
+[H_vulkan_mtp2] speed fresh_code       decode=27.6 tok/s n=1500 draft=826/1344
+done

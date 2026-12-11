@@ -1,0 +1,1335 @@
+{
+ "model": "Inkling-2-Mini-UD-Q4_K_XL",
+ "mode": "raw",
+ "sampling": {},
+ "started": "2026-12-06T11:32:26",
+ "tools": {
+  "summary": {
+   "simple": "8/8",
+   "parallel": "6/6",
+   "complex": "4/6",
+   "irrelevance": "5/6",
+   "multi_turn": "6/6",
+   "total": "29/32"
+  },
+  "rows": [
+   {
+    "rep": 0,
+    "case": 0,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Tokyo",
+       "unit": "fahrenheit"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 193,
+    "usage": {
+     "completion_tokens": 85,
+     "prompt_tokens": 743,
+     "total_tokens": 828,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 743,
+     "prompt_ms": 3521.762,
+     "prompt_per_token_ms": 4.73992193808883,
+     "prompt_per_second": 210.97393861368258,
+     "predicted_n": 85,
+     "predicted_ms": 5742.805,
+     "predicted_per_token_ms": 68.3667261904762,
+     "predicted_per_second": 14.62699847896629
+    },
+    "wall": 17.839449644088745,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 1,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 250,
+       "from_currency": "EUR",
+       "to_currency": "JPY"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 92,
+    "usage": {
+     "completion_tokens": 75,
+     "prompt_tokens": 757,
+     "total_tokens": 832,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 757,
+     "prompt_ms": 3515.123,
+     "prompt_per_token_ms": 4.643491413474241,
+     "prompt_per_second": 215.35519525205802,
+     "predicted_n": 75,
+     "predicted_ms": 5051.721,
+     "predicted_per_token_ms": 68.2665,
+     "predicted_per_second": 14.648473262874179
+    },
+    "wall": 8.87496542930603,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 2,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "kubectl_scale",
+      "args": {
+       "deployment": "api-gateway",
+       "namespace": "prod",
+       "replicas": 6
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 183,
+    "usage": {
+     "completion_tokens": 100,
+     "prompt_tokens": 723,
+     "total_tokens": 823,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 723,
+     "prompt_ms": 3451.385,
+     "prompt_per_token_ms": 4.773699861687414,
+     "prompt_per_second": 209.48112134693753,
+     "predicted_n": 100,
+     "predicted_ms": 6721.464,
+     "predicted_per_token_ms": 67.89357575757576,
+     "predicted_per_second": 14.728934053652598
+    },
+    "wall": 10.476653575897217,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 3,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "NVDA"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 107,
+    "usage": {
+     "completion_tokens": 69,
+     "prompt_tokens": 700,
+     "total_tokens": 769,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 700,
+     "prompt_ms": 3400.143,
+     "prompt_per_token_ms": 4.857347142857143,
+     "prompt_per_second": 205.87369413580544,
+     "predicted_n": 69,
+     "predicted_ms": 4596.884,
+     "predicted_per_token_ms": 67.60123529411764,
+     "predicted_per_second": 14.792629093968872
+    },
+    "wall": 8.27782940864563,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 4,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "calculate_mortgage",
+      "args": {
+       "annual_rate_percent": 6.25,
+       "principal": 420000,
+       "years": 30
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 111,
+    "usage": {
+     "completion_tokens": 81,
+     "prompt_tokens": 840,
+     "total_tokens": 921,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 840,
+     "prompt_ms": 3994.983,
+     "prompt_per_token_ms": 4.7559321428571435,
+     "prompt_per_second": 210.26372327491754,
+     "predicted_n": 81,
+     "predicted_ms": 6334.02,
+     "predicted_per_token_ms": 79.17525,
+     "predicted_per_second": 12.630209566752235
+    },
+    "wall": 10.59172511100769,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 5,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "translate_text",
+      "args": {
+       "target_language": "de",
+       "text": "where is the train station?"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 126,
+    "usage": {
+     "completion_tokens": 83,
+     "prompt_tokens": 742,
+     "total_tokens": 825,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 742,
+     "prompt_ms": 3460.102,
+     "prompt_per_token_ms": 4.663210242587601,
+     "prompt_per_second": 214.44454527641093,
+     "predicted_n": 83,
+     "predicted_ms": 5576.485,
+     "predicted_per_token_ms": 68.00591463414634,
+     "predicted_per_second": 14.704603347807804
+    },
+    "wall": 9.367138862609863,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 6,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "set_thermostat",
+      "args": {
+       "mode": "heat",
+       "room": "bedroom",
+       "temperature": 19.5
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 117,
+    "usage": {
+     "completion_tokens": 87,
+     "prompt_tokens": 773,
+     "total_tokens": 860,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 773,
+     "prompt_ms": 3641.543,
+     "prompt_per_token_ms": 4.710922380336352,
+     "prompt_per_second": 212.27265475102175,
+     "predicted_n": 87,
+     "predicted_ms": 5897.642,
+     "predicted_per_token_ms": 68.57723255813953,
+     "predicted_per_second": 14.582099082989439
+    },
+    "wall": 9.850846529006958,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 7,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_files",
+      "args": {
+       "directory": "src",
+       "pattern": "**/*.py",
+       "recursive": true
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 192,
+    "usage": {
+     "completion_tokens": 95,
+     "prompt_tokens": 610,
+     "total_tokens": 705,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 610,
+     "prompt_ms": 3068.586,
+     "prompt_per_token_ms": 5.030468852459016,
+     "prompt_per_second": 198.78862772625567,
+     "predicted_n": 95,
+     "predicted_ms": 6414.273,
+     "predicted_per_token_ms": 68.23694680851064,
+     "predicted_per_second": 14.65481746723284
+    },
+    "wall": 9.820599555969238,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 8,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Paris",
+       "unit": "celsius"
+      }
+     },
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "London",
+       "unit": "celsius"
+      }
+     },
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Rome",
+       "unit": "celsius"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 104,
+    "usage": {
+     "completion_tokens": 147,
+     "prompt_tokens": 736,
+     "total_tokens": 883,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 736,
+     "prompt_ms": 3450.028,
+     "prompt_per_token_ms": 4.687538043478261,
+     "prompt_per_second": 213.33160194641903,
+     "predicted_n": 147,
+     "predicted_ms": 10471.336,
+     "predicted_per_token_ms": 71.7214794520548,
+     "predicted_per_second": 13.94282448772535,
+     "draft_n": 64,
+     "draft_n_accepted": 6
+    },
+    "wall": 14.22066879272461,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 9,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "AAPL"
+      }
+     },
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "MSFT"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 151,
+    "usage": {
+     "completion_tokens": 112,
+     "prompt_tokens": 645,
+     "total_tokens": 757,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 645,
+     "prompt_ms": 3211.591,
+     "prompt_per_token_ms": 4.979210852713178,
+     "prompt_per_second": 200.83503783638702,
+     "predicted_n": 112,
+     "predicted_ms": 7971.077,
+     "predicted_per_token_ms": 71.81150450450451,
+     "predicted_per_second": 13.925345345428227,
+     "draft_n": 64,
+     "draft_n_accepted": 5
+    },
+    "wall": 11.50462794303894,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 10,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 100,
+       "from_currency": "USD",
+       "to_currency": "EUR"
+      }
+     },
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 100,
+       "from_currency": "USD",
+       "to_currency": "GBP"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 139,
+    "usage": {
+     "completion_tokens": 135,
+     "prompt_tokens": 629,
+     "total_tokens": 764,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 629,
+     "prompt_ms": 3180.22,
+     "prompt_per_token_ms": 5.055993640699523,
+     "prompt_per_second": 197.78505889529654,
+     "predicted_n": 135,
+     "predicted_ms": 8862.251,
+     "predicted_per_token_ms": 66.13620149253731,
+     "predicted_per_second": 15.120311983941777,
+     "draft_n": 64,
+     "draft_n_accepted": 20
+    },
+    "wall": 12.316605806350708,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 11,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 17
+      }
+     },
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 42
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 120,
+    "usage": {
+     "completion_tokens": 97,
+     "prompt_tokens": 619,
+     "total_tokens": 716,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 619,
+     "prompt_ms": 3077.026,
+     "prompt_per_token_ms": 4.970962843295638,
+     "prompt_per_second": 201.1682709213377,
+     "predicted_n": 97,
+     "predicted_ms": 7053.509,
+     "predicted_per_token_ms": 73.47405208333333,
+     "predicted_per_second": 13.61024704157888,
+     "draft_n": 64,
+     "draft_n_accepted": 1
+    },
+    "wall": 10.381874799728394,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 12,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Oslo"
+      }
+     },
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "TSLA"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 225,
+    "usage": {
+     "completion_tokens": 132,
+     "prompt_tokens": 796,
+     "total_tokens": 928,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 796,
+     "prompt_ms": 3768.399,
+     "prompt_per_token_ms": 4.73416959798995,
+     "prompt_per_second": 211.2302863895251,
+     "predicted_n": 132,
+     "predicted_ms": 8909.199,
+     "predicted_per_token_ms": 68.00915267175573,
+     "predicted_per_second": 14.703903235296462
+    },
+    "wall": 12.995009899139404,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 13,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_flights",
+      "args": {
+       "date": "2027-01-15",
+       "destination": "JFK",
+       "origin": "SFO",
+       "passengers": 2
+      }
+     },
+     {
+      "name": "search_flights",
+      "args": {
+       "date": "2027-01-22",
+       "destination": "SFO",
+       "origin": "JFK",
+       "passengers": 2
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 272,
+    "usage": {
+     "completion_tokens": 209,
+     "prompt_tokens": 737,
+     "total_tokens": 946,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 737,
+     "prompt_ms": 4286.016,
+     "prompt_per_token_ms": 5.8154898236092265,
+     "prompt_per_second": 171.95456106556767,
+     "predicted_n": 209,
+     "predicted_ms": 14297.938,
+     "predicted_per_token_ms": 68.74008653846154,
+     "predicted_per_second": 14.54755224144908,
+     "draft_n": 55,
+     "draft_n_accepted": 10
+    },
+    "wall": 18.930277347564697,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 14,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "send_email",
+      "args": {
+       "body": "Hi Ana and Raj,\n\nThe Q4 plan draft is ready for review.\n\nThanks",
+       "cc": [
+        "lead@example.com"
+       ],
+       "subject": "Q4 plan",
+       "to": [
+        "ana@example.com",
+        "raj@example.com"
+       ]
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 774,
+    "usage": {
+     "completion_tokens": 292,
+     "prompt_tokens": 804,
+     "total_tokens": 1096,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 804,
+     "prompt_ms": 3825.758,
+     "prompt_per_token_ms": 4.758405472636816,
+     "prompt_per_second": 210.1544321412907,
+     "predicted_n": 292,
+     "predicted_ms": 21234.965,
+     "predicted_per_token_ms": 72.9723883161512,
+     "predicted_per_second": 13.703813498162111,
+     "draft_n": 64,
+     "draft_n_accepted": 3
+    },
+    "wall": 25.384528636932373,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 15,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "create_calendar_event",
+      "args": {
+       "attendees": [
+        "alice@example.com",
+        "bob@example.com"
+       ],
+       "duration_minutes": 90,
+       "start": "2027-01-10T14:00",
+       "title": "Design review"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 174,
+    "usage": {
+     "completion_tokens": 141,
+     "prompt_tokens": 819,
+     "total_tokens": 960,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 819,
+     "prompt_ms": 3933.739,
+     "prompt_per_token_ms": 4.803100122100122,
+     "prompt_per_second": 208.19886626947033,
+     "predicted_n": 141,
+     "predicted_ms": 9533.387,
+     "predicted_per_token_ms": 68.09562142857143,
+     "predicted_per_second": 14.685232016700883
+    },
+    "wall": 13.880594968795776,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 16,
+    "cat": "complex",
+    "ok": false,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 42
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 128,
+    "usage": {
+     "completion_tokens": 67,
+     "prompt_tokens": 839,
+     "total_tokens": 906,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 839,
+     "prompt_ms": 3973.169,
+     "prompt_per_token_ms": 4.735600715137068,
+     "prompt_per_second": 211.16645176683903,
+     "predicted_n": 67,
+     "predicted_ms": 4912.274,
+     "predicted_per_token_ms": 74.42839393939394,
+     "predicted_per_second": 13.435732615892352,
+     "draft_n": 64,
+     "draft_n_accepted": 5
+    },
+    "wall": 9.22769045829773,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 17,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "create_github_issue",
+      "args": {
+       "body": "No issue description provided.",
+       "labels": [
+        "bug",
+        "p1"
+       ],
+       "repo": "nulifyer/juiced",
+       "title": "Qwen4 MTP draft acceptance is low"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 750,
+    "usage": {
+     "completion_tokens": 265,
+     "prompt_tokens": 702,
+     "total_tokens": 967,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 702,
+     "prompt_ms": 3423.232,
+     "prompt_per_token_ms": 4.876398860398861,
+     "prompt_per_second": 205.06936135207897,
+     "predicted_n": 265,
+     "predicted_ms": 18104.125,
+     "predicted_per_token_ms": 68.57623106060606,
+     "predicted_per_second": 14.582312042145093
+    },
+    "wall": 21.878097534179688,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 18,
+    "cat": "complex",
+    "ok": false,
+    "calls": [
+     {
+      "name": "run_sql",
+      "args": {
+       "query": "SELECT * FROM orders LIMIT 5"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 363,
+    "usage": {
+     "completion_tokens": 137,
+     "prompt_tokens": 698,
+     "total_tokens": 835,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 698,
+     "prompt_ms": 3387.915,
+     "prompt_per_token_ms": 4.853746418338109,
+     "prompt_per_second": 206.02642037949596,
+     "predicted_n": 137,
+     "predicted_ms": 9244.747,
+     "predicted_per_token_ms": 67.97608088235293,
+     "predicted_per_second": 14.711056992690011
+    },
+    "wall": 12.949770450592041,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 19,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_flights",
+      "args": {
+       "cabin": "business",
+       "date": "2026-12-11",
+       "destination": "ORD",
+       "origin": "BOS",
+       "passengers": 1
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 440,
+    "usage": {
+     "completion_tokens": 208,
+     "prompt_tokens": 745,
+     "total_tokens": 953,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 745,
+     "prompt_ms": 3539.917,
+     "prompt_per_token_ms": 4.75156644295302,
+     "prompt_per_second": 210.4569118428483,
+     "predicted_n": 208,
+     "predicted_ms": 14316.81,
+     "predicted_per_token_ms": 69.16333333333333,
+     "predicted_per_second": 14.458528121837197
+    },
+    "wall": 18.164445161819458,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 20,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "The capital of Australia is Canberra.",
+    "reasoning_chars": 222,
+    "usage": {
+     "completion_tokens": 64,
+     "prompt_tokens": 657,
+     "total_tokens": 721,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 657,
+     "prompt_ms": 3127.156,
+     "prompt_per_token_ms": 4.759750380517504,
+     "prompt_per_second": 210.09505122226074,
+     "predicted_n": 64,
+     "predicted_ms": 4262.426,
+     "predicted_per_token_ms": 67.65755555555556,
+     "predicted_per_second": 14.78031524770166
+    },
+    "wall": 7.708731651306152,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 21,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "Autumn wind loosens  \ngold and rust let go at last  \nsoftly to the earth",
+    "reasoning_chars": 1423,
+    "usage": {
+     "completion_tokens": 564,
+     "prompt_tokens": 761,
+     "total_tokens": 1325,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 761,
+     "prompt_ms": 3522.094,
+     "prompt_per_token_ms": 4.628244415243101,
+     "prompt_per_second": 216.06464790547895,
+     "predicted_n": 564,
+     "predicted_ms": 38506.02,
+     "predicted_per_token_ms": 68.39435168738898,
+     "predicted_per_second": 14.621090416511498
+    },
+    "wall": 42.325088024139404,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 22,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "17 \u00d7 23 = 391.",
+    "reasoning_chars": 246,
+    "usage": {
+     "completion_tokens": 86,
+     "prompt_tokens": 705,
+     "total_tokens": 791,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 705,
+     "prompt_ms": 3388.474,
+     "prompt_per_token_ms": 4.8063460992907805,
+     "prompt_per_second": 208.0582586733733,
+     "predicted_n": 86,
+     "predicted_ms": 5761.726,
+     "predicted_per_token_ms": 67.78501176470589,
+     "predicted_per_second": 14.752523809705634
+    },
+    "wall": 9.497556924819946,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 23,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "Which city would you like the weather for?",
+    "reasoning_chars": 103,
+    "usage": {
+     "completion_tokens": 39,
+     "prompt_tokens": 748,
+     "total_tokens": 787,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 748,
+     "prompt_ms": 3449.561,
+     "prompt_per_token_ms": 4.61171256684492,
+     "prompt_per_second": 216.83918620369374,
+     "predicted_n": 39,
+     "predicted_ms": 2589.098,
+     "predicted_per_token_ms": 68.13415789473684,
+     "predicted_per_second": 14.67692609549735
+    },
+    "wall": 6.330402851104736,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 24,
+    "cat": "irrelevance",
+    "ok": false,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 42
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 356,
+    "usage": {
+     "completion_tokens": 121,
+     "prompt_tokens": 865,
+     "total_tokens": 986,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 865,
+     "prompt_ms": 3887.664,
+     "prompt_per_token_ms": 4.494409248554914,
+     "prompt_per_second": 222.49865214689333,
+     "predicted_n": 121,
+     "predicted_ms": 8155.246,
+     "predicted_per_token_ms": 67.96038333333334,
+     "predicted_per_second": 14.714454965552234
+    },
+    "wall": 12.346395254135132,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 25,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "kubectl scale changes the desired number of replicas for a Kubernetes workload such as a Deployment or StatefulSet. The controller then creates or removes Pods so that the specified replica count is reached.",
+    "reasoning_chars": 1086,
+    "usage": {
+     "completion_tokens": 305,
+     "prompt_tokens": 727,
+     "total_tokens": 1032,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 727,
+     "prompt_ms": 3417.017,
+     "prompt_per_token_ms": 4.700160935350756,
+     "prompt_per_second": 212.75867225711784,
+     "predicted_n": 305,
+     "predicted_ms": 20263.98,
+     "predicted_per_token_ms": 66.65782894736842,
+     "predicted_per_second": 15.001988750482383,
+     "draft_n": 55,
+     "draft_n_accepted": 21
+    },
+    "wall": 24.02284026145935,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 26,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Berlin"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 75,
+    "usage": {
+     "completion_tokens": 52,
+     "prompt_tokens": 828,
+     "total_tokens": 880,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 828,
+     "prompt_ms": 4185.329,
+     "prompt_per_token_ms": 5.054745169082126,
+     "prompt_per_second": 197.83390983122237,
+     "predicted_n": 52,
+     "predicted_ms": 3978.081,
+     "predicted_per_token_ms": 78.00158823529412,
+     "predicted_per_second": 12.820251774662205,
+     "draft_n": 64,
+     "draft_n_accepted": 4
+    },
+    "wall": 8.516180992126465,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 27,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "send_email",
+      "args": {
+       "body": "Hi Dana,\n\nThis is a notification that your account review is complete.\n\nBest,",
+       "subject": "Account review",
+       "to": [
+        "dana.ruiz@example.org"
+       ]
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 759,
+    "usage": {
+     "completion_tokens": 257,
+     "prompt_tokens": 849,
+     "total_tokens": 1106,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 849,
+     "prompt_ms": 4298.241,
+     "prompt_per_token_ms": 5.062710247349823,
+     "prompt_per_second": 197.5226610141218,
+     "predicted_n": 257,
+     "predicted_ms": 17963.146,
+     "predicted_per_token_ms": 70.1685390625,
+     "predicted_per_second": 14.25140117438226,
+     "draft_n": 64,
+     "draft_n_accepted": 5
+    },
+    "wall": 22.682518005371094,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 28,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Paris"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 494,
+    "usage": {
+     "completion_tokens": 162,
+     "prompt_tokens": 829,
+     "total_tokens": 991,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 829,
+     "prompt_ms": 3961.326,
+     "prompt_per_token_ms": 4.7784390832328105,
+     "prompt_per_second": 209.27335947609464,
+     "predicted_n": 162,
+     "predicted_ms": 12104.684,
+     "predicted_per_token_ms": 75.18437267080745,
+     "predicted_per_second": 13.300636348706005,
+     "draft_n": 128,
+     "draft_n_accepted": 7
+    },
+    "wall": 16.513245344161987,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 29,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [],
+    "content": "The cheapest is **DL 2210**, departing SEA at **11:45** for **$312**.\n\nFor comparison: AS 1342 (07:10) is $389, and UA 501 (18:20) is $451.",
+    "reasoning_chars": 237,
+    "usage": {
+     "completion_tokens": 133,
+     "prompt_tokens": 965,
+     "total_tokens": 1098,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 965,
+     "prompt_ms": 4773.151,
+     "prompt_per_token_ms": 4.946270466321243,
+     "prompt_per_second": 202.17252712097314,
+     "predicted_n": 133,
+     "predicted_ms": 9019.731,
+     "predicted_per_token_ms": 68.33129545454545,
+     "predicted_per_second": 14.634582783012045
+    },
+    "wall": 14.144408226013184,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 30,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 7
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 152,
+    "usage": {
+     "completion_tokens": 78,
+     "prompt_tokens": 754,
+     "total_tokens": 832,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 754,
+     "prompt_ms": 3592.679,
+     "prompt_per_token_ms": 4.7648262599469495,
+     "prompt_per_second": 209.87124093190624,
+     "predicted_n": 78,
+     "predicted_ms": 5678.566,
+     "predicted_per_token_ms": 73.74761038961039,
+     "predicted_per_second": 13.55976139046372,
+     "draft_n": 64,
+     "draft_n_accepted": 5
+    },
+    "wall": 9.731638669967651,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 31,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 921.4,
+       "from_currency": "EUR",
+       "to_currency": "JPY"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 130,
+    "usage": {
+     "completion_tokens": 88,
+     "prompt_tokens": 809,
+     "total_tokens": 897,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 809,
+     "prompt_ms": 4166.669,
+     "prompt_per_token_ms": 5.150394313967861,
+     "prompt_per_second": 194.1598912704609,
+     "predicted_n": 88,
+     "predicted_ms": 6423.46,
+     "predicted_per_token_ms": 73.83287356321839,
+     "predicted_per_second": 13.544102399641314,
+     "draft_n": 64,
+     "draft_n_accepted": 3
+    },
+    "wall": 10.909985542297363,
+    "finish": "tool_calls"
+   }
+  ]
+ },
+ "agent": {
+  "fix_median": {
+   "pass": true,
+   "turns": 6,
+   "tool_calls": 7,
+   "completion_tokens": 698,
+   "seconds": 57.2,
+   "finished": true,
+   "error": null,
+   "answer": "Fixed median() in stats.py: for even-length inputs it now averages the two middle elements instead of returning the upper one. All tests pass."
+  },
+  "slugify": {
+   "pass": true,
+   "turns": 7,
+   "tool_calls": 8,
+   "completion_tokens": 4844,
+   "seconds": 359.0,
+   "finished": true,
+   "error": null,
+   "answer": "Implemented slugify() in text.py: NFKD-normalize and strip accents, lowercase, collapse non-alphanumeric runs to single '-', strip edge hyphens, and truncate to max_len at a word boundary (falling back to a mid-word cut only when the first word exceeds max_len, or exactly at a boundary when the cut "
+  },
+  "config_parser": {
+   "pass": false,
+   "turns": 5,
+   "tool_calls": 7,
+   "completion_tokens": 1060,
+   "seconds": 83.6,
+   "finished": true,
+   "error": null,
+   "answer": "Fixed config.py parse_kv: skips blank/comment lines, splits on the first '=', strips trailing comments outside double quotes, and removes surrounding double quotes from values. Tests pass."
+  },
+  "log_investigation": {
+   "pass": true,
+   "turns": 15,
+   "tool_calls": 17,
+   "completion_tokens": 2744,
+   "seconds": 417.5,
+   "finished": true,
+   "error": null,
+   "answer": "Request id req-c0ffee on host web-02 had the highest latency: 4821 ms (line: 2026-12-05T13:37:00Z host=web-02 id=req-c0ffee path=/api/search status=200 latency_ms=4821)."
+  },
+  "report_json": {
+   "pass": true,
+   "turns": 7,
+   "tool_calls": 8,
+   "completion_tokens": 1066,
+   "seconds": 86.6,
+   "finished": true,
+   "error": null,
+   "answer": "Added 'json' format to report.render(): returns a JSON string with keys 'total' (sum of amounts) and 'items' (rows sorted by amount descending, each {\"name\", \"amount\"}). Unknown formats raise ValueError. Added tests to test_report.py covering json output (total, sorted items) and ValueError on unkno"
+  }
+ }
+}

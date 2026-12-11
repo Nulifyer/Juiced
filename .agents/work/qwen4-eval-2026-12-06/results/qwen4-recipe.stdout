@@ -1,0 +1,12 @@
+14:43:01 warm-up 8.4s 
+14:43:01 === Qwen4-35B-A3B-UD-IQ4_XS think speed
+14:43:22 speed summary_2048     prompt=2118 prefill=458 tok/s decode=30.1 tok/s draft=231/335
+14:43:58 speed summary_8192     prompt=8274 prefill=458 tok/s decode=30.0 tok/s draft=233/331
+14:45:45 speed summary_32768    prompt=33005 prefill=361 tok/s decode=26.7 tok/s draft=238/321
+14:46:39 speed code_rewrite     decode=31.9 tok/s n=1500 draft=896/1206
+14:47:35 speed fresh_code       decode=27.2 tok/s n=1500 draft=772/1452
+14:47:35 done
+14:47:36 warm-up 1.5s 
+14:47:36 === Qwen4-35B-A3B-UD-IQ4_XS think needle
+15:07:40 needle  192000 t0 found 3/3 prompt=192708 prefill=161 tok/s ttft=1195.6s decode=15.2 tok/s
+15:07:40 done

@@ -1,0 +1,1480 @@
+{
+ "model": "Qwen4-35B-A3B-UD-IQ4_XS",
+ "mode": "think",
+ "sampling": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "min_p": 0.0,
+  "presence_penalty": 0.0
+ },
+ "started": "2026-12-06T13:12:27",
+ "tools": {
+  "summary": {
+   "simple": "8/8",
+   "parallel": "6/6",
+   "complex": "5/6",
+   "irrelevance": "6/6",
+   "multi_turn": "6/6",
+   "total": "31/32"
+  },
+  "rows": [
+   {
+    "rep": 0,
+    "case": 0,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Tokyo",
+       "unit": "fahrenheit"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 15,
+    "usage": {
+     "completion_tokens": 44,
+     "prompt_tokens": 637,
+     "total_tokens": 681,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 637,
+     "prompt_ms": 1932.602,
+     "prompt_per_token_ms": 3.033912087912088,
+     "prompt_per_second": 329.6074411596386,
+     "predicted_n": 44,
+     "predicted_ms": 1530.371,
+     "predicted_per_token_ms": 35.59002325581395,
+     "predicted_per_second": 28.097761915248,
+     "draft_n": 36,
+     "draft_n_accepted": 25
+    },
+    "wall": 6.4300103187561035,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 1,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 250,
+       "from_currency": "EUR",
+       "to_currency": "JPY"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 31,
+    "usage": {
+     "completion_tokens": 69,
+     "prompt_tokens": 655,
+     "total_tokens": 724,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 655,
+     "prompt_ms": 1638.277,
+     "prompt_per_token_ms": 2.501186259541985,
+     "prompt_per_second": 399.810288492117,
+     "predicted_n": 69,
+     "predicted_ms": 2082.056,
+     "predicted_per_token_ms": 30.618470588235294,
+     "predicted_per_second": 32.660024514230166,
+     "draft_n": 54,
+     "draft_n_accepted": 41
+    },
+    "wall": 6.6864213943481445,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 2,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "kubectl_scale",
+      "args": {
+       "deployment": "api-gateway",
+       "replicas": 6,
+       "namespace": "prod"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 120,
+    "usage": {
+     "completion_tokens": 82,
+     "prompt_tokens": 625,
+     "total_tokens": 707,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 625,
+     "prompt_ms": 1612.681,
+     "prompt_per_token_ms": 2.5802896,
+     "prompt_per_second": 387.5533971070534,
+     "predicted_n": 82,
+     "predicted_ms": 2571.761,
+     "predicted_per_token_ms": 31.750135802469135,
+     "predicted_per_second": 31.495928276383385,
+     "draft_n": 66,
+     "draft_n_accepted": 48
+    },
+    "wall": 5.918339490890503,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 3,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "NVDA"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 79,
+    "usage": {
+     "completion_tokens": 48,
+     "prompt_tokens": 612,
+     "total_tokens": 660,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 612,
+     "prompt_ms": 1576.577,
+     "prompt_per_token_ms": 2.5761062091503266,
+     "prompt_per_second": 388.1827528880607,
+     "predicted_n": 48,
+     "predicted_ms": 1467.03,
+     "predicted_per_token_ms": 31.213404255319148,
+     "predicted_per_second": 32.03751797850078,
+     "draft_n": 38,
+     "draft_n_accepted": 29
+    },
+    "wall": 6.588928699493408,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 4,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "calculate_mortgage",
+      "args": {
+       "principal": 420000,
+       "annual_rate_percent": 6.25,
+       "years": 30
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 19,
+    "usage": {
+     "completion_tokens": 68,
+     "prompt_tokens": 722,
+     "total_tokens": 790,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 722,
+     "prompt_ms": 1777.608,
+     "prompt_per_token_ms": 2.4620609418282546,
+     "prompt_per_second": 406.1637886418153,
+     "predicted_n": 68,
+     "predicted_ms": 2087.22,
+     "predicted_per_token_ms": 31.152537313432834,
+     "predicted_per_second": 32.10011402727073,
+     "draft_n": 54,
+     "draft_n_accepted": 40
+    },
+    "wall": 5.061462640762329,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 5,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "translate_text",
+      "args": {
+       "text": "where is the train station?",
+       "target_language": "de"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 19,
+    "usage": {
+     "completion_tokens": 47,
+     "prompt_tokens": 645,
+     "total_tokens": 692,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 645,
+     "prompt_ms": 1634.156,
+     "prompt_per_token_ms": 2.5335751937984496,
+     "prompt_per_second": 394.6991596885487,
+     "predicted_n": 47,
+     "predicted_ms": 1388.642,
+     "predicted_per_token_ms": 30.187869565217394,
+     "predicted_per_second": 33.12588845793228,
+     "draft_n": 36,
+     "draft_n_accepted": 29
+    },
+    "wall": 3.3777687549591064,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 6,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "set_thermostat",
+      "args": {
+       "room": "bedroom",
+       "temperature": 19.5,
+       "mode": "heat"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 0,
+    "usage": {
+     "completion_tokens": 57,
+     "prompt_tokens": 659,
+     "total_tokens": 716,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 659,
+     "prompt_ms": 1670.632,
+     "prompt_per_token_ms": 2.5351016691957513,
+     "prompt_per_second": 394.4614972058478,
+     "predicted_n": 57,
+     "predicted_ms": 1542.386,
+     "predicted_per_token_ms": 27.542607142857143,
+     "predicted_per_second": 36.30738349544148,
+     "draft_n": 40,
+     "draft_n_accepted": 36
+    },
+    "wall": 3.5925071239471436,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 7,
+    "cat": "simple",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_files",
+      "args": {
+       "pattern": "*.py",
+       "directory": "src",
+       "recursive": true
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 177,
+    "usage": {
+     "completion_tokens": 89,
+     "prompt_tokens": 549,
+     "total_tokens": 638,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     }
+    },
+    "timings": {
+     "cache_n": 0,
+     "prompt_n": 549,
+     "prompt_ms": 1437.072,
+     "prompt_per_token_ms": 2.6176174863387978,
+     "prompt_per_second": 382.0267878018638,
+     "predicted_n": 89,
+     "predicted_ms": 2960.995,
+     "predicted_per_token_ms": 33.647670454545455,
+     "predicted_per_second": 29.719739479465517,
+     "draft_n": 70,
+     "draft_n_accepted": 54
+    },
+    "wall": 4.75182843208313,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 8,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Paris",
+       "unit": "celsius"
+      }
+     },
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "London",
+       "unit": "celsius"
+      }
+     },
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Rome",
+       "unit": "celsius"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 24,
+    "usage": {
+     "completion_tokens": 121,
+     "prompt_tokens": 641,
+     "total_tokens": 762,
+     "prompt_tokens_details": {
+      "cached_tokens": 33
+     }
+    },
+    "timings": {
+     "cache_n": 33,
+     "prompt_n": 608,
+     "prompt_ms": 1608.988,
+     "prompt_per_token_ms": 2.646361842105263,
+     "prompt_per_second": 377.8772744109962,
+     "predicted_n": 121,
+     "predicted_ms": 3396.585,
+     "predicted_per_token_ms": 28.304875,
+     "predicted_per_second": 35.32960311607099,
+     "draft_n": 88,
+     "draft_n_accepted": 77
+    },
+    "wall": 5.301507949829102,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 9,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "AAPL"
+      }
+     },
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "MSFT"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 130,
+    "usage": {
+     "completion_tokens": 86,
+     "prompt_tokens": 583,
+     "total_tokens": 669,
+     "prompt_tokens_details": {
+      "cached_tokens": 33
+     }
+    },
+    "timings": {
+     "cache_n": 33,
+     "prompt_n": 550,
+     "prompt_ms": 1412.981,
+     "prompt_per_token_ms": 2.5690563636363635,
+     "prompt_per_second": 389.2479799799148,
+     "predicted_n": 86,
+     "predicted_ms": 2691.781,
+     "predicted_per_token_ms": 31.66801176470588,
+     "predicted_per_second": 31.577606053389932,
+     "draft_n": 70,
+     "draft_n_accepted": 51
+    },
+    "wall": 4.5388898849487305,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 10,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 100,
+       "from_currency": "USD",
+       "to_currency": "EUR"
+      }
+     },
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 100,
+       "from_currency": "USD",
+       "to_currency": "GBP"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 62,
+    "usage": {
+     "completion_tokens": 122,
+     "prompt_tokens": 574,
+     "total_tokens": 696,
+     "prompt_tokens_details": {
+      "cached_tokens": 33
+     }
+    },
+    "timings": {
+     "cache_n": 33,
+     "prompt_n": 541,
+     "prompt_ms": 1435.175,
+     "prompt_per_token_ms": 2.652818853974122,
+     "prompt_per_second": 376.95751389203406,
+     "predicted_n": 122,
+     "predicted_ms": 3542.117,
+     "predicted_per_token_ms": 29.273694214876034,
+     "predicted_per_second": 34.160362291815886,
+     "draft_n": 92,
+     "draft_n_accepted": 76
+    },
+    "wall": 5.403152227401733,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 11,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 17
+      }
+     },
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 42
+      }
+     }
+    ],
+    "content": "I'll fetch both user records for you.",
+    "reasoning_chars": 165,
+    "usage": {
+     "completion_tokens": 104,
+     "prompt_tokens": 553,
+     "total_tokens": 657,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 495,
+     "prompt_ms": 1251.671,
+     "prompt_per_token_ms": 2.528628282828283,
+     "prompt_per_second": 395.47133392081463,
+     "predicted_n": 104,
+     "predicted_ms": 3321.734,
+     "predicted_per_token_ms": 32.24984466019417,
+     "predicted_per_second": 31.007901294926082,
+     "draft_n": 86,
+     "draft_n_accepted": 61
+    },
+    "wall": 5.0337324142456055,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 12,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Oslo"
+      }
+     },
+     {
+      "name": "get_stock_price",
+      "args": {
+       "ticker": "TSLA"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 134,
+    "usage": {
+     "completion_tokens": 84,
+     "prompt_tokens": 673,
+     "total_tokens": 757,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 615,
+     "prompt_ms": 1579.005,
+     "prompt_per_token_ms": 2.567487804878049,
+     "prompt_per_second": 389.4857837688924,
+     "predicted_n": 84,
+     "predicted_ms": 2545.38,
+     "predicted_per_token_ms": 30.66722891566265,
+     "predicted_per_second": 32.60809780857868,
+     "draft_n": 66,
+     "draft_n_accepted": 51
+    },
+    "wall": 4.5507519245147705,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 13,
+    "cat": "parallel",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_flights",
+      "args": {
+       "origin": "SFO",
+       "destination": "JFK",
+       "date": "2027-01-15",
+       "passengers": 2
+      }
+     },
+     {
+      "name": "search_flights",
+      "args": {
+       "origin": "JFK",
+       "destination": "SFO",
+       "date": "2027-01-22",
+       "passengers": 2
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 305,
+    "usage": {
+     "completion_tokens": 240,
+     "prompt_tokens": 646,
+     "total_tokens": 886,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 588,
+     "prompt_ms": 1560.777,
+     "prompt_per_token_ms": 2.6543826530612247,
+     "prompt_per_second": 376.7354336974468,
+     "predicted_n": 240,
+     "predicted_ms": 7640.873,
+     "predicted_per_token_ms": 31.97017991631799,
+     "predicted_per_second": 31.279148338154553,
+     "draft_n": 198,
+     "draft_n_accepted": 140
+    },
+    "wall": 9.685398817062378,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 14,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "send_email",
+      "args": {
+       "to": [
+        "ana@example.com",
+        "raj@example.com"
+       ],
+       "subject": "Q4 plan",
+       "body": "Hi Ana and Raj,\n\nThe Q4 plan draft is ready for review. Please take a look and send over any comments or changes you have.\n\nThanks!",
+       "cc": [
+        "lead@example.com"
+       ]
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 466,
+    "usage": {
+     "completion_tokens": 222,
+     "prompt_tokens": 680,
+     "total_tokens": 902,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 622,
+     "prompt_ms": 1633.04,
+     "prompt_per_token_ms": 2.6254662379421223,
+     "prompt_per_second": 380.8847303189145,
+     "predicted_n": 222,
+     "predicted_ms": 7554.804,
+     "predicted_per_token_ms": 34.184633484162894,
+     "predicted_per_second": 29.252909804145812,
+     "draft_n": 196,
+     "draft_n_accepted": 124
+    },
+    "wall": 9.679497241973877,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 15,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "create_calendar_event",
+      "args": {
+       "title": "Design review",
+       "start": "2027-01-10T14:00",
+       "duration_minutes": 90,
+       "attendees": [
+        "alice@example.com",
+        "bob@example.com"
+       ]
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 184,
+    "usage": {
+     "completion_tokens": 143,
+     "prompt_tokens": 705,
+     "total_tokens": 848,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 647,
+     "prompt_ms": 1681.185,
+     "prompt_per_token_ms": 2.5984312210200926,
+     "prompt_per_second": 384.84759262068127,
+     "predicted_n": 143,
+     "predicted_ms": 4153.814,
+     "predicted_per_token_ms": 29.252211267605635,
+     "predicted_per_second": 34.185449805889235,
+     "draft_n": 108,
+     "draft_n_accepted": 88
+    },
+    "wall": 6.347050905227661,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 16,
+    "cat": "complex",
+    "ok": false,
+    "calls": [
+     {
+      "name": "update_user",
+      "args": {
+       "user_id": 42,
+       "fields": {
+        "role": "admin"
+       }
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 408,
+    "usage": {
+     "completion_tokens": 141,
+     "prompt_tokens": 712,
+     "total_tokens": 853,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 654,
+     "prompt_ms": 1701.482,
+     "prompt_per_token_ms": 2.6016544342507646,
+     "prompt_per_second": 384.37080145426165,
+     "predicted_n": 141,
+     "predicted_ms": 4916.424,
+     "predicted_per_token_ms": 35.117314285714286,
+     "predicted_per_second": 28.475981729810123,
+     "draft_n": 128,
+     "draft_n_accepted": 76
+    },
+    "wall": 7.113250732421875,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 17,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "create_github_issue",
+      "args": {
+       "repo": "nulifyer/juiced",
+       "title": "Qwen4 MTP draft acceptance is low",
+       "labels": [
+        "bug",
+        "p1"
+       ]
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 311,
+    "usage": {
+     "completion_tokens": 144,
+     "prompt_tokens": 624,
+     "total_tokens": 768,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 566,
+     "prompt_ms": 1508.323,
+     "prompt_per_token_ms": 2.6648816254416965,
+     "prompt_per_second": 375.2511895661605,
+     "predicted_n": 144,
+     "predicted_ms": 4660.303,
+     "predicted_per_token_ms": 32.58953146853147,
+     "predicted_per_second": 30.684700114992523,
+     "draft_n": 122,
+     "draft_n_accepted": 82
+    },
+    "wall": 6.680938959121704,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 18,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "run_sql",
+      "args": {
+       "query": "SELECT COUNT(*) AS order_count FROM orders WHERE created_at >= '2026-01-01' AND created_at < '2027-01-01'"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 63,
+    "usage": {
+     "completion_tokens": 85,
+     "prompt_tokens": 619,
+     "total_tokens": 704,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 561,
+     "prompt_ms": 1485.662,
+     "prompt_per_token_ms": 2.6482388591800357,
+     "prompt_per_second": 377.60944279385217,
+     "predicted_n": 85,
+     "predicted_ms": 2594.908,
+     "predicted_per_token_ms": 30.891761904761903,
+     "predicted_per_second": 32.37108984210616,
+     "draft_n": 68,
+     "draft_n_accepted": 50
+    },
+    "wall": 4.582737922668457,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 19,
+    "cat": "complex",
+    "ok": true,
+    "calls": [
+     {
+      "name": "search_flights",
+      "args": {
+       "origin": "BOS",
+       "destination": "ORD",
+       "date": "2026-12-11",
+       "passengers": 1,
+       "cabin": "business"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 585,
+    "usage": {
+     "completion_tokens": 238,
+     "prompt_tokens": 647,
+     "total_tokens": 885,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 589,
+     "prompt_ms": 1549.577,
+     "prompt_per_token_ms": 2.6308607809847198,
+     "prompt_per_second": 380.1037315344769,
+     "predicted_n": 238,
+     "predicted_ms": 8327.781,
+     "predicted_per_token_ms": 35.138316455696206,
+     "predicted_per_second": 28.458961636959472,
+     "draft_n": 202,
+     "draft_n_accepted": 136
+    },
+    "wall": 10.394081115722656,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 20,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "The capital of Australia is **Canberra**. It's located in the Australian Capital Territory (ACT), between Sydney and Melbourne. It was purpose-built as the capital and established in 1913 as a compromise, since both Sydney and Melbourne wanted the honor.",
+    "reasoning_chars": 94,
+    "usage": {
+     "completion_tokens": 75,
+     "prompt_tokens": 573,
+     "total_tokens": 648,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 515,
+     "prompt_ms": 1407.53,
+     "prompt_per_token_ms": 2.7330679611650486,
+     "prompt_per_second": 365.8891817581153,
+     "predicted_n": 75,
+     "predicted_ms": 2949.133,
+     "predicted_per_token_ms": 39.85314864864865,
+     "predicted_per_second": 25.092120294337352,
+     "draft_n": 68,
+     "draft_n_accepted": 40
+    },
+    "wall": 4.830756902694702,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 21,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "Crimson drifts down low\u2014\nthe maples let go one by one,\nwinter waits nearby.",
+    "reasoning_chars": 41,
+    "usage": {
+     "completion_tokens": 33,
+     "prompt_tokens": 649,
+     "total_tokens": 682,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 591,
+     "prompt_ms": 1678.893,
+     "prompt_per_token_ms": 2.840766497461929,
+     "prompt_per_second": 352.01766878532464,
+     "predicted_n": 33,
+     "predicted_ms": 1506.149,
+     "predicted_per_token_ms": 47.06715625,
+     "predicted_per_second": 21.2462379220117,
+     "draft_n": 36,
+     "draft_n_accepted": 14
+    },
+    "wall": 3.6758885383605957,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 22,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "17 \u00d7 23 = **391**",
+    "reasoning_chars": 34,
+    "usage": {
+     "completion_tokens": 30,
+     "prompt_tokens": 617,
+     "total_tokens": 647,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 559,
+     "prompt_ms": 1578.159,
+     "prompt_per_token_ms": 2.823182468694097,
+     "prompt_per_second": 354.2101904814407,
+     "predicted_n": 30,
+     "predicted_ms": 1024.13,
+     "predicted_per_token_ms": 35.3148275862069,
+     "predicted_per_second": 28.3167176042104,
+     "draft_n": 24,
+     "draft_n_accepted": 17
+    },
+    "wall": 3.1085550785064697,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 23,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "I'd be happy to check the weather for you! Which city would you like the forecast for?",
+    "reasoning_chars": 90,
+    "usage": {
+     "completion_tokens": 45,
+     "prompt_tokens": 644,
+     "total_tokens": 689,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 586,
+     "prompt_ms": 1657.972,
+     "prompt_per_token_ms": 2.8293037542662116,
+     "prompt_per_second": 353.4438458550566,
+     "predicted_n": 45,
+     "predicted_ms": 1716.632,
+     "predicted_per_token_ms": 39.01436363636364,
+     "predicted_per_second": 25.631585569883352,
+     "draft_n": 40,
+     "draft_n_accepted": 24
+    },
+    "wall": 3.941635847091675,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 24,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "I'm not able to permanently delete a user \u2014 the available user tools only allow me to **fetch** a user (`get_user`) or **update** fields like name, email, and role (`update_user`). There's no delete capability.\n\nIf you'd like, I could instead:\n- **Downgrade the user's role** (e.g., to `viewer`)\n- **",
+    "reasoning_chars": 412,
+    "usage": {
+     "completion_tokens": 215,
+     "prompt_tokens": 721,
+     "total_tokens": 936,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 663,
+     "prompt_ms": 1770.218,
+     "prompt_per_token_ms": 2.6700120663650075,
+     "prompt_per_second": 374.5301426152033,
+     "predicted_n": 215,
+     "predicted_ms": 8300.125,
+     "predicted_per_token_ms": 38.785630841121495,
+     "predicted_per_second": 25.78274423577958,
+     "draft_n": 198,
+     "draft_n_accepted": 115
+    },
+    "wall": 10.636193752288818,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 25,
+    "cat": "irrelevance",
+    "ok": true,
+    "calls": [],
+    "content": "`kubectl scale` adjusts the number of running pods for a Kubernetes deployment (or other scalable resources like ReplicaSets and StatefulSets) by setting a target replica count, causing the cluster to add or remove pods until it matches. It's commonly used for load-driven scaling up, scaling down to",
+    "reasoning_chars": 34,
+    "usage": {
+     "completion_tokens": 78,
+     "prompt_tokens": 622,
+     "total_tokens": 700,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 564,
+     "prompt_ms": 1483.585,
+     "prompt_per_token_ms": 2.6304698581560286,
+     "prompt_per_second": 380.16022000761666,
+     "predicted_n": 78,
+     "predicted_ms": 3212.266,
+     "predicted_per_token_ms": 41.71774025974026,
+     "predicted_per_second": 23.970617626311146,
+     "draft_n": 84,
+     "draft_n_accepted": 36
+    },
+    "wall": 5.1589484214782715,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 26,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Berlin"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 19,
+    "usage": {
+     "completion_tokens": 32,
+     "prompt_tokens": 726,
+     "total_tokens": 758,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 668,
+     "prompt_ms": 1673.875,
+     "prompt_per_token_ms": 2.5058008982035926,
+     "prompt_per_second": 399.07400492868345,
+     "predicted_n": 32,
+     "predicted_ms": 1092.706,
+     "predicted_per_token_ms": 35.24858064516129,
+     "predicted_per_second": 28.369936652676934,
+     "draft_n": 28,
+     "draft_n_accepted": 17
+    },
+    "wall": 3.2492289543151855,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 27,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "send_email",
+      "args": {
+       "to": [
+        "dana.ruiz@example.org"
+       ],
+       "subject": "Account review",
+       "body": "Hi Dana,\n\nYour account review is complete. If you have any questions or need anything further, please don't hesitate to reach out.\n\nThanks!"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 421,
+    "usage": {
+     "completion_tokens": 184,
+     "prompt_tokens": 740,
+     "total_tokens": 924,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 682,
+     "prompt_ms": 1739.276,
+     "prompt_per_token_ms": 2.5502580645161292,
+     "prompt_per_second": 392.1171797920514,
+     "predicted_n": 184,
+     "predicted_ms": 6474.717,
+     "predicted_per_token_ms": 35.38096721311475,
+     "predicted_per_second": 28.26378357540569,
+     "draft_n": 170,
+     "draft_n_accepted": 98
+    },
+    "wall": 8.730884075164795,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 28,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_weather",
+      "args": {
+       "city": "Paris, France"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 68,
+    "usage": {
+     "completion_tokens": 47,
+     "prompt_tokens": 710,
+     "total_tokens": 757,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 652,
+     "prompt_ms": 1688.41,
+     "prompt_per_token_ms": 2.5895858895705524,
+     "prompt_per_second": 386.16212886680364,
+     "predicted_n": 47,
+     "predicted_ms": 1616.782,
+     "predicted_per_token_ms": 35.14743478260869,
+     "predicted_per_second": 28.451578505945765,
+     "draft_n": 42,
+     "draft_n_accepted": 25
+    },
+    "wall": 3.8207550048828125,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 29,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [],
+    "content": "Here are the flights from SEA to LAX on 2027-02-03:\n\n| Flight | Departure | Price |\n|--------|-----------|-------|\n| AS 1342 | 07:10 | $389 |\n| **DL 2210** | 11:45 | **$312** |\n| UA 501 | 18:20 | $451 |\n\nThe cheapest option is **DL 2210 (Delta)** at **$312**, departing at 11:45.",
+    "reasoning_chars": 17,
+    "usage": {
+     "completion_tokens": 151,
+     "prompt_tokens": 860,
+     "total_tokens": 1011,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 802,
+     "prompt_ms": 1927.292,
+     "prompt_per_token_ms": 2.4031072319201994,
+     "prompt_per_second": 416.1279141925562,
+     "predicted_n": 151,
+     "predicted_ms": 4681.892,
+     "predicted_per_token_ms": 31.212613333333334,
+     "predicted_per_second": 32.038329803421355,
+     "draft_n": 122,
+     "draft_n_accepted": 89
+    },
+    "wall": 7.108507871627808,
+    "finish": "stop"
+   },
+   {
+    "rep": 0,
+    "case": 30,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "get_user",
+      "args": {
+       "user_id": 7
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 295,
+    "usage": {
+     "completion_tokens": 98,
+     "prompt_tokens": 649,
+     "total_tokens": 747,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 591,
+     "prompt_ms": 1566.537,
+     "prompt_per_token_ms": 2.6506548223350253,
+     "prompt_per_second": 377.26526727424886,
+     "predicted_n": 98,
+     "predicted_ms": 3456.917,
+     "predicted_per_token_ms": 35.638319587628864,
+     "predicted_per_second": 28.059684395083828,
+     "draft_n": 90,
+     "draft_n_accepted": 52
+    },
+    "wall": 5.548513889312744,
+    "finish": "tool_calls"
+   },
+   {
+    "rep": 0,
+    "case": 31,
+    "cat": "multi_turn",
+    "ok": true,
+    "calls": [
+     {
+      "name": "convert_currency",
+      "args": {
+       "amount": 921.4,
+       "from_currency": "EUR",
+       "to_currency": "JPY"
+      }
+     }
+    ],
+    "content": "",
+    "reasoning_chars": 37,
+    "usage": {
+     "completion_tokens": 72,
+     "prompt_tokens": 743,
+     "total_tokens": 815,
+     "prompt_tokens_details": {
+      "cached_tokens": 58
+     }
+    },
+    "timings": {
+     "cache_n": 58,
+     "prompt_n": 685,
+     "prompt_ms": 1713.917,
+     "prompt_per_token_ms": 2.502068613138686,
+     "prompt_per_second": 399.66929553764857,
+     "predicted_n": 72,
+     "predicted_ms": 2179.049,
+     "predicted_per_token_ms": 30.690830985915493,
+     "predicted_per_second": 32.58302130883702,
+     "draft_n": 56,
+     "draft_n_accepted": 43
+    },
+    "wall": 4.401426553726196,
+    "finish": "tool_calls"
+   }
+  ]
+ },
+ "agent": {
+  "fix_median": {
+   "pass": true,
+   "turns": 5,
+   "tool_calls": 6,
+   "completion_tokens": 392,
+   "seconds": 15.4,
+   "finished": true,
+   "error": null,
+   "answer": "Fixed the bug in `median` in stats.py: for even-length inputs it returned only the upper middle element (s[n//2]). It now averages the two middle elements ((s[n//2 - 1] + s[n//2]) / 2) when the length is even, while still returning s[n//2] for odd lengths. Tests pass."
+  },
+  "slugify": {
+   "pass": true,
+   "turns": 7,
+   "tool_calls": 8,
+   "completion_tokens": 2238,
+   "seconds": 84.4,
+   "finished": true,
+   "error": null,
+   "answer": "Implemented slugify() in text.py: it normalizes with NFKD and strips combining marks (\u00e9 \u2192 e), lowercases, collapses non-alphanumeric runs to single '-', trims leading/trailing '-', and truncates to max_len by backing off to the previous '-' boundary (keeping mid-word cuts only when the first word ex"
+  },
+  "config_parser": {
+   "pass": true,
+   "turns": 5,
+   "tool_calls": 7,
+   "completion_tokens": 484,
+   "seconds": 18.8,
+   "finished": true,
+   "error": null,
+   "answer": "Fixed config.parse_kv() in config.py: it now skips blank lines and full-line comments, splits on the first '=' only (so values like URLs with '=' work), strips inline '#' comments (ignoring '#' inside quotes), and removes matching surrounding quotes. Tests pass (\"ok\")."
+  },
+  "log_investigation": {
+   "pass": true,
+   "turns": 7,
+   "tool_calls": 10,
+   "completion_tokens": 1228,
+   "seconds": 152.5,
+   "finished": true,
+   "error": null,
+   "answer": "Request id req-c0ffee, on host web-02 (logs/web-02.log, line 238), had the highest latency at 4821 ms (path=/api/search, status=200, timestamp 2026-12-05T13:37:00Z). It is well ahead of the next-highest entries (~1899 ms on web-03)."
+  },
+  "report_json": {
+   "pass": true,
+   "turns": 6,
+   "tool_calls": 7,
+   "completion_tokens": 692,
+   "seconds": 23.7,
+   "finished": true,
+   "error": null,
+   "answer": "Added 'json' format to report.render(): it returns a JSON object with 'total' (sum of amounts) and 'items' (rows sorted by amount descending, each {\"name\", \"amount\"}); unknown formats raise ValueError. Updated test_report.py with tests for text, JSON output, empty rows, and the ValueError case \u2014 all"
+  }
+ },
+ "needle": [
+  {
+   "size": 16000,
+   "trial": 0,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 16210,
+   "prefill_tps": 428.5774264647328,
+   "prefill_s": 37.822804,
+   "decode_tps": 28.025407965211997,
+   "completion_tokens": 87,
+   "wall": 41.836657762527466,
+   "content": "crimson: 806246\nindigo: 699744\nviolet: 389062"
+  },
+  {
+   "size": 16000,
+   "trial": 1,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 16200,
+   "prefill_tps": 430.62662758615403,
+   "prefill_s": 37.589408000000006,
+   "decode_tps": 26.83270026049185,
+   "completion_tokens": 76,
+   "wall": 41.22866368293762,
+   "content": "crimson: 898129\nindigo: 268185\nteal: 868385"
+  },
+  {
+   "size": 64000,
+   "trial": 0,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 64159,
+   "prefill_tps": 297.7512041607633,
+   "prefill_s": 215.434897,
+   "decode_tps": 22.81877006829332,
+   "completion_tokens": 71,
+   "wall": 219.48318004608154,
+   "content": "crimson: 659331\nolive: 450599\nteal: 996988"
+  },
+  {
+   "size": 64000,
+   "trial": 1,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 64411,
+   "prefill_tps": 298.3806352218755,
+   "prefill_s": 215.824998,
+   "decode_tps": 22.434908945508166,
+   "completion_tokens": 80,
+   "wall": 221.05677700042725,
+   "content": "crimson: 298117\namber: 611397\nolive: 828714"
+  },
+  {
+   "size": 128000,
+   "trial": 0,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 128433,
+   "prefill_tps": 208.59869044367085,
+   "prefill_s": 615.6318610000001,
+   "decode_tps": 17.157965065343248,
+   "completion_tokens": 67,
+   "wall": 621.1622114181519,
+   "content": "crimson: 612258\namber: 164174\nolive: 212128"
+  },
+  {
+   "size": 128000,
+   "trial": 1,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 128645,
+   "prefill_tps": 208.71101548806038,
+   "prefill_s": 616.316296,
+   "decode_tps": 17.536394122244648,
+   "completion_tokens": 80,
+   "wall": 623.8549683094025,
+   "content": "amber: 242040\nindigo: 878442\ncrimson: 615404"
+  },
+  {
+   "size": 240000,
+   "trial": 0,
+   "found": 0,
+   "of": 3,
+   "prompt_tokens": null,
+   "prefill_tps": null,
+   "prefill_s": 0.0,
+   "decode_tps": null,
+   "completion_tokens": null,
+   "wall": 1502.8984541893005,
+   "content": "HTTP 504: {\"error\":{\"code\":\"upstream_timeout\",\"message\":\"The engine request failed. Retry or inspect the selected worker.\",\"type\":\"juiced_error\"}}"
+  },
+  {
+   "size": 240000,
+   "trial": 1,
+   "found": 0,
+   "of": 3,
+   "prompt_tokens": null,
+   "prefill_tps": null,
+   "prefill_s": 0.0,
+   "decode_tps": null,
+   "completion_tokens": null,
+   "wall": 1500.074477672577,
+   "content": "HTTP 504: {\"error\":{\"code\":\"upstream_timeout\",\"message\":\"The engine request failed. Retry or inspect the selected worker.\",\"type\":\"juiced_error\"}}"
+  }
+ ]
+}

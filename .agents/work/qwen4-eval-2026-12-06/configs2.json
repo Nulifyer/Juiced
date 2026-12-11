@@ -1,0 +1,110 @@
+{
+ "B2_true_no_mtp": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "none",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "A2_mtp2_rep": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "D2_mtp1_rep": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "1",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "A3_mtp2_rep": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "D3_mtp1_rep": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "1",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ }
+}

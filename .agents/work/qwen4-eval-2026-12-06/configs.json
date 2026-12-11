@@ -1,0 +1,172 @@
+{
+ "A_rocm_mtp2_engramCPU": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "B_no_mtp": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "C_mtp3": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "3",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "D_mtp1": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "1",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "E_engram_gpu": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2"
+  ]
+ },
+ "F_kv_q8": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on",
+   "cache_type_k": "q8_0",
+   "cache_type_v": "q8_0"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "G_ubatch1024": {
+  "package": "package-96f280497c7c883ae00a4537c5fad5fd07281f088bb504a37d6bc01c3c4f6aee",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on",
+   "batch_size": 2048,
+   "ubatch_size": 1024
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ },
+ "H_vulkan_mtp2": {
+  "package": "package-158e989d3092e685d00985f4922e7462185d844ec95b692993f4b7604f1e018f",
+  "options": {
+   "context_tokens": 262144,
+   "gpu_layers": 999,
+   "parallel_slots": 1,
+   "flash_attention": "on"
+  },
+  "extra_args": [
+   "--jinja",
+   "--spec-type",
+   "draft-mtp",
+   "--spec-draft-n-max",
+   "2",
+   "--load-mode",
+   "mmap",
+   "--lazy-mode",
+   "on",
+   "-ot",
+   "per_layer_token_embd=CPU"
+  ]
+ }
+}

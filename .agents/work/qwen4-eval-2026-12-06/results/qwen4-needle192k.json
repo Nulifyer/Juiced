@@ -1,0 +1,27 @@
+{
+ "model": "Qwen4-35B-A3B-UD-IQ4_XS",
+ "mode": "think",
+ "sampling": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "min_p": 0.0,
+  "presence_penalty": 0.0
+ },
+ "started": "2026-12-06T14:47:35",
+ "needle": [
+  {
+   "size": 192000,
+   "trial": 0,
+   "found": 3,
+   "of": 3,
+   "prompt_tokens": 192708,
+   "prefill_tps": 161.17402008422755,
+   "prefill_s": 1195.571097,
+   "decode_tps": 15.243164931707309,
+   "completion_tokens": 116,
+   "wall": 1203.5615792274475,
+   "content": "violet: 894695\nindigo: 368974\ncrimson: 657922"
+  }
+ ]
+}

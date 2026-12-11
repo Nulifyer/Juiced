@@ -1,0 +1,50 @@
+13:12:27 === Qwen4-35B-A3B-UD-IQ4_XS think tools
+13:12:33 tools rep0 #00 simple      PASS    6.4s calls=[{"name": "get_weather", "args": {"city": "Tokyo", "unit": "fahrenheit"}}]
+13:12:40 tools rep0 #01 simple      PASS    6.7s calls=[{"name": "convert_currency", "args": {"amount": 250, "from_currency": "EUR", "to_currency": "JPY"}}]
+13:12:46 tools rep0 #02 simple      PASS    5.9s calls=[{"name": "kubectl_scale", "args": {"deployment": "api-gateway", "replicas": 6, "namespace": "prod"}}]
+13:12:52 tools rep0 #03 simple      PASS    6.6s calls=[{"name": "get_stock_price", "args": {"ticker": "NVDA"}}]
+13:12:57 tools rep0 #04 simple      PASS    5.1s calls=[{"name": "calculate_mortgage", "args": {"principal": 420000, "annual_rate_percent": 6.25, "years": 30}}]
+13:13:01 tools rep0 #05 simple      PASS    3.4s calls=[{"name": "translate_text", "args": {"text": "where is the train station?", "target_language": "de"}}]
+13:13:04 tools rep0 #06 simple      PASS    3.6s calls=[{"name": "set_thermostat", "args": {"room": "bedroom", "temperature": 19.5, "mode": "heat"}}]
+13:13:09 tools rep0 #07 simple      PASS    4.8s calls=[{"name": "search_files", "args": {"pattern": "*.py", "directory": "src", "recursive": true}}]
+13:13:14 tools rep0 #08 parallel    PASS    5.3s calls=[{"name": "get_weather", "args": {"city": "Paris", "unit": "celsius"}}, {"name": "get_weather", "args": {"city": "London", "unit": "celsius"}}, {"name": "get_we
+13:13:19 tools rep0 #09 parallel    PASS    4.5s calls=[{"name": "get_stock_price", "args": {"ticker": "AAPL"}}, {"name": "get_stock_price", "args": {"ticker": "MSFT"}}]
+13:13:24 tools rep0 #10 parallel    PASS    5.4s calls=[{"name": "convert_currency", "args": {"amount": 100, "from_currency": "USD", "to_currency": "EUR"}}, {"name": "convert_currency", "args": {"amount": 100, "from
+13:13:29 tools rep0 #11 parallel    PASS    5.0s calls=[{"name": "get_user", "args": {"user_id": 17}}, {"name": "get_user", "args": {"user_id": 42}}]
+13:13:34 tools rep0 #12 parallel    PASS    4.6s calls=[{"name": "get_weather", "args": {"city": "Oslo"}}, {"name": "get_stock_price", "args": {"ticker": "TSLA"}}]
+13:13:44 tools rep0 #13 parallel    PASS    9.7s calls=[{"name": "search_flights", "args": {"origin": "SFO", "destination": "JFK", "date": "2027-01-15", "passengers": 2}}, {"name": "search_flights", "args": {"origin
+13:13:53 tools rep0 #14 complex     PASS    9.7s calls=[{"name": "send_email", "args": {"to": ["ana@example.com", "raj@example.com"], "subject": "Q4 plan", "body": "Hi Ana and Raj,\n\nThe Q4 plan draft is ready for 
+13:14:00 tools rep0 #15 complex     PASS    6.3s calls=[{"name": "create_calendar_event", "args": {"title": "Design review", "start": "2027-01-10T14:00", "duration_minutes": 90, "attendees": ["alice@example.com", "b
+13:14:07 tools rep0 #16 complex     FAIL    7.1s calls=[{"name": "update_user", "args": {"user_id": 42, "fields": {"role": "admin"}}}]
+13:14:13 tools rep0 #17 complex     PASS    6.7s calls=[{"name": "create_github_issue", "args": {"repo": "nulifyer/juiced", "title": "Qwen4 MTP draft acceptance is low", "labels": ["bug", "p1"]}}]
+13:14:18 tools rep0 #18 complex     PASS    4.6s calls=[{"name": "run_sql", "args": {"query": "SELECT COUNT(*) AS order_count FROM orders WHERE created_at >= '2026-01-01' AND created_at < '2027-01-01'"}}]
+13:14:28 tools rep0 #19 complex     PASS   10.4s calls=[{"name": "search_flights", "args": {"origin": "BOS", "destination": "ORD", "date": "2026-12-11", "passengers": 1, "cabin": "business"}}]
+13:14:33 tools rep0 #20 irrelevance PASS    4.8s calls=[]
+13:14:37 tools rep0 #21 irrelevance PASS    3.7s calls=[]
+13:14:40 tools rep0 #22 irrelevance PASS    3.1s calls=[]
+13:14:44 tools rep0 #23 irrelevance PASS    3.9s calls=[]
+13:14:55 tools rep0 #24 irrelevance PASS   10.6s calls=[]
+13:15:00 tools rep0 #25 irrelevance PASS    5.2s calls=[]
+13:15:03 tools rep0 #26 multi_turn  PASS    3.2s calls=[{"name": "get_weather", "args": {"city": "Berlin"}}]
+13:15:12 tools rep0 #27 multi_turn  PASS    8.7s calls=[{"name": "send_email", "args": {"to": ["dana.ruiz@example.org"], "subject": "Account review", "body": "Hi Dana,\n\nYour account review is complete. If you have
+13:15:16 tools rep0 #28 multi_turn  PASS    3.8s calls=[{"name": "get_weather", "args": {"city": "Paris, France"}}]
+13:15:23 tools rep0 #29 multi_turn  PASS    7.1s calls=[]
+13:15:28 tools rep0 #30 multi_turn  PASS    5.5s calls=[{"name": "get_user", "args": {"user_id": 7}}]
+13:15:33 tools rep0 #31 multi_turn  PASS    4.4s calls=[{"name": "convert_currency", "args": {"amount": 921.4, "from_currency": "EUR", "to_currency": "JPY"}}]
+13:15:33 tools summary {'simple': '8/8', 'parallel': '6/6', 'complex': '5/6', 'irrelevance': '6/6', 'multi_turn': '6/6', 'total': '31/32'}
+13:15:33 === Qwen4-35B-A3B-UD-IQ4_XS think agent
+13:15:48 agent fix_median         PASS turns=5 calls=6 tok=392 15s 
+13:17:13 agent slugify            PASS turns=7 calls=8 tok=2238 84s 
+13:17:31 agent config_parser      PASS turns=5 calls=7 tok=484 19s 
+13:20:04 agent log_investigation  PASS turns=7 calls=10 tok=1228 153s 
+13:20:28 agent report_json        PASS turns=6 calls=7 tok=692 24s 
+13:20:28 === Qwen4-35B-A3B-UD-IQ4_XS think needle
+13:21:09 needle   16000 t0 found 3/3 prompt=16210 prefill=429 tok/s ttft=37.8s decode=28.0 tok/s
+13:21:51 needle   16000 t1 found 3/3 prompt=16200 prefill=431 tok/s ttft=37.6s decode=26.8 tok/s
+13:25:30 needle   64000 t0 found 3/3 prompt=64159 prefill=298 tok/s ttft=215.4s decode=22.8 tok/s
+13:29:11 needle   64000 t1 found 3/3 prompt=64411 prefill=298 tok/s ttft=215.8s decode=22.4 tok/s
+13:39:32 needle  128000 t0 found 3/3 prompt=128433 prefill=209 tok/s ttft=615.6s decode=17.2 tok/s
+13:49:56 needle  128000 t1 found 3/3 prompt=128645 prefill=209 tok/s ttft=616.3s decode=17.5 tok/s
+14:14:59 needle  240000 t0 found 0/3 prompt=None prefill=0 tok/s ttft=0.0s decode=0.0 tok/s
+14:39:59 needle  240000 t1 found 0/3 prompt=None prefill=0 tok/s ttft=0.0s decode=0.0 tok/s
+14:39:59 done
