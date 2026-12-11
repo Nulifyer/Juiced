@@ -121,7 +121,7 @@ fn listed() -> Vec<Value> {
         json!({"id": "not a repo id", "downloads": 1, "tags": ["gguf"]}),
         json!({"id": "fixture/Embed-GGUF", "pipeline_tag": "feature-extraction", "downloads": 5, "tags": ["gguf"], "gguf": gguf(4_000, Some(512), "bert"),
                "siblings": [{"rfilename": "Embed-Q8_0.gguf"}]}),
-        json!({"id": "fixture/Image-GGUF", "downloads": 7, "tags": ["gguf"], "gguf": gguf(12_000_000_000, None, "flux"),
+        json!({"id": "fixture/Image-GGUF", "downloads": 7, "pipeline_tag": "text-to-image", "tags": ["gguf"], "gguf": gguf(12_000_000_000, None, "flux"),
                "siblings": [{"rfilename": "image-Q8_0.gguf"}]}),
         json!({"id": "fixture/Adapter-Only", "downloads": 70_000, "tags": ["gguf"], "gguf": gguf(9_000_000, None, "llama"),
                "siblings": [{"rfilename": "README.md"}]}),
@@ -841,6 +841,9 @@ fn quant_labels_follow_published_gguf_and_ggml_names() {
         ("gpt-oss-20b-mxfp4.gguf", Some("MXFP4")),
         ("Qwen3-Coder-Next-MXFP4_MOE.gguf", Some("MXFP4_MOE")),
         ("Bonsai-8B-Q1_0.gguf", Some("Q1_0")),
+        ("Qwen3.8-27B-NVFP4.gguf", Some("NVFP4")),
+        ("model-Q2_0.gguf", Some("Q2_0")),
+        ("model-F8_E4M3.gguf", Some("F8_E4M3")),
         ("ggml-tiny.en-q5_1.bin", Some("Q5_1")),
         ("UD-Q4_K_XL/Model-00001-of-00002.gguf", Some("UD-Q4_K_XL")),
         ("ggml-base.bin", None),
@@ -1313,7 +1316,7 @@ fn ids(result: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
+async fn search_lists_the_hub_without_text_and_fills_each_page_from_the_next_upstream_page() {
     let fixture = fixture().await;
     let library = library(
         &fixture,
@@ -1331,8 +1334,11 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
     assert_eq!(result["sources"]["huggingface"]["skipped"], 1);
     assert!(result["sources"].get("catalog").is_none());
     assert_eq!(result["sort"], "trending");
-    assert_eq!(result["page"]["next_cursor"], "from-10");
-    assert_eq!(result["page"]["pages_read"], 1);
+    assert_eq!(
+        result["page"]["next_cursor"], "2.from-10",
+        "the two rows the first upstream page lacked came from the second"
+    );
+    assert_eq!(result["page"]["pages_read"], 2);
     assert_eq!(result["page"]["partial"], false);
     assert_eq!(result["artifact_generation"], store.generation());
     assert_eq!(
@@ -1346,6 +1352,8 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
             "fixture/Large-2-GGUF",
             "fixture/Large-3-GGUF",
             "fixture/Large-4-GGUF",
+            "fixture/Large-5-GGUF",
+            "fixture/Large-6-GGUF",
         ],
         "hub order, and a repository with no model file is left out"
     );
@@ -1421,7 +1429,7 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
         .search(
             Some(store.clone()),
             SearchQuery {
-                cursor: Some("from-10".into()),
+                cursor: Some("2.from-10".into()),
                 ..query("")
             },
         )
@@ -1431,13 +1439,11 @@ async fn search_lists_the_hub_without_text_in_one_upstream_call_per_page() {
     assert_eq!(
         ids(&next),
         [
-            "fixture/Large-5-GGUF",
-            "fixture/Large-6-GGUF",
             "fixture/Large-7-GGUF",
             "fixture/Large-8-GGUF",
             "fixture/Small-Late-GGUF",
-            "fixture/Kokoro-82M-GGUF",
-        ]
+        ],
+        "a browse leaves out the speech GGUF no engine runs"
     );
 
     let by_downloads = library
@@ -2064,8 +2070,14 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
         )
         .await
         .unwrap();
-    assert_eq!(unfiltered["page"]["pages_read"], 1);
-    assert_eq!(ids(&unfiltered), [SPLIT_REPO, SINGLE_REPO]);
+    assert_eq!(
+        unfiltered["page"]["pages_read"], 2,
+        "an unfiltered page fills the row the hub listed without a model file"
+    );
+    assert_eq!(
+        ids(&unfiltered),
+        [SPLIT_REPO, SINGLE_REPO, "fixture/Embed-GGUF"]
+    );
     let images = library
         .search(
             None,
@@ -2078,6 +2090,13 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
         .await
         .unwrap();
     assert_eq!(ids(&images), ["fixture/Image-GGUF"]);
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        sent.get("pipeline_tag").map(String::as_str),
+        Some("text-to-image"),
+        "an image browse asks the hub for image GGUFs"
+    );
+    assert_eq!(sent.get("filter").map(String::as_str), Some("gguf"));
     library
         .search(
             None,
@@ -2096,6 +2115,188 @@ async fn filters_the_hub_cannot_apply_fill_a_page_from_at_most_three_upstream_pa
         "speech models are mostly ggml files, so the hub filters them by tag"
     );
     assert!(!sent.contains_key("filter"));
+}
+
+#[tokio::test]
+async fn an_embedding_browse_merges_both_pipeline_tags_in_hub_order() {
+    let fixture = fixture().await;
+    let item = |id: &str, pipeline: &str, score: u64, file: &str| {
+        json!({"id": id, "trendingScore": score, "pipeline_tag": pipeline, "tags": ["gguf"],
+               "gguf": {"total": 300_000_000, "context_length": 512, "architecture": "bert"},
+               "siblings": [{"rfilename": file}]})
+    };
+    *fixture.fake.listing.lock().unwrap() = Some(vec![
+        item("fixture/A", "feature-extraction", 90, "A-Q8_0.gguf"),
+        item("fixture/B", "sentence-similarity", 80, "B-Q8_0.gguf"),
+        item("fixture/C", "feature-extraction", 70, "C-Q8_0.gguf"),
+        item("fixture/D", "text-generation", 65, "D-Q8_0.gguf"),
+        item("fixture/E", "sentence-similarity", 60, "E-Q8_0.gguf"),
+        item("fixture/F", "sentence-similarity", 50, "F-Q8_0.gguf"),
+        item("fixture/G", "feature-extraction", 40, "G-Q8_0.gguf"),
+        item("fixture/H", "feature-extraction", 35, "README.md"),
+        item("fixture/I", "sentence-similarity", 30, "I-Q8_0.gguf"),
+    ]);
+    let library = paged_library(&fixture, 3);
+    let walk = |limit: usize| {
+        let library = library.clone();
+        async move {
+            let mut cursor: Option<String> = None;
+            let mut seen: Vec<String> = Vec::new();
+            for _ in 0..20 {
+                let page = library
+                    .search(
+                        None,
+                        SearchQuery {
+                            task: Some(Task::Embeddings),
+                            limit: Some(limit),
+                            cursor: cursor.clone(),
+                            ..query("")
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let rows = ids(&page);
+                assert!(rows.len() <= limit, "{page}");
+                seen.extend(rows.iter().map(|id| (*id).to_owned()));
+                match page["page"]["next_cursor"].as_str() {
+                    Some(next) => {
+                        assert!(next.contains('~'), "one resume point per stream: {next}");
+                        cursor = Some(next.to_owned());
+                    }
+                    None => return seen,
+                }
+            }
+            panic!("the walk never ended: {seen:?}");
+        }
+    };
+    let merged = [
+        "fixture/A",
+        "fixture/B",
+        "fixture/C",
+        "fixture/E",
+        "fixture/F",
+        "fixture/G",
+        "fixture/I",
+    ];
+    for limit in [1, 2, 3] {
+        assert_eq!(walk(limit).await, merged, "by {limit}");
+    }
+    for sent in fixture.fake.queries.lock().unwrap().iter() {
+        assert_eq!(sent.get("filter").map(String::as_str), Some("gguf"));
+        assert!(
+            matches!(
+                sent.get("pipeline_tag").map(String::as_str),
+                Some("feature-extraction" | "sentence-similarity")
+            ),
+            "{sent:?}"
+        );
+    }
+    let text = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Embeddings),
+                limit: Some(3),
+                ..query("fixture")
+            },
+        )
+        .await
+        .unwrap();
+    let sent = fixture.fake.queries.lock().unwrap().last().unwrap().clone();
+    assert!(
+        !sent.contains_key("pipeline_tag"),
+        "a text search finds untagged repositories by name"
+    );
+    assert!(ids(&text).contains(&"fixture/A"));
+    assert!(
+        library
+            .search(
+                None,
+                SearchQuery {
+                    task: Some(Task::Embeddings),
+                    limit: Some(3),
+                    cursor: Some("from-2".into()),
+                    ..query("")
+                },
+            )
+            .await
+            .is_err(),
+        "a merged listing's cursor names every stream"
+    );
+}
+
+#[tokio::test]
+async fn a_browse_lists_what_runs_adapters_as_adapters_and_the_size_its_evidence_states() {
+    let fixture = fixture().await;
+    *fixture.fake.listing.lock().unwrap() = Some(vec![
+        json!({"id": "fixture/Speech-GGUF", "downloads": 50, "pipeline_tag": "text-to-speech", "tags": ["gguf"],
+               "siblings": [{"rfilename": "Speech-Q8_0.gguf"}]}),
+        json!({"id": "fixture/Fix-LoRA", "downloads": 40, "pipeline_tag": "image-text-to-text", "tags": ["gguf", "lora"],
+               "baseModels": {"relation": "adapter", "models": [{"id": "base/Model-35B-A3B"}]},
+               "gguf": {"total": 9_263_616, "architecture": "qwen4exp"},
+               "siblings": [{"rfilename": "model-fix.gguf"}, {"rfilename": "peft/adapter_model.safetensors"}]}),
+        json!({"id": "fixture/Model-35B-A3B-GGUF", "downloads": 30, "pipeline_tag": "text-generation", "tags": ["gguf"],
+               "gguf": {"total": 26_817_024, "architecture": "qwen4exp", "context_length": 4096},
+               "siblings": [{"rfilename": "Model-35B-A3B-IQ2_XXS.gguf"}, {"rfilename": "Model-35B-A3B-LoRA-F16.gguf"}]}),
+        json!({"id": "fixture/Small-1B-GGUF", "downloads": 20, "pipeline_tag": "text-generation", "tags": ["gguf"],
+               "gguf": {"total": 1_000_000_000, "architecture": "llama", "context_length": 4096},
+               "siblings": [{"rfilename": "Small-1B-Q4_K_M.gguf"}]}),
+    ]);
+    let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+    let browse = library.search(None, query("")).await.unwrap();
+    assert_eq!(
+        ids(&browse),
+        [
+            "fixture/Fix-LoRA",
+            "fixture/Model-35B-A3B-GGUF",
+            "fixture/Small-1B-GGUF"
+        ],
+        "a browse leaves out the speech GGUF no engine runs"
+    );
+    let adapter = entry(&browse, "fixture/Fix-LoRA");
+    assert_eq!(adapter["task"], Value::Null);
+    assert_eq!(adapter["quants"], json!([]));
+    assert_eq!(adapter["adapters"][0]["file"], "model-fix.gguf");
+    assert_eq!(adapter["adapters"][0]["base_model"], "base/Model-35B-A3B");
+    let model = entry(&browse, "fixture/Model-35B-A3B-GGUF");
+    assert_eq!(model["quants"].as_array().unwrap().len(), 1);
+    assert_eq!(model["adapters"][0]["file"], "Model-35B-A3B-LoRA-F16.gguf");
+    let chat = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Chat),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        !ids(&chat).contains(&"fixture/Fix-LoRA"),
+        "an adapter has no task"
+    );
+    let named = library.search(None, query("speech")).await.unwrap();
+    assert_eq!(
+        entry(&named, "fixture/Speech-GGUF")["quants"][0]["unsupported"],
+        "no_engine",
+        "a text search shows a row it names with the reason it can't run"
+    );
+    let small = library
+        .search(
+            None,
+            SearchQuery {
+                size: Some(super::listing::Size::Small),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        !ids(&small).contains(&"fixture/Model-35B-A3B-GGUF"),
+        "the hub counts 27M parameters, the name states 35B: {:?}",
+        ids(&small)
+    );
+    assert!(ids(&small).contains(&"fixture/Small-1B-GGUF"));
 }
 
 /// Listing rows recorded from Hugging Face for each task-only engine's query.

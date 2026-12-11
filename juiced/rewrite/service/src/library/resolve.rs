@@ -374,7 +374,8 @@ fn shared_depth(left: &str, right: &str) -> usize {
 
 /// Every drafter for a model, ranked as llama.cpp's `-hf` sidecar search ranks them: the
 /// deepest folder shared with the model, then the model's exact quantization, then the nearest
-/// bits per weight, then the path. The best is the default only when all drafters are one kind,
+/// bits per weight, then the path. Quantizations compare by the preset they build on, so
+/// `UD-Q6_K_XL` matches `Q6_K` and `Q4_K` matches `Q4_K_M`. The best is the default only when all drafters are one kind,
 /// since choosing between MTP and DFlash drafting is the user's call, and an MTP sidecar is
 /// the default only beside a model known to have no MTP head of its own.
 fn drafters_for(
@@ -382,24 +383,18 @@ fn drafters_for(
     mtp: Option<bool>,
     drafters: &[Drafter],
 ) -> (Vec<Drafter>, Option<usize>) {
-    // A bare K-quant label such as `Q4_K` names the medium mix.
-    let bits = |label: &str| {
-        listing::bits_per_weight(label).or_else(|| {
-            label
-                .to_ascii_uppercase()
-                .ends_with("_K")
-                .then(|| listing::bits_per_weight(&format!("{label}_M")))
-                .flatten()
-        })
-    };
-    let target = quant::label_for(primary);
-    let target_bits = target.as_deref().and_then(bits);
+    let target = quant::label_for(primary).map(|label| listing::preset_name(&label));
+    let target_bits = target.as_deref().and_then(listing::bits_per_weight);
     let mut ranked: Vec<(usize, bool, f64, &Drafter)> = drafters
         .iter()
         .map(|drafter| {
-            let label = quant::label_for(&drafter.file.path);
+            let label =
+                quant::label_for(&drafter.file.path).map(|label| listing::preset_name(&label));
             let exact = target.is_some() && label == target;
-            let distance = match (target_bits, label.as_deref().and_then(bits)) {
+            let distance = match (
+                target_bits,
+                label.as_deref().and_then(listing::bits_per_weight),
+            ) {
                 (None, _) => 0.0,
                 (Some(target), Some(bits)) => (target - bits).abs(),
                 (Some(_), None) => f64::INFINITY,
@@ -809,7 +804,8 @@ fn fits(bytes: u64, host: Host) -> bool {
 
 /// The host rule: the highest-precision variant at or below about 8.5 bits per weight whose
 /// resident bytes plus a 15% context reserve fit the GPU (system memory without one), the
-/// plain build of its quant before an MTP build, and when nothing fits, the smallest.
+/// plain build of its quant before an MTP build, and when nothing fits, the smallest. Builds
+/// with a quantization label come before any without.
 ///
 /// Bits per weight come from the larger of `parameters` and the count a file name states. A
 /// count under which even the smallest build would measure far above 16 bits per weight (a hub
@@ -830,6 +826,19 @@ pub fn default_variant(
         })
         .filter_map(|(index, variant)| Some((index, variant, resident_bytes(variant, variants)?)))
         .collect();
+    // A build whose name states no quantization the rule knows has no bits per weight to judge
+    // by, so it is the default only in a repository with no labelled build.
+    let eligible: Vec<(usize, &Variant, u64)> = if eligible
+        .iter()
+        .any(|(_, variant, _)| variant.label.is_some())
+    {
+        eligible
+            .into_iter()
+            .filter(|(_, variant, _)| variant.label.is_some())
+            .collect()
+    } else {
+        eligible
+    };
     let parameters = listing::stated_parameters(
         parameters,
         variants
