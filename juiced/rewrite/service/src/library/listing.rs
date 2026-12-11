@@ -467,6 +467,9 @@ mod tests {
             resident_parameters(Some(26_817_024), ["Qwen4-35B-A3B"]),
             Some(35_000_000_000)
         );
-        assert_eq!(resident_parameters(Some(4_000_000_000), ["model"]), Some(4_000_000_000));
+        assert_eq!(
+            resident_parameters(Some(4_000_000_000), ["model"]),
+            Some(4_000_000_000)
+        );
     }
 }

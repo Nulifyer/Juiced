@@ -984,7 +984,9 @@ impl Library {
             .or_else(|| {
                 variants.iter().find(|variant| {
                     variant.files.iter().any(|file| file.path == query.file)
-                        && variant.table_file().is_none_or(|table| table.path != query.file)
+                        && variant
+                            .table_file()
+                            .is_none_or(|table| table.path != query.file)
                 })
             })
             .filter(|variant| variant.checkpoint.is_none() && variant.roles.is_empty())
@@ -3259,22 +3261,27 @@ fn entry_json(
                 // A sibling with a table part shows the model has per-layer tables; a build
                 // without one keeps them inside its own files, so its size counts them. A read
                 // tensor table says so exactly.
-                let inside = variant.tensors.as_ref().map(|tensors| tensors.table_bytes > 0);
+                let inside = variant
+                    .tensors
+                    .as_ref()
+                    .map(|tensors| tensors.table_bytes > 0);
                 if variant.table.is_none()
                     && variant.checkpoint.is_none()
-                    && inside.unwrap_or_else(|| {
-                        variants.iter().any(|sibling| sibling.table.is_some())
-                    })
+                    && inside
+                        .unwrap_or_else(|| variants.iter().any(|sibling| sibling.table.is_some()))
                 {
                     row["table_inside"] = json!(true);
                     let counted = variant.tensors.is_some()
                         || resolve::inside_table_bytes(variant, variants).is_some();
-                    if let Some(resident) = resolve::resident_bytes(variant, variants)
-                        .filter(|_| counted)
+                    if let Some(resident) =
+                        resolve::resident_bytes(variant, variants).filter(|_| counted)
                     {
                         row["resident_bytes"] = json!(resident);
-                        row["size_basis"] =
-                            json!(if variant.tensors.is_some() { "exact" } else { "estimate" });
+                        row["size_basis"] = json!(if variant.tensors.is_some() {
+                            "exact"
+                        } else {
+                            "estimate"
+                        });
                     }
                 }
                 if let Some(tensors) = &variant.tensors {
@@ -3328,14 +3335,22 @@ fn entry_json(
 /// checkpoint's branch states (`4.0bpw`). Never from a GGUF quant label, which only names the
 /// main tensor type.
 fn bits_per_weight(variant: &quant::Variant) -> Option<(f64, &'static str)> {
-    if let Some(bits) = variant.tensors.as_ref().and_then(|tensors| tensors.bits_per_weight()) {
+    if let Some(bits) = variant
+        .tensors
+        .as_ref()
+        .and_then(|tensors| tensors.bits_per_weight())
+    {
         return Some((bits, "tensors"));
     }
     if variant.checkpoint != Some(checkpoint::Kind::Exl3) {
         return None;
     }
     let label = variant.label.as_deref()?.to_ascii_lowercase();
-    let bits: f64 = label.strip_suffix("bpw")?.trim_end_matches(['_', '-']).parse().ok()?;
+    let bits: f64 = label
+        .strip_suffix("bpw")?
+        .trim_end_matches(['_', '-'])
+        .parse()
+        .ok()?;
     (bits > 0.0 && bits <= 32.0).then_some((bits, "exl3_branch"))
 }
 

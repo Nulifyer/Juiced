@@ -3713,8 +3713,16 @@ async fn a_read_tensor_table_makes_an_embedded_table_size_exact() {
     let before = quant(entry(&opened, "fixture/Inside-GGUF"), "Inside-Q4_K_M.gguf").clone();
     assert_eq!(before["table_inside"], true);
     assert_eq!(before["size_basis"], "estimate");
-    assert_eq!(before.get("tensors"), None, "a tensor table is read only when asked");
-    assert_eq!(before.get("bits_per_weight"), None, "never guessed from the label");
+    assert_eq!(
+        before.get("tensors"),
+        None,
+        "a tensor table is read only when asked"
+    );
+    assert_eq!(
+        before.get("bits_per_weight"),
+        None,
+        "never guessed from the label"
+    );
 
     let read = library
         .tensors(
@@ -3731,11 +3739,17 @@ async fn a_read_tensor_table_makes_an_embedded_table_size_exact() {
     assert_eq!(read["tensors"]["table_bytes"], 8_704);
     assert_eq!(read["tensors"]["bytes"], 15_904);
     assert_eq!(read["tensors"]["bits_per_weight"], 5.12);
-    assert_eq!(read["tensors"]["summary"], "5.12 bpw, mostly Q4_K (72%), Q6_K output");
+    assert_eq!(
+        read["tensors"]["summary"],
+        "5.12 bpw, mostly Q4_K (72%), Q6_K output"
+    );
     assert_eq!(read["resident_bytes"], file_bytes - 8_704);
 
     let reopened = open().await.unwrap();
-    let after = quant(entry(&reopened, "fixture/Inside-GGUF"), "Inside-Q4_K_M.gguf");
+    let after = quant(
+        entry(&reopened, "fixture/Inside-GGUF"),
+        "Inside-Q4_K_M.gguf",
+    );
     assert_eq!(after["size_basis"], "exact");
     assert_eq!(after["resident_bytes"], file_bytes - 8_704);
     assert_eq!(after["bits_per_weight"], 5.12);
@@ -3753,7 +3767,10 @@ async fn a_read_tensor_table_makes_an_embedded_table_size_exact() {
         )
         .await
         .unwrap_err();
-    assert_eq!(missing.code, "library_file_not_found", "a table part is no model");
+    assert_eq!(
+        missing.code, "library_file_not_found",
+        "a table part is no model"
+    );
 }
 
 #[tokio::test]

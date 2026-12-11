@@ -1934,7 +1934,11 @@ mod tests {
         let tensors = evidence.tensors.expect("tensor table");
         assert_eq!(tensors.unknown_types, [77]);
         assert_eq!(tensors.table_bytes, 2176);
-        assert_eq!(tensors.bytes, 576 + 1024, "the unknown type runs to the end of the data");
+        assert_eq!(
+            tensors.bytes,
+            576 + 1024,
+            "the unknown type runs to the end of the data"
+        );
         assert_eq!(tensors.parameters, 2048);
         assert_eq!(tensors.head(), Some("ggml type 77"));
         assert!(
@@ -1947,7 +1951,10 @@ mod tests {
 
         let role = read_gguf_evidence(&mut std::io::Cursor::new(&bytes), bytes.len() as u64, false)
             .unwrap();
-        assert_eq!(role.tensors, None, "a role read stops before the tensor table");
+        assert_eq!(
+            role.tensors, None,
+            "a role read stops before the tensor table"
+        );
     }
 
     #[test]

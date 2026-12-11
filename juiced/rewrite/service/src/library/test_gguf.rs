@@ -139,8 +139,8 @@ impl Gguf {
             }
             bytes.extend(kind.to_le_bytes());
             bytes.extend(offset.to_le_bytes());
-            let size = crate::tensors::tensor_bytes(*kind, dimensions.iter().product())
-                .unwrap_or(1024);
+            let size =
+                crate::tensors::tensor_bytes(*kind, dimensions.iter().product()).unwrap_or(1024);
             offset += size.div_ceil(32) * 32;
         }
         bytes

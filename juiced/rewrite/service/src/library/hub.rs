@@ -1013,13 +1013,13 @@ fn chat_format(item: &Value) -> Option<bool> {
             })
     });
     let tokenizer = item["config"]["tokenizer_config"].as_object();
-    let declared = tokenizer.and_then(|config| config.get("chat_template")).is_some_and(
-        |template| match template {
+    let declared = tokenizer
+        .and_then(|config| config.get("chat_template"))
+        .is_some_and(|template| match template {
             Value::String(text) => !text.trim().is_empty(),
             Value::Array(templates) => !templates.is_empty(),
             _ => false,
-        },
-    );
+        });
     if declared || shipped == Some(true) {
         return Some(true);
     }

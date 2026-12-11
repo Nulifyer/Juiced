@@ -52,7 +52,9 @@ fn ggml_type(id: u32) -> Option<(&'static str, u64, u64)> {
 /// Bytes one tensor of `elements` takes in type `id`, when Juiced knows the type.
 pub fn tensor_bytes(id: u32, elements: u64) -> Option<u64> {
     let (_, block, bytes) = ggml_type(id)?;
-    (elements % block == 0).then(|| (elements / block).checked_mul(bytes))?
+    elements
+        .is_multiple_of(block)
+        .then(|| (elements / block).checked_mul(bytes))?
 }
 
 /// The name Juiced shows for a tensor type.
@@ -188,7 +190,11 @@ impl TensorStats {
             merged.output = merged.output.take().or(part.output.clone());
             merged.embedding = merged.embedding.take().or(part.embedding.clone());
             for share in &part.types {
-                match merged.types.iter_mut().find(|known| known.kind == share.kind) {
+                match merged
+                    .types
+                    .iter_mut()
+                    .find(|known| known.kind == share.kind)
+                {
                     Some(known) => {
                         known.tensors += share.tensors;
                         known.bytes = known.bytes.saturating_add(share.bytes);
@@ -332,7 +338,11 @@ mod tests {
         assert_eq!(stats.unknown_types, [77]);
         assert_eq!(stats.bytes, 600 + 144);
         assert_eq!(stats.head(), Some("ggml type 77"));
-        assert!(stats.summary().ends_with("uses ggml type 77, unknown to Juiced"));
+        assert!(
+            stats
+                .summary()
+                .ends_with("uses ggml type 77, unknown to Juiced")
+        );
         assert!(stats.bits_per_weight().is_some());
 
         let last = [
@@ -352,7 +362,11 @@ mod tests {
         let merged = TensorStats::merge(&[&first, &second]);
         assert_eq!(merged.parameters, 768);
         assert_eq!(merged.bytes, 288 + 210);
-        assert_eq!(merged.head(), Some("Q6_K"), "a later part's output head wins");
+        assert_eq!(
+            merged.head(),
+            Some("Q6_K"),
+            "a later part's output head wins"
+        );
         assert_eq!(merged.types.len(), 2);
     }
 }
