@@ -74,6 +74,8 @@ const hubRepos = new Map<string, HubRepo>([
   ["mikkoph/kokoro-onnx", { pipeline: null, downloads: 30, unlisted: true, tags: ["onnx"], files: [declared("kokoro-v1.0.onnx", 310 * 1024 ** 2), declared("voices-v1.0.bin", 27 * 1024 ** 2)] }],
   ["fixture-labs/Kokoro-82M-GGUF", { pipeline: "text-to-speech", downloads: 20, files: declaredGguf("Kokoro-82M", 82e6, [["Q8_0", 8.5]]) }],
   ["ggerganov/whisper.cpp", { pipeline: "automatic-speech-recognition", downloads: 40, tags: ["whisper"], files: [declared("ggml-tiny.bin", 77.7 * 1024 ** 2), declared("ggml-base.bin", 147.9 * 1024 ** 2)] }],
+  ["fixture-labs/Dictation-Small-GGML", { pipeline: "automatic-speech-recognition", downloads: 15, tags: ["whisper.cpp", "automatic-speech-recognition"], files: [declared("ggml-small-q5_1.bin", 181 * 1024 ** 2)] }],
+  ["fixture-labs/Dictation-Notes", { pipeline: "automatic-speech-recognition", downloads: 10, tags: ["whisper.cpp"], files: [smallFile("README.md", "# Notes")] }],
   ["fixture-labs/Vision-Chat-GGUF", { pipeline: "image-text-to-text", downloads: 60, files: [declared("Vision-Chat-Q4_K_M.gguf", 2.49 * 1024 ** 3, visionHeader()), declared("Vision-Chat-Q8_0.gguf", 4.13 * 1024 ** 3, visionHeader()), declared("mmproj-Vision-Chat-F16.gguf", 851 * 1024 ** 2, projectorHeader()), declared("mmproj-Vision-Chat-BF16.gguf", 851 * 1024 ** 2, projectorHeader())] }],
   ["fixture-labs/Qwen4-Mini-GSQ-GGUF", { pipeline: "image-text-to-text", downloads: 50, files: [
     declared("Qwen4-Mini-GSQ-IQ2_S-00001-of-00002.gguf", 13386391840, tableModel(911)), declared("Qwen4-Mini-GSQ-IQ3_S-00001-of-00002.gguf", 16613949728, tableModel(911)),

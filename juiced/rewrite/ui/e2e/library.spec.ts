@@ -287,6 +287,35 @@ test.describe("Discover", () => {
     await expect(whisper).toContainText("Speech to text");
   });
 
+  test("an engine whose format the hub can't filter lists repositories by the files it loads and says how", async ({ page }) => {
+    const sent = searches(page);
+    await discover(page);
+    const engine = page.getByRole("combobox", { name: "Engine" });
+    await engine.selectOption("whisper.cpp");
+    const rows = list(page).getByRole("listitem");
+    await expect(rows).toHaveText([/^Dictation-Small-GGML/], { timeout: 15000 });
+    await expect(rows.first()).toContainText("Speech to text");
+    expect(sent.at(-1)!.get("engine")).toBe("whisper.cpp");
+    await page.getByRole("button", { name: "About this engine's search" }).click();
+    await expect(page.getByText(/Juiced lists repositories tagged whisper\.cpp/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await engine.selectOption("moonshine");
+    await expect(page.getByRole("heading", { name: "No models found" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Hugging Face can't filter by Moonshine's layout/), "an empty page says why").toBeVisible();
+  });
+
+  test("a repository publishing its bitrates on branches opens on the best fit once read", async ({ page }) => {
+    const branched = { ...fakeModel({ id: "Bits-exl3", gib: 2, listing: true }), task: "chat", metadata: "listing", quants: [], estimate: null, branches: ["3.0bpw", "4.0bpw"] };
+    const opened = { ...fakeModel({ id: "Bits-exl3", gib: 2 }), quants: ["3.0bpw", "4.0bpw"].map((label, index) => ({ label, kind: "checkpoint", engine: "exllamav3", engines: ["exllamav3"], revision: `${index + 1}`.repeat(40), file: "config.json", parts: 1, bytes: (index + 2) * GiB, pullable: true, sha256: null, local: { present: false }, jobs: [], files: [{ file: "config.json", bytes: 700, member: "config.json" }] })) };
+    await fakeLibrary(page, (_cursor, url) => fakePage([url.searchParams.has("repo") ? opened : branched]));
+    await discover(page);
+    const row = result(page, /^Bits-exl3$/);
+    await expect(row).toContainText("2 bitrates on branches", { timeout: 15000 });
+    await row.getByRole("button", { name: "View Bits-exl3" }).click();
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    await expect(detail.getByRole("listbox", { name: "Quants" }).getByRole("option", { selected: true })).toContainText(/bpw/, { timeout: 15000 });
+  });
+
   test("the detail offers a vision projector and an n-gram table, and a download sends the choices", async ({ page }) => {
     const pulls: any[] = [];
     await page.route("**/v1/juiced/library/pull", async (route) => {
