@@ -2642,7 +2642,10 @@ impl Manager {
             processes: processes.clone(),
             record_model: Arc::from(spec.id.as_str()),
             slots: match slots {
-                Some(slots) => slots,
+                Some(slots) => {
+                    slots.resize(spec.max_inflight, spec.essential_headroom);
+                    slots
+                }
                 None => admission
                     .pool(
                         spec.id.as_str(),

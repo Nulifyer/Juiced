@@ -412,6 +412,18 @@ async fn changing_slots_resizes_the_worker_and_survives_restart() {
     assert_eq!(saved["saved"]["parallel_slots"], 2);
     assert_eq!(saved["physical_slots"], 2);
     assert_eq!(server.model("fixture.one").await["max_inflight"], 2);
+    let admitted = |admission: Value| {
+        admission["scheduler"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["service"] == "fixture.one")
+            .map(|pool| pool["physical_capacity"].clone())
+    };
+    assert_eq!(
+        admitted(server.get("juiced/admission").await),
+        Some(json!(2))
+    );
     assert_eq!(
         server.post("load", json!({"model":"fixture.one"})).await.0,
         StatusCode::OK
@@ -431,4 +443,8 @@ async fn changing_slots_resizes_the_worker_and_survives_restart() {
     assert_eq!(status, StatusCode::OK, "{reset}");
     assert_eq!(reset["physical_slots"], 1);
     assert_eq!(server.model("fixture.one").await["max_inflight"], 1);
+    assert_eq!(
+        admitted(server.get("juiced/admission").await),
+        Some(json!(1))
+    );
 }

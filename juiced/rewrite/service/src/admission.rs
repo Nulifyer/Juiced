@@ -259,8 +259,8 @@ pub struct Admission {
 struct Pool {
     admission: Arc<Admission>,
     service: Arc<str>,
-    capacity: Option<u32>,
-    headroom: u32,
+    capacity: Mutex<Option<u32>>,
+    headroom: AtomicU32,
     active: AtomicU32,
     ordinary_active: AtomicU32,
     closed: AtomicBool,
@@ -351,8 +351,8 @@ impl Admission {
         let pool = Arc::new(Pool {
             admission: self.clone(),
             service,
-            capacity: physical_capacity,
-            headroom: essential_headroom,
+            capacity: Mutex::new(physical_capacity),
+            headroom: AtomicU32::new(essential_headroom),
             active: AtomicU32::new(0),
             ordinary_active: AtomicU32::new(0),
             closed: AtomicBool::new(false),
@@ -552,8 +552,8 @@ impl Admission {
     fn pool_snapshot(&self, state: &State, pool: &Arc<Pool>) -> PoolSnapshot {
         PoolSnapshot {
             service: pool.service.clone(),
-            physical_capacity: pool.capacity,
-            essential_headroom: pool.headroom,
+            physical_capacity: pool.capacity(),
+            essential_headroom: pool.headroom.load(Ordering::Relaxed),
             active: pool.active.load(Ordering::Relaxed),
             ordinary_active: pool.ordinary_active.load(Ordering::Relaxed),
             pending: state
@@ -606,7 +606,7 @@ impl Admission {
         if pool.closed.load(Ordering::Relaxed) {
             return Err(Self::status_error(CLOSED));
         }
-        if pool.capacity.is_none() {
+        if pool.capacity().is_none() {
             return Err(Error::new(
                 503,
                 "unknown_slots",
@@ -631,10 +631,11 @@ impl Admission {
                 .settings
                 .active_limit
                 .is_none_or(|limit| state.active < limit)
-            && pool.capacity.is_some_and(|capacity| {
+            && pool.capacity().is_some_and(|capacity| {
                 pool.active.load(Ordering::Relaxed) < capacity
                     && (priority == Priority::Essential
-                        || pool.ordinary_active.load(Ordering::Relaxed) < capacity - pool.headroom)
+                        || pool.ordinary_active.load(Ordering::Relaxed)
+                            < capacity.saturating_sub(pool.headroom.load(Ordering::Relaxed)))
             })
     }
 
@@ -734,7 +735,35 @@ impl Admission {
     }
 }
 
+impl Pool {
+    fn capacity(&self) -> Option<u32> {
+        *self
+            .capacity
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
 impl SlotPool {
+    /// A worker rebuilt with another slot count keeps its pool, so claims and waiters carry over;
+    /// waiters are re-checked because a larger pool may admit them now.
+    pub fn resize(&self, physical_capacity: u32, essential_headroom: u32) {
+        let admission = &self.pool.admission;
+        let mut state = admission
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *self
+            .pool
+            .capacity
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(physical_capacity);
+        self.pool
+            .headroom
+            .store(essential_headroom, Ordering::Relaxed);
+        admission.drive(&mut state);
+    }
+
     pub fn in_use(&self) -> bool {
         let state = self
             .pool
@@ -1200,6 +1229,23 @@ mod tests {
         drop(active);
         drop(blocked.await.unwrap());
         assert_eq!(admission.snapshot().active, 0);
+    }
+
+    #[tokio::test]
+    async fn resizing_a_pool_admits_waiters_and_caps_later_claims() {
+        let (admission, pool) = setup(Settings::default(), Some(1), 0);
+        let first = pool.acquire(Priority::Interactive).await.unwrap();
+        let mut waiting = Box::pin(pool.acquire(Priority::Interactive));
+        pending(waiting.as_mut());
+        pool.resize(2, 0);
+        let second = waiting.await.unwrap();
+        assert_eq!(admission.snapshot().pools[0].physical_capacity, Some(2));
+        pool.resize(1, 0);
+        drop(first);
+        let mut third = Box::pin(pool.acquire(Priority::Interactive));
+        pending(third.as_mut());
+        drop(second);
+        drop(third.await.unwrap());
     }
 
     #[tokio::test]
