@@ -22,7 +22,7 @@ test("copies launch settings to other quants and restarts the loaded one", async
     const six = panel.getByRole("checkbox", { name: /^Q6_K/ });
     const eight = panel.getByRole("checkbox", { name: /^Q8_0/ });
     await expect(six).toBeEnabled();
-    await expect(panel).toContainText("Differs: context, threads, GPU layers, slots");
+    await expect(panel).toContainText("Differs: context, threads, GPU layers and devices, slots");
     await expect(panel).toContainText("restarts");
     const copy = panel.getByRole("button", { name: "Copy settings" });
     await expect(copy).toBeDisabled();
@@ -31,8 +31,8 @@ test("copies launch settings to other quants and restarts the loaded one", async
     await noHorizontalOverflow(page, "quant sync");
     await panel.getByRole("button", { name: "Copy to 2 quants" }).click();
     const report = panel.getByRole("list", { name: "Copy results" });
-    await expect(report).toContainText("Q6_K Copied context, threads, GPU layers, slots.");
-    await expect(report).toContainText("Q8_0 Copied context, threads, GPU layers, slots. Restarted.");
+    await expect(report).toContainText("Q6_K Copied context, threads, GPU layers and devices, slots.");
+    await expect(report).toContainText("Q8_0 Copied context, threads, GPU layers and devices, slots. Restarted.");
     await expect(six).toBeDisabled();
     await expect(panel).not.toContainText("Differs");
     for (const id of [q6, q8]) expect((await service.json<{ saved: unknown }>(`/v1/models/${id}/options`)).saved).toEqual(settings);
