@@ -630,7 +630,6 @@ impl Manager {
                                 let defaults = crate::engines::memory::LlamaDefaults::for_model(
                                     shape,
                                     declared.architecture.as_deref(),
-                                    slots,
                                 );
                                 let mut planned: Vec<String> =
                                     mapped.arguments.iter().flatten().cloned().collect();

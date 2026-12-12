@@ -50,7 +50,7 @@ function optionalSetting(value: string, name: string, minimum: number, maximum: 
 }
 /** Without a slots draft the saved slot count is kept as it is. */
 export function launchOptions(draft: LaunchDraft, physicalSlots: number | null): LaunchOptions {
-  return { context_tokens: optionalSetting(draft.context, "Total context budget", 1, 2147483647), threads: optionalSetting(draft.threads, "Threads", 1, 65536), gpu_layers: optionalSetting(draft.gpu, "GPU layers", 0, 2147483647), parallel_slots: draft.slots === undefined ? physicalSlots : optionalSetting(draft.slots, "Slots", 1, 65536) };
+  return { context_tokens: optionalSetting(draft.context, "Context", 1, 2147483647), threads: optionalSetting(draft.threads, "Threads", 1, 65536), gpu_layers: optionalSetting(draft.gpu, "GPU layers", 0, 2147483647), parallel_slots: draft.slots === undefined ? physicalSlots : optionalSetting(draft.slots, "Slots", 1, 65536) };
 }
 export function editedLaunchOptions(view: ModelOptions, draft: LaunchDraft): LaunchOptions {
   if (view.options_authority === "native-settings") {

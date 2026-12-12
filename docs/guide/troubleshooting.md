@@ -67,8 +67,8 @@ Inspect the operator admission report when needed:
 curl --fail-with-body http://localhost:8080/v1/juiced/admission
 ```
 
-A full queue answers HTTP `429`. A request that waits too long in the queue
-answers `504`. Review the error body and the actual resources before you raise a
+A full queue answers HTTP `429`. A request waits up to 5 minutes for a free
+slot, then answers `504`. Review the error body and the actual resources before you raise a
 limit. The **Model memory** budget is separate from physical memory and from the
 engine's slots.
 

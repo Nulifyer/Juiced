@@ -208,10 +208,10 @@ impl Plan {
         plan
     }
 
-    fn streams(&self) -> u64 {
+    pub fn streams(&self) -> u64 {
         if self.kv_unified { 1 } else { self.slots }
     }
-    fn context_per_stream(&self) -> u64 {
+    pub fn context_per_stream(&self) -> u64 {
         pad(self.context_tokens / self.streams()).max(KV_PAD)
     }
 }
@@ -1043,7 +1043,7 @@ pub struct LlamaDefaults {
 }
 
 impl LlamaDefaults {
-    pub fn for_model(shape: &ModelShape, architecture: Option<&str>, slots: u64) -> Self {
+    pub fn for_model(shape: &ModelShape, architecture: Option<&str>) -> Self {
         let mut family = architecture_arguments(architecture);
         if shape.publisher_sampling {
             family = without_samplers(family);
@@ -1056,7 +1056,7 @@ impl LlamaDefaults {
         let speculative_recipe =
             recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
         Self {
-            mtp: has_mtp_head(shape) && slots == 1 && !speculative_recipe,
+            mtp: has_mtp_head(shape) && !speculative_recipe,
             drafter: None,
             architecture: family,
             recipe: recipe

@@ -70,7 +70,7 @@ pub(super) const TOOLS: &[Tool] = &[
             json!({"type":"object","required":["model","changes"],"properties":{
                 "model":model_property(),
                 "changes":{"type":"object","additionalProperties":false,"properties":{
-                    "context_tokens":whole(1, 1_048_576, "Total context, shared by slots."),
+                    "context_tokens":whole(1, 1_048_576, "Total context; each slot gets context_tokens / parallel_slots unless --kv-unified shares it."),
                     "parallel_slots":whole(1, crate::profiles::MAX_PARALLEL_SLOTS.into(), "Concurrent requests."),
                     "gpu_layers":whole(0, 1024, "Layers on the GPU."),
                     "threads":whole(1, 1024, "CPU threads for generation."),

@@ -124,15 +124,15 @@ test("launch settings drafts survive conflicts and guard navigation", async ({ p
     const inspector = await openModel(page, id);
     await tab(page, "Model sections", "Settings").click();
     const panel = inspector.getByRole("region", { name: "Context and launch profile" });
-    const context = panel.getByLabel("Context", { exact: true });
+    const context = panel.getByLabel("Context per request", { exact: true });
     const save = panel.getByRole("button", { name: "Save", exact: true });
-    await expect(context).toHaveValue("1024");
+    await expect(context).toHaveValue("512");
     await expect(panel.getByLabel("Threads", { exact: true })).toHaveCount(0);
     await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
     await expect(panel.getByLabel("Threads", { exact: true })).toHaveValue("2");
     await expect(panel.getByRole("table", { name: "Setting sources" })).toBeVisible();
     await expect(save).toHaveCount(0);
-    await context.fill("2048");
+    await context.fill("1024");
     await expect(inspector.getByRole("tab", { name: /^Settings/ }).getByLabel("unsaved")).toBeVisible();
 
     await navigate(page, "Diagnostics", false);
@@ -140,22 +140,22 @@ test("launch settings drafts survive conflicts and guard navigation", async ({ p
     await expect(discard).toBeVisible();
     await discard.getByRole("button", { name: "Keep editing" }).click();
     await expect(discard).toHaveCount(0);
-    await expect(context).toHaveValue("2048");
+    await expect(context).toHaveValue("1024");
     await expect(page.getByRole("heading", { name: "Models", level: 1 })).toBeVisible();
 
     const before = await service.json<{ revision: number }>(path);
     await service.post(path, { expected_revision: before.revision, options: { ...options, context_tokens: 3072, threads: 3 } });
     await expect(panel).toContainText("Another client changed this model. Your draft is kept", { timeout: 10000 });
-    await expect(context).toHaveValue("2048");
+    await expect(context).toHaveValue("1024");
     await save.click();
     await expect(toasts(page).getByRole("alert")).toBeVisible();
-    await expect(context).toHaveValue("2048");
+    await expect(context).toHaveValue("1024");
     expect((await service.json<{ saved: { context_tokens: number } }>(path)).saved.context_tokens).toBe(3072);
     await panel.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(context).toHaveValue("3072");
+    await expect(context).toHaveValue("1536");
     await expect(panel.getByLabel("Threads", { exact: true })).toHaveValue("3");
 
-    await context.fill("4096");
+    await context.fill("2048");
     await panel.getByLabel("Threads", { exact: true }).fill("");
     await save.click();
     await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
@@ -164,7 +164,7 @@ test("launch settings drafts survive conflicts and guard navigation", async ({ p
     expect(saved.saved).toMatchObject({ context_tokens: 4096, threads: null, gpu_layers: 0 });
     expect((await service.model(id))).toMatchObject({ policy: "disabled", loaded: false });
 
-    await context.fill("8192");
+    await context.fill("4096");
     await navigate(page, "Diagnostics", false);
     await discard.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "Diagnostics", level: 1 })).toBeVisible();
@@ -186,7 +186,7 @@ test("the memory estimate follows the context draft and blocks a save that doesn
     const context = Number(new URL(route.request().url()).searchParams.get("context_tokens") ?? 1024);
     asked.push(String(context));
     const total = 2 * gib + context * 1024 * 64;
-    route.fulfill({ json: { schema_version: 1, model: id, source: "llama-fit-params", breakdown: { weights_bytes: 2 * gib, context_bytes: context * 1024 * 64, compute_bytes: 0, projector_bytes: 0, draft_bytes: 0, other_bytes: 0 }, total_bytes: total, budget_bytes: 8 * gib, available_bytes: 8 * gib, loaded: false, fits: total <= 8 * gib, largest_context_that_fits: 32768, trained_context: 131072, warnings: [] } });
+    route.fulfill({ json: { schema_version: 1, model: id, source: "llama-fit-params", breakdown: { weights_bytes: 2 * gib, context_bytes: context * 1024 * 64, compute_bytes: 0, projector_bytes: 0, draft_bytes: 0, other_bytes: 0 }, total_bytes: total, budget_bytes: 8 * gib, available_bytes: 8 * gib, loaded: false, fits: total <= 8 * gib, largest_context_that_fits: 32768, largest_slots_that_fit: context <= 1024 ? 6 : 1, trained_context: 131072, warnings: [] } });
   });
   try {
     await open(page);
@@ -195,7 +195,8 @@ test("the memory estimate follows the context draft and blocks a save that doesn
     const panel = inspector.getByRole("region", { name: "Context and launch profile" });
     const estimate = panel.getByRole("group", { name: "Memory estimate" });
     await expect(estimate).toContainText("2.1 of 8.0 GiB");
-    const context = panel.getByLabel("Context", { exact: true });
+    await expect(panel).toContainText("Up to 6 fit at this context");
+    const context = panel.getByLabel("Context per request", { exact: true });
     await panel.getByRole("button", { name: "Max" }).click();
     await expect(context).toHaveValue("131072");
     await expect(estimate).toContainText("doesn't fit");

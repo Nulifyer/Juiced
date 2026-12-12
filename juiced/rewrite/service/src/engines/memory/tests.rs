@@ -413,7 +413,7 @@ fn auto_context_is_the_largest_fitting_step_within_the_trained_limit() {
 
 #[test]
 fn defaults_add_metrics_cache_mtp_and_architecture_samplers_without_overriding() {
-    let defaults = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 1);
+    let defaults = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"));
     assert!(defaults.mtp);
     let mut args: Vec<String> = ["--model", "{model}", "--temperature", "0.3"]
         .map(str::to_owned)
@@ -428,10 +428,10 @@ fn defaults_add_metrics_cache_mtp_and_architecture_samplers_without_overriding()
     let again = args.clone();
     defaults.apply(&mut args);
     assert_eq!(args, again);
-    assert!(!LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 2).mtp);
-    assert!(!LlamaDefaults::for_model(&dense_llama(), Some("llama"), 1).mtp);
+    assert!(LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe")).mtp);
+    assert!(!LlamaDefaults::for_model(&dense_llama(), Some("llama")).mtp);
     assert!(
-        LlamaDefaults::for_model(&dense_llama(), Some("llama"), 1)
+        LlamaDefaults::for_model(&dense_llama(), Some("llama"))
             .architecture
             .is_empty()
     );
@@ -489,7 +489,7 @@ fn a_publisher_sampler_replaces_the_family_sampler_but_keeps_template_defaults()
         publisher_sampling: true,
         ..qwen35moe()
     };
-    let defaults = LlamaDefaults::for_model(&shape, Some("qwen35moe"), 1);
+    let defaults = LlamaDefaults::for_model(&shape, Some("qwen35moe"));
     assert_eq!(
         defaults.architecture,
         ["--chat-template-kwargs", "{\"preserve_thinking\":true}"]
@@ -500,12 +500,12 @@ fn a_publisher_sampler_replaces_the_family_sampler_but_keeps_template_defaults()
         ..ModelShape::default()
     };
     assert!(
-        LlamaDefaults::for_model(&coder, Some("qwen3next"), 1)
+        LlamaDefaults::for_model(&coder, Some("qwen3next"))
             .architecture
             .is_empty()
     );
     assert!(
-        !LlamaDefaults::for_model(&ModelShape::default(), Some("qwen3next"), 1)
+        !LlamaDefaults::for_model(&ModelShape::default(), Some("qwen3next"))
             .architecture
             .is_empty()
     );
@@ -531,7 +531,7 @@ fn a_recipe_matches_by_basename_and_outranks_the_model_file_and_family() {
         nextn_predict_layers: Some(1),
         ..ModelShape::default()
     };
-    let defaults = LlamaDefaults::for_model(&coder, Some("qwen3next"), 1);
+    let defaults = LlamaDefaults::for_model(&coder, Some("qwen3next"));
     assert!(!defaults.mtp, "a speculative recipe replaces MTP drafting");
     let sources: Vec<(String, DefaultSource)> = defaults
         .entries()
@@ -553,12 +553,12 @@ fn a_recipe_matches_by_basename_and_outranks_the_model_file_and_family() {
         basename: Some("Qwen3-Coder-Next-Base".into()),
         ..ModelShape::default()
     };
-    assert!(LlamaDefaults::for_model(&other, None, 1).recipe.is_empty());
+    assert!(LlamaDefaults::for_model(&other, None).recipe.is_empty());
 }
 
 #[test]
 fn saved_short_flags_block_the_matching_tuned_defaults() {
-    let defaults = LlamaDefaults::for_model(&ModelShape::default(), None, 1)
+    let defaults = LlamaDefaults::for_model(&ModelShape::default(), None)
         .with_tuned(&["--flash-attn", "on", "--ubatch-size", "1024"].map(str::to_owned));
     let mut saved: Vec<String> = ["-fa", "off", "-ub=512"].map(str::to_owned).into();
     defaults.apply(&mut saved);
@@ -611,7 +611,7 @@ fn a_memory_mapped_table_reserves_no_gpu_or_system_memory() {
 #[test]
 fn an_attached_drafter_sets_its_spec_type_unless_tune_or_the_operator_chose_one() {
     use crate::library::quant::DraftKind;
-    let defaults = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 1)
+    let defaults = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"))
         .with_drafter(Some(DraftKind::Dflash));
     assert!(!defaults.mtp, "the drafter replaces the embedded head");
     let mut args: Vec<String> = ["--model", "{model}"].map(str::to_owned).into();
@@ -634,7 +634,7 @@ fn an_attached_drafter_sets_its_spec_type_unless_tune_or_the_operator_chose_one(
     );
     assert!(operator.join(" ").contains("--spec-type draft-mtp"));
 
-    let tuned = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"), 1)
+    let tuned = LlamaDefaults::for_model(&qwen35moe(), Some("qwen35moe"))
         .with_tuned(&["--spec-type".into(), "draft-eagle3".into()])
         .with_drafter(Some(DraftKind::Dflash));
     let entries = tuned.entries();

@@ -212,7 +212,7 @@ Model files that are not on Hugging Face enter the library two ways. A split GGU
 
 `upload_max_bytes` and `import_roots` are top-level configuration keys. `import_roots` defaults to empty, which disables server-side import; it accepts at most 16 absolute directories other than `/`. The container's first-boot configuration sets it to `["/data", "/library"]`, so the old data volume and read-only model mounts are both reachable.
 
-Admission queues default to 64 shared pending and 16 pending per service, with configurable 2/10/30 second essential/interactive/batch waits. Physical slots and the resident budget remain separate. No principal or conversation quota is enabled by default. Native `X-Juiced-Priority` accepts interactive or batch; essential requires operator authority. Pause rejects new inference and clears waiting requests while preserving active work and policies. Queue expiry is 504; bounded overflow is 429. Resident pressure does not evict other workers.
+Admission queues default to 64 shared pending and 16 pending per service, with configurable 2/300/300 second essential/interactive/batch waits. Physical slots and the resident budget remain separate. No principal or conversation quota is enabled by default. Native `X-Juiced-Priority` accepts interactive or batch; essential requires operator authority. Pause rejects new inference and clears waiting requests while preserving active work and policies. Queue expiry is 504; bounded overflow is 429. Resident pressure does not evict other workers.
 
 `request_timeout_ms` (default 300000) bounds a worker that stops producing, not how long a reply may take. Chat, completion and responses requests wait up to five times that for the first byte (prefill, or a whole non-streamed reply), then end only when the worker sends nothing for a full `request_timeout_ms`; a stalled request ends with 504 `upstream_timeout` or a cut stream. A model with a protected resource profile keeps its completion deadline as a cap on the whole transfer. Other operations use `request_timeout_ms` as their total limit.
 
@@ -355,7 +355,7 @@ Every llama.cpp launch adds Juiced's model defaults to the saved arguments. They
 
 1. What Tune measured as faster for this model on this host (see below).
 2. A tested recipe for this model from `service/src/model_recipes.json`, matched by the GGUF's `general.basename`, or `general.name` when the file has none (for example `--spec-type ngram-simple` for Qwen3-Coder-Next).
-3. What the model file declares: `--spec-type draft-mtp` when the GGUF has an MTP head and the model has one slot, unless a recipe chose another speculative type.
+3. What the model file declares: `--spec-type draft-mtp` when the GGUF has an MTP head, unless a recipe chose another speculative type.
 4. `--metrics`.
 5. Native per-architecture defaults from `architecture_defaults.json`. Their sampler flags are left out when the GGUF names its publisher's sampler (`general.sampling.*`), which llama.cpp then applies itself; one architecture covers differently tuned checkpoints (`qwen3next` defaults are the Thinking model's, while Qwen3-Coder-Next ships temperature 1.0, top-p 0.95, top-k 40).
 

@@ -13,20 +13,24 @@ the values Juiced actually applies.
 3. Select **Save**. A loaded model shows **Save and reload** and restarts with
    the new settings.
 
-New models start at a 32K context, or the trained size when that is smaller.
-Under **Context**, **Auto** fills in the largest context that fits the memory
-budget and **Max** the size the model was trained for. The line below the field
-shows the maximum, and how much fits when that is less. A larger context reserves
-more memory whether or not a request uses it.
+**Context per request** is the most tokens one request can use. New models
+start at 32K, or the trained size when that is smaller. **Auto** fills in the
+largest context that fits the memory budget at the current slot count, and
+**Max** the size the model was trained for. The line below the field shows the
+maximum, and how much fits when that is less. A larger context reserves more
+memory whether or not a request uses it.
 
-**Slots** is how many requests the model serves at once. The slots share the
-context, so each request gets a smaller part of it, and the memory estimate
-updates as you type. Empty uses the slots in the model's launch arguments.
+**Slots** is how many requests the model serves at once. Each slot holds its own
+context, so two coding-agent threads never take room from each other. Changing
+Slots keeps the context per request and updates the memory estimate; the line
+beside the field shows how many slots fit at that context. Empty uses the slots
+in the model's launch arguments. A request that finds every slot busy waits up
+to 5 minutes for one to free up. With `--kv-unified` in **Extra arguments**, the
+slots share one context instead.
 
 An empty field shows what applies instead: `0.9 (profile)` is a value the
 profile already passes to the engine, and `Default 0.8` is llama.cpp's default.
-Total context is shared by the model's slots; clients read the tokens one request
-can use from `context.per_request_tokens` in the model catalog, see
+Clients read the tokens one request can use from `context.per_request_tokens` in the model catalog, see
 [Juiced management](../api/juiced.md#discover-models-for-a-client).
 
 Generation defaults (temperature, top P, top K, min P, repetition penalty and

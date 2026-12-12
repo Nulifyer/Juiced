@@ -113,7 +113,7 @@ For observed llama.cpp inventories, Router joins actual inference and cache-stat
 slots to this queue. Functional slot tests remain separate from full resource and
 essential-service qualification.
 
-Queue wait defaults are 2, 10 and 30 seconds respectively. These bound queue
+Queue wait defaults are 2, 300 and 300 seconds respectively; a request queued behind a coding-agent turn may wait minutes for its slot. Configurations that still store the earlier 10 and 30 second defaults read them as the new ones. These bound queue
 waiting; model profiles declare a separate completion deadline. FIFO applies within
 a class among eligible work. After eight essential grants, the oldest eligible
 ordinary waiter gets an opportunity while essential headroom remains reserved.

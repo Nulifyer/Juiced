@@ -300,11 +300,13 @@ test("Slots changes how many requests a llama.cpp model serves and updates the e
     await expect(panel.getByRole("alert")).toContainText("Slots must be between 1 and 65536");
     await slots.fill("2");
     await expect.poll(() => asked).toContain("2");
+    await expect(panel.getByLabel("Context per request", { exact: true })).toHaveValue("1024");
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
     expect((await service.json<{ saved: { parallel_slots: number }; physical_slots: number }>(path))).toMatchObject({ saved: { parallel_slots: 2 }, physical_slots: 2 });
     await expect.poll(async () => (await service.model(id) as unknown as { max_inflight: number }).max_inflight).toBe(2);
-    await expect(panel).toContainText("2 slots share it");
+    expect((await service.json<{ saved: { context_tokens: number } }>(path)).saved.context_tokens).toBe(2048);
+    await expect(panel.getByLabel("Context per request", { exact: true })).toHaveValue("1024");
   } finally {
     await service.remove(id);
   }

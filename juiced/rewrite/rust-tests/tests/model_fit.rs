@@ -390,3 +390,58 @@ async fn explicit_reservations_and_non_gguf_models_are_left_unchanged() {
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert_eq!(error["error"]["code"], "model_metadata_unavailable");
 }
+
+#[tokio::test]
+async fn separate_slot_contexts_are_checked_per_request_and_report_how_many_slots_fit() {
+    let server = server(
+        gguf::dense(),
+        &[
+            "--ctx-size",
+            "32768",
+            "--gpu-layers",
+            "0",
+            "--parallel",
+            "1",
+        ],
+        |config| {
+            config["resident_budget_bytes"] = json!(64 * GIB);
+            config["models"][0]["resident_bytes"] = json!(GIB);
+        },
+    )
+    .await;
+    let exceeds = |fit: &Value| {
+        fit["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning["code"] == "context_exceeds_trained")
+    };
+    let one = admin(
+        &server,
+        "models/fixture.one/fit?context_tokens=262144&parallel_slots=1",
+    )
+    .await;
+    assert!(exceeds(&one), "{one}");
+    let two = admin(
+        &server,
+        "models/fixture.one/fit?context_tokens=262144&parallel_slots=2",
+    )
+    .await;
+    assert!(!exceeds(&two), "{two}");
+    let small = admin(
+        &server,
+        "models/fixture.one/fit?context_tokens=32768&parallel_slots=2",
+    )
+    .await;
+    assert_eq!(small["largest_context_that_fits"], 262_144, "{small}");
+    let slots = small["largest_slots_that_fit"].as_u64().unwrap();
+    assert!(slots >= 2, "{small}");
+    let at = |slots: u64| {
+        format!(
+            "models/fixture.one/fit?context_tokens={}&parallel_slots={slots}",
+            16384 * slots
+        )
+    };
+    assert_eq!(admin(&server, &at(slots)).await["fits"], true);
+    assert_eq!(admin(&server, &at(slots + 1)).await["fits"], false);
+}

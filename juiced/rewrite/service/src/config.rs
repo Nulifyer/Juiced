@@ -831,7 +831,7 @@ impl<'de> Deserialize<'de> for Config {
             session_cache: wire.session_cache,
             inhibit_suspend: wire.inhibit_suspend,
             release_check: wire.release_check,
-            admission: wire.admission,
+            admission: wire.admission.upgraded(),
             artifact_source_policy: wire.artifact_source_policy,
             resident_budget_bytes: wire.resident_budget_bytes,
             idle_unload_after_ms: wire.idle_unload_after_ms,

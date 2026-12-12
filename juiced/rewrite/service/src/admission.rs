@@ -39,13 +39,28 @@ impl Default for Settings {
             active_limit: None,
             ingress_body_bytes: default_ingress_body_bytes(),
             essential_wait_ms: 2_000,
-            interactive_wait_ms: 10_000,
-            batch_wait_ms: 30_000,
+            interactive_wait_ms: DEFAULT_QUEUE_WAIT_MS,
+            batch_wait_ms: DEFAULT_QUEUE_WAIT_MS,
         }
     }
 }
 
+/// Long enough for a request queued behind a coding-agent turn, which holds its slot for minutes.
+const DEFAULT_QUEUE_WAIT_MS: u64 = 300_000;
+
 impl Settings {
+    /// Configurations store every admission value, so the earlier 10 and 30 second defaults stay
+    /// written in them; those exact values are read as the current default.
+    pub fn upgraded(mut self) -> Self {
+        if self.interactive_wait_ms == 10_000 {
+            self.interactive_wait_ms = DEFAULT_QUEUE_WAIT_MS;
+        }
+        if self.batch_wait_ms == 30_000 {
+            self.batch_wait_ms = DEFAULT_QUEUE_WAIT_MS;
+        }
+        self
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
         self.startup
             .validate()
@@ -1417,7 +1432,21 @@ mod tests {
                 settings.interactive_wait_ms,
                 settings.batch_wait_ms
             ),
-            (2000, 10000, 30000)
+            (2000, 300_000, 300_000)
+        );
+        let written: Settings =
+            serde_json::from_str(r#"{"interactive_wait_ms":10000,"batch_wait_ms":30000}"#).unwrap();
+        let upgraded = written.upgraded();
+        assert_eq!(
+            (upgraded.interactive_wait_ms, upgraded.batch_wait_ms),
+            (300_000, 300_000)
+        );
+        let chosen: Settings =
+            serde_json::from_str(r#"{"interactive_wait_ms":20000,"batch_wait_ms":60000}"#).unwrap();
+        let kept = chosen.upgraded();
+        assert_eq!(
+            (kept.interactive_wait_ms, kept.batch_wait_ms),
+            (20_000, 60_000)
         );
         assert!(serde_json::from_str::<Settings>(r#"{"principal_pending_limit":1}"#).is_err());
         for value in [

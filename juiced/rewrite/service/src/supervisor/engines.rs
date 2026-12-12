@@ -1366,7 +1366,6 @@ impl Manager {
                 let defaults = crate::engines::memory::LlamaDefaults::for_model(
                     shape,
                     declared.architecture.as_deref(),
-                    1,
                 );
                 let plan = |context| {
                     let mut plan = crate::engines::memory::Plan::new(context, 1, choice.gpu);

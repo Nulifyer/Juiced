@@ -312,7 +312,6 @@ pub(crate) fn model_defaults(
     spec: &ModelSpec,
     model: &Path,
     arguments: &[String],
-    effective: Option<&crate::profiles::LaunchOptions>,
     drafter: Option<crate::library::quant::DraftKind>,
 ) -> ModelDefaults {
     let profile = &spec.execution_profile;
@@ -343,16 +342,10 @@ pub(crate) fn model_defaults(
     let Some((declared, shape)) = read() else {
         return ModelDefaults::default();
     };
-    let slots = effective
-        .and_then(|options| options.parallel_slots)
-        .map_or(u64::from(spec.max_inflight), u64::from);
-    let defaults = crate::engines::memory::LlamaDefaults::for_model(
-        &shape,
-        declared.architecture.as_deref(),
-        slots,
-    )
-    .with_drafter(drafter)
-    .with_tuned(spec.current_tuning());
+    let defaults =
+        crate::engines::memory::LlamaDefaults::for_model(&shape, declared.architecture.as_deref())
+            .with_drafter(drafter)
+            .with_tuned(spec.current_tuning());
     let mut applied = defaults.apply(&mut arguments.to_vec());
     let mut shadowed: Vec<_> = defaults
         .entries()
@@ -502,14 +495,13 @@ pub(crate) fn preview(
     companions: &crate::companions::Launch,
 ) -> Result<crate::launch_provenance::Provenance, Error> {
     let profile = &spec.execution_profile;
-    let (template, effective) = profile
+    let (template, _) = profile
         .resolved_arguments()
         .map_err(|error| Error::new(error.code, error.message))?;
     let defaults = model_defaults(
         spec,
         &spec.model_file,
         template.arguments(),
-        effective.as_ref(),
         companions.draft_kind,
     );
     let llama = profile.adapter.llama_server();
@@ -711,7 +703,6 @@ impl LaunchPlan {
             spec,
             bindings.model.path(),
             template.arguments(),
-            effective.as_ref(),
             companion_launch.draft_kind,
         );
         let model_defaults = &defaults.applied;

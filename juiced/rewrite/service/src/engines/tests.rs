@@ -1006,7 +1006,6 @@ fn profiles_and_estimates_follow_the_documented_formula() {
     let defaults = crate::engines::memory::LlamaDefaults::for_model(
         &crate::profiles::ModelShape::default(),
         Some("qwen3"),
-        1,
     );
     // Registration stores only the operator-visible profile; the launch adds model defaults.
     let mut launched: Vec<String> =

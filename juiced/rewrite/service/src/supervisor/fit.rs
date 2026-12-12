@@ -25,6 +25,7 @@ use std::{
 const FIT_EXECUTABLE: &str = "llama-fit-params";
 const FIT_TIMEOUT: Duration = Duration::from_secs(20);
 const FIT_OUTPUT_LIMIT: usize = 64 * 1024;
+const MAX_FIT_SLOTS: u64 = 256;
 const FIT_CACHE_ENTRIES: usize = 256;
 const GPU_LIBRARIES: [&str; 4] = [
     "libggml-vulkan",
@@ -67,14 +68,10 @@ pub(super) fn with_model_defaults(
     spec: &ModelSpec,
     mut args: Vec<String>,
     shape: &(DeclaredContext, ModelShape),
-    options: Option<&LaunchOptions>,
     companions: &crate::companions::Launch,
 ) -> Vec<String> {
     if spec.juiced_defaults && spec.execution_profile.native_model_id().is_none() {
-        let slots = options
-            .and_then(|options| options.parallel_slots)
-            .map_or(u64::from(spec.max_inflight), u64::from);
-        memory::LlamaDefaults::for_model(&shape.1, shape.0.architecture.as_deref(), slots)
+        memory::LlamaDefaults::for_model(&shape.1, shape.0.architecture.as_deref())
             .with_drafter(companions.draft_kind)
             .with_tuned(spec.current_tuning())
             .apply(&mut args);
@@ -364,13 +361,7 @@ pub(super) fn formula_reservation(spec: &ModelSpec, worker: Option<&Worker>) -> 
     let options = options?;
     let read = read_shape(&spec.model_file)?;
     let companions = companion_launch(spec, worker, template.arguments(), Some(&options));
-    let args = with_model_defaults(
-        spec,
-        template.arguments().to_vec(),
-        &read,
-        Some(&options),
-        &companions,
-    );
+    let args = with_model_defaults(spec, template.arguments().to_vec(), &read, &companions);
     let (declared, shape) = read;
     let format = ModelFormat::Gguf {
         declared: declared.clone(),
@@ -673,12 +664,8 @@ pub(super) fn placement_plan(
             });
         }
     }
-    let slots = options
-        .as_ref()
-        .and_then(|options| options.parallel_slots)
-        .map_or(u64::from(spec.max_inflight), u64::from);
     let companions = companion_launch(spec, worker, template.arguments(), options.as_ref());
-    let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref(), slots)
+    let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref())
         .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     for entry in defaults.entries() {
@@ -698,13 +685,7 @@ pub(super) fn placement_plan(
             });
         }
     }
-    let args = with_model_defaults(
-        spec,
-        template.arguments().to_vec(),
-        read,
-        options.as_ref(),
-        &companions,
-    );
+    let args = with_model_defaults(spec, template.arguments().to_vec(), read, &companions);
     let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
     PlacementPlan::Probe {
         companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan),
@@ -946,7 +927,7 @@ impl Manager {
             })?;
         let companions = companion_launch(spec, Some(&worker), &args, Some(&resolved.applied));
         let projector = projector_bytes(spec, Some(&worker), &args);
-        let mut args = with_model_defaults(spec, args, &read, Some(&resolved.applied), &companions);
+        let mut args = with_model_defaults(spec, args, &read, &companions);
         let gpu = resolved.applied.gpu_layers != Some(0)
             && bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(false);
         let margin = companion_margin(
@@ -1039,15 +1020,31 @@ impl Manager {
             at.context_tokens = context;
             u64::try_from(i128::from(formula(&at).total()) + offset).ok()
         };
-        let largest = memory::auto_context(trained, available_bytes, total_at);
+        let streams = plan.streams();
+        let largest = memory::auto_context(
+            trained.map(|trained| trained.saturating_mul(streams)),
+            available_bytes,
+            total_at,
+        );
         let largest = total_at(largest)
             .is_some_and(|total| total <= available_bytes)
             .then_some(largest);
-        if trained.is_some_and(|trained| plan.context_tokens > trained) {
-            warnings.push(json!({"code": "context_exceeds_trained", "message": "The context is longer than the model was trained for."}));
-        }
-        if plan.mtp && plan.slots > 1 {
-            warnings.push(json!({"code": "mtp_requires_single_slot", "message": "MTP drafting is meant for one slot; with more slots it can slow decoding."}));
+        let largest_slots = (!plan.kv_unified).then(|| {
+            let per_request = plan.context_per_stream();
+            let fits = |slots: u64| {
+                let mut at = plan.clone();
+                at.slots = slots;
+                at.context_tokens = per_request.saturating_mul(slots);
+                u64::try_from(i128::from(formula(&at).total()) + offset)
+                    .is_ok_and(|total| total <= available_bytes)
+            };
+            (1..=MAX_FIT_SLOTS)
+                .take_while(|slots| fits(*slots))
+                .last()
+                .unwrap_or(0)
+        });
+        if trained.is_some_and(|trained| plan.context_tokens / streams > trained) {
+            warnings.push(json!({"code": "context_exceeds_trained", "message": "Each request's context is longer than the model was trained for."}));
         }
         if plan.mtp && !memory::has_mtp_head(&shape) && companions.draft_kind.is_none() {
             warnings.push(json!({"code": "mtp_head_missing", "message": "--spec-type draft-mtp is set but the GGUF has no MTP head."}));
@@ -1067,6 +1064,7 @@ impl Manager {
             "breakdown": breakdown, "total_bytes": total_bytes, "reservation_bytes": spec.resident_bytes,
             "budget_bytes": budget_bytes, "available_bytes": available_bytes, "loaded": loaded,
             "fits": total_bytes <= available_bytes, "largest_context_that_fits": largest,
+            "largest_slots_that_fit": largest_slots,
             "trained_context": trained, "plan": plan, "devices": devices, "draft": query.is_draft(),
             "placement": placement, "warnings": warnings,
         }))
@@ -1257,14 +1255,10 @@ fn defaults_view(
     saved: &[String],
     planned: &[String],
     (declared, shape): &(DeclaredContext, ModelShape),
-    options: Option<&LaunchOptions>,
     companions: &crate::companions::Launch,
 ) -> Value {
     let native = spec.execution_profile.native_model_id().is_some();
-    let slots = options
-        .and_then(|options| options.parallel_slots)
-        .map_or(u64::from(spec.max_inflight), u64::from);
-    let defaults = memory::LlamaDefaults::for_model(shape, declared.architecture.as_deref(), slots)
+    let defaults = memory::LlamaDefaults::for_model(shape, declared.architecture.as_deref())
         .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     let mut seen: Vec<String> = Vec::new();
@@ -1381,13 +1375,9 @@ impl Manager {
         let companions =
             companion_launch(spec, Some(&worker), template.arguments(), options.as_ref());
         let planned = match &shape {
-            Some(read) => with_model_defaults(
-                spec,
-                template.arguments().to_vec(),
-                read,
-                options.as_ref(),
-                &companions,
-            ),
+            Some(read) => {
+                with_model_defaults(spec, template.arguments().to_vec(), read, &companions)
+            }
             None => template.arguments().to_vec(),
         };
         let saved = Settings::read(&planned, options.as_ref());
@@ -1398,6 +1388,11 @@ impl Manager {
                     Settings::read(run.plan.arguments(), run.plan.effective()),
                     run.base.clone(),
                     memory::has_flag(run.plan.arguments(), "--metrics"),
+                    crate::model_discovery::context_plan(
+                        &crate::model_discovery::LaunchFacts::read(run.plan.arguments()),
+                        None,
+                    )
+                    .unified,
                 )
             })
         };
@@ -1442,16 +1437,17 @@ impl Manager {
             },
         };
         let (reported, metrics) = match &running {
-            Some((launched, base, metrics)) => {
+            Some((launched, base, metrics, unified)) => {
                 let reported = self.profile_observation(base).await.ok().map_or(
                     (None, None),
                     |(props, slots)| {
                         let count = props.slots.or(u32::try_from(slots.len()).ok());
+                        let streams = if *unified { Some(1) } else { count };
                         (
                             props
                                 .per_request_tokens
-                                .zip(count)
-                                .map(|(tokens, count)| tokens.saturating_mul(u64::from(count))),
+                                .zip(streams)
+                                .map(|(tokens, streams)| tokens.saturating_mul(u64::from(streams))),
                             count.map(u64::from),
                         )
                     },
@@ -1468,19 +1464,12 @@ impl Manager {
             None => ((None, None), None),
         };
         let defaults = shape.as_ref().map_or(Value::Null, |read| {
-            defaults_view(
-                spec,
-                template.arguments(),
-                &planned,
-                read,
-                options.as_ref(),
-                &companions,
-            )
+            defaults_view(spec, template.arguments(), &planned, read, &companions)
         });
         Some((
             settings_fields(
                 &saved,
-                running.as_ref().map(|(launched, _, _)| launched),
+                running.as_ref().map(|(launched, _, _, _)| launched),
                 reported,
                 &automatic,
             ),

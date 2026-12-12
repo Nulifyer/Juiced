@@ -17,7 +17,7 @@ const emptyTuned = tunedDraft({}, []);
 const tokens = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
 
 type Breakdown = { weights_bytes: number; context_bytes: number; compute_bytes: number; projector_bytes: number; draft_bytes: number; other_bytes: number };
-export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; trained_context: number | null; breakdown: Breakdown; warnings: string[] };
+export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; largest_slots_that_fit: number | null; streams: number; trained_context: number | null; breakdown: Breakdown; warnings: string[] };
 type Field = { saved: unknown; launched: unknown; effective: unknown; source: string; restart_needed: boolean };
 type Extras = { fields: Record<string, Field> | null; mtp: { acceptance_rate: number | null; accepted_per_draft: number | null } | null; defaults: ModelDefaults | null; companions: Companions | null };
 
@@ -29,7 +29,7 @@ export function parseFit(value: unknown): Fit {
   const part = (key: string) => number(parts[key]) ?? 0;
   return {
     source: typeof body.source === "string" ? body.source : "estimate", total_bytes: number(body.total_bytes)!, budget_bytes: number(body.budget_bytes)!, available_bytes: number(body.available_bytes) ?? 0,
-    fits: body.fits === true, loaded: body.loaded === true, largest_context_that_fits: number(body.largest_context_that_fits), trained_context: number(body.trained_context),
+    fits: body.fits === true, loaded: body.loaded === true, largest_context_that_fits: number(body.largest_context_that_fits), largest_slots_that_fit: number(body.largest_slots_that_fit), streams: record(body.plan).kv_unified === true ? 1 : Math.max(1, number(record(body.plan).slots) ?? 1), trained_context: number(body.trained_context),
     breakdown: { weights_bytes: part("weights_bytes"), context_bytes: part("context_bytes"), compute_bytes: part("compute_bytes"), projector_bytes: part("projector_bytes"), draft_bytes: part("draft_bytes"), other_bytes: part("other_bytes") },
     warnings: (Array.isArray(body.warnings) ? body.warnings : []).map((item) => typeof item === "string" ? item : typeof record(item).message === "string" ? record(item).message as string : "").filter(Boolean).slice(0, 8),
   };
@@ -118,19 +118,24 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     if (fresh) { accept(fresh); setPendingSave(null); setValidationError(""); }
   }
   const trained = fit?.trained_context ?? observation?.declared?.training_context_tokens ?? null;
-  const fitsUpTo = fit?.largest_context_that_fits ?? null;
-  const running = observation?.applied?.launch?.context_tokens ?? null;
-  const slotCount = /^\d+$/.test(draft.slots?.trim() ?? "") && Number(draft.slots) > 0 ? Number(draft.slots) : view?.physical_slots ?? 1;
-  const contextBasis = /^\d+$/.test(draft.context.trim()) ? Number(draft.context) : running;
-  const unified = /(^|\s)(--kv-unified|-kvu)(\s|$)/.test(tuned.extra);
-  const perSlot = slotCount > 1 && contextBasis && !unified ? `each request up to ${tokens(Math.floor(contextBasis / slotCount))}` : null;
+  const unified = /(^|\s)(--kv-unified|-kvu)(\s|$)/.test(tunedSaved.extra);
+  const slotsOf = (value: string | undefined) => /^\d+$/.test(value?.trim() ?? "") && Number(value) > 0 ? Number(value) : view?.physical_slots ?? 1;
+  const slotCount = slotsOf(draft.slots);
+  const streams = (value: string | undefined) => imported || unified ? 1 : slotsOf(value);
+  const whole = (value: string) => /^\d+$/.test(value.trim());
+  const perRequest = (total: number) => Math.floor(total / streams(draft.slots));
+  const contextInput = whole(draft.context) ? String(perRequest(Number(draft.context))) : draft.context;
+  const resized = (slots: string) => whole(draft.context) ? String(perRequest(Number(draft.context)) * streams(slots)) : draft.context;
+  const fitsUpTo = fit?.largest_context_that_fits ? (!imported && fit.streams > 1 ? Math.floor(fit.largest_context_that_fits / fit.streams / 1024) * 1024 || Math.floor(fit.largest_context_that_fits / fit.streams) : fit.largest_context_that_fits) : null;
+  const running = imported ? observation?.applied?.launch?.context_tokens ?? null : observation ? servingContext(observation) : null;
+  const slotRoom = !imported && !unified && whole(draft.context) ? fit?.largest_slots_that_fit ?? null : null;
   const fields = extras.data?.fields ?? null;
   const mtp = fields?.mtp?.effective === true;
   const gpuAll = draft.gpu.trim() === "" || Number(draft.gpu) >= 99;
   const restart = fields ? Object.values(fields).some((field) => field.restart_needed) : false;
-  const contextFacts = view ? [trained ? `Max ${tokens(trained)}` : null, fitsUpTo && (!trained || fitsUpTo < trained) ? `fits up to ${tokens(fitsUpTo)}` : null, running ? `running ${tokens(running)}` : null, view.physical_slots > 1 ? `${view.physical_slots} slots share it` : null].filter(Boolean).join(" · ") : "";
+  const contextFacts = view ? [trained ? `Max ${tokens(trained)}` : null, fitsUpTo && (!trained || fitsUpTo < trained) ? `fits up to ${tokens(fitsUpTo)}` : null, running ? `running ${tokens(running)}` : null, unified && slotCount > 1 ? `${slotCount} slots share it` : null].filter(Boolean).join(" · ") : "";
   return <section className="inspector-section launch-settings" aria-label="Context and launch profile">
-    <div className="section-heading"><div className="page-title"><h3>Launch settings</h3><HelpTip label="Launch settings">Context is the total token budget the engine starts with, shared by its slots. New models start at 32K or less. Auto picks the largest context that fits the memory budget; Max uses the size the model was trained for. A larger context reserves more memory. A loaded model restarts when you save.</HelpTip></div></div>
+    <div className="section-heading"><div className="page-title"><h3>Launch settings</h3><HelpTip label="Launch settings">Context is the most tokens one request can use. Each slot holds its own, so memory grows with both. New models start at 32K or less. Auto picks the largest context that fits the memory budget at this slot count; Max uses the size the model was trained for. A loaded model restarts when you save.</HelpTip></div></div>
     {options.error && <p role="alert" className="inline-error">{options.error}</p>}
     {llama && (model.active_requests > 0 || model.state === "loading" ? <p className="inline-warning">{model.state === "loading" ? "Loading. Settings unlock when it is ready." : "Requests are running. Settings unlock when they finish."}</p>
       : model.loaded && imported ? <p className="inline-warning">Unload the model to edit these.</p> : null)}
@@ -140,15 +145,15 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
     {view && !llama && view.engine_settings === undefined && view.provider !== "stable-diffusion-cpp" && view.provider !== "asr4all" && <p className="field-help">{model.operations.includes("audio/transcriptions") ? "Speech models use one slot. Text context settings don't apply." : "This engine has no adjustable launch settings."}</p>}
     {view && llama && <form aria-label="Launch profile" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <label htmlFor="profile-context">Context</label>
+      <label htmlFor="profile-context">{imported ? "Context" : "Context per request"}</label>
       <div className="context-row">
-        <input id="profile-context" inputMode="numeric" value={draft.context} disabled={blocked} placeholder={imported ? "Registered setting" : fit?.largest_context_that_fits ? `Auto · ${tokens(fit.largest_context_that_fits)}` : "Engine default"} onChange={(event) => setDraft({ ...draft, context: event.target.value })} />
+        <input id="profile-context" inputMode="numeric" value={contextInput} disabled={blocked} placeholder={imported ? "Registered setting" : fitsUpTo ? `Auto · ${tokens(fitsUpTo)}` : "Engine default"} onChange={(event) => { const value = event.target.value; setDraft({ ...draft, context: whole(value) ? String(Number(value) * streams(draft.slots)) : value }); }} />
         <span className="muted">tokens</span>
-        {fit?.largest_context_that_fits && <Button disabled={blocked} title="Largest context that fits the memory budget" onClick={() => setDraft({ ...draft, context: String(fit.largest_context_that_fits) })}>Auto</Button>}
-        {trained && <Button disabled={blocked} title="The context the model was trained for" onClick={() => setDraft({ ...draft, context: String(trained) })}>Max</Button>}
+        {fitsUpTo && <Button disabled={blocked} title="Largest context that fits the memory budget" onClick={() => setDraft({ ...draft, context: String(fitsUpTo * streams(draft.slots)) })}>Auto</Button>}
+        {trained && <Button disabled={blocked} title="The context the model was trained for" onClick={() => setDraft({ ...draft, context: String(trained * streams(draft.slots)) })}>Max</Button>}
       </div>
       {contextFacts && <p className="field-help">{contextFacts}</p>}
-      {!imported && <div className="setting-line slots-line"><label className="field-label" htmlFor="profile-slots">Slots</label><input id="profile-slots" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value })} />{perSlot && <span className="field-help">{perSlot}</span>}<HelpTip label="Slots">Requests the model serves at once. They share the context.</HelpTip></div>}
+      {!imported && <div className="setting-line slots-line"><label className="field-label" htmlFor="profile-slots">Slots</label><input id="profile-slots" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value, context: resized(event.target.value) })} />{slotRoom !== null && <span className="field-help">{slotRoom === 0 ? "None fit at this context" : `Up to ${slotRoom} fit at this context`}</span>}<HelpTip label="Slots">Requests the model serves at once, each with its own context. More requests wait up to 5 minutes for a free slot.</HelpTip></div>}
       {llama && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
         <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
       {!advanced && mtp && <p className="setting-status"><strong>Multi-token prediction</strong> on{extras.data?.mtp?.acceptance_rate != null ? ` · ${Math.round(extras.data.mtp.acceptance_rate * 100)}% of drafts accepted` : ""}</p>}
