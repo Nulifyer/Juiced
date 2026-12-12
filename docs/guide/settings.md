@@ -28,6 +28,14 @@ in the model's launch arguments. A request that finds every slot busy waits up
 to 5 minutes for one to free up. With `--kv-unified` in **Extra arguments**, the
 slots share one context instead.
 
+When the model's engine sees more than one device, such as two GPUs, Settings
+shows **Devices** under **Run on**. Clear a device to keep the model off it,
+for example to leave a second GPU for another model; llama.cpp splits the model
+across the devices left, by their free memory. Each device shows its free
+memory, and the memory estimate lists what each device holds. A machine with
+one GPU doesn't show the choice. Hybrid NPU builds pick their own devices and
+refuse a choice here.
+
 **Speed and memory** holds the settings that change speed and memory most,
 for llama.cpp models:
 
@@ -101,7 +109,10 @@ settings; a loaded model restarts.
 
 **Tune for this machine** tries a larger prompt batch, flash attention and
 speculative decoding, measuring prompt, chat and code-rewrite speed, and keeps a
-change only when it is clearly faster. Tune also checks the answers: it asks the
+change only when it is clearly faster. A model with more than one slot is also
+measured with every slot busy at once (**All slots**), the way several coding
+agents use it; a change that slows that down is not kept, even when one request
+alone gets faster. Speculative decoding most often does this. Tune also checks the answers: it asks the
 same questions at temperature 0 with every setting, and a change that gets one
 wrong that the current settings got right is not kept, however fast it is. The
 results table marks those answers. If a kept change writes noticeably different
@@ -135,7 +146,8 @@ keys: `context_tokens`, `threads`, `gpu_layers`, `parallel_slots`, `batch_size`,
 `q4_1`, `q4_0`, `iq4_nl`), `speculative` (`none` turns drafting off, or a
 llama.cpp `--spec-type` such as `draft-mtp`; several may be joined with
 commas), `temperature`, `top_k`, `top_p`, `min_p`,
-`repeat_penalty` and `reasoning_budget`. Add `"apply":"reload"` to restart a
+`repeat_penalty`, `reasoning_budget` and `devices` (llama.cpp device names
+separated by commas, such as `CUDA0,CUDA1`, or `none` for the CPU). Add `"apply":"reload"` to restart a
 loaded model. With access keys on, `POST` needs the admin key.
 
 Settings of models adopted into a native settings store edit only the context.

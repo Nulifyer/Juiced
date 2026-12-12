@@ -270,6 +270,7 @@ define_routes! {
     (get, "/models/{model}/variants", model_variants, "operator"),
     (post, "/models/{model}/variants", model_variants_sync, "operator"),
     (get, "/models/{model}/fit", model_fit, "operator"),
+    (get, "/models/{model}/devices", model_devices, "operator"),
     (get, "/models/{model}/launch", model_launch, "operator"),
     (get, "/models/{model}/check", model_check_view, "read"),
     (post, "/models/{model}/check", model_check_run, "operator"),
@@ -1306,6 +1307,15 @@ async fn model_fit(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(state.manager.model_fit(&id, query).await?),
+    ))
+}
+async fn model_devices(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(state.manager.model_devices(&id).await?),
     ))
 }
 async fn model_launch(

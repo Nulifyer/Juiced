@@ -352,6 +352,23 @@ mod tests {
     }
 
     #[test]
+    fn a_placement_fitted_with_a_smaller_batch_replaces_the_batch() {
+        let mut placement = parse_fit_placement(PARTIAL).unwrap();
+        placement.ubatch = Some(512);
+        let applied = Placement::Applied {
+            placement,
+            reason: String::new(),
+        };
+        let mut args: Vec<String> = ["--ubatch-size", "2048", "--jinja"]
+            .map(String::from)
+            .to_vec();
+        applied.apply(&mut args, &mut Default::default());
+        assert!(args.windows(2).any(|pair| pair == ["--ubatch-size", "512"]));
+        assert!(!args.iter().any(|argument| argument == "2048"));
+        assert!(args.iter().any(|argument| argument == "--jinja"));
+    }
+
+    #[test]
     fn an_applied_placement_replaces_the_layers_and_keeps_recipe_overrides() {
         let mut tuned = spec(&[], 25, Some(25));
         tuned.tuned = Some(crate::config::TunedLaunch {

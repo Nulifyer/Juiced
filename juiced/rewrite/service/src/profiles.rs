@@ -86,6 +86,8 @@ pub struct LaunchOptions {
     pub reasoning_budget: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speculative: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +116,7 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-pub(crate) const FIELD_COUNT: usize = 17;
+pub(crate) const FIELD_COUNT: usize = 18;
 const LEGACY_FIELDS: usize = 4;
 const FLAGS: [&str; FIELD_COUNT] = [
     "--ctx-size",
@@ -134,6 +136,7 @@ const FLAGS: [&str; FIELD_COUNT] = [
     "--repeat-penalty",
     "--reasoning-budget",
     "--spec-type",
+    "--device",
 ];
 pub const FIELD_KEYS: [&str; FIELD_COUNT] = [
     "context_tokens",
@@ -153,6 +156,7 @@ pub const FIELD_KEYS: [&str; FIELD_COUNT] = [
     "repeat_penalty",
     "reasoning_budget",
     "speculative",
+    "devices",
 ];
 pub(crate) fn option_field(flag: &str) -> Option<usize> {
     match flag {
@@ -173,6 +177,7 @@ pub(crate) fn option_field(flag: &str) -> Option<usize> {
         "--repeat-penalty" => Some(14),
         "--reasoning-budget" => Some(15),
         "--spec-type" => Some(16),
+        "--device" | "-dev" => Some(17),
         _ => None,
     }
 }
@@ -213,6 +218,21 @@ fn speculative_types(value: &Option<String>) -> bool {
         let names: Vec<&str> = value.split(',').collect();
         names.iter().all(|name| SPECULATIVE_TYPES.contains(name))
             && (names.len() == 1 || !names.contains(&"none"))
+    })
+}
+/// llama.cpp device names such as `CUDA0` or `Vulkan1`, comma-separated, or `none` for the CPU.
+fn device_list(value: &Option<String>) -> bool {
+    value.as_deref().is_none_or(|value| {
+        let names: Vec<&str> = value.split(',').collect();
+        let named = |name: &&str| {
+            name.len() <= 32
+                && name.starts_with(|first: char| first.is_ascii_alphabetic())
+                && name.ends_with(|last: char| last.is_ascii_digit())
+                && name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        };
+        value == "none" || (names.len() <= 16 && names.iter().all(named))
     })
 }
 fn cache_type(value: &Option<String>) -> bool {
@@ -267,6 +287,12 @@ impl LaunchOptions {
                 "Temperature must be 0 to 100, top K 0 or more, top P and min P 0 to 1, repetition penalty 0 to 100, the reasoning budget -1 or more, and speculative decoding none or a comma-separated list of llama.cpp draft types.",
             ));
         }
+        if !device_list(&self.devices) {
+            return Err(Error::new(
+                "invalid_launch_options",
+                "Devices must be none or up to 16 comma-separated llama.cpp device names such as CUDA0 or Vulkan1.",
+            ));
+        }
         Ok(())
     }
 
@@ -291,6 +317,7 @@ impl LaunchOptions {
             14 => decimal(self.repeat_penalty),
             15 => self.reasoning_budget.map(|value| value.to_string()),
             16 => self.speculative.clone(),
+            17 => self.devices.clone(),
             _ => None,
         }
     }
@@ -330,6 +357,7 @@ impl LaunchOptions {
             14 => next.repeat_penalty = decimal(),
             15 => next.reasoning_budget = value.parse().ok(),
             16 => next.speculative = Some(value.to_owned()),
+            17 => next.devices = Some(value.to_owned()),
             _ => return,
         }
         if next.validate().is_err() {
@@ -356,6 +384,7 @@ impl LaunchOptions {
             14 => self.repeat_penalty.is_some(),
             15 => self.reasoning_budget.is_some(),
             16 => self.speculative.is_some(),
+            17 => self.devices.is_some(),
             _ => false,
         }
     }
@@ -375,6 +404,7 @@ impl LaunchOptions {
             14 => self.repeat_penalty = None,
             15 => self.reasoning_budget = None,
             16 => self.speculative = None,
+            17 => self.devices = None,
             _ => {}
         }
     }
@@ -401,7 +431,8 @@ impl LaunchOptions {
             min_p,
             repeat_penalty,
             reasoning_budget,
-            speculative
+            speculative,
+            devices
         );
     }
 
@@ -424,7 +455,7 @@ impl LaunchOptions {
             "batch_size": 2048, "ubatch_size": 512, "batch_threads": null, "flash_attention": "auto",
             "cache_type_k": "f16", "cache_type_v": "f16", "temperature": 0.8, "top_k": 40,
             "top_p": 0.95, "min_p": 0.05, "repeat_penalty": 1.0, "reasoning_budget": -1,
-            "speculative": "none",
+            "speculative": "none", "devices": null,
         })
     }
 
@@ -2375,6 +2406,35 @@ mod tests {
             serde_json::from_value::<LaunchOptions>(serde_json::json!({"flash_attention":"maybe"}))
                 .is_err()
         );
+        for devices in ["CUDA0", "CUDA0,Vulkan1", "none", "ROCm0,XDNA0"] {
+            assert!(
+                LaunchOptions {
+                    devices: Some(devices.into()),
+                    ..Default::default()
+                }
+                .validate()
+                .is_ok(),
+                "{devices}"
+            );
+        }
+        for devices in ["", "CUDA", "CUDA0,none", "CUDA0;x", "0CUDA"] {
+            assert!(
+                LaunchOptions {
+                    devices: Some(devices.into()),
+                    ..Default::default()
+                }
+                .validate()
+                .is_err(),
+                "{devices}"
+            );
+        }
+        let pinned = LaunchOptions {
+            devices: Some("CUDA1".into()),
+            ..Default::default()
+        }
+        .resolve(&["--device".into(), "CUDA0".into(), "--jinja".into()])
+        .unwrap();
+        assert_eq!(pinned.args, ["--device", "CUDA1", "--jinja"]);
     }
 
     #[test]

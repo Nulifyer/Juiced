@@ -12,7 +12,7 @@ use crate::{
     runtime_bundle::{BundleSpec, FileRole},
 };
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -41,6 +41,8 @@ pub struct FitQuery {
     pub gpu_layers: Option<u32>,
     pub kv_cache_type: Option<String>,
     pub parallel_slots: Option<u32>,
+    /// llama.cpp device names to estimate with; empty means every device the engine sees.
+    pub devices: Option<String>,
 }
 
 impl FitQuery {
@@ -49,6 +51,7 @@ impl FitQuery {
             || self.gpu_layers.is_some()
             || self.kv_cache_type.is_some()
             || self.parallel_slots.is_some()
+            || self.devices.is_some()
     }
 }
 
@@ -523,6 +526,66 @@ async fn run_fit_params(bundle: &BundleSpec, args: &[String]) -> Result<String, 
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
+/// One device a llama.cpp build can offload to, as its `--list-devices` names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BackendDevice {
+    pub name: String,
+    pub description: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Parses `--list-devices` output: `  CUDA0: NVIDIA GeForce RTX 5080 (15898 MiB, 13268 MiB free)`.
+pub(crate) fn parse_device_list(output: &str) -> Vec<BackendDevice> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.trim().split_once(": ")?;
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            let (description, memory) = rest.rsplit_once(" (")?;
+            let (total, free) = memory.strip_suffix(" MiB free)")?.split_once(" MiB, ")?;
+            let mib = |value: &str| value.trim().parse::<u64>().ok()?.checked_mul(1024 * 1024);
+            Some(BackendDevice {
+                name: name.to_owned(),
+                description: description.trim().to_owned(),
+                total_bytes: mib(total)?,
+                free_bytes: mib(free)?,
+            })
+        })
+        .take(64)
+        .collect()
+}
+
+type DeviceCache = Mutex<HashMap<PathBuf, (Instant, Vec<BackendDevice>)>>;
+
+fn device_cache() -> &'static DeviceCache {
+    static CACHE: OnceLock<DeviceCache> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The devices the bundle's llama.cpp build sees, with the memory free on each, cached briefly
+/// because every call starts the engine's tool.
+pub(crate) async fn backend_devices(
+    bundle: &BundleSpec,
+) -> Result<Vec<BackendDevice>, &'static str> {
+    const FRESH: Duration = Duration::from_secs(10);
+    if let Some((at, devices)) = device_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&bundle.root).cloned())
+        && at.elapsed() < FRESH
+    {
+        return Ok(devices);
+    }
+    let devices = parse_device_list(&run_fit_params(bundle, &["--list-devices".to_owned()]).await?);
+    if let Ok(mut cache) = device_cache().lock() {
+        cache.insert(bundle.root.clone(), (Instant::now(), devices.clone()));
+    }
+    Ok(devices)
+}
+
 fn path_text(path: &Path) -> Result<&str, &'static str> {
     path.to_str().ok_or("fit_params_path_encoding")
 }
@@ -605,6 +668,37 @@ pub(super) async fn placement_probe(
     Ok(placement)
 }
 
+/// Whether the launch's physical batch is Juiced's GPU default rather than one the operator or
+/// Tune chose, so placement may lower it.
+fn juiced_batch(spec: &ModelSpec, template: &[String], args: &[String]) -> bool {
+    let set =
+        |args: &[String]| memory::has_flag(args, "--ubatch-size") || memory::has_flag(args, "-ub");
+    !set(template) && !set(spec.current_tuning()) && set(args)
+}
+
+/// The placement for the planned launch. Juiced's larger GPU batch needs about 1.6 GiB more
+/// working memory; on a GPU too small for every layer that costs expert layers, which slowed
+/// chat by 13% on a 16 GB RTX 5080 for 18% faster prompts, so the launch keeps llama.cpp's 512.
+pub(super) async fn fitted_placement(
+    bundle: &BundleSpec,
+    model: &ProbeModel,
+    launch_args: &[String],
+    companion_bytes: u64,
+    layers: Option<u64>,
+    juiced_batch: bool,
+) -> Result<memory::FitPlacement, &'static str> {
+    let placement = placement_probe(bundle, model, launch_args, companion_bytes).await?;
+    if !juiced_batch || placement.fits(layers) {
+        return Ok(placement);
+    }
+    const ENGINE_UBATCH: u32 = 512;
+    let mut smaller = crate::launch_provenance::without(launch_args, &["-ub", "--ubatch-size"]);
+    smaller.extend(["--ubatch-size".to_owned(), ENGINE_UBATCH.to_string()]);
+    let mut lowered = placement_probe(bundle, model, &smaller, companion_bytes).await?;
+    lowered.ubatch = Some(ENGINE_UBATCH);
+    Ok(lowered)
+}
+
 /// Why the computed placement does not apply, or the inputs `llama-fit-params` needs.
 pub(super) enum PlacementPlan {
     Skip(Placement),
@@ -612,6 +706,7 @@ pub(super) enum PlacementPlan {
         args: Vec<String>,
         layers: Option<u64>,
         companion_bytes: u64,
+        juiced_batch: bool,
     },
 }
 
@@ -696,6 +791,7 @@ pub(super) fn placement_plan(
     let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
     PlacementPlan::Probe {
         companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan),
+        juiced_batch: juiced_batch(spec, template.arguments(), &args),
         args,
         layers: read.1.engine_layers(),
     }
@@ -781,16 +877,19 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
                 args,
                 layers,
                 companion_bytes,
+                juiced_batch,
             },
             Some(bundle),
         ) => placement_outcome(
             match ProbeModel::of(spec, worker) {
                 Ok(model) => {
-                    placement_probe(
+                    fitted_placement(
                         bundle,
                         &model,
                         &with_member_paths(spec, worker, &args),
                         companion_bytes,
+                        layers,
+                        juiced_batch,
                     )
                     .await
                 }
@@ -863,6 +962,25 @@ impl Manager {
         )
     }
 
+    /// The devices the model's llama.cpp build can offload to, for choosing where it runs.
+    pub async fn model_devices(&self, id: &str) -> Result<Value, ApiError> {
+        let worker = self.worker(id)?;
+        self.ensure_registered(&worker)?;
+        let spec = &worker.spec;
+        let listed = match spec.execution_profile.runtime_bundle() {
+            Some(bundle) if spec.execution_profile.adapter.llama_server() => {
+                backend_devices(bundle).await
+            }
+            _ => Err("devices_unsupported"),
+        };
+        Ok(match listed {
+            Ok(devices) => json!({"schema_version": 1, "model": id, "devices": devices}),
+            Err(code) => {
+                json!({"schema_version": 1, "model": id, "devices": [], "unavailable": code})
+            }
+        })
+    }
+
     pub async fn model_fit(&self, id: &str, query: FitQuery) -> Result<Value, ApiError> {
         let worker = self.worker(id)?;
         let revision = worker.state.lock().await.revision;
@@ -899,6 +1017,11 @@ impl Manager {
             context_tokens: query.context_tokens.or(saved.context_tokens),
             gpu_layers: query.gpu_layers.or(saved.gpu_layers),
             parallel_slots: query.parallel_slots.or(saved.parallel_slots),
+            devices: match query.devices.as_deref() {
+                Some("") => None,
+                Some(devices) => Some(devices.to_owned()),
+                None => saved.devices.clone(),
+            },
             ..saved
         };
         let resolved = draft
@@ -951,14 +1074,23 @@ impl Manager {
         ) {
             _ if query.gpu_layers.is_some() => Placement::NotApplicable,
             (PlacementPlan::Skip(placement), _) => placement,
-            (PlacementPlan::Probe { layers, .. }, Some(bundle)) => placement_outcome(
+            (
+                PlacementPlan::Probe {
+                    layers,
+                    juiced_batch,
+                    ..
+                },
+                Some(bundle),
+            ) => placement_outcome(
                 match &model {
                     Ok(model) => {
-                        placement_probe(
+                        fitted_placement(
                             bundle,
                             model,
                             &with_member_paths(spec, Some(&worker), &args),
                             margin,
+                            layers,
+                            juiced_batch,
                         )
                         .await
                     }
@@ -1489,6 +1621,19 @@ impl Manager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn device_lists_read_names_descriptions_and_memory() {
+        let devices = super::parse_device_list(
+            "ggml_cuda_init: found 1 CUDA devices\nAvailable devices:\n  CUDA0: NVIDIA GeForce RTX 5080 (15898 MiB, 13268 MiB free)\n  Vulkan1: AMD Radeon (gfx1150) (73728 MiB, 70000 MiB free)\n  junk line\n",
+        );
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].name, "CUDA0");
+        assert_eq!(devices[0].description, "NVIDIA GeForce RTX 5080");
+        assert_eq!(devices[0].free_bytes, 13268 * 1024 * 1024);
+        assert_eq!(devices[1].description, "AMD Radeon (gfx1150)");
+        assert!(super::parse_device_list("Available devices:\n").is_empty());
+    }
+
     use super::*;
 
     #[test]

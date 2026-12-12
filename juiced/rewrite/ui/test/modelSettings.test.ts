@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { conflict, draftToggle, drafts, speedState, enginePatch, engineDraft, fallback, imageFields, joinArgs, sameTuned, splitArgs, tunedDraft, tunedOptions } from "../src/modelSettings";
+import { chosenDevices, conflict, draftToggle, parseDevices, drafts, speedState, enginePatch, engineDraft, fallback, imageFields, joinArgs, sameTuned, splitArgs, tunedDraft, tunedOptions } from "../src/modelSettings";
 import { encodeWav, isSpeechWav, SPEECH_RATE } from "../src/audio16k";
 import { parseUpdates, sortModels } from "../src/Models";
 import { engineGroups, parseEngines } from "../src/engines";
@@ -70,6 +70,16 @@ describe("typed model settings", () => {
     expect(draftToggle(overridden, true)).toBe("draft-mtp");
     expect(draftToggle(overridden, false)).toBe("");
     expect(speedState(base, {}, {}, { speculative: "none" }).kind).toBeNull();
+  });
+  test("a device choice saves only the devices kept, or nothing when all are", () => {
+    const devices = parseDevices({ devices: [{ name: "CUDA0", description: "RTX 5080", total_bytes: 16, free_bytes: 13 }, { name: "CUDA1", description: "RTX 3090", total_bytes: 24, free_bytes: 20 }, { name: 7 }] });
+    expect(devices.map((device) => device.name)).toEqual(["CUDA0", "CUDA1"]);
+    expect(chosenDevices(devices, ["CUDA1", "CUDA0"])).toBe("");
+    expect(chosenDevices(devices, ["CUDA1"])).toBe("CUDA1");
+    expect(chosenDevices(devices, ["CUDA1", "Vulkan9"])).toBe("CUDA1");
+    const base = tunedDraft({}, []);
+    expect(tunedOptions({ ...base, devices: "CUDA0,CUDA1" }).devices).toBe("CUDA0,CUDA1");
+    expect(() => tunedOptions({ ...base, devices: "CUDA0;rm" })).toThrow("device names");
   });
   test("image defaults send only changed keys and null to clear", () => {
     const saved = engineDraft(imageFields, { steps: 8, width: 1024, height: 1024, sampling_method: "euler", seed: null });

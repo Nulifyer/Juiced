@@ -65,6 +65,37 @@ test("typed generation, runtime and extra arguments save to the model profile", 
   }
 });
 
+test("a model with several devices can be kept on one of them", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.devices-${project()}`;
+  const path = `/v1/models/${encodeURIComponent(id)}/options`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", options: { context_tokens: 1024 }, command: fixture.command, args: [...fixture.args, "--ctx-size", "1024"] });
+  await page.route(`**/models/${encodeURIComponent(id)}/devices`, (route) => route.fulfill({ json: { schema_version: 1, model: id, devices: [
+    { name: "CUDA0", description: "NVIDIA GeForce RTX 5080", total_bytes: 16 * 2 ** 30, free_bytes: 13 * 2 ** 30 },
+    { name: "CUDA1", description: "NVIDIA GeForce RTX 3090", total_bytes: 24 * 2 ** 30, free_bytes: 22 * 2 ** 30 },
+  ] } }));
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const panel = inspector.getByRole("region", { name: "Context and launch profile" });
+    const picker = panel.getByRole("group", { name: "Devices" });
+    const second = picker.getByRole("checkbox", { name: /CUDA1/ });
+    await expect(second).toBeChecked();
+    await second.uncheck();
+    await expect(picker.getByRole("checkbox", { name: /CUDA0/ })).toBeDisabled();
+    await panel.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
+    expect((await service.json<{ saved: Record<string, unknown> }>(path)).saved.devices).toBe("CUDA0");
+    await panel.getByRole("radiogroup", { name: "Run on" }).getByRole("radio", { name: "CPU only" }).click();
+    await expect(picker).toHaveCount(0);
+  } finally {
+    await service.remove(id);
+  }
+});
+
 test("the launch command names where each argument came from", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

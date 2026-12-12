@@ -924,7 +924,18 @@ bytes of the drafter, the adapter and, unless `vision` is off, the projector.
 It passes a `--ple` table at its stored path and leaves out the launch's own `-ot`
 patterns, which `llama-fit-params` refuses when it places layers.
 `GET /v1/models/{model}/fit` returns the same `placement` and estimates memory
-with it.
+with it. Its `devices` lists each device's `model_bytes`, `context_bytes` and
+`compute_bytes` as `llama-fit-params` reports them. The query takes
+`context_tokens`, `gpu_layers`, `kv_cache_type`, `parallel_slots` and `devices`
+to estimate a draft before saving it; an empty `devices` means every device.
+
+`GET /v1/models/{model}/devices` lists the devices the model's llama.cpp build
+can offload to, from its `--list-devices`: `name` (such as `CUDA0` or
+`Vulkan1`), `description`, `total_bytes` and `free_bytes`. Juiced caches the
+list for 10 seconds. A model on another engine, or a build without
+`llama-fit-params`, returns an empty `devices` with an `unavailable` code. Save
+a model's choice as the `devices` launch option, which Juiced passes as
+`--device`; the placement above then fits the model on those devices only.
 
 `card` is `null` unless the model runs on llama-server and its Hugging Face
 repository is known. Otherwise it is the

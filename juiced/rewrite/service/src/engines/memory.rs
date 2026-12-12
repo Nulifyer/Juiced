@@ -776,6 +776,10 @@ pub struct FitPlacement {
     pub gpu_layers: i64,
     pub tensor_split: Option<String>,
     pub overrides: Vec<String>,
+    /// llama.cpp's own physical batch, when Juiced's larger GPU default would have moved
+    /// expert layers off the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ubatch: Option<u32>,
 }
 
 impl FitPlacement {
@@ -799,6 +803,7 @@ pub fn parse_fit_placement(output: &str) -> Option<FitPlacement> {
         gpu_layers: 0,
         tensor_split: None,
         overrides: Vec::new(),
+        ubatch: None,
     };
     let (mut context, mut layers) = (false, false);
     let mut position = 0;
@@ -1032,7 +1037,7 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
 
 /// Measured on a Radeon 890M with 5 busy slots: prompts read 11% faster than at llama.cpp's 512,
 /// and other requests paused no longer, because the logical batch (2048) bounds each step.
-const GPU_UBATCH: u32 = 2048;
+pub(crate) const GPU_UBATCH: u32 = 2048;
 
 /// What Juiced adds to a llama.cpp launch that leaves these choices unset.
 #[derive(Clone, Debug, PartialEq, Eq)]

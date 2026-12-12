@@ -3,7 +3,7 @@ import type { Client } from "./api";
 import { bytes, bytesPair, type Model } from "./domain";
 import type { Mutate } from "./Models";
 import { launchDraft, editedLaunchOptions, parseModelContext, parseModelOptions, sameDraft, servingContext, type LaunchDraft, type ModelOptions } from "./profiles";
-import { asrFields, draftToggle, engineDraft, enginePatch, fallback, imageFields, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
+import { asrFields, chosenDevices, draftToggle, parseDevices, engineDraft, enginePatch, fallback, imageFields, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type BackendDevice, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
 import { appliedKey, argument, changedSince, parseModelDefaults, parseTune, sourceLabels, type ModelDefaults, type TuneView } from "./modelDefaults";
 import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
@@ -16,8 +16,9 @@ const emptyDraft: LaunchDraft = { context: "", threads: "", gpu: "", slots: "" }
 const emptyTuned = tunedDraft({}, []);
 const tokens = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
 
+type DeviceFit = { device: string; bytes: number };
 type Breakdown = { weights_bytes: number; context_bytes: number; compute_bytes: number; projector_bytes: number; draft_bytes: number; other_bytes: number };
-export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; largest_slots_that_fit: number | null; streams: number; trained_context: number | null; breakdown: Breakdown; warnings: string[] };
+export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; largest_slots_that_fit: number | null; streams: number; trained_context: number | null; breakdown: Breakdown; devices: DeviceFit[]; warnings: string[] };
 type Field = { saved: unknown; launched: unknown; effective: unknown; source: string; restart_needed: boolean };
 type Extras = { fields: Record<string, Field> | null; mtp: { acceptance_rate: number | null; accepted_per_draft: number | null } | null; defaults: ModelDefaults | null; companions: Companions | null };
 
@@ -31,6 +32,7 @@ export function parseFit(value: unknown): Fit {
     source: typeof body.source === "string" ? body.source : "estimate", total_bytes: number(body.total_bytes)!, budget_bytes: number(body.budget_bytes)!, available_bytes: number(body.available_bytes) ?? 0,
     fits: body.fits === true, loaded: body.loaded === true, largest_context_that_fits: number(body.largest_context_that_fits), largest_slots_that_fit: number(body.largest_slots_that_fit), streams: record(body.plan).kv_unified === true ? 1 : Math.max(1, number(record(body.plan).slots) ?? 1), trained_context: number(body.trained_context),
     breakdown: { weights_bytes: part("weights_bytes"), context_bytes: part("context_bytes"), compute_bytes: part("compute_bytes"), projector_bytes: part("projector_bytes"), draft_bytes: part("draft_bytes"), other_bytes: part("other_bytes") },
+    devices: (Array.isArray(body.devices) ? body.devices : []).flatMap((item) => { const device = record(item); const size = (key: string) => number(device[key]) ?? 0; return typeof device.device === "string" ? [{ device: device.device, bytes: size("model_bytes") + size("context_bytes") + size("compute_bytes") }] : []; }),
     warnings: (Array.isArray(body.warnings) ? body.warnings : []).map((item) => typeof item === "string" ? item : typeof record(item).message === "string" ? record(item).message as string : "").filter(Boolean).slice(0, 8),
   };
 }
@@ -56,6 +58,7 @@ export function MemoryBar({ fit }: { fit: Fit }) {
     <div className="memory-bar" role="img" aria-label={`${bytes(fit.total_bytes)} of ${bytes(fit.available_bytes)} available`}>{parts.filter(([, value]) => value > 0).map(([label, value, tone]) => <span key={label} className={`memory-part ${tone}`} style={{ width: `${Math.min(100, value / room * 100)}%` }} title={`${label} ${bytes(value)}`} />)}</div>
     <div className="memory-legend">
       {parts.filter(([, value]) => value > 0).map(([label, value, tone]) => <span key={label}><i className={`memory-dot ${tone}`} />{label} {bytes(value)}</span>)}
+      {fit.devices.length > 1 && <span className="memory-devices">Per device: {fit.devices.map((device) => `${device.device} ${bytes(device.bytes)}`).join(" · ")}</span>}
       <span className={`memory-total ${fit.fits ? "" : "over"}`} title={fit.source === "reservation" ? "Reserved now" : "Estimated"}>{bytesPair(fit.total_bytes, fit.available_bytes, " of ")}{fit.fits ? "" : " · doesn't fit"}</span>
     </div>
   </div>;
@@ -80,6 +83,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const imported = view?.options_authority === "native-settings";
   const reload = model.loaded && !imported;
   const llama = view?.provider === "llama-cpp";
+  const listed = useResource(client, `models/${encodeURIComponent(model.id)}/devices`, parseDevices, 0, false, llama && !imported);
   const editable = llama && (!model.loaded || reload) && model.state !== "loading" && model.active_requests === 0;
   const blocked = !editable || !online || busy || policyDirty || settingsDirty || !!options.error || !view || pendingSave !== null;
   const accept = (fresh: ModelOptions) => { const value = launchDraft(fresh.saved); setDraft(value); setSaved(value); const values = tunedDraft(fresh.saved, fresh.extra_args ?? []); setTuned(values); setTunedSaved(values); revision.current = fresh.revision; };
@@ -89,9 +93,9 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   }, [view, dirty, pendingSave]);
   useEffect(() => {
     if (last.current.revision !== model.revision) { void options.reload(); void extras.reload(); void context.reload(); }
-    else if (last.current.state !== model.state) { void context.reload(); void extras.reload(); }
+    else if (last.current.state !== model.state) { void context.reload(); void extras.reload(); if (llama && !imported) void listed.reload(); }
     last.current = { revision: model.revision, state: model.state };
-  }, [model.revision, model.state, options.reload, extras.reload, context.reload]);
+  }, [model.revision, model.state, options.reload, extras.reload, context.reload, listed.reload, llama, imported]);
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams();
@@ -99,11 +103,12 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     if (/^\d+$/.test(draft.gpu.trim())) query.set("gpu_layers", draft.gpu.trim());
     if (/^\d+$/.test(draft.slots?.trim() ?? "") && Number(draft.slots) > 0) query.set("parallel_slots", draft.slots!.trim());
     if (tuned.cache_type_k && tuned.cache_type_k === tuned.cache_type_v) query.set("kv_cache_type", tuned.cache_type_k);
+    if (tuned.devices !== tunedSaved.devices && draft.gpu.trim() !== "0") query.set("devices", tuned.devices.trim());
     const timer = setTimeout(() => {
       client.request(`models/${encodeURIComponent(model.id)}/fit${query.size ? `?${query}` : ""}`, undefined, controller.signal).then((value) => setFit(parseFit(value))).catch(() => { if (!controller.signal.aborted) setFit(null); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, model.id, model.revision, model.loaded, draft.context, draft.gpu, draft.slots, tuned.cache_type_k, tuned.cache_type_v]);
+  }, [client, model.id, model.revision, model.loaded, draft.context, draft.gpu, draft.slots, tuned.cache_type_k, tuned.cache_type_v, tuned.devices, tunedSaved.devices]);
   async function save() {
     if (!view || revision.current === null) return;
     setValidationError("");
@@ -159,6 +164,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {!imported && <div className="setting-line slots-line"><label className="field-label" htmlFor="profile-slots">Slots</label><input id="profile-slots" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value, context: resized(event.target.value) })} />{slotRoom !== null && <span className="field-help">{slotRoom === 0 ? "None fit at this context" : `Up to ${slotRoom} fit at this context`}</span>}<HelpTip label="Slots">Requests the model serves at once, each with its own context. More requests wait up to 5 minutes for a free slot.</HelpTip></div>}
       {llama && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
         <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
+      {llama && !imported && draft.gpu.trim() !== "0" && ((listed.data?.length ?? 0) > 1 || tuned.devices.trim() !== "") && <DevicePicker devices={listed.data ?? []} value={tuned.devices} disabled={blocked} onChange={(devices) => setTuned({ ...tuned, devices })} />}
       {speed && <SpeedGroup draft={tuned} onChange={setTuned} speed={speed} acceptance={mtp ? extras.data?.mtp?.acceptance_rate ?? null : null} disabled={blocked} />}
       {imported && mtp && <p className="setting-status"><strong>Multi-token prediction</strong> on{extras.data?.mtp?.acceptance_rate != null ? ` · ${Math.round(extras.data.mtp.acceptance_rate * 100)}% of drafts accepted` : ""}</p>}
       {!advanced && fields?.thinking && fields.thinking.effective !== null && fields.thinking.effective !== undefined && fields.thinking.effective !== "auto" && <p className="setting-status"><strong>Thinking</strong> {show(fields.thinking.effective)}</p>}
@@ -194,6 +200,20 @@ function TunedInput({ field, draft, onChange, view, juiced, disabled, tip = true
       ? <select id={id} value={draft[field.key]} disabled={disabled} onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })}><option value="">{empty}</option>{field.choices!.map((choice) => <option key={choice} value={choice}>{choice}</option>)}</select>
       : <input id={id} inputMode={field.kind === "decimal" ? "decimal" : "numeric"} value={draft[field.key]} disabled={disabled} placeholder={empty} onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })} />}
   </div>;
+}
+
+function DevicePicker({ devices, value, disabled, onChange }: { devices: BackendDevice[]; value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const saved = value.trim();
+  const named = saved && saved !== "none" ? saved.split(",").map((name) => name.trim()) : [];
+  const known = saved ? named.filter((name) => devices.some((device) => device.name === name)) : devices.map((device) => device.name);
+  const missing = named.filter((name) => !devices.some((device) => device.name === name));
+  const reset = <button type="button" className="link-button" onClick={() => onChange("")}>Use every device</button>;
+  return <fieldset className="setting-group device-picker" disabled={disabled} aria-label="Devices"><legend className="group-title"><span>Devices</span><HelpTip label="Devices">Where the model's weights and context go. With several devices, llama.cpp splits the model across the ones chosen, by their free memory. Uncheck a device to leave it free for other models. Changes apply when the engine next starts.</HelpTip></legend>
+    {saved === "none" ? <p className="field-help">Saved to use no device, so it runs on the CPU. {reset}</p>
+      : devices.length > 1 && devices.map((device) => { const on = known.includes(device.name); const last = on && known.length === 1; return <label key={device.name} className="device-option"><input type="checkbox" checked={on} disabled={last} aria-describedby={last ? "devices-last" : undefined} onChange={() => onChange(chosenDevices(devices, on ? known.filter((name) => name !== device.name) : [...known, device.name]))} /><span><strong>{device.name}</strong> {device.description}</span><span className="field-help">{bytes(device.free_bytes)} free of {bytes(device.total_bytes)}</span></label>; })}
+    {saved !== "none" && devices.length > 1 && known.length === 1 && <p id="devices-last" className="field-help">At least one device stays chosen. For no GPU, set Run on to CPU only.</p>}
+    {missing.length > 0 && <p role="status" className="inline-warning">{missing.length === 1 ? `${missing[0]} is` : `${missing.join(" and ")} are`} saved for this model but not on this machine now, so the engine won't start. Your next change here removes {missing.length === 1 ? "it" : "them"}, or {reset}</p>}
+  </fieldset>;
 }
 
 function SpeedGroup({ draft, onChange, speed, acceptance, disabled }: { draft: TunedDraft; onChange: (draft: TunedDraft) => void; speed: Speed; acceptance: number | null; disabled: boolean }) {
@@ -248,6 +268,7 @@ function JuicedDefaults({ model, client, defaults, revision, disabled, mutate }:
   const startTune = async () => {
     try { setTune(parseTune(await client.request<unknown>(tunePath, {}))); } catch (error) { notify(error instanceof Error ? error.message : "Tune could not start.", "error"); }
   };
+  const together = tune.candidates.some((candidate) => candidate.speed.together_tps !== null);
   const tuned = defaults.tunedStale || defaults.tunedTrial || defaults.entries.some((entry) => entry.source === "tuned");
   const clearTuned = () => void mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision, clear_tuned: true, ...(model.loaded ? { apply: "reload" } : {}) }, `Cleared the tuned settings for ${model.id}.`);
   const shown = defaults.entries.filter((entry) => entry.source !== "juiced" && entry.state !== "shadowed");
@@ -264,9 +285,9 @@ function JuicedDefaults({ model, client, defaults, revision, disabled, mutate }:
     {defaults.tunedStale && tune.state !== "running" && <p className="field-help">Tune results are from another engine version and aren't used. Tune again.</p>}
     {tune.state === "running" && <p className="field-help" role="status">Tuning: {tune.step ?? "starting"}…</p>}
     {tune.state === "failed" && tune.error && <p className="inline-error">{tune.error}</p>}
-    {tune.candidates.length > 0 && <div className="data-table tune-table" role="table" aria-label="Tune measurements"><div className="data-head" role="row"><span role="columnheader">Tried</span><span role="columnheader" className="numeric">Prompt</span><span role="columnheader" className="numeric">Chat</span><span role="columnheader" className="numeric">Rewrite</span></div>
-      {tune.candidates.map((candidate) => <div className="data-row" role="row" key={candidate.label}><span role="cell">{candidate.label}{candidate.wrong.length > 0 && <span className="tune-wrong">Wrong {candidate.wrong.join(", ")}</span>}</span><span role="cell" className="numeric">{Math.round(candidate.speed.prefill_tps)}</span><span role="cell" className="numeric">{candidate.speed.decode_tps.toFixed(1)}</span><span role="cell" className="numeric">{candidate.speed.rewrite_tps.toFixed(1)}</span></div>)}</div>}
-    <div className="action-row"><Button disabled={disabled || tune.state === "running" || model.policy === "disabled" || !defaults.enabled} onClick={() => void startTune()}>{tune.state === "running" ? "Tuning…" : "Tune for this machine"}</Button>{tuned && <Button variant="ghost" disabled={disabled || tune.state === "running"} onClick={clearTuned}>Clear tuned</Button>}<HelpTip label="Tune">Tries a larger prompt batch, flash attention and speculative decoding on this machine, measuring prompt, chat and code-rewrite speed (tokens per second). It keeps a change only when it is clearly faster and still answers its test questions correctly, and never changes your saved settings. Takes a few minutes and reloads the model several times.</HelpTip></div>
+    {tune.candidates.length > 0 && <div className={`data-table tune-table${together ? " with-together" : ""}`} role="table" aria-label="Tune measurements"><div className="data-head" role="row"><span role="columnheader">Tried</span><span role="columnheader" className="numeric">Prompt</span><span role="columnheader" className="numeric">Chat</span><span role="columnheader" className="numeric">Rewrite</span>{together && <span role="columnheader" className="numeric" aria-label="All slots: chat tokens per second added up across every slot busy at once">All slots</span>}</div>
+      {tune.candidates.map((candidate) => <div className="data-row" role="row" key={candidate.label}><span role="cell">{candidate.label}{candidate.wrong.length > 0 && <span className="tune-wrong">Wrong {candidate.wrong.join(", ")}</span>}</span><span role="cell" className="numeric">{Math.round(candidate.speed.prefill_tps)}</span><span role="cell" className="numeric">{candidate.speed.decode_tps.toFixed(1)}</span><span role="cell" className="numeric">{candidate.speed.rewrite_tps.toFixed(1)}</span>{together && <span role="cell" className="numeric">{candidate.speed.together_tps?.toFixed(1) ?? "—"}</span>}</div>)}</div>}
+    <div className="action-row"><Button disabled={disabled || tune.state === "running" || model.policy === "disabled" || !defaults.enabled} onClick={() => void startTune()}>{tune.state === "running" ? "Tuning…" : "Tune for this machine"}</Button>{tuned && <Button variant="ghost" disabled={disabled || tune.state === "running"} onClick={clearTuned}>Clear tuned</Button>}<HelpTip label="Tune">Tries a larger prompt batch, flash attention and speculative decoding on this machine, measuring prompt, chat and code-rewrite speed (tokens per second) and, with more than one slot, chat speed with every slot busy. It keeps a change only when it is clearly faster, doesn't slow busy slots, and still answers its test questions correctly, and never changes your saved settings. Takes a few minutes and reloads the model several times.</HelpTip></div>
   </div>;
 }
 

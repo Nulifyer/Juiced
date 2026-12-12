@@ -101,6 +101,15 @@ pub fn apply(root: Option<&Path>, arguments: &mut Vec<String>) -> Result<Launch,
     let Some(root) = root else {
         return Ok(Launch::default());
     };
+    if arguments
+        .iter()
+        .any(|argument| ["--device", "-dev"].contains(&argument.split('=').next().unwrap_or("")))
+    {
+        return Err(Error {
+            code: "hybrid_devices_fixed",
+            message: "Hybrid NPU launches use the NPU and the GPU together; clear Devices to run this model.",
+        });
+    }
     let path = |relative: &str| root.join(relative).to_string_lossy().into_owned();
     let library_path = ["rocm/lib", "xrt/lib/x86_64-linux-gnu", "xrt/lib", ""]
         .map(path)
@@ -220,6 +229,14 @@ mod tests {
         assert_eq!(launch.prefix[1], "XDNA0,ROCm1");
         assert_eq!(value(&launch, "GGML_XDNA_MAX_COPY_GB"), "3.000000");
         assert_eq!(value(&launch, "GGML_XDNA_MIN_BATCH"), "4096");
+        for pinned in [&["--device", "ROCm0"][..], &["-dev=Vulkan0"]] {
+            let mut arguments = strings(pinned);
+            assert_eq!(
+                apply(Some(root), &mut arguments).unwrap_err().code,
+                "hybrid_devices_fixed"
+            );
+            assert!(apply(None, &mut strings(pinned)).is_ok());
+        }
     }
 
     #[test]

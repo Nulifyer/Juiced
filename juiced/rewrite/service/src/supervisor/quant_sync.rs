@@ -60,7 +60,10 @@ impl SyncField {
         match self {
             Self::ContextTokens => part.context_tokens = options.context_tokens,
             Self::Threads => part.threads = options.threads,
-            Self::GpuLayers => part.gpu_layers = options.gpu_layers,
+            Self::GpuLayers => {
+                part.gpu_layers = options.gpu_layers;
+                part.devices = options.devices.clone();
+            }
             Self::ParallelSlots => part.parallel_slots = options.parallel_slots,
             Self::Batching => {
                 part.batch_size = options.batch_size;
@@ -101,7 +104,10 @@ impl SyncField {
         let reset = |options: &mut LaunchOptions| match self {
             Self::ContextTokens => options.context_tokens = None,
             Self::Threads => options.threads = None,
-            Self::GpuLayers => options.gpu_layers = None,
+            Self::GpuLayers => {
+                options.gpu_layers = None;
+                options.devices = None;
+            }
             Self::ParallelSlots => options.parallel_slots = None,
             Self::Batching => {
                 options.batch_size = None;

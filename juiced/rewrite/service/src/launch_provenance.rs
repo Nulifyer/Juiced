@@ -586,6 +586,16 @@ impl Placement {
                 "The context llama-fit-params left room for with this placement.",
             );
         }
+        if let Some(ubatch) = placement.ubatch {
+            *args = without(args, &["-ub", "--ubatch-size"]);
+            args.extend(["--ubatch-size".to_owned(), ubatch.to_string()]);
+            provenance.replace(
+                "--ubatch-size",
+                Some(ubatch.to_string()),
+                Source::Hardware,
+                "Juiced's larger GPU prompt batch would have moved expert layers off the GPU, so the launch keeps llama.cpp's smaller batch and more weights on the GPU.",
+            );
+        }
         args.extend(["-ngl".to_owned(), placement.gpu_layers.to_string()]);
         provenance.replace(
             "-ngl",

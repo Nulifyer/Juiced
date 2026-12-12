@@ -14,7 +14,7 @@ export type SkippedField = { field: SyncField; reason: string; value?: number; l
 export type SyncResult = { model: string; outcome: "updated" | "unchanged" | "skipped" | "reload_failed"; reason: string | null; copied: SyncField[]; skipped_fields: SkippedField[]; restarted: boolean; restored_revision?: number | null };
 export type SyncReply = { generation: number | null; results: SyncResult[] };
 
-const fieldNames: Record<SyncField, string> = { context_tokens: "context", threads: "threads", gpu_layers: "GPU layers", parallel_slots: "slots", batching: "batching and speculative decoding", attention: "attention and KV cache", sampling: "generation defaults", extra_args: "extra arguments" };
+const fieldNames: Record<SyncField, string> = { context_tokens: "context", threads: "threads", gpu_layers: "GPU layers and devices", parallel_slots: "slots", batching: "batching and speculative decoding", attention: "attention and KV cache", sampling: "generation defaults", extra_args: "extra arguments" };
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const field = (value: unknown): value is SyncField => typeof value === "string" && value in fieldNames;

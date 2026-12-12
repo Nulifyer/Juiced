@@ -1,5 +1,5 @@
-export type TunedKey = "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "reasoning_budget" | "batch_threads" | "batch_size" | "ubatch_size" | "flash_attention" | "cache_type_k" | "cache_type_v" | "speculative";
-export type Field = { key: TunedKey; label: string; help: string; kind: "count" | "signed" | "decimal" | "choice"; min: number; max: number; step?: number; choices?: string[]; section: "generation" | "speed" | "runtime" };
+export type TunedKey = "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "reasoning_budget" | "batch_threads" | "batch_size" | "ubatch_size" | "flash_attention" | "cache_type_k" | "cache_type_v" | "speculative" | "devices";
+export type Field = { key: TunedKey; label: string; help: string; kind: "count" | "signed" | "decimal" | "choice" | "list"; min: number; max: number; step?: number; choices?: string[]; section: "generation" | "speed" | "runtime" | "placement" };
 export type TunedDraft = Record<TunedKey, string> & { extra: string };
 export type TunedOptions = Record<TunedKey, number | string | null>;
 
@@ -19,6 +19,7 @@ export const tunedFields: Field[] = [
   { key: "cache_type_k", label: "K cache", help: "Precision of the key cache. Quantized caches use less memory and may lower quality.", kind: "choice", min: 0, max: 0, choices: cacheTypes, section: "runtime" },
   { key: "cache_type_v", label: "V cache", help: "Precision of the value cache. Quantized V caches need flash attention.", kind: "choice", min: 0, max: 0, choices: cacheTypes, section: "runtime" },
   { key: "speculative", label: "Draft method", help: "How speculative decoding drafts tokens ahead. none turns it off; empty uses the model's MTP head or attached drafter when it has one.", kind: "choice", min: 0, max: 0, choices: speculativeTypes, section: "runtime" },
+  { key: "devices", label: "Devices", help: "The llama.cpp devices the model may use, such as CUDA0 or Vulkan1. Empty uses every device.", kind: "list", min: 0, max: 0, section: "placement" },
 ];
 const keys = tunedFields.map((field) => field.key);
 
@@ -50,6 +51,10 @@ export function tunedOptions(draft: TunedDraft): TunedOptions {
   return Object.fromEntries(tunedFields.map((field) => {
     const value = draft[field.key].trim();
     if (!value) return [field.key, null];
+    if (field.kind === "list") {
+      if (!/^(none|[A-Za-z]\w*\d(,[A-Za-z]\w*\d)*)$/.test(value)) throw new Error(`${field.label} must be device names such as CUDA0, separated by commas.`);
+      return [field.key, value];
+    }
     if (field.kind === "choice") {
       if (!field.choices!.includes(value)) throw new Error(`${field.label} must be one of ${field.choices!.join(", ")}.`);
       return [field.key, value];
@@ -67,7 +72,7 @@ export function tunedOptions(draft: TunedDraft): TunedOptions {
 /** The llama.cpp flags each setting writes; Juiced's launch defaults name the flag they set. */
 const flags: Record<TunedKey, string[]> = {
   temperature: ["--temp", "--temperature"], top_p: ["--top-p"], top_k: ["--top-k"], min_p: ["--min-p"], repeat_penalty: ["--repeat-penalty"], reasoning_budget: ["--reasoning-budget"],
-  batch_threads: ["--threads-batch", "-tb"], batch_size: ["--batch-size", "-b"], ubatch_size: ["--ubatch-size", "-ub"], flash_attention: ["--flash-attn", "-fa"], cache_type_k: ["--cache-type-k", "-ctk"], cache_type_v: ["--cache-type-v", "-ctv"], speculative: ["--spec-type"],
+  batch_threads: ["--threads-batch", "-tb"], batch_size: ["--batch-size", "-b"], ubatch_size: ["--ubatch-size", "-ub"], flash_attention: ["--flash-attn", "-fa"], cache_type_k: ["--cache-type-k", "-ctk"], cache_type_v: ["--cache-type-v", "-ctv"], speculative: ["--spec-type"], devices: ["--device", "-dev"],
 };
 type Applied = { flag: string; value: string | null; state: string; source: string };
 const appliedNames: Record<string, string> = { juiced: "Juiced", family: "model family", "model-file": "model file", repo: "model repository", recipe: "tested recipe", tuned: "measured here" };
@@ -119,6 +124,21 @@ export function speedState(draft: TunedDraft, effective: unknown, saved: unknown
 export function draftToggle(speed: Speed, on: boolean): string {
   if (on) return speed.draftsByDefault ? "" : speed.kind ?? "draft-mtp";
   return speed.draftsByDefault ? "none" : "";
+}
+
+export type BackendDevice = { name: string; description: string; total_bytes: number; free_bytes: number };
+export function parseDevices(value: unknown): BackendDevice[] {
+  const list = record(value).devices;
+  return (Array.isArray(list) ? list : []).flatMap((item) => {
+    const device = record(item);
+    return typeof device.name === "string" && typeof device.description === "string" && typeof device.total_bytes === "number" && typeof device.free_bytes === "number" ? [device as BackendDevice] : [];
+  });
+}
+
+/** The device list a selection saves: empty when every device is chosen. */
+export function chosenDevices(all: readonly BackendDevice[], picked: readonly string[]): string {
+  const kept = all.map((device) => device.name).filter((name) => picked.includes(name));
+  return kept.length === all.length ? "" : kept.join(",");
 }
 
 /** Whether the model drafts tokens by default, from an MTP head, an attached drafter or a recipe. */

@@ -19,7 +19,7 @@ describe("quant sync", () => {
 
   test("summarizes copies, kept fields, skips and failed reloads", () => {
     expect(describeResult(result({ copied: ["threads", "gpu_layers"], skipped_fields: [{ field: "context_tokens", reason: "context_exceeds_training", value: 131072, limit: 32768 }] })))
-      .toBe("Copied threads, GPU layers; context kept: over its 32,768 trained tokens.");
+      .toBe("Copied threads, GPU layers and devices; context kept: over its 32,768 trained tokens.");
     expect(describeResult(result({ copied: ["context_tokens"], restarted: true }))).toBe("Copied context. Restarted.");
     expect(describeResult(result({ outcome: "skipped", reason: "different_architecture" }))).toBe("Different architecture.");
     expect(describeResult(result({ outcome: "skipped", skipped_fields: [{ field: "parallel_slots", reason: "slot_resize_requires_registration", limit: 2 }] }))).toBe("slots kept: it has 2 slots.");

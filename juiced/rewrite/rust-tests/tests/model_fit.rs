@@ -164,6 +164,44 @@ async fn fit_preview_reports_the_layout_budget_and_unsaved_drafts_under_all_pref
 }
 
 #[tokio::test]
+async fn devices_list_what_the_engine_build_sees_and_need_operator_access() {
+    let server = server(gguf::dense(), &["--ctx-size", "4096"], |_| {}).await;
+    let listed = admin(&server, "models/fixture.one/devices").await;
+    assert_eq!(listed["model"], "fixture.one");
+    assert_eq!(listed["devices"], json!([]));
+    assert_eq!(listed["unavailable"], "devices_unsupported");
+    let (status, _) = server
+        .json(
+            Method::GET,
+            "/v1/models/fixture.one/devices",
+            None,
+            server.read_key(),
+        )
+        .await;
+    assert!(status.is_client_error());
+    let (status, missing) = server
+        .json(
+            Method::GET,
+            "/v1/models/missing/devices",
+            None,
+            server.admin_key(),
+        )
+        .await;
+    assert!(status.is_client_error(), "{missing}");
+    let pinned = admin(&server, "models/fixture.one/fit?devices=CUDA1").await;
+    assert_eq!(pinned["draft"], true);
+    let (status, error) = server
+        .json(
+            Method::GET,
+            "/v1/models/fixture.one/fit?devices=CUDA0%3Brm",
+            None,
+            server.admin_key(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+}
+
+#[tokio::test]
 async fn an_over_budget_context_reports_the_largest_context_that_fits() {
     let server = server(
         gguf::dense(),

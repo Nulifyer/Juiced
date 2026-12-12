@@ -56,7 +56,7 @@ pub const OPERATOR_DETAIL_ROUTES: [&str; 1] = ["/juiced/context"];
 /// Operator reads that fetch from Hugging Face, exercised against the hub fixture in
 /// `library_pipeline.rs`.
 pub const OPERATOR_HUB_ROUTES: [&str; 1] = ["/juiced/library/tensors"];
-pub const OPERATOR_READ_ROUTES: [&str; 33] = [
+pub const OPERATOR_READ_ROUTES: [&str; 34] = [
     "/juiced/cache/inspect",
     "/juiced/cache/sessions",
     "/juiced/requests",
@@ -74,6 +74,7 @@ pub const OPERATOR_READ_ROUTES: [&str; 33] = [
     "/models/{model}/runtime",
     "/models/{model}/variants",
     "/models/{model}/fit",
+    "/models/{model}/devices",
     "/models/{model}/launch",
     "/juiced/logs",
     "/juiced/library/search",
@@ -322,6 +323,12 @@ fn diagnostic_route(path: &str) -> &'static str {
                 .is_some_and(|id| !id.is_empty() && !id.contains('/'))
             {
                 return "/models/{model}/fit";
+            }
+            if model
+                .strip_suffix("/devices")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+            {
+                return "/models/{model}/devices";
             }
             if model
                 .strip_suffix("/check")
