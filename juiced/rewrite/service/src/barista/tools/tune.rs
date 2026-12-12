@@ -69,12 +69,22 @@ struct Speed {
     prefill: f64,
     decode: f64,
     rewrite: f64,
+    /// Tokens per second across every slot busy at once, when the model has more than one.
+    together: Option<f64>,
 }
 
 impl Speed {
     fn json(&self) -> Value {
         let round = |value: f64| (value * 10.0).round() / 10.0;
-        json!({"prefill_tps": round(self.prefill), "decode_tps": round(self.decode), "rewrite_tps": round(self.rewrite)})
+        json!({"prefill_tps": round(self.prefill), "decode_tps": round(self.decode), "rewrite_tps": round(self.rewrite), "together_tps": self.together.map(round)})
+    }
+
+    /// Whether this keeps at least `share` of `best`'s speed with every slot busy.
+    fn holds_together(self, best: Speed, share: f64) -> bool {
+        match (self.together, best.together) {
+            (Some(speed), Some(best)) => speed >= best * share,
+            _ => true,
+        }
     }
 }
 
@@ -204,6 +214,8 @@ struct Run<'c, 'a> {
     marker: u32,
     /// The current settings' measurement, which every trial is checked against.
     baseline: Option<Trial>,
+    /// Requests sent at once to measure speed with every slot busy, at most 8.
+    slots: usize,
 }
 
 fn tps(reply: &Value, key: &str) -> f64 {
@@ -362,6 +374,28 @@ impl Run<'_, '_> {
 
     /// Launches with `arguments` as the tuned layer, measures prompt, chat and code-rewrite speed,
     /// and checks the answers against the current settings' (the first measurement).
+    /// Fills every slot with the same counting request and returns the tokens per second they
+    /// write together, which is what concurrent clients such as coding agents get.
+    async fn together(&self, nonce: u128) -> Result<Option<f64>> {
+        if self.slots < 2 {
+            return Ok(None);
+        }
+        let started = tokio::time::Instant::now();
+        let replies = futures_util::future::try_join_all((0..self.slots).map(|slot| {
+            self.chat(
+                format!("[{nonce} {slot}] Write the numbers from 1 to 150 separated by spaces. Output only the numbers."),
+                320,
+            )
+        }))
+        .await?;
+        let tokens: f64 = replies
+            .iter()
+            .map(|reply| reply["usage"]["completion_tokens"].as_f64().unwrap_or(0.0))
+            .sum();
+        let seconds = started.elapsed().as_secs_f64();
+        Ok((tokens > 0.0 && seconds > 0.0).then_some(tokens / seconds))
+    }
+
     async fn measure(&mut self, label: &str, arguments: &[String]) -> Result<Trial> {
         if tokio::time::Instant::now() >= self.deadline {
             return Err(timed_out());
@@ -393,10 +427,12 @@ impl Run<'_, '_> {
                 1200,
             )
             .await?;
+        let together = self.together(nonce).await?;
         let speed = Speed {
             prefill: tps(&prompt, "prompt_per_second"),
             decode: tps(&chat, "predicted_per_second"),
             rewrite: tps(&rewrite, "predicted_per_second"),
+            together,
         };
         if [speed.prefill, speed.decode, speed.rewrite]
             .iter()
@@ -514,6 +550,7 @@ pub(super) async fn run(context: &Context<'_>, id: &str, progress: Progress) -> 
         progress,
         marker: (now_ms() % 90_000) as u32 + 10_000,
         baseline: None,
+        slots: options["physical_slots"].as_u64().unwrap_or(1).clamp(1, 8) as usize,
     };
     let outcome = search(&mut run, &options).await;
     run.report("Saving the result");
@@ -584,21 +621,40 @@ fn saved_flag(options: &Value, field: Option<&str>, extra: &[String], flags: &[&
         })
 }
 
+/// The value of a Juiced default the launch applies now, ignoring an earlier Tune result.
+fn launched_value(options: &Value, flag: &str) -> Option<u64> {
+    options["model_defaults"]["entries"]
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry["flag"] == flag
+                && entry["source"] != "tuned"
+                && (entry["state"] == "applied" || entry["state"] == "shadowed")
+        })?["value"]
+        .as_str()?
+        .parse()
+        .ok()
+}
+
 /// A larger physical batch must speed up the prompt clearly without slowing chat.
 fn batch_kept(speed: Speed, best: Speed) -> bool {
-    speed.prefill >= best.prefill * 1.08 && speed.decode >= best.decode * 0.97
+    speed.prefill >= best.prefill * 1.08
+        && speed.decode >= best.decode * 0.97
+        && speed.holds_together(best, 0.97)
 }
 
 /// Flash attention must clearly help the prompt or chat and hurt neither.
 fn flash_kept(speed: Speed, best: Speed) -> bool {
     let gain = speed.prefill >= best.prefill * 1.05 || speed.decode >= best.decode * 1.03;
     let loss = speed.prefill < best.prefill * 0.97 || speed.decode < best.decode * 0.97;
-    gain && !loss
+    gain && !loss && speed.holds_together(best, 0.97)
 }
 
-/// Speculation trades chat for rewrite speed, so it must win on both together.
+/// Speculation trades chat for rewrite speed, so it must win on both together. Drafting also
+/// spends compute that busy slots would otherwise share, so it may not cost them much.
 fn speculation_kept(speed: Speed, best: Speed) -> bool {
     speed.decode * speed.rewrite >= best.decode * best.rewrite * 1.10
+        && speed.holds_together(best, 0.95)
 }
 
 /// Greedy search: physical batch, then flash attention, then speculative decoding, each kept
@@ -618,8 +674,15 @@ async fn search(run: &mut Run<'_, '_>, options: &Value) -> Result<Value> {
         &extra,
         &["--ubatch-size", "-ub"],
     ) {
+        let current = launched_value(options, "--ubatch-size")
+            .or_else(|| options["defaults"]["ubatch_size"].as_u64())
+            .unwrap_or(512);
         let mut winner: Option<(u64, Trial)> = None;
-        for size in [1024u64, 2048] {
+        for size in [1024u64, 2048, 4096]
+            .into_iter()
+            .filter(|size| *size > current)
+            .take(2)
+        {
             let trial = ["--ubatch-size".to_owned(), size.to_string()];
             let measured = run
                 .measure(&format!("physical batch {size}"), &trial)
@@ -656,7 +719,7 @@ async fn search(run: &mut Run<'_, '_>, options: &Value) -> Result<Value> {
         }
     }
 
-    if !saved_flag(options, None, &extra, &["--spec-type"]) {
+    if !saved_flag(options, Some("speculative"), &extra, &["--spec-type"]) {
         // The speculation a launch without tuning uses: a recipe's, or none.
         let current = options["model_defaults"]["entries"]
             .as_array()
@@ -721,6 +784,7 @@ mod tests {
             prefill,
             decode,
             rewrite,
+            together: None,
         }
     }
 
@@ -735,6 +799,33 @@ mod tests {
         assert!(!flash_kept(speed(1020.0, 40.5, 40.0), base));
         assert!(speculation_kept(speed(1000.0, 38.0, 48.0), base));
         assert!(!speculation_kept(speed(1000.0, 30.0, 55.0), base));
+        let busy = Speed {
+            together: Some(70.0),
+            ..base
+        };
+        let drafting = Speed {
+            together: Some(60.0),
+            ..speed(1000.0, 50.0, 60.0)
+        };
+        assert!(!speculation_kept(drafting, busy));
+        assert!(speculation_kept(
+            Speed {
+                together: Some(68.0),
+                ..drafting
+            },
+            busy
+        ));
+        assert!(speculation_kept(drafting, base));
+    }
+
+    #[test]
+    fn batch_trials_start_above_the_size_the_launch_already_uses() {
+        let options = json!({"model_defaults": {"entries": [
+            {"flag": "--ubatch-size", "value": "4096", "source": "tuned", "state": "applied"},
+            {"flag": "--ubatch-size", "value": "2048", "source": "juiced", "state": "shadowed"},
+        ]}});
+        assert_eq!(launched_value(&options, "--ubatch-size"), Some(2048));
+        assert_eq!(launched_value(&json!({}), "--ubatch-size"), None);
     }
 
     #[test]
