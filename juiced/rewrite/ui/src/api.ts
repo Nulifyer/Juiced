@@ -8,15 +8,18 @@ export class ApiError extends Error {
 }
 
 /** The largest reply a chat test may ask for: the model's own output limit. */
-export function chatTokenCeiling(model: Pick<Model, "request_limits">): number {
-  const limit = model.request_limits?.output_tokens ?? 1024;
-  return Number.isSafeInteger(limit) && limit > 0 ? limit : 1024;
+export function chatTokenCeiling(model: Pick<Model, "request_limits">): number | null {
+  const limit = model.request_limits?.output_tokens;
+  return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? limit : null;
 }
 
-export function chatTestTokenLimit(model: Pick<Model, "request_limits">): number {
-  const limit = model.request_limits?.output_tokens ?? 1024;
+/** Thinking spends reply tokens before the answer starts, so a thinking reply gets a larger default. */
+export function chatTestTokenLimit(model: Pick<Model, "request_limits">, thinking = false): number {
+  const wanted = thinking ? 8192 : 1024;
+  const limit = model.request_limits?.output_tokens;
+  if (limit === undefined) return wanted;
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new ApiError("The model's test limit is invalid. Refresh service state.", 0, "invalid_model_limits");
-  return Math.min(1024, limit);
+  return Math.min(wanted, limit);
 }
 
 export class Client {
@@ -45,7 +48,7 @@ export class Client {
       try { const value = await response.json(); message = value?.error?.message ?? message; } catch { /* Error bodies are optional. */ }
       throw new ApiError(message, response.status, "chat_failed");
     }
-    const state: ChatStreamUpdate = { content: "", reasoning: "", done: false, outputTokens: null, decodeRate: null };
+    const state: ChatStreamUpdate = { content: "", reasoning: "", done: false, outputTokens: null, decodeRate: null, finish: null };
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "", received = 0;
     try {
@@ -67,6 +70,7 @@ export class Client {
             const delta = chunk?.choices?.[0]?.delta;
             if (typeof delta?.content === "string") state.content += delta.content;
             if (typeof delta?.reasoning_content === "string") state.reasoning += delta.reasoning_content;
+            if (typeof chunk?.choices?.[0]?.finish_reason === "string") state.finish = chunk.choices[0].finish_reason;
             if (typeof chunk?.usage?.completion_tokens === "number") state.outputTokens = chunk.usage.completion_tokens;
             if (typeof chunk?.timings?.predicted_per_second === "number") state.decodeRate = chunk.timings.predicted_per_second;
             const context = readContext(chunk?.juiced_context);
@@ -169,4 +173,12 @@ export class Client {
   }
 }
 
-export type ChatStreamUpdate = { content: string; reasoning: string; done: boolean; outputTokens: number | null; decodeRate: number | null; context?: ResponseContext | null };
+export type ChatStreamUpdate = { content: string; reasoning: string; done: boolean; outputTokens: number | null; decodeRate: number | null; finish: string | null; context?: ResponseContext | null };
+
+/** Why a finished reply is short when it ran out of reply tokens, or null when it ended on its own. */
+export function replyLimitNote(final: Pick<ChatStreamUpdate, "content" | "reasoning" | "finish">, limit: number): string | null {
+  if (final.finish !== "length") return null;
+  const tokens = `${limit.toLocaleString()}-token`;
+  if (final.content) return `The reply stopped at the ${tokens} limit. Raise Max reply to see the rest.`;
+  return final.reasoning ? `Thinking used the whole ${tokens} limit before an answer. Raise Max reply or turn Thinking off.` : `The reply stopped at the ${tokens} limit before any text.`;
+}

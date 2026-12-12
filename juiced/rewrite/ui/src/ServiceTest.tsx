@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatTestTokenLimit, chatTokenCeiling, type Client } from "./api";
+import { chatTestTokenLimit, chatTokenCeiling, replyLimitNote, type Client } from "./api";
 import { eligible, operationEligible, type Model } from "./domain";
 import { speechModels } from "./speech";
 import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
@@ -41,18 +41,19 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
   const [thinking, setThinking] = useState(true);
   if (!current) return <section className="service-tests"><Empty title="Nothing to try yet">Set a model to Hot or On demand in Loading policy, then pick it here.</Empty></section>;
   const props = { model: current.model, client, online };
+  const ceiling = chatTokenCeiling(current.model);
   return <section className="service-tests" aria-label="Try a model">
     <div className="toolbar test-toolbar">
       <ModelSelect aria-label="Model" models={choices.map((choice) => choice.model)} value={current.model.id} onChange={(next) => { setId(next); writeLocal("juiced.rewrite.testModel", next); }} />
       <Badge>{current.label}</Badge>
       <span className="muted">{current.model.loaded ? "Loaded" : "Loads on first use"}{current.kind === "chat" && current.model.vision ? " · accepts images" : ""}</span>
       {current.kind === "chat" && <span className="chat-options">
-        <label className="inline-field">Max reply <input className="short-input" inputMode="numeric" aria-label="Max tokens per reply" value={maxTokens} placeholder={String(chatTestTokenLimit(current.model))} onChange={(event) => setMaxTokens(event.target.value.replace(/\D/g, ""))} /> tokens</label>
+        <label className="inline-field">Max reply <input className="short-input" inputMode="numeric" aria-label="Max tokens per reply" value={maxTokens} placeholder={String(chatTestTokenLimit(current.model, thinking))} onChange={(event) => setMaxTokens(event.target.value.replace(/\D/g, ""))} /> tokens</label>
         <Switch checked={thinking} label="Thinking" onChange={setThinking}>Thinking</Switch>
-        <HelpTip label="Chat test options">Max reply caps each reply, up to {chatTokenCeiling(current.model).toLocaleString()} tokens. Turning thinking off asks a reasoning model to answer directly; other models ignore it.</HelpTip>
+        <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}. Turning thinking off asks a reasoning model to answer directly; other models ignore it.</HelpTip>
       </span>}
     </div>
-    {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(chatTokenCeiling(current.model), Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model)))} thinking={thinking ? undefined : false} />
+    {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(ceiling ?? Infinity, Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model, thinking)))} thinking={thinking ? undefined : false} />
       : current.kind === "embeddings" ? <EmbeddingsTest {...props} />
       : current.kind === "transcription" ? <TranscriptionTest {...props} />
       : current.kind === "speech" ? <SpeakTest {...props} />
@@ -62,7 +63,7 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
   </section>;
 }
 
-type Turn = { role: "user" | "assistant"; content: string; images?: string[]; reasoning?: string; since?: number; thoughtMs?: number; tokens?: number | null; rate?: number | null; context?: ResponseContext | null; error?: string; streaming?: boolean };
+type Turn = { role: "user" | "assistant"; content: string; images?: string[]; reasoning?: string; since?: number; thoughtMs?: number; tokens?: number | null; rate?: number | null; context?: ResponseContext | null; error?: string; note?: string | null; streaming?: boolean };
 
 function ChatTest({ model: selected, client, online, maxTokens, thinking }: { model: Model; client: Client; online: boolean; maxTokens: number; thinking?: boolean }) {
   const [prompt, setPrompt] = useState("");
@@ -86,7 +87,8 @@ function ChatTest({ model: selected, client, online, maxTokens, thinking }: { mo
     const update = (patch: Partial<Turn>) => setTurns((current) => current.map((turn, index) => index === current.length - 1 ? { ...turn, ...patch } : turn));
     try {
       const final = await client.streamChat(selected.id, history, maxTokens, (state) => update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }), controller.signal, thinking);
-      update({ content: final.content || "The model returned no text.", reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, streaming: false });
+      const note = replyLimitNote(final, maxTokens);
+      update({ content: final.content || (note ? "" : "The model returned no text."), note, reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, streaming: false });
     } catch (error) {
       update({ streaming: false, thoughtMs: clock.finish(), error: controller.signal.aborted ? "Stopped." : error instanceof Error ? error.message : "The request failed." });
     } finally {
@@ -98,6 +100,7 @@ function ChatTest({ model: selected, client, online, maxTokens, thinking }: { mo
       {turns.length > 0 && !busy && <Button variant="ghost" className="new-chat" onClick={() => setTurns([])}>New chat</Button>}
       {turns.length === 0 ? <p className="muted chat-empty">Messages stay in this tab and aren't saved.{vision ? " This model accepts images." : ""}</p> : turns.map((turn, index) => <article key={index} className={`chat-turn ${turn.role}`} aria-label={turn.role === "user" ? "You" : "Model reply"}>
         {turn.role === "user" ? <UserBody text={turn.content} images={turn.images} /> : <AssistantBody text={turn.content} reasoning={turn.reasoning ?? ""} streaming={!!turn.streaming} since={turn.since} thoughtMs={turn.thoughtMs} />}
+        {turn.note && <p className="inline-warning">{turn.note}</p>}
         {turn.error && <p className="inline-error" role="alert">{turn.error}</p>}
         {turn.role === "assistant" && !turn.streaming && !turn.error && <span className="chat-stats">{turn.tokens ?? "—"} tokens{turn.rate ? ` · ${Math.round(turn.rate)} tok/s` : ""}{turn.context && <span className="chat-context">{contextSummary(turn.context)}</span>}</span>}
       </article>)}

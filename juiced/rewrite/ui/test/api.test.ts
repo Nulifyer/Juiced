@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { Client } from "../src/api";
+import { chatTestTokenLimit, chatTokenCeiling, Client, replyLimitNote } from "../src/api";
 
 let fetchSpy: ReturnType<typeof spyOn> | undefined;
 afterEach(() => fetchSpy?.mockRestore());
@@ -92,4 +92,19 @@ test("a streamed chat keeps the context numbers of its final chunk", async () =>
   const final = await new Client("", "").streamChat("one", [{ role: "user", content: "hello" }], 16, () => {});
   expect(final.content).toBe("Hi");
   expect(final.context).toEqual({ capacity_tokens: 4096, prompt_tokens: 12, cached_tokens: 8, evaluated_tokens: 4, generated_tokens: 1 });
+});
+
+test("a thinking reply gets a larger default and no service limit means no ceiling", () => {
+  expect(chatTestTokenLimit({})).toBe(1024);
+  expect(chatTestTokenLimit({}, true)).toBe(8192);
+  expect(chatTestTokenLimit({ request_limits: { input_bytes: 1, batch: 1, output_tokens: 2048 } }, true)).toBe(2048);
+  expect(chatTokenCeiling({})).toBeNull();
+  expect(chatTokenCeiling({ request_limits: { input_bytes: 1, batch: 1, output_tokens: 2048 } })).toBe(2048);
+});
+
+test("a reply cut at the token limit says why instead of looking empty", () => {
+  expect(replyLimitNote({ content: "", reasoning: "planning", finish: "length" }, 1024)).toBe("Thinking used the whole 1,024-token limit before an answer. Raise Max reply or turn Thinking off.");
+  expect(replyLimitNote({ content: "def main", reasoning: "", finish: "length" }, 1024)).toContain("stopped at the 1,024-token limit");
+  expect(replyLimitNote({ content: "", reasoning: "", finish: "length" }, 16)).toBe("The reply stopped at the 16-token limit before any text.");
+  expect(replyLimitNote({ content: "done", reasoning: "", finish: "stop" }, 1024)).toBeNull();
 });

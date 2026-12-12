@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatTestTokenLimit, type Client } from "./api";
+import { chatTestTokenLimit, replyLimitNote, type Client } from "./api";
 import { bytes, eligible, offers, type Model } from "./domain";
 import { Button, Empty } from "./ui";
 import { ModelSelect } from "./ModelSelect";
@@ -43,7 +43,7 @@ export function EmbeddingsTest({ model: selected, client, online }: { model: Mod
   </section>;
 }
 
-type Column = { model: string; content: string; reasoning: string; since?: number; thoughtMs?: number; tokens: number | null; rate: number | null; context?: ResponseContext | null; firstToken: number | null; total: number | null; error: string; streaming: boolean };
+type Column = { model: string; content: string; reasoning: string; since?: number; thoughtMs?: number; tokens: number | null; rate: number | null; context?: ResponseContext | null; firstToken: number | null; total: number | null; error: string; note?: string | null; streaming: boolean };
 
 export function CompareTest({ models, client, online }: { models: Model[]; client: Client; online: boolean }) {
   const ready = models.filter((model) => eligible(model) && offers(model, "chat")).sort((left, right) => Number(right.loaded) - Number(left.loaded) || left.id.localeCompare(right.id));
@@ -67,8 +67,9 @@ export function CompareTest({ models, client, online }: { models: Model[]; clien
       const update = (patch: Partial<Column>) => setColumns((current) => current.map((column, at) => at === index ? { ...column, ...patch } : column));
       let first: number | null = null;
       try {
-        const final = await client.streamChat(model.id, messages, chatTestTokenLimit(model), (state) => { if (first === null && (state.content || state.reasoning)) { first = performance.now() - started; update({ firstToken: first }); } update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }); }, controllers.current[index]!.signal);
-        update({ content: final.content, reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, total: performance.now() - started, streaming: false });
+        const limit = chatTestTokenLimit(model, true);
+        const final = await client.streamChat(model.id, messages, limit, (state) => { if (first === null && (state.content || state.reasoning)) { first = performance.now() - started; update({ firstToken: first }); } update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }); }, controllers.current[index]!.signal);
+        update({ content: final.content, note: replyLimitNote(final, limit), reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, total: performance.now() - started, streaming: false });
       } catch (failure) { update({ streaming: false, thoughtMs: clock.finish(), error: controllers.current[index]?.signal.aborted ? "Stopped." : failure instanceof Error ? failure.message : "The request failed." }); }
     }));
   }
@@ -81,6 +82,7 @@ export function CompareTest({ models, client, online }: { models: Model[]; clien
       <header className="panel-head"><h3 className="break-word">{column.model}</h3></header>
       <dl className="compare-stats"><div><dt>First token</dt><dd>{column.firstToken === null ? "—" : `${Math.round(column.firstToken)} ms`}</dd></div><div><dt>Total</dt><dd>{column.total === null ? "—" : `${(column.total / 1000).toFixed(1)} s`}</dd></div><div><dt>Speed</dt><dd>{column.rate ? `${Math.round(column.rate)} tok/s` : "—"}</dd></div></dl>
       {column.context && <p className="compare-context">{contextSummary(column.context)}</p>}
+      {column.note && <p className="inline-warning">{column.note}</p>}
       {column.error && <p className="inline-error" role="alert">{column.error}</p>}
       {!column.error && <div className="compare-text"><AssistantBody text={column.content} reasoning={column.reasoning} streaming={column.streaming} since={column.since} thoughtMs={column.thoughtMs} empty="Waiting…" /></div>}
     </article>)}</div>}
