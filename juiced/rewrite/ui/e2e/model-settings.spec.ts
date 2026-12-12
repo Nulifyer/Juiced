@@ -64,9 +64,13 @@ test("the launch command names where each argument came from", async ({ page, re
     await tab(page, "Model sections", "Settings").click();
     const launch = inspector.getByRole("region", { name: "Launch command" });
     await expect(launch).toContainText("Next load");
+    await expect(launch.getByRole("listitem")).toHaveCount(0);
+    await launch.getByRole("button", { name: "Launch command" }).click();
     const temperature = launch.getByRole("listitem").filter({ hasText: "--temp 0.9" });
     await expect(temperature).toContainText("Your setting");
-    await expect(temperature).toContainText("Saved in the launch settings.");
+    await temperature.getByRole("button", { name: "About --temp 0.9" }).click();
+    await expect(temperature.getByText("Saved in the launch settings.")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(launch.getByRole("listitem").filter({ hasText: "(private port)" })).toContainText("Juiced");
     await expect(launch.getByRole("group", { name: "The model card suggests" })).toHaveCount(0);
   } finally {

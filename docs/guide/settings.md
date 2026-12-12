@@ -129,7 +129,7 @@ send them as `engine_settings`, for example
 ### Companions and image input
 
 **Companions** lists the files that run beside a llama.cpp model, each with its
-size and what it does:
+size. Select (i) beside **Companions** for what each one does.
 
 - **Vision projector** lets the model read images. Turn **Image input** off to
   run a vision model as text only: Juiced leaves the projector out of the
@@ -161,9 +161,9 @@ limit the copy with `fields` (`context_tokens`, `threads`, `gpu_layers`,
 ## See the launch command
 
 **Launch command** in Settings lists every argument the engine starts with, for
-every engine Juiced starts. A loaded model shows the command it is running;
-otherwise the list is what the next load would use. Each argument names where it
-came from and why:
+every engine Juiced starts. Select **Launch command** to open the list. A loaded
+model shows the command it is running; otherwise the list is what the next load
+would use. Each argument names where it came from; select (i) beside it for why:
 
 | Label | Source |
 |---|---|

@@ -27,20 +27,20 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
   const parsed = adapterScale(scale);
   const drafterNote = drafter ? drafterStatus(drafter) : null;
   return <div className="setting-group companions" role="group" aria-label="Companions">
-    <div className="group-title"><span>Companions</span><HelpTip label="Companions">Files that run beside the model. A change applies when the engine next starts.</HelpTip></div>
+    <div className="group-title"><span>Companions</span><HelpTip label="Companions"><p>Files that run beside the model. A change applies when the engine next starts.</p>{projector && <p><strong>Vision projector.</strong> {companionHelp.projector}</p>}{drafter && <p><strong>Drafter.</strong> {companionHelp.drafter}</p>}{adapter && <p><strong>Adapter.</strong> {companionHelp.adapter} Scale 1 applies it as trained; lower values weaken it.</p>}</HelpTip></div>
     <ul className="companion-list">
       {projector && <li>
         <div className="companion-head"><strong>Vision projector</strong><span className="muted numeric">{bytes(projector.bytes)}</span></div>
-        <p className="field-help">{companionHelp.projector}{projector.inUse ? "" : " Not used: Image input is off."}</p>
+        {!projector.inUse && <p className="field-help">Not used: Image input is off.</p>}
       </li>}
       {drafter && <li>
         <div className="companion-head"><strong>Drafter{drafter.kind ? ` · ${draftKindNames[drafter.kind]}` : ""}</strong><span className="muted numeric">{bytes(drafter.bytes)}</span></div>
-        <p className="field-help break-word">{baseName(drafter.name)}. {companionHelp.drafter}</p>
+        <p className="field-help break-word">{baseName(drafter.name)}</p>
         {drafterNote && <p className={drafter.support === "needs_engine_update" ? "inline-warning" : "field-help"}>{drafterNote}</p>}
       </li>}
       {adapter && <li>
         <div className="companion-head"><strong>Adapter</strong><span className="muted numeric">{bytes(adapter.bytes)}</span></div>
-        <p className="field-help break-word">{baseName(adapter.name)}. {companionHelp.adapter}</p>
+        <p className="field-help break-word">{baseName(adapter.name)}</p>
         {!adapter.inUse && <p className="field-help">Not used: only llama.cpp loads adapters.</p>}
         <form className="companion-actions" aria-label="Adapter" onSubmit={(event) => { event.preventDefault(); if (parsed !== null) void run(() => client.request(path, { scale: parsed }), `The adapter on ${model} now runs at scale ${parsed}.`); }}>
           <label className="field-label" htmlFor="adapter-scale">Scale</label>
@@ -48,7 +48,7 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
           <Button type="submit" disabled={disabled || busy || parsed === null || parsed === current}>Save scale</Button>
           <Button variant="danger" disabled={disabled || busy} onClick={() => void run(() => client.remove(path), `Detached the adapter from ${model}.`)}>Detach</Button>
         </form>
-        <p className="field-help">{parsed === null ? "Use a number from -4 to 4 other than 0." : "1 applies the adapter as trained; lower values weaken it."}</p>
+        {parsed === null && <p className="field-help">Use a number from -4 to 4 other than 0.</p>}
       </li>}
     </ul>
     {error && <p className="inline-error" role="alert">{error}</p>}

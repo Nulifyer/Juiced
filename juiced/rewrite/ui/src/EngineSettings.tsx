@@ -36,7 +36,7 @@ export function EngineSettings({ view, model, online, busy, blockedByOther, adva
   }
   const shown = settings.fields.filter((field) => advanced || !field.advanced || (draft[field.key] ?? "") !== "");
   return <form className="engine-defaults engine-settings" aria-label="Engine launch settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    {model.active_requests > 0 && <p className="inline-warning">Requests are running. Settings unlock when they finish.</p>}
+    {model.active_requests > 0 && view.provider !== "llama-cpp" && <p className="inline-warning">Requests are running. Settings unlock when they finish.</p>}
     {settings.groups.map((group) => {
       const fields = shown.filter((field) => field.group === group.id);
       if (fields.length === 0) return null;
@@ -47,7 +47,6 @@ export function EngineSettings({ view, model, online, busy, blockedByOther, adva
         </div>)}</div>
       </fieldset>;
     })}
-    {!advanced && settings.fields.some((field) => field.advanced) && <p className="field-help">Turn on Advanced to see batching and execution settings.</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
     {dirty && <div className="action-row wrap"><Button disabled={busy} onClick={() => { setDraft(base.current.saved); setError(""); }}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked}>{reload ? "Save and reload" : "Save"}</Button></div>}
   </form>;
