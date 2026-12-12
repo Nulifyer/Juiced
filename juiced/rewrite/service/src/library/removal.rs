@@ -173,6 +173,7 @@ pub(crate) fn test_inventory(
                 canonical: std::path::PathBuf::from("/store").join(name),
                 digest: Some((*digest).to_owned()),
                 repo_directory: None,
+                link_only: false,
             },
         )
         .collect();

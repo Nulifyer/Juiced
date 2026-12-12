@@ -211,7 +211,7 @@ fn resolve<'a>(
 fn plan_view(resolved: &Resolved<'_>) -> Value {
     let plan = &resolved.plan;
     json!({
-        "freed_bytes": plan.deletes.iter().map(|file| file.bytes).sum::<u64>(),
+        "freed_bytes": plan.deletes.iter().map(|file| file.freed_bytes()).sum::<u64>(),
         "deletes": plan.deletes.iter().map(|file| json!({
             "name": file.name, "bytes": file.bytes, "location": file.location,
         })).collect::<Vec<_>>(),

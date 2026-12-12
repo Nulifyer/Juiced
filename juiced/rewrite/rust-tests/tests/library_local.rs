@@ -351,3 +351,52 @@ async fn library_pulls_list_and_dismissal_refuse_unknown_ids() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
 }
+
+#[tokio::test]
+async fn deleting_a_cache_link_into_a_mounted_library_frees_nothing_and_keeps_the_file() {
+    let library = tempfile::tempdir().unwrap();
+    let mut server = Server::prepare(true, |_| {});
+    let mounted = cache_repo(
+        &library.path().join("huggingface/hub"),
+        "acme/Shared-GGUF",
+        &[("Shared-Q4_K_M.gguf", metadata_gguf(512))],
+    );
+    let owned = server
+        .directory
+        .path()
+        .join("huggingface/hub/models--acme--Shared-GGUF");
+    let snapshot = owned.join("snapshots").join(REVISION);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir_all(owned.join("refs")).unwrap();
+    std::fs::write(owned.join("refs/main"), REVISION).unwrap();
+    let target = mounted.join("Shared-Q4_K_M.gguf");
+    std::os::unix::fs::symlink(&target, snapshot.join("Shared-Q4_K_M.gguf")).unwrap();
+    server.config["import_roots"] = json!([library.path()]);
+    std::fs::write(
+        &server.config_path,
+        serde_json::to_vec_pretty(&server.config).unwrap(),
+    )
+    .unwrap();
+    server.start().await;
+
+    let inventory = server.get("juiced/library/local").await;
+    let link = file(
+        group(&inventory, "hf:acme/Shared-GGUF"),
+        "Shared-Q4_K_M.gguf",
+    );
+    assert_eq!(
+        link["location"],
+        json!(snapshot.join("Shared-Q4_K_M.gguf")),
+        "{inventory}"
+    );
+    let (status, reply) = server
+        .post(
+            "juiced/library/local/delete",
+            json!({"files": [link["id"]]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["freed_bytes"], 0, "{reply}");
+    assert!(target.exists(), "the linked file stays");
+    assert!(!snapshot.join("Shared-Q4_K_M.gguf").exists());
+}

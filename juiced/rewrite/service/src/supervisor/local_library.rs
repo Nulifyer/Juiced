@@ -295,7 +295,7 @@ impl Manager {
                 };
                 match removed {
                     Ok(()) => {
-                        freed = freed.saturating_add(file.bytes);
+                        freed = freed.saturating_add(file.freed_bytes());
                         deleted.push(file.id.clone());
                     }
                     Err(error) if strict => return Err(error),

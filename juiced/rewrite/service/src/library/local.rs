@@ -77,6 +77,16 @@ pub struct LocalFile {
     pub digest: Option<String>,
     #[serde(skip)]
     pub repo_directory: Option<PathBuf>,
+    /// A cache entry that links to a file outside its repository: deleting it drops only the
+    /// link, and the file it points at stays where it is.
+    #[serde(skip)]
+    pub link_only: bool,
+}
+
+impl LocalFile {
+    pub fn freed_bytes(&self) -> u64 {
+        if self.link_only { 0 } else { self.bytes }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -530,6 +540,11 @@ fn scan_hub(hub: &Hub, roots: &[PathBuf], drafts: &mut Drafts) {
                 }
                 let name = quant::basename(&relative).to_owned();
                 let location = root.join(&relative);
+                let link_only = std::fs::symlink_metadata(&location)
+                    .is_ok_and(|entry| entry.file_type().is_symlink())
+                    && !canonical.starts_with(
+                        std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone()),
+                    );
                 let file = LocalFile {
                     id: location.to_string_lossy().into_owned(),
                     quant: label_for(&relative),
@@ -549,6 +564,7 @@ fn scan_hub(hub: &Hub, roots: &[PathBuf], drafts: &mut Drafts) {
                     digest: blob_digest(&canonical),
                     canonical,
                     repo_directory: Some(directory.clone()),
+                    link_only,
                 };
                 let Some(draft) = drafts.entry(hf_key(&repo), || {
                     let name = repo.split_once('/').map_or(repo.as_str(), |(_, name)| name);
@@ -630,6 +646,7 @@ fn scan_store(store: &StoreListing, read_only: bool, parse: &ResolveUrl<'_>, dra
             canonical,
             digest: Some(file.id.clone()),
             repo_directory: None,
+            link_only: false,
         };
         let repo = source.as_ref().map(|(repo, _, _)| repo.clone());
         let Some(draft) = drafts.entry(key, || match &repo {
@@ -712,6 +729,7 @@ fn scan_registrations(registrations: &[Registered], drafts: &mut Drafts) {
                 canonical,
                 digest: None,
                 repo_directory: None,
+                link_only: false,
             };
             let Some(draft) = drafts.entry(key.clone(), || {
                 Draft::new(None, display_stem(&model_name), parent.clone())
