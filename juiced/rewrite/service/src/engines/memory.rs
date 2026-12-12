@@ -1030,6 +1030,10 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
     found
 }
 
+/// Measured on a Radeon 890M with 5 busy slots: prompts read 11% faster than at llama.cpp's 512,
+/// and other requests paused no longer, because the logical batch (2048) bounds each step.
+const GPU_UBATCH: u32 = 2048;
+
 /// What Juiced adds to a llama.cpp launch that leaves these choices unset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlamaDefaults {
@@ -1040,6 +1044,7 @@ pub struct LlamaDefaults {
     pub recipe: Vec<String>,
     recipe_reason: String,
     pub tuned: Vec<String>,
+    pub gpu: bool,
 }
 
 impl LlamaDefaults {
@@ -1066,7 +1071,14 @@ impl LlamaDefaults {
                 .map(|recipe| recipe.reason.clone())
                 .unwrap_or_default(),
             tuned: Vec::new(),
+            gpu: false,
         }
+    }
+
+    /// Whether the engine build runs on a GPU, where a larger prompt batch pays off.
+    pub fn on_gpu(mut self, gpu: bool) -> Self {
+        self.gpu = gpu;
+        self
     }
 
     /// Adds Tune's measured arguments, which outrank every other default.
@@ -1145,6 +1157,14 @@ impl LlamaDefaults {
             source: DefaultSource::Juiced,
             reason: "Reports engine counters such as speculative-decoding acceptance.".into(),
         });
+        if self.gpu {
+            entries.push(DefaultEntry {
+                flag: "--ubatch-size".into(),
+                value: Some(GPU_UBATCH.to_string()),
+                source: DefaultSource::Juiced,
+                reason: "Reads the prompt in larger steps, which is faster on a GPU, without longer pauses for other requests.".into(),
+            });
+        }
         entries.extend(
             pairs(&self.architecture)
                 .into_iter()

@@ -66,6 +66,7 @@ impl SyncField {
                 part.batch_size = options.batch_size;
                 part.ubatch_size = options.ubatch_size;
                 part.batch_threads = options.batch_threads;
+                part.speculative = options.speculative.clone();
             }
             Self::Attention => {
                 part.flash_attention = options.flash_attention;
@@ -106,6 +107,7 @@ impl SyncField {
                 options.batch_size = None;
                 options.ubatch_size = None;
                 options.batch_threads = None;
+                options.speculative = None;
             }
             Self::Attention => {
                 options.flash_attention = None;
@@ -806,7 +808,7 @@ mod tests {
         let change: super::super::SettingsChange = serde_json::from_value(json!({
             "expected_revision": 1,
             "options": {"temperature": 0.6, "top_k": 20, "threads": 3},
-            "extra_args": ["--spec-type", "draft-mtp"],
+            "extra_args": ["--spec-draft-n-max", "8"],
         }))
         .unwrap();
         let saved = manager
@@ -814,7 +816,7 @@ mod tests {
             .await
             .unwrap();
         let view = manager.variants("Demo-GGUF-Q4_K_M").await.unwrap();
-        assert_eq!(view["extra_args"], json!(["--spec-type", "draft-mtp"]));
+        assert_eq!(view["extra_args"], json!(["--spec-draft-n-max", "8"]));
         let member = view["members"]
             .as_array()
             .unwrap()
@@ -842,7 +844,7 @@ mod tests {
         assert_eq!(target["saved"]["temperature"], 0.6);
         assert_eq!(target["saved"]["top_k"], 20);
         assert_eq!(target["saved"]["threads"], Value::Null);
-        assert_eq!(target["extra_args"], json!(["--spec-type", "draft-mtp"]));
+        assert_eq!(target["extra_args"], json!(["--spec-draft-n-max", "8"]));
     }
 
     #[tokio::test]

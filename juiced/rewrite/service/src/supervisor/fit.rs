@@ -72,6 +72,7 @@ pub(super) fn with_model_defaults(
 ) -> Vec<String> {
     if spec.juiced_defaults && spec.execution_profile.native_model_id().is_none() {
         memory::LlamaDefaults::for_model(&shape.1, shape.0.architecture.as_deref())
+            .on_gpu(runs_on_gpu(spec))
             .with_drafter(companions.draft_kind)
             .with_tuned(spec.current_tuning())
             .apply(&mut args);
@@ -86,6 +87,11 @@ fn read_shape(path: &Path) -> Option<(DeclaredContext, ModelShape)> {
 
 fn file_bytes(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |metadata| metadata.len())
+}
+
+/// Whether the model's engine build has a GPU backend; a build Juiced can't inspect counts as CPU.
+pub(crate) fn runs_on_gpu(spec: &ModelSpec) -> bool {
+    bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(false)
 }
 
 pub(super) fn bundle_gpu(bundle: Option<&BundleSpec>) -> Option<bool> {
@@ -666,6 +672,7 @@ pub(super) fn placement_plan(
     }
     let companions = companion_launch(spec, worker, template.arguments(), options.as_ref());
     let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref())
+        .on_gpu(runs_on_gpu(spec))
         .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     for entry in defaults.entries() {
@@ -1259,6 +1266,7 @@ fn defaults_view(
 ) -> Value {
     let native = spec.execution_profile.native_model_id().is_some();
     let defaults = memory::LlamaDefaults::for_model(shape, declared.architecture.as_deref())
+        .on_gpu(runs_on_gpu(spec))
         .with_drafter(companions.draft_kind)
         .with_tuned(spec.current_tuning());
     let mut seen: Vec<String> = Vec::new();

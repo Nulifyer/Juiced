@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Client } from "./api";
 import { bytes, bytesPair, type Model } from "./domain";
 import type { Mutate } from "./Models";
 import { launchDraft, editedLaunchOptions, parseModelContext, parseModelOptions, sameDraft, servingContext, type LaunchDraft, type ModelOptions } from "./profiles";
-import { asrFields, engineDraft, enginePatch, fallback, imageFields, sameTuned, splitArgs, tunedDraft, tunedFields, tunedOptions, type EngineField, type Field as SettingField, type TunedDraft } from "./modelSettings";
+import { asrFields, draftToggle, engineDraft, enginePatch, fallback, imageFields, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
 import { appliedKey, argument, changedSince, parseModelDefaults, parseTune, sourceLabels, type ModelDefaults, type TuneView } from "./modelDefaults";
 import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
@@ -108,6 +108,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     if (!view || revision.current === null) return;
     setValidationError("");
     try {
+      if (speed?.refused) throw new Error(speed.refused);
       const settings = { ...editedLaunchOptions(view, draft), ...(imported ? {} : tunedOptions(tuned)) };
       const extras = !imported && tuned.extra !== tunedSaved.extra ? { extra_args: splitArgs(tuned.extra) } : {};
       if (await mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision.current, options: settings, ...extras, ...(reload ? { apply: "reload" } : {}) }, reload ? `Saved launch settings and restarted ${model.id}.` : `Saved launch settings for ${model.id}.`)) setPendingSave(revision.current);
@@ -132,6 +133,8 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const fields = extras.data?.fields ?? null;
   const mtp = fields?.mtp?.effective === true;
   const gpuAll = draft.gpu.trim() === "" || Number(draft.gpu) >= 99;
+  const juiced = extras.data?.defaults;
+  const speed = view && llama && !imported ? speedState(tuned, view.effective_launch, view.saved, view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : []) : null;
   const restart = fields ? Object.values(fields).some((field) => field.restart_needed) : false;
   const contextFacts = view ? [trained ? `Max ${tokens(trained)}` : null, fitsUpTo && (!trained || fitsUpTo < trained) ? `fits up to ${tokens(fitsUpTo)}` : null, running ? `running ${tokens(running)}` : null, unified && slotCount > 1 ? `${slotCount} slots share it` : null].filter(Boolean).join(" · ") : "";
   return <section className="inspector-section launch-settings" aria-label="Context and launch profile">
@@ -156,20 +159,21 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {!imported && <div className="setting-line slots-line"><label className="field-label" htmlFor="profile-slots">Slots</label><input id="profile-slots" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value, context: resized(event.target.value) })} />{slotRoom !== null && <span className="field-help">{slotRoom === 0 ? "None fit at this context" : `Up to ${slotRoom} fit at this context`}</span>}<HelpTip label="Slots">Requests the model serves at once, each with its own context. More requests wait up to 5 minutes for a free slot.</HelpTip></div>}
       {llama && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
         <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
-      {!advanced && mtp && <p className="setting-status"><strong>Multi-token prediction</strong> on{extras.data?.mtp?.acceptance_rate != null ? ` · ${Math.round(extras.data.mtp.acceptance_rate * 100)}% of drafts accepted` : ""}</p>}
+      {speed && <SpeedGroup draft={tuned} onChange={setTuned} speed={speed} acceptance={mtp ? extras.data?.mtp?.acceptance_rate ?? null : null} disabled={blocked} />}
+      {imported && mtp && <p className="setting-status"><strong>Multi-token prediction</strong> on{extras.data?.mtp?.acceptance_rate != null ? ` · ${Math.round(extras.data.mtp.acceptance_rate * 100)}% of drafts accepted` : ""}</p>}
       {!advanced && fields?.thinking && fields.thinking.effective !== null && fields.thinking.effective !== undefined && fields.thinking.effective !== "auto" && <p className="setting-status"><strong>Thinking</strong> {show(fields.thinking.effective)}</p>}
-      {llama && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => !field.advanced)} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
+      {llama && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => field.section === "generation")} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
       {llama && !imported && extras.data?.defaults?.available && <JuicedDefaults model={model} client={client} defaults={extras.data.defaults} revision={revision.current ?? model.revision} disabled={blocked || dirty} mutate={mutate} />}
       {advanced && !imported && <div className="setting-group"><div className="group-title"><span>Runtime</span><HelpTip label="Runtime">CPU threads, offload and batching. Changes apply when the engine next starts.</HelpTip></div><div className="profile-option-grid"><div><label htmlFor="profile-threads">Threads</label><input id="profile-threads" inputMode="numeric" value={draft.threads} disabled={blocked} placeholder="Engine default" onChange={(event) => setDraft({ ...draft, threads: event.target.value })} /></div><div><label htmlFor="profile-gpu">GPU layers</label><input id="profile-gpu" inputMode="numeric" value={draft.gpu} disabled={blocked} placeholder="All" onChange={(event) => setDraft({ ...draft, gpu: event.target.value })} /></div>
-        {tunedFields.filter((field) => field.advanced).map((field) => <TunedInput key={field.key} field={field} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />)}</div></div>}
-      {advanced && !imported && llama && <div className="setting-group"><div className="field-head"><label htmlFor="profile-extra">Extra arguments</label><HelpTip label="Extra arguments">Passed to llama-server after Juiced's own arguments, for example --spec-type draft-mtp. Quote values that contain spaces. Settings above have their own fields; the host, port, model and cache paths stay with Juiced.</HelpTip></div>
+        {tunedFields.filter((field) => field.section === "runtime").map((field) => <TunedInput key={field.key} field={field} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />)}</div></div>}
+      {advanced && !imported && llama && <div className="setting-group"><div className="field-head"><label htmlFor="profile-extra">Extra arguments</label><HelpTip label="Extra arguments">Passed to llama-server after Juiced's own arguments, for example --no-mmap. Quote values that contain spaces. Settings above have their own fields; the host, port, model and cache paths stay with Juiced.</HelpTip></div>
         <textarea id="profile-extra" className="code-input" rows={Math.min(6, Math.max(2, Math.ceil(tuned.extra.length / 36) + 1))} spellCheck={false} value={tuned.extra} disabled={blocked} placeholder="None" onChange={(event) => setTuned({ ...tuned, extra: event.target.value })} /></div>}
       {restart && !dirty && <p className="inline-warning">Saved settings differ from the running engine. Reload the model to apply them.</p>}
       {policyDirty && <p className="inline-warning">Save or cancel the other change first.</p>}
       {dirty && revision.current !== model.revision && <p className="inline-warning">Another client changed this model. Your draft is kept; cancel it to see the latest.</p>}
       {validationError && <p role="alert" className="inline-error">{validationError}</p>}
       {pendingSave !== null && <p className="field-help">Saved. Reading the new settings…</p>}
-      {llama && dirty && <div className="action-row wrap"><Button disabled={busy || !online || options.loading} onClick={() => void cancel()}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked || (fit !== null && !fit.fits)}>{reload ? "Save and reload" : "Save"}</Button></div>}
+      {llama && dirty && <div className="action-row wrap"><Button disabled={busy || !online || options.loading} onClick={() => void cancel()}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked || (fit !== null && !fit.fits) || !!speed?.refused}>{reload ? "Save and reload" : "Save"}</Button></div>}
     </form>}
     {view && view.engine_settings !== undefined && !imported && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty || dirty} advanced={advanced} onDirty={setSettingsDirty} mutate={mutate} />}
     {view && extras.data?.companions && <CompanionList client={client} model={model.id} companions={extras.data.companions} disabled={!online || busy || dirty || settingsDirty} onChanged={loaded.reload} />}
@@ -183,12 +187,30 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
 
 function TunedInput({ field, draft, onChange, view, juiced, disabled, tip = true }: { field: SettingField; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean; tip?: boolean }) {
   const id = `profile-${field.key}`;
-  const empty = fallback(field.key, view.effective_launch, view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : []);
+  const empty = fallback(field.key, unsaved(view.effective_launch, view.saved), view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : []);
   return <div>
     <div className="field-head"><label htmlFor={id}>{field.label}</label>{tip && <HelpTip label={field.label}>{field.help}</HelpTip>}</div>
     {field.kind === "choice"
       ? <select id={id} value={draft[field.key]} disabled={disabled} onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })}><option value="">{empty}</option>{field.choices!.map((choice) => <option key={choice} value={choice}>{choice}</option>)}</select>
       : <input id={id} inputMode={field.kind === "decimal" ? "decimal" : "numeric"} value={draft[field.key]} disabled={disabled} placeholder={empty} onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })} />}
+  </div>;
+}
+
+function SpeedGroup({ draft, onChange, speed, acceptance, disabled }: { draft: TunedDraft; onChange: (draft: TunedDraft) => void; speed: Speed; acceptance: number | null; disabled: boolean }) {
+  const focusLater = (selector: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+  const origin = (keys: TunedKey[], focus: string) => {
+    if (keys.some((key) => draft[key].trim())) return <span className="field-help">Set for this model · <button type="button" className="link-button" disabled={disabled} onClick={() => { onChange({ ...draft, ...Object.fromEntries(keys.map((key) => [key, ""])) }); focusLater(focus); }}>Use default</button></span>;
+    const from = speed.origin(keys[0]);
+    return from ? <span className="field-help">{from}</span> : null;
+  };
+  const kvPicked = speed.k === speed.v && kvChoices.some(([choice]) => choice === speed.k) ? speed.k : "";
+  const segments = (id: string, choices: readonly (readonly [string, string])[], current: string, pick: (value: string) => void, describedBy?: string) => <div className="segmented" role="radiogroup" aria-labelledby={id} aria-describedby={describedBy}>{choices.map(([choice, text]) => <button key={choice} type="button" role="radio" aria-checked={current === choice} disabled={disabled} onClick={() => pick(choice)}>{text}</button>)}</div>;
+  const row = (label: ReactNode, control: ReactNode, keys: TunedKey[], focus: string, tip: ReactNode, note?: ReactNode, after?: ReactNode) => <div className="speed-line"><span className="speed-label">{label}</span><span className="speed-control">{control}</span><span className="speed-origin">{note}{origin(keys, focus)}</span><span className="speed-tip">{tip}</span>{after}</div>;
+  return <div className="setting-group speed-settings"><div className="group-title"><span>Speed and memory</span><HelpTip label="Speed and memory">Changes apply when the engine next starts. A line under a setting says when Juiced, the model or its launch arguments chose the value; Use default goes back to that choice.</HelpTip></div>
+    {row(<span className="field-label" id="kv-label">KV cache</span>, segments("kv-label", kvChoices, kvPicked, (choice) => onChange({ ...draft, cache_type_k: choice, cache_type_v: choice })), ["cache_type_k", "cache_type_v"], '[aria-labelledby="kv-label"] [role="radio"]', <HelpTip label="KV cache">Memory that holds each request's context. 8-bit halves it and 4-bit quarters it, so more context or slots fit. 8-bit usually measures the same quality as 16-bit; 4-bit loses a little. Set the key and value caches separately in Advanced.</HelpTip>, kvPicked ? null : <span className="field-help">K {speed.k}, V {speed.v}{speed.origin("cache_type_k") || draft.cache_type_k || draft.cache_type_v ? " · " : ""}</span>)}
+    {row(<span className="field-label" id="fa-label">Flash attention</span>, segments("fa-label", [["auto", "Auto"], ["on", "On"], ["off", "Off"]], speed.flash, (choice) => onChange({ ...draft, flash_attention: choice }), speed.refused ? "speed-conflict" : undefined), ["flash_attention"], '[aria-labelledby="fa-label"] [aria-checked="true"]', <HelpTip label="Flash attention">Computes attention exactly, in less memory and usually faster. It doesn't change replies. Auto turns it on where the GPU backend supports it.</HelpTip>, null, speed.refused ? <p id="speed-conflict" role="alert" className="inline-error speed-error">{speed.refused}</p> : null)}
+    {row(<label className="field-label" htmlFor="profile-ubatch_size">Prompt batch</label>, <><input id="profile-ubatch_size" className="slots-input" inputMode="numeric" value={draft.ubatch_size} disabled={disabled} placeholder={speed.ubatch ?? "Engine default"} onChange={(event) => onChange({ ...draft, ubatch_size: event.target.value })} /><span className="muted">tokens</span></>, ["ubatch_size"], "#profile-ubatch_size", <HelpTip label="Prompt batch">Prompt tokens read at once. Larger reads long prompts faster on a GPU and uses more memory while reading. It can't exceed the batch limit in Advanced.</HelpTip>)}
+    {speed.kind && row(<span className="field-label" id="draft-label">Draft ahead</span>, <Switch checked={speed.speculative !== "none"} label="Draft ahead" disabled={disabled} onChange={(on) => onChange({ ...draft, speculative: draftToggle(speed, on) })} />, ["speculative"], '[role="switch"][aria-label="Draft ahead"]', <HelpTip label="Draft ahead">Speculative decoding: the model's MTP head or an attached drafter guesses several tokens, then the model checks them in one step. Replies are the same; chat is often a third faster. Turn it off to save a little memory.</HelpTip>, acceptance !== null ? <span className="field-help">{Math.round(acceptance * 100)}% of drafts accepted{draft.speculative.trim() || speed.origin("speculative") ? " · " : ""}</span> : null)}
   </div>;
 }
 

@@ -344,6 +344,7 @@ pub(crate) fn model_defaults(
     };
     let defaults =
         crate::engines::memory::LlamaDefaults::for_model(&shape, declared.architecture.as_deref())
+            .on_gpu(crate::supervisor::runs_on_gpu(spec))
             .with_drafter(drafter)
             .with_tuned(spec.current_tuning());
     let mut applied = defaults.apply(&mut arguments.to_vec());

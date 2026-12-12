@@ -57,6 +57,7 @@ pub use model_removal::{ModelRemoval, RemovalPreview, RemovalRequest};
 pub use storage::Reclaim;
 mod fit;
 pub use fit::FitQuery;
+pub(crate) use fit::runs_on_gpu;
 mod flm;
 mod launch;
 pub use flm::{FlmModelAdd, FlmPull};

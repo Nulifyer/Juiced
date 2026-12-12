@@ -1,22 +1,24 @@
-export type TunedKey = "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "reasoning_budget" | "batch_threads" | "batch_size" | "ubatch_size" | "flash_attention" | "cache_type_k" | "cache_type_v";
-export type Field = { key: TunedKey; label: string; help: string; kind: "count" | "signed" | "decimal" | "choice"; min: number; max: number; step?: number; choices?: string[]; advanced: boolean };
+export type TunedKey = "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "reasoning_budget" | "batch_threads" | "batch_size" | "ubatch_size" | "flash_attention" | "cache_type_k" | "cache_type_v" | "speculative";
+export type Field = { key: TunedKey; label: string; help: string; kind: "count" | "signed" | "decimal" | "choice"; min: number; max: number; step?: number; choices?: string[]; section: "generation" | "speed" | "runtime" };
 export type TunedDraft = Record<TunedKey, string> & { extra: string };
 export type TunedOptions = Record<TunedKey, number | string | null>;
 
 const cacheTypes = ["f16", "bf16", "f32", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"];
+const speculativeTypes = ["none", "draft-mtp", "draft-dflash", "draft-eagle3", "draft-simple", "ngram-simple", "ngram-mod", "ngram-cache"];
 export const tunedFields: Field[] = [
-  { key: "temperature", label: "Temperature", help: "Higher values give more varied replies.", kind: "decimal", min: 0, max: 100, step: 0.05, advanced: false },
-  { key: "top_p", label: "Top P", help: "Keeps the most likely tokens that add up to this probability.", kind: "decimal", min: 0, max: 1, step: 0.05, advanced: false },
-  { key: "top_k", label: "Top K", help: "Picks from this many candidate tokens. 0 turns the limit off.", kind: "count", min: 0, max: 2147483647, advanced: false },
-  { key: "min_p", label: "Min P", help: "Drops tokens less likely than this share of the best token.", kind: "decimal", min: 0, max: 1, step: 0.01, advanced: false },
-  { key: "repeat_penalty", label: "Repetition penalty", help: "1 leaves repetition unchanged. Higher values discourage repeats.", kind: "decimal", min: 0, max: 100, step: 0.05, advanced: false },
-  { key: "reasoning_budget", label: "Reasoning budget", help: "Tokens a thinking model may spend reasoning. 0 turns thinking off; -1 is unlimited.", kind: "signed", min: -1, max: 2147483647, advanced: false },
-  { key: "batch_threads", label: "Prompt threads", help: "CPU threads used to read the prompt. Empty uses the generation threads.", kind: "count", min: 1, max: 65536, advanced: true },
-  { key: "batch_size", label: "Batch", help: "Prompt tokens sent to the engine per step.", kind: "count", min: 1, max: 1048576, advanced: true },
-  { key: "ubatch_size", label: "Physical batch", help: "Prompt tokens processed at once. Lower it to reduce peak memory.", kind: "count", min: 1, max: 1048576, advanced: true },
-  { key: "flash_attention", label: "Flash attention", help: "Faster attention where the backend supports it. Quantized V caches need it.", kind: "choice", min: 0, max: 0, choices: ["auto", "on", "off"], advanced: true },
-  { key: "cache_type_k", label: "K cache", help: "Precision of the key cache. Quantized caches use less memory and may lower quality.", kind: "choice", min: 0, max: 0, choices: cacheTypes, advanced: true },
-  { key: "cache_type_v", label: "V cache", help: "Precision of the value cache. Quantized V caches need flash attention.", kind: "choice", min: 0, max: 0, choices: cacheTypes, advanced: true },
+  { key: "temperature", label: "Temperature", help: "Higher values give more varied replies.", kind: "decimal", min: 0, max: 100, step: 0.05, section: "generation" },
+  { key: "top_p", label: "Top P", help: "Keeps the most likely tokens that add up to this probability.", kind: "decimal", min: 0, max: 1, step: 0.05, section: "generation" },
+  { key: "top_k", label: "Top K", help: "Picks from this many candidate tokens. 0 turns the limit off.", kind: "count", min: 0, max: 2147483647, section: "generation" },
+  { key: "min_p", label: "Min P", help: "Drops tokens less likely than this share of the best token.", kind: "decimal", min: 0, max: 1, step: 0.01, section: "generation" },
+  { key: "repeat_penalty", label: "Repetition penalty", help: "1 leaves repetition unchanged. Higher values discourage repeats.", kind: "decimal", min: 0, max: 100, step: 0.05, section: "generation" },
+  { key: "reasoning_budget", label: "Reasoning budget", help: "Tokens a thinking model may spend reasoning. 0 turns thinking off; -1 is unlimited.", kind: "signed", min: -1, max: 2147483647, section: "generation" },
+  { key: "batch_threads", label: "Prompt threads", help: "CPU threads used to read the prompt. Empty uses the generation threads.", kind: "count", min: 1, max: 65536, section: "runtime" },
+  { key: "batch_size", label: "Batch limit", help: "Most prompt tokens scheduled per step. Prompt batch can't exceed it.", kind: "count", min: 1, max: 1048576, section: "runtime" },
+  { key: "ubatch_size", label: "Prompt batch", help: "Prompt tokens read at once. Larger reads prompts faster on a GPU and uses more memory while reading. It can't exceed Batch.", kind: "count", min: 1, max: 1048576, section: "speed" },
+  { key: "flash_attention", label: "Flash attention", help: "Computes attention exactly, in less memory and usually faster. It doesn't change replies. Quantized V caches need it.", kind: "choice", min: 0, max: 0, choices: ["auto", "on", "off"], section: "speed" },
+  { key: "cache_type_k", label: "K cache", help: "Precision of the key cache. Quantized caches use less memory and may lower quality.", kind: "choice", min: 0, max: 0, choices: cacheTypes, section: "runtime" },
+  { key: "cache_type_v", label: "V cache", help: "Precision of the value cache. Quantized V caches need flash attention.", kind: "choice", min: 0, max: 0, choices: cacheTypes, section: "runtime" },
+  { key: "speculative", label: "Draft method", help: "How speculative decoding drafts tokens ahead. none turns it off; empty uses the model's MTP head or attached drafter when it has one.", kind: "choice", min: 0, max: 0, choices: speculativeTypes, section: "runtime" },
 ];
 const keys = tunedFields.map((field) => field.key);
 
@@ -32,7 +34,19 @@ export function sameTuned(left: TunedDraft, right: TunedDraft): boolean {
   return left.extra === right.extra && keys.every((key) => left[key] === right[key]);
 }
 
+/** The KV cache precisions offered as one choice; both caches get the same type. */
+export const kvChoices = [["f16", "16-bit"], ["q8_0", "8-bit"], ["q4_0", "4-bit"]] as const;
+const quantized = (value: string) => value !== "" && !["f16", "bf16", "f32"].includes(value);
+
+/** A launch-setting combination llama.cpp refuses, as a sentence to show beside the field. */
+export function conflict(draft: TunedDraft): string | null {
+  if (draft.flash_attention === "off" && quantized(draft.cache_type_v.trim())) return "8-bit and 4-bit KV caches need flash attention. Set it to Auto or On, or use a 16-bit cache.";
+  return null;
+}
+
 export function tunedOptions(draft: TunedDraft): TunedOptions {
+  const refused = conflict(draft);
+  if (refused) throw new Error(refused);
   return Object.fromEntries(tunedFields.map((field) => {
     const value = draft[field.key].trim();
     if (!value) return [field.key, null];
@@ -53,22 +67,62 @@ export function tunedOptions(draft: TunedDraft): TunedOptions {
 /** The llama.cpp flags each setting writes; Juiced's launch defaults name the flag they set. */
 const flags: Record<TunedKey, string[]> = {
   temperature: ["--temp", "--temperature"], top_p: ["--top-p"], top_k: ["--top-k"], min_p: ["--min-p"], repeat_penalty: ["--repeat-penalty"], reasoning_budget: ["--reasoning-budget"],
-  batch_threads: ["--threads-batch", "-tb"], batch_size: ["--batch-size", "-b"], ubatch_size: ["--ubatch-size", "-ub"], flash_attention: ["--flash-attn", "-fa"], cache_type_k: ["--cache-type-k", "-ctk"], cache_type_v: ["--cache-type-v", "-ctv"],
+  batch_threads: ["--threads-batch", "-tb"], batch_size: ["--batch-size", "-b"], ubatch_size: ["--ubatch-size", "-ub"], flash_attention: ["--flash-attn", "-fa"], cache_type_k: ["--cache-type-k", "-ctk"], cache_type_v: ["--cache-type-v", "-ctv"], speculative: ["--spec-type"],
 };
 type Applied = { flag: string; value: string | null; state: string; source: string };
 const appliedNames: Record<string, string> = { juiced: "Juiced", family: "model family", "model-file": "model file", repo: "model repository", recipe: "tested recipe", tuned: "measured here" };
 
 /** The value an empty setting runs with and where it comes from: the profile, Juiced's applied defaults, the model file, then the engine. */
 export function fallback(key: TunedKey, effective: unknown, defaults: unknown, model?: Record<string, { value: string | number; source: string } | null>, applied: readonly Applied[] = []): string {
-  const current = record(effective)[key], engine = record(defaults)[key];
-  if (current !== undefined && current !== null) return `${text(current)} (profile)`;
-  const juiced = applied.find((entry) => entry.state === "applied" && entry.value !== null && flags[key].includes(entry.flag));
-  if (juiced) return `${juiced.value} (${appliedNames[juiced.source] ?? "Juiced"})`;
-  const chosen = model?.[key];
-  if (chosen && chosen.source !== "saved") return `${text(chosen.value)} (${chosen.source === "model-file" ? "model file" : "Juiced"})`;
-  if (engine !== undefined && engine !== null) return `${text(engine)} (engine default)`;
-  return "Engine default";
+  const found = resolve(key, effective, defaults, model, applied);
+  return found ? `${found.value} (${found.source})` : "Engine default";
 }
+
+/** The value an empty setting runs with, and who chose it, or null when only the engine knows. */
+export function resolve(key: TunedKey, effective: unknown, defaults: unknown, model?: Record<string, { value: string | number; source: string } | null>, applied: readonly Applied[] = []): { value: string; source: string } | null {
+  const current = record(effective)[key], engine = record(defaults)[key];
+  if (current !== undefined && current !== null) return { value: text(current), source: "profile" };
+  const juiced = applied.find((entry) => entry.state === "applied" && entry.value !== null && flags[key].includes(entry.flag));
+  if (juiced) return { value: juiced.value!, source: appliedNames[juiced.source] ?? "Juiced" };
+  const chosen = model?.[key];
+  if (chosen && chosen.source !== "saved") return { value: text(chosen.value), source: chosen.source === "model-file" ? "model file" : "Juiced" };
+  if (engine !== undefined && engine !== null) return { value: text(engine), source: "engine default" };
+  return null;
+}
+
+/** The launch values without the saved ones, which is what an emptied field falls back to. */
+export function unsaved(effective: unknown, saved: unknown): Record<string, unknown> {
+  const kept = record(saved);
+  return Object.fromEntries(Object.entries(record(effective)).filter(([key]) => kept[key] === undefined || kept[key] === null));
+}
+
+export type Speed = { k: string; v: string; flash: string; ubatch: string | null; speculative: string; draftsByDefault: boolean; kind: string | null; refused: string | null; origin: (key: TunedKey) => string | null };
+const origins: Record<string, string> = { profile: "From this model's launch arguments", "model file": "From the model file", "model repository": "From the model repository", "tested recipe": "From a tested recipe", "model family": "Juiced default for this model family", "measured here": "Measured on this machine", Juiced: "Juiced default" };
+
+/** What the Speed and memory settings run with, counting values the draft leaves to defaults. */
+export function speedState(draft: TunedDraft, effective: unknown, saved: unknown, defaults: unknown, model?: Record<string, { value: string | number; source: string } | null>, applied: readonly Applied[] = []): Speed {
+  const base = unsaved(effective, saved);
+  const inherited = (key: TunedKey) => resolve(key, base, defaults, model, applied);
+  const value = (key: TunedKey, otherwise: string) => draft[key].trim() || inherited(key)?.value || otherwise;
+  const v = value("cache_type_v", "f16"), flash = value("flash_attention", "auto");
+  const baseline = inherited("speculative")?.value ?? (drafts(applied) ? "on" : "none");
+  const known = [draft.speculative, text(record(saved).speculative), text(record(effective).speculative), ...applied.filter((entry) => entry.flag === "--spec-type").map((entry) => entry.value ?? "")].map((item) => item.trim()).find((item) => item && item !== "none");
+  return {
+    k: value("cache_type_k", "f16"), v, flash, ubatch: draft.ubatch_size.trim() || inherited("ubatch_size")?.value || null,
+    speculative: draft.speculative.trim() || baseline, draftsByDefault: baseline !== "none", kind: known ?? (baseline !== "none" ? baseline : null),
+    refused: conflict({ ...draft, cache_type_v: v, flash_attention: flash }),
+    origin: (key) => { const from = inherited(key)?.source; return !from || from === "engine default" ? null : origins[from] ?? `From ${from}`; },
+  };
+}
+
+/** The speculative value that turns drafting on or off from the current state. */
+export function draftToggle(speed: Speed, on: boolean): string {
+  if (on) return speed.draftsByDefault ? "" : speed.kind ?? "draft-mtp";
+  return speed.draftsByDefault ? "none" : "";
+}
+
+/** Whether the model drafts tokens by default, from an MTP head, an attached drafter or a recipe. */
+export const drafts = (applied: readonly Applied[]) => applied.some((entry) => entry.flag === "--spec-type" && entry.state !== "off" && entry.value !== null && entry.value !== "none");
 
 // Argument text uses shell-style quoting but is never evaluated by a shell.
 export function splitArgs(source: string): string[] {

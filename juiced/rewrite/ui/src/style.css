@@ -833,6 +833,20 @@ html, body { height: 100%; overflow: hidden; }
 .context-row { display: flex; gap: 6px; }
 .context-row input { flex: 1; min-width: 0; }
 .setting-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 4px; }
+.speed-settings { container-type: inline-size; }
+.speed-line { display: grid; grid-template-columns: 7.5rem auto minmax(0, 1fr) auto; grid-template-areas: "label control origin tip"; align-items: center; column-gap: 10px; row-gap: 2px; margin: 10px 0 0; }
+.speed-label { grid-area: label; }
+.speed-control { grid-area: control; display: flex; align-items: center; gap: 6px; }
+.speed-control .segmented { flex-wrap: nowrap; }
+.speed-origin { grid-area: origin; justify-self: end; text-align: end; }
+.speed-tip { grid-area: tip; }
+.speed-origin .link-button { min-height: 24px; }
+.speed-line > .speed-error { grid-column: 1 / -1; margin: 4px 0 0; }
+@media (pointer: coarse) { .speed-origin .link-button { min-height: 44px; } }
+@container (max-width: 440px) {
+  .speed-line { grid-template-columns: 6.5rem minmax(0, 1fr) auto; grid-template-areas: "label control tip" ". origin origin"; }
+  .speed-origin { justify-self: start; text-align: start; }
+}
 .setting-status { font-size: .78rem; color: var(--muted); margin: 8px 0 0; }
 .setting-status strong { color: var(--foreground); font-weight: 500; margin-right: 4px; }
 .provenance { margin-top: 12px; }

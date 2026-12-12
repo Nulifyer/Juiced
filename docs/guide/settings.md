@@ -6,10 +6,10 @@ the values Juiced actually applies.
 ## Edit a model
 
 1. Open the model and select **Settings**.
-2. Change **Context**, **Slots**, **Run on** and the **Generation defaults**.
-   Turn on **Advanced** for threads, GPU layers, prompt threads, batch, physical
-   batch, flash attention, K and V cache precision, and **Extra arguments**. The
-   (i) next to a field or group explains it.
+2. Change **Context**, **Slots**, **Run on**, **Speed and memory** and the
+   **Generation defaults**. Turn on **Advanced** for threads, GPU layers, prompt
+   threads, the batch limit, separate K and V cache precision, the speculative
+   type and **Extra arguments**. The (i) next to a field or group explains it.
 3. Select **Save**. A loaded model shows **Save and reload** and restarts with
    the new settings.
 
@@ -28,6 +28,30 @@ in the model's launch arguments. A request that finds every slot busy waits up
 to 5 minutes for one to free up. With `--kv-unified` in **Extra arguments**, the
 slots share one context instead.
 
+**Speed and memory** holds the settings that change speed and memory most,
+for llama.cpp models:
+
+- **KV cache**: **16-bit**, **8-bit** or **4-bit** for the memory that holds
+  each request's context. 8-bit halves it and 4-bit quarters it, so more context
+  or slots fit. On Qwen4 35B, 8-bit measured the same quality as 16-bit and
+  4-bit lost a little. Advanced sets the key and value caches separately.
+- **Flash attention**: **Auto**, **On** or **Off**. It computes attention
+  exactly, in less memory and usually faster, and doesn't change replies. A
+  quantized V cache needs it, so Settings refuses 8-bit or 4-bit with **Off**.
+- **Prompt batch**: prompt tokens read at once (`--ubatch-size`). Juiced uses
+  2048 on a GPU, which read prompts about 11% faster than llama.cpp's 512
+  without pausing other requests for longer. It can't exceed the batch limit
+  (`--batch-size`, 2048 by default).
+- **Draft ahead**: shown when the model drafts tokens by default, from an MTP
+  head in its file or an attached drafter. It guesses several tokens and checks
+  them in one step, so chat is often a third faster with the same replies; the
+  line below shows how many drafts were accepted. Turn it off to save a little
+  memory.
+
+Each line says where its value comes from, such as **From engine default** or
+**From model file**. A value you set shows **Set for this model**; **Use
+default** goes back to what Juiced or the engine picks.
+
 An empty field shows what applies instead: `0.9 (profile)` is a value the
 profile already passes to the engine, and `Default 0.8` is llama.cpp's default.
 Clients read the tokens one request can use from `context.per_request_tokens` in the model catalog, see
@@ -38,13 +62,14 @@ reasoning budget) apply when a request does not set its own value. A reasoning
 budget of `0` turns thinking off; `-1` is unlimited.
 
 **Extra arguments** are passed to llama-server after Juiced's own, for example
-`--spec-type draft-mtp` or `--chat-template-kwargs '{"enable_thinking":false}'`.
-Quote values that contain spaces. Flags that have their own field, and the host,
-port, model, projector and cache paths, are refused. Speculative decoding takes
-`--spec-type` with its `--spec-ngram-*` sizes and `--spec-draft-n-max` /
-`--spec-draft-n-min`; a separate draft model (`--spec-draft-model`, `-md` and
-the other `--spec-draft-*` flags) is refused. Download a drafter with the model
-in Discover instead; a `--spec-type` here still wins over the drafter's own.
+`--chat-template-kwargs '{"enable_thinking":false}'`. Quote values that contain
+spaces. Flags that have their own field, and the host, port, model, projector
+and cache paths, are refused. The speculative type (`--spec-type`) has its own
+field under Advanced; its `--spec-ngram-*` sizes and `--spec-draft-n-max` /
+`--spec-draft-n-min` go here. A separate draft model (`--spec-draft-model`,
+`-md` and the other `--spec-draft-*` flags) is refused. Download a drafter with
+the model in Discover instead; a speculative type you set still wins over the
+drafter's own.
 
 Models adopted from Juiced 0.9 keep their `llamacpp_args`: typed flags such as
 `--temp` show as the profile value, the rest appear under **Extra arguments**.
@@ -97,7 +122,7 @@ for a model whose file names its publisher's temperature.
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/options
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/options \
   -H 'Content-Type: application/json' \
-  -d '{"expected_revision":7,"options":{"context_tokens":32768,"temperature":0.6,"top_k":20,"flash_attention":"on","cache_type_k":"q8_0"},"extra_args":["--spec-type","draft-mtp"]}'
+  -d '{"expected_revision":7,"options":{"context_tokens":32768,"temperature":0.6,"top_k":20,"flash_attention":"on","cache_type_k":"q8_0","cache_type_v":"q8_0","speculative":"none"},"extra_args":["--jinja"]}'
 ```
 
 `GET` returns `saved` (the options you set), `effective_launch` (what the engine
@@ -107,7 +132,9 @@ the full set; `extra_args` is optional and replaces the extra arguments. Option
 keys: `context_tokens`, `threads`, `gpu_layers`, `parallel_slots`, `batch_size`,
 `ubatch_size`, `batch_threads`, `flash_attention` (`auto`, `on`, `off`),
 `cache_type_k` and `cache_type_v` (`f16`, `bf16`, `f32`, `q8_0`, `q5_1`, `q5_0`,
-`q4_1`, `q4_0`, `iq4_nl`), `temperature`, `top_k`, `top_p`, `min_p`,
+`q4_1`, `q4_0`, `iq4_nl`), `speculative` (`none` turns drafting off, or a
+llama.cpp `--spec-type` such as `draft-mtp`; several may be joined with
+commas), `temperature`, `top_k`, `top_p`, `min_p`,
 `repeat_penalty` and `reasoning_budget`. Add `"apply":"reload"` to restart a
 loaded model. With access keys on, `POST` needs the admin key.
 

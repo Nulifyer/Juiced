@@ -980,7 +980,7 @@ mod tests {
         let change: SettingsChange = serde_json::from_value(serde_json::json!({
             "expected_revision": 1,
             "options": {"temperature": 0.6, "top_k": 20, "flash_attention": "on", "cache_type_k": "q8_0"},
-            "extra_args": ["--spec-type", "draft-mtp", "--jinja"],
+            "extra_args": ["--spec-draft-n-max", "8", "--jinja"],
         }))
         .unwrap();
         let view = manager.apply_settings("one", change).await.unwrap();
@@ -990,7 +990,7 @@ mod tests {
         assert_eq!(view["defaults"]["top_k"], 40);
         assert_eq!(
             view["extra_args"],
-            serde_json::json!(["--spec-type", "draft-mtp", "--jinja"])
+            serde_json::json!(["--spec-draft-n-max", "8", "--jinja"])
         );
         let revision = view["revision"].as_u64().unwrap();
         let persisted = crate::config::Config::read(&manager.config_path).unwrap();
@@ -999,7 +999,7 @@ mod tests {
             profile
                 .args
                 .windows(2)
-                .any(|pair| pair == ["--spec-type", "draft-mtp"])
+                .any(|pair| pair == ["--spec-draft-n-max", "8"])
         );
         let (template, _) = profile.resolved_arguments().unwrap();
         assert!(

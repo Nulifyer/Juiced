@@ -601,11 +601,11 @@ async fn first_boot_adopts_a_native_volume_in_place_and_restarts_idempotently() 
         chat_options["effective_launch"]["temperature"], 1.0,
         "{chat_options}"
     );
-    let extras: Vec<String> = serde_json::from_value(chat_options["extra_args"].clone()).unwrap();
-    assert!(
-        has_pair(&extras, "--spec-type", "draft-mtp"),
+    assert_eq!(
+        chat_options["effective_launch"]["speculative"], "draft-mtp",
         "{chat_options}"
     );
+    let extras: Vec<String> = serde_json::from_value(chat_options["extra_args"].clone()).unwrap();
     assert!(has_pair(
         &extras,
         "--chat-template-kwargs",

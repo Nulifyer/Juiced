@@ -1907,8 +1907,8 @@ mod tests {
                 "-c",
                 "4096",
                 "--metrics",
-                "--spec-type",
-                "draft-mtp",
+                "--spec-draft-n-max",
+                "8",
                 "--chat-template-kwargs",
                 "{\"enable_thinking\":false}",
             ]),
@@ -1918,18 +1918,18 @@ mod tests {
             template.extra_arguments(),
             args(&[
                 "--jinja",
-                "--spec-type",
-                "draft-mtp",
+                "--spec-draft-n-max",
+                "8",
                 "--chat-template-kwargs",
                 "{\"enable_thinking\":false}"
             ])
         );
         let next = template
-            .with_extra_arguments(&args(&["--swa-full", "--spec-type=draft-mtp"]))
+            .with_extra_arguments(&args(&["--swa-full", "--spec-draft-n-max=8"]))
             .unwrap();
         assert_eq!(
             next.extra_arguments(),
-            args(&["--swa-full", "--spec-type", "draft-mtp"])
+            args(&["--swa-full", "--spec-draft-n-max", "8"])
         );
         for kept in ["--slots", "--metrics", "{model}", "{port}", "4096"] {
             assert!(

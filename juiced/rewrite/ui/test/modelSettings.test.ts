@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { enginePatch, engineDraft, fallback, imageFields, joinArgs, sameTuned, splitArgs, tunedDraft, tunedOptions } from "../src/modelSettings";
+import { conflict, draftToggle, drafts, speedState, enginePatch, engineDraft, fallback, imageFields, joinArgs, sameTuned, splitArgs, tunedDraft, tunedOptions } from "../src/modelSettings";
 import { encodeWav, isSpeechWav, SPEECH_RATE } from "../src/audio16k";
 import { parseUpdates, sortModels } from "../src/Models";
 import { engineGroups, parseEngines } from "../src/engines";
@@ -34,6 +34,42 @@ describe("typed model settings", () => {
     expect(fallback("flash_attention", {}, { flash_attention: "auto" }, undefined, applied)).toBe("on (tested recipe)");
     expect(fallback("batch_size", {}, { batch_size: 2048 }, undefined, applied), "an overridden default is not in effect").toBe("2048 (engine default)");
     expect(fallback("ubatch_size", { ubatch_size: 1024 }, { ubatch_size: 512 }, undefined, applied), "the profile wins").toBe("1024 (profile)");
+  });
+  test("a quantized V cache without flash attention is refused before saving", () => {
+    const base = tunedDraft({}, []);
+    expect(conflict({ ...base, flash_attention: "off", cache_type_v: "q8_0" })).toContain("flash attention");
+    expect(() => tunedOptions({ ...base, flash_attention: "off", cache_type_v: "q4_0" })).toThrow("flash attention");
+    expect(conflict({ ...base, flash_attention: "off", cache_type_v: "f16" })).toBeNull();
+    expect(conflict({ ...base, flash_attention: "auto", cache_type_v: "q8_0" })).toBeNull();
+    expect(tunedOptions({ ...base, speculative: "none" }).speculative).toBe("none");
+  });
+  test("drafting by default needs an enabled --spec-type default that isn't none", () => {
+    const entry = (value: string | null, state: "applied" | "overridden" | "off") => ({ flag: "--spec-type", value, state, source: "model-file" });
+    expect(drafts([entry("draft-mtp", "applied")])).toBe(true);
+    expect(drafts([entry("draft-mtp", "overridden")])).toBe(true);
+    expect(drafts([entry("draft-mtp", "off")])).toBe(false);
+    expect(drafts([entry("none", "applied")])).toBe(false);
+    expect(drafts([{ flag: "--metrics", value: null, state: "applied", source: "juiced" }])).toBe(false);
+  });
+  test("speed settings resolve without saved values and toggle drafting back to its source", () => {
+    const base = tunedDraft({}, []);
+    const mtp = [{ flag: "--spec-type", value: "draft-mtp", state: "applied", source: "model-file" }];
+    const saved = speedState(base, { cache_type_k: "q8_0", cache_type_v: "q8_0" }, { cache_type_k: "q8_0", cache_type_v: "q8_0" }, { cache_type_k: "f16" });
+    expect([saved.k, saved.v]).toEqual(["f16", "f16"]);
+    const inherited = speedState({ ...base, flash_attention: "off" }, { cache_type_v: "q4_0" }, {}, {});
+    expect(inherited.refused).toContain("flash attention");
+    expect(inherited.origin("cache_type_v")).toBe("From this model's launch arguments");
+    const fromFile = speedState(base, {}, {}, { speculative: "none" }, undefined, mtp);
+    expect([fromFile.speculative, fromFile.kind, fromFile.origin("speculative")]).toEqual(["draft-mtp", "draft-mtp", "From the model file"]);
+    expect(draftToggle(fromFile, false)).toBe("none");
+    expect(draftToggle(fromFile, true)).toBe("");
+    const fromArgs = speedState(base, { speculative: "draft-dflash" }, {}, { speculative: "none" });
+    expect(draftToggle(fromArgs, false)).toBe("none");
+    const overridden = speedState(base, { speculative: "none" }, {}, { speculative: "none" }, undefined, mtp);
+    expect(overridden.speculative).toBe("none");
+    expect(draftToggle(overridden, true)).toBe("draft-mtp");
+    expect(draftToggle(overridden, false)).toBe("");
+    expect(speedState(base, {}, {}, { speculative: "none" }).kind).toBeNull();
   });
   test("image defaults send only changed keys and null to clear", () => {
     const saved = engineDraft(imageFields, { steps: 8, width: 1024, height: 1024, sampling_method: "euler", seed: null });
