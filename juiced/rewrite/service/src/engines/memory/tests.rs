@@ -250,8 +250,13 @@ fn projector_draft_prompt_cache_and_checkpoints_are_charged_beyond_the_engine_fi
         &plan,
     )
     .unwrap();
-    // The head's cache plus a logit row per batch token for the 248K vocabulary.
-    assert_eq!(mib(full.draft_bytes), 512 + 485 + 16);
+    // The head's cache, a logit row per batch token for the 248K vocabulary, and the
+    // hidden-state buffer.
+    assert_eq!(mib(full.draft_bytes), 512 + 485 + 64 + 16);
+    let mut wide = plan.clone();
+    wide.ubatch = 2048;
+    let wide = llama(&shape, Some("qwen35moe"), 29_208_731_392, 0, 0, &wide).unwrap();
+    assert_eq!(mib(wide.draft_bytes), 512 + 970 + 64 + 16);
     assert_eq!(full.projector_bytes, 902_822_240 + 902_822_240 / 4);
     assert_eq!(
         mib(full.other_bytes),
@@ -662,6 +667,6 @@ fn a_drafter_reserves_its_file_its_own_context_and_a_workspace() {
         "an MTP sidecar keeps its draft layers' cache"
     );
     assert!(separate > sidecar, "a separate drafter caches every layer");
-    assert_eq!(draft_workspace(None, &plan), (512 + 16) * MIB);
-    assert_eq!(unknown, file + file / 4 + (512 + 16) * MIB);
+    assert_eq!(draft_workspace(None, &plan), (512 + 64 + 16) * MIB);
+    assert_eq!(unknown, file + file / 4 + (512 + 64 + 16) * MIB);
 }

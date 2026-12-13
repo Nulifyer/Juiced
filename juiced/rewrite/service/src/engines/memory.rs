@@ -536,15 +536,21 @@ pub fn drafter_bytes(
         .saturating_add(draft_workspace(shape, plan))
 }
 
-/// The draft context's own compute buffer, which holds a logit row per batch token: about
-/// 300 MiB for a 152K vocabulary at llama.cpp's 512, four times that at Juiced's 2048.
+/// The draft context's compute buffer holds a logit row per batch token, up to about 1,000
+/// tokens: llama.cpp b13171 reserved 298 MiB at a 512 batch and 580 MiB at 2048 for a 152K
+/// vocabulary. MTP adds a 64 MiB hidden-state buffer beside it.
 fn draft_workspace(shape: Option<&ModelShape>, plan: &Plan) -> u64 {
+    const DRAFT_ROWS: u64 = 1024;
+    const HIDDEN_STATE: u64 = 64 * MIB;
     let vocabulary = u128::from(
         shape
             .and_then(|shape| shape.vocab_size)
             .unwrap_or(UNKNOWN_VOCABULARY),
     );
-    let logits = clamp(u128::from(plan.ubatch) * vocabulary * 4).saturating_add(COMPUTE_SLACK);
+    let rows = u128::from(plan.ubatch.min(DRAFT_ROWS));
+    let logits = clamp(rows * vocabulary * 4)
+        .saturating_add(HIDDEN_STATE)
+        .saturating_add(COMPUTE_SLACK);
     DRAFT_WORKSPACE.max(logits)
 }
 
