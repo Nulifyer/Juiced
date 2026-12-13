@@ -677,27 +677,25 @@ fn juiced_batch(spec: &ModelSpec, template: &[String], args: &[String]) -> bool 
 }
 
 /// The placement for the planned launch. Juiced's larger GPU batch needs about 1.6 GiB more
-/// working memory. The launch drops to llama.cpp's 512 only when that keeps every layer on
-/// the GPU: once experts sit in system memory anyway, the larger batch moves them to the GPU
-/// less often per prompt token, which made prompts 2.4 times as fast on a 16 GB RTX 5080 for
-/// 4% slower chat.
+/// working memory, and an MTP draft context more again. When experts sit in system memory
+/// anyway the larger batch moves them to the GPU less often per prompt token, so it stays
+/// unless llama.cpp's 512 keeps the whole model on the GPU or keeps clearly more of it there.
 pub(super) async fn fitted_placement(
     bundle: &BundleSpec,
     model: &ProbeModel,
     launch_args: &[String],
     companion_bytes: u64,
     layers: Option<u64>,
-    juiced_batch: bool,
+    smaller_batch_bytes: Option<u64>,
 ) -> Result<memory::FitPlacement, &'static str> {
     let placement = placement_probe(bundle, model, launch_args, companion_bytes).await?;
-    if !juiced_batch || placement.fits(layers) {
+    let Some(smaller_bytes) = smaller_batch_bytes.filter(|_| !placement.fits(layers)) else {
         return Ok(placement);
-    }
-    const ENGINE_UBATCH: u32 = 512;
+    };
     let mut smaller = crate::launch_provenance::without(launch_args, &["-ub", "--ubatch-size"]);
     smaller.extend(["--ubatch-size".to_owned(), ENGINE_UBATCH.to_string()]);
-    let mut lowered = placement_probe(bundle, model, &smaller, companion_bytes).await?;
-    if !lowered.fits(layers) {
+    let mut lowered = placement_probe(bundle, model, &smaller, smaller_bytes).await?;
+    if keeps_larger_batch(&placement, &lowered, layers) {
         return Ok(placement);
     }
     lowered.ubatch = Some(ENGINE_UBATCH);
@@ -711,7 +709,8 @@ pub(super) enum PlacementPlan {
         args: Vec<String>,
         layers: Option<u64>,
         companion_bytes: u64,
-        juiced_batch: bool,
+        /// The margin at llama.cpp's own batch, when Juiced's larger batch may be lowered.
+        smaller_batch_bytes: Option<u64>,
     },
 }
 
@@ -794,20 +793,12 @@ pub(super) fn placement_plan(
     }
     let args = with_model_defaults(spec, template.arguments().to_vec(), read, &companions);
     let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
-    let built_in_draft = if companions
-        .appended
-        .iter()
-        .any(|appended| appended.flag.starts_with("-md"))
-    {
-        0
-    } else {
-        memory::llama(&read.1, read.0.architecture.as_deref(), 0, 0, 0, &plan)
-            .map_or(0, |breakdown| breakdown.draft_bytes)
-    };
+    let margin =
+        |plan: &Plan| placement_margin(spec, worker, &companions, template.arguments(), plan, read);
     PlacementPlan::Probe {
-        companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan)
-            .saturating_add(built_in_draft),
-        juiced_batch: juiced_batch(spec, template.arguments(), &args),
+        companion_bytes: margin(&plan),
+        smaller_batch_bytes: juiced_batch(spec, template.arguments(), &args)
+            .then(|| margin(&engine_batch(&plan))),
         args,
         layers: read.1.engine_layers(),
     }
@@ -826,6 +817,51 @@ fn companion_margin(
     draft
         .saturating_add(adapter)
         .saturating_add(projector_bytes(spec, worker, saved))
+}
+
+/// The margin `llama-fit-params` leaves beyond the model: the companions plus the draft context
+/// of an MTP head built into the model file, which the tool does not size either.
+fn placement_margin(
+    spec: &ModelSpec,
+    worker: Option<&Worker>,
+    companions: &crate::companions::Launch,
+    saved: &[String],
+    plan: &Plan,
+    read: &(DeclaredContext, ModelShape),
+) -> u64 {
+    let separate_drafter = companions
+        .appended
+        .iter()
+        .any(|appended| appended.flag.starts_with("-md"));
+    let built_in_draft = if separate_drafter {
+        0
+    } else {
+        memory::llama(&read.1, read.0.architecture.as_deref(), 0, 0, 0, plan)
+            .map_or(0, |breakdown| breakdown.draft_bytes)
+    };
+    companion_margin(spec, worker, companions, saved, plan).saturating_add(built_in_draft)
+}
+
+const ENGINE_UBATCH: u32 = 512;
+
+fn engine_batch(plan: &Plan) -> Plan {
+    let mut smaller = plan.clone();
+    smaller.ubatch = u64::from(ENGINE_UBATCH);
+    smaller
+}
+
+/// Expert layers Juiced's larger batch may push to system memory beyond what llama.cpp's 512
+/// would. On a 16 GB RTX 5080, two more layers cost one chat 4% for 2.4 times faster prompts;
+/// five more (four slots with MTP) cut chat from 42 to 18 tok/s.
+const BATCH_LAYER_ALLOWANCE: usize = 2;
+
+fn keeps_larger_batch(
+    larger: &memory::FitPlacement,
+    smaller: &memory::FitPlacement,
+    layers: Option<u64>,
+) -> bool {
+    !smaller.fits(layers)
+        && larger.overrides.len() <= smaller.overrides.len() + BATCH_LAYER_ALLOWANCE
 }
 
 /// Recipe and Tune tensor overrides (such as keeping a per-layer table on the CPU) combine with
@@ -893,7 +929,7 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
                 args,
                 layers,
                 companion_bytes,
-                juiced_batch,
+                smaller_batch_bytes,
             },
             Some(bundle),
         ) => placement_outcome(
@@ -905,7 +941,7 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
                         &with_member_paths(spec, worker, &args),
                         companion_bytes,
                         layers,
-                        juiced_batch,
+                        smaller_batch_bytes,
                     )
                     .await
                 }
@@ -1076,13 +1112,10 @@ impl Manager {
         let mut args = with_model_defaults(spec, args, &read, &companions);
         let gpu = resolved.applied.gpu_layers != Some(0)
             && bundle_gpu(spec.execution_profile.runtime_bundle()).unwrap_or(false);
-        let margin = companion_margin(
-            spec,
-            Some(&worker),
-            &companions,
-            &args,
-            &launch_plan(spec, &args, &resolved.applied, &read.0),
-        );
+        let draft_plan = launch_plan(spec, &args, &resolved.applied, &read.0);
+        let margin =
+            |plan: &Plan| placement_margin(spec, Some(&worker), &companions, &args, plan, &read);
+        let (margin, engine_margin) = (margin(&draft_plan), margin(&engine_batch(&draft_plan)));
         let model = ProbeModel::of(spec, Some(&worker));
         let placement = match (
             placement_plan(spec, Some(&worker), &read, gpu),
@@ -1093,7 +1126,7 @@ impl Manager {
             (
                 PlacementPlan::Probe {
                     layers,
-                    juiced_batch,
+                    smaller_batch_bytes,
                     ..
                 },
                 Some(bundle),
@@ -1106,7 +1139,7 @@ impl Manager {
                             &with_member_paths(spec, Some(&worker), &args),
                             margin,
                             layers,
-                            juiced_batch,
+                            smaller_batch_bytes.map(|_| engine_margin),
                         )
                         .await
                     }
@@ -1648,6 +1681,39 @@ mod tests {
         assert_eq!(devices[0].free_bytes, 13268 * 1024 * 1024);
         assert_eq!(devices[1].description, "AMD Radeon (gfx1150)");
         assert!(super::parse_device_list("Available devices:\n").is_empty());
+    }
+
+    #[test]
+    fn the_larger_batch_stays_only_while_it_costs_few_expert_layers() {
+        let offload = |layers: std::ops::Range<u32>| memory::FitPlacement {
+            context: 32768,
+            gpu_layers: 42,
+            tensor_split: None,
+            overrides: layers
+                .map(|layer| format!("blk\\.{layer}\\.ffn_.*=CPU"))
+                .collect(),
+            ubatch: None,
+        };
+        let fits = memory::FitPlacement {
+            overrides: Vec::new(),
+            gpu_layers: -1,
+            ..offload(0..0)
+        };
+        assert!(super::keeps_larger_batch(
+            &offload(13..41),
+            &offload(15..41),
+            Some(41)
+        ));
+        assert!(!super::keeps_larger_batch(
+            &offload(3..41),
+            &offload(8..41),
+            Some(41)
+        ));
+        assert!(!super::keeps_larger_batch(
+            &offload(39..41),
+            &fits,
+            Some(41)
+        ));
     }
 
     use super::*;

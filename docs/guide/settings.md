@@ -48,9 +48,10 @@ for llama.cpp models:
   quantized V cache needs it, so Settings refuses 8-bit or 4-bit with **Off**.
 - **Prompt batch**: prompt tokens read at once (`--ubatch-size`). Juiced uses
   2048 on a GPU, which read prompts about 11% faster than llama.cpp's 512
-  without pausing other requests for longer. When 2048 is the difference
-  between the whole model fitting on the GPU or not, Juiced uses 512. It can't
-  exceed the batch limit (`--batch-size`, 2048 by default).
+  without pausing other requests for longer. Juiced uses 512 when that keeps
+  the whole model on the GPU, or when 2048 would move more than two more layers
+  of experts to system memory. It can't exceed the batch limit (`--batch-size`,
+  2048 by default).
 - **Draft ahead**: shown when the model drafts tokens by default, from an MTP
   head in its file or an attached drafter. It guesses several tokens and checks
   them in one step, so chat is often a third faster with the same replies; the
