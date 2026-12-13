@@ -1028,6 +1028,9 @@ impl LaunchPlan {
             crate::launch_provenance::Placement::NotApplicable
         };
         placement.apply(&mut args, &mut provenance);
+        if profile.adapter == Provider::LlamaCpp {
+            crate::launch_provenance::merge_overrides(&mut args);
+        }
         crate::hybrid::apply(hybrid_root, &mut args)
             .map_err(|error| Error::new(error.code, error.message))?;
         if !hybrid.prefix.is_empty() {

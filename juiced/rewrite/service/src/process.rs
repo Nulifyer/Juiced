@@ -8,7 +8,9 @@ use std::{
 };
 use tokio::process::Command;
 
-pub const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+/// A killed CUDA worker that held a large model can take several seconds to release the
+/// GPU and its mapped files before the kernel reports its exit.
+pub const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

@@ -461,7 +461,8 @@ pub fn llama(
         0
     };
     let draft = if plan.mtp && !layout.draft.is_empty() {
-        clamp(layer_bytes(&layout.draft, full_cells, plan)).saturating_add(DRAFT_WORKSPACE)
+        clamp(layer_bytes(&layout.draft, full_cells, plan))
+            .saturating_add(draft_workspace(Some(shape), plan))
     } else {
         0
     };
@@ -532,7 +533,19 @@ pub fn drafter_bytes(
         .unwrap_or(file_bytes / 4);
     file_bytes
         .saturating_add(context)
-        .saturating_add(DRAFT_WORKSPACE)
+        .saturating_add(draft_workspace(shape, plan))
+}
+
+/// The draft context's own compute buffer, which holds a logit row per batch token: about
+/// 300 MiB for a 152K vocabulary at llama.cpp's 512, four times that at Juiced's 2048.
+fn draft_workspace(shape: Option<&ModelShape>, plan: &Plan) -> u64 {
+    let vocabulary = u128::from(
+        shape
+            .and_then(|shape| shape.vocab_size)
+            .unwrap_or(UNKNOWN_VOCABULARY),
+    );
+    let logits = clamp(u128::from(plan.ubatch) * vocabulary * 4).saturating_add(COMPUTE_SLACK);
+    DRAFT_WORKSPACE.max(logits)
 }
 
 pub fn has_mtp_head(shape: &ModelShape) -> bool {

@@ -677,8 +677,10 @@ fn juiced_batch(spec: &ModelSpec, template: &[String], args: &[String]) -> bool 
 }
 
 /// The placement for the planned launch. Juiced's larger GPU batch needs about 1.6 GiB more
-/// working memory; on a GPU too small for every layer that costs expert layers, which slowed
-/// chat by 13% on a 16 GB RTX 5080 for 18% faster prompts, so the launch keeps llama.cpp's 512.
+/// working memory. The launch drops to llama.cpp's 512 only when that keeps every layer on
+/// the GPU: once experts sit in system memory anyway, the larger batch moves them to the GPU
+/// less often per prompt token, which made prompts 2.4 times as fast on a 16 GB RTX 5080 for
+/// 4% slower chat.
 pub(super) async fn fitted_placement(
     bundle: &BundleSpec,
     model: &ProbeModel,
@@ -695,6 +697,9 @@ pub(super) async fn fitted_placement(
     let mut smaller = crate::launch_provenance::without(launch_args, &["-ub", "--ubatch-size"]);
     smaller.extend(["--ubatch-size".to_owned(), ENGINE_UBATCH.to_string()]);
     let mut lowered = placement_probe(bundle, model, &smaller, companion_bytes).await?;
+    if !lowered.fits(layers) {
+        return Ok(placement);
+    }
     lowered.ubatch = Some(ENGINE_UBATCH);
     Ok(lowered)
 }
@@ -789,8 +794,19 @@ pub(super) fn placement_plan(
     }
     let args = with_model_defaults(spec, template.arguments().to_vec(), read, &companions);
     let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
+    let built_in_draft = if companions
+        .appended
+        .iter()
+        .any(|appended| appended.flag.starts_with("-md"))
+    {
+        0
+    } else {
+        memory::llama(&read.1, read.0.architecture.as_deref(), 0, 0, 0, &plan)
+            .map_or(0, |breakdown| breakdown.draft_bytes)
+    };
     PlacementPlan::Probe {
-        companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan),
+        companion_bytes: companion_margin(spec, worker, &companions, template.arguments(), &plan)
+            .saturating_add(built_in_draft),
         juiced_batch: juiced_batch(spec, template.arguments(), &args),
         args,
         layers: read.1.engine_layers(),

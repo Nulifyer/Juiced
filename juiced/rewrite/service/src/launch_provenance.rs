@@ -558,6 +558,38 @@ pub fn without(args: &[String], flags: &[&str]) -> Vec<String> {
     kept
 }
 
+/// Joins every tensor override into one `-ot` at the first one's place. Current llama.cpp
+/// builds keep only the last `-ot` they are given, which would drop a recipe's or operator's
+/// overrides whenever a placement adds its own.
+pub fn merge_overrides(args: &mut Vec<String>) {
+    let mut values = Vec::new();
+    let mut first = None;
+    let mut kept = Vec::with_capacity(args.len());
+    let mut position = 0;
+    while position < args.len() {
+        let (flag, inline) = args[position]
+            .split_once('=')
+            .map_or((args[position].as_str(), None), |(flag, value)| {
+                (flag, Some(value))
+            });
+        if matches!(flag, "-ot" | "--override-tensor") {
+            first.get_or_insert(kept.len());
+            match inline {
+                Some(value) => values.push(value.to_owned()),
+                None => values.extend(args.get(position + 1).cloned()),
+            }
+            position += if inline.is_some() { 1 } else { 2 };
+        } else {
+            kept.push(args[position].clone());
+            position += 1;
+        }
+    }
+    if let Some(at) = first.filter(|_| values.len() > 1) {
+        kept.splice(at..at, ["-ot".to_owned(), values.join(",")]);
+        *args = kept;
+    }
+}
+
 impl Placement {
     /// Puts an applied placement into the launch: the computed GPU layers replace the saved
     /// ones, expert overrides follow any recipe or Tune overrides, and `--fit off` keeps the
@@ -593,7 +625,7 @@ impl Placement {
                 "--ubatch-size",
                 Some(ubatch.to_string()),
                 Source::Hardware,
-                "Juiced's larger GPU prompt batch would have moved expert layers off the GPU, so the launch keeps llama.cpp's smaller batch and more weights on the GPU.",
+                "Juiced's larger GPU prompt batch would have moved expert layers off the GPU, and llama.cpp's smaller batch keeps the whole model there.",
             );
         }
         args.extend(["-ngl".to_owned(), placement.gpu_layers.to_string()]);
@@ -655,6 +687,23 @@ mod tests {
 
     fn row<'a>(provenance: &'a Provenance, flag: &str) -> &'a Argument {
         provenance.find(flag).unwrap()
+    }
+
+    #[test]
+    fn tensor_overrides_join_into_one_argument_in_order() {
+        let mut launch = args(
+            "--jinja -ot per_layer_token_embd=CPU -ngl 42 --override-tensor=blk\\.15\\.ffn_.*=CPU -ot blk\\.16\\.ffn_.*=CPU --fit off",
+        );
+        merge_overrides(&mut launch);
+        assert_eq!(
+            launch,
+            args(
+                "--jinja -ot per_layer_token_embd=CPU,blk\\.15\\.ffn_.*=CPU,blk\\.16\\.ffn_.*=CPU -ngl 42 --fit off"
+            )
+        );
+        let mut single = args("-ot per_layer_token_embd=CPU --jinja");
+        merge_overrides(&mut single);
+        assert_eq!(single, args("-ot per_layer_token_embd=CPU --jinja"));
     }
 
     #[test]

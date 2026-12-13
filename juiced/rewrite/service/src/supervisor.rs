@@ -2021,6 +2021,9 @@ pub struct Manager {
     engine_support: crate::engine_support::Support,
 }
 
+/// Shutdown waits this long for workers and writers; container runtimes kill the service
+/// about ten seconds after asking it to stop.
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(2250);
 const MODEL_CHECKS_FILE: &str = "model-checks.json";
 const MODEL_CHECKS_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -5136,9 +5139,7 @@ impl Manager {
         self.publications.close();
         self.startup.shutdown();
         self.admission.shutdown();
-        let deadline = tokio::time::Instant::now()
-            + crate::process::DEFAULT_STOP_TIMEOUT
-            + Duration::from_millis(250);
+        let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
         let native_writers = async {
             let Some(native) = &self.native_settings else {
                 return true;
