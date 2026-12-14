@@ -54,18 +54,19 @@ adding another provider enum variant and another unstructured argument string.
 An ONNX execution provider, an ASR model family, an external service, and a GPU
 API have different identities and lifecycle authority.
 
-The inspected native [backend reference](../../BACKENDS.md) declares 18 recipes
-and 44 support rows. Its declarations are migration evidence, not proof of Rust
-behavior. The inventory preserves each original backend label and support row,
-including tier and platform constraints. The native reference file hashes bind
-this observation while the main checkout continues to change.
+The retired native [backend reference](https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md)
+declared 18 recipes and 44 support rows. Its declarations are migration evidence,
+not proof of Rust behavior. The inventory preserves each original backend label
+and support row, including tier and platform constraints, and records the hashes
+of the native files it was taken from.
 
 Two corrections to a generic runtime inventory matter for migration:
 
 - The native asr4all recipe uses FUTO's GitLab transcribe.cpp project. Its wrapper
   forces CPU execution and the ASR4ALL architecture. It is separate from
-  handy-computer/transcribe.cpp. The [container pin](../../Dockerfile) and
-  [FUTO wrapper](../../runtime/futo_server.cpp) establish this relationship.
+  handy-computer/transcribe.cpp. The retired [container pin](https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/Dockerfile)
+  and the [FUTO wrapper](https://github.com/Nulifyer/futo-transcribe/blob/main/adapter/futo_server.cpp)
+  establish this relationship.
 - Native kokoro means the selected Kokoros implementation. Native parakeet means
   the pinned Parakeet Redux implementation. Their model family names do not make
   other ONNX, MLX, Core ML, or NeMo implementations interchangeable.
@@ -571,13 +572,10 @@ From catalog-design/ run:
 
 ```sh
 bun inventory.ts --check
-bun inventory.ts --check --native-root /path/to/current/native/checkout
 ```
 
-The first command checks inventory references and regenerable list consistency.
-The second also compares all preserved native recipe/support rows and source
-hashes with an explicit reference checkout. Neither executes a model or changes
-runtime configuration.
+This checks inventory references and regenerable list consistency. It does not
+execute a model or change runtime configuration.
 
 The next implementation batch is R1 catalog/profile identity and exact native
 alias resolution against the supervisor's current worker/artifact/cache owners.

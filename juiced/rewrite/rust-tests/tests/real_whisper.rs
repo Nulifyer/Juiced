@@ -32,11 +32,7 @@ async fn real_server(with_chat: bool) -> (Server, Vec<u8>) {
         std::fs::canonicalize(&engine).unwrap(),
         std::fs::canonicalize(expected).unwrap()
     );
-    let wav = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap()
-        .join("test/test_speech_de.wav");
+    let wav = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/test_speech_de.wav");
     let audio = std::fs::read(wav).unwrap();
     assert!(audio.starts_with(b"RIFF"));
     let mut server = Server::prepare(true, |config| {

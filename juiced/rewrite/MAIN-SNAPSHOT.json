@@ -32,7 +32,7 @@
     },
     {
       "path": "juiced/BARISTA-OPERATIONS.md",
-      "sha256": "565a5804371a067f33bcd5823afdf289a85ccab38f55cb4ec22e70cb0064780e",
+      "sha256": "6dc5b93f2e77c3f149ff4ccf2df5fe00e7aea6c50962b0b72570ee77d2d8410c",
       "source_state": "committed",
       "updated_in_rewrite": true
     },
@@ -50,9 +50,9 @@
     },
     {
       "path": "juiced/RESOURCE-SUITABILITY.md",
-      "sha256": "a53a347f41f1d02764f069af31795e6a7a5e3a5298b9880587106587f4d868f2",
+      "sha256": "9b5507bf18073f4f318e25a37645880d5caa268cf0e60c085b2611de4b2baac4",
       "source_state": "committed",
-      "updated_in_rewrite": false
+      "updated_in_rewrite": true
     },
     {
       "path": "juiced/RUNTIME-PROFILES.md",

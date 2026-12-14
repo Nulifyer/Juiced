@@ -860,10 +860,8 @@ pub fn parse_fit_placement(output: &str) -> Option<FitPlacement> {
 pub fn architecture_arguments(architecture: Option<&str>) -> Vec<String> {
     static DEFAULTS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
     let defaults = DEFAULTS.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../../src/cpp/resources/architecture_defaults.json"
-        ))
-        .unwrap_or_default()
+        serde_json::from_str(include_str!("../../resources/architecture_defaults.json"))
+            .unwrap_or_default()
     });
     let Some(text) = architecture
         .and_then(|name| defaults.get(name))

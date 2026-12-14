@@ -886,7 +886,7 @@
       ],
       "sources": [
         "https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Initial managed builds preserve native CPU/CUDA/HIP/Vulkan/Metal scope. Other paths require separate build/model/platform qualification. Explicitly describe multimodal projectors and architecture coverage.",
       "upstream_lifecycle": "unknown"
@@ -906,7 +906,7 @@
       ],
       "sources": [
         "../../RUNTIME-PROFILES.md",
-        "../../../src/cpp/resources/backend_versions.json"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/resources/backend_versions.json"
       ],
       "notes": "Retain legacy llamacpp/hybrid-rocm as its pinned Nulifyer/llama-xdna-hybrid distribution and explicit NPU/GPU placement. Do not reinterpret it as ordinary upstream llama.cpp HIP.",
       "upstream_lifecycle": "unknown"
@@ -923,7 +923,7 @@
         "text-generation"
       ],
       "sources": [
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve recipe llamacpp-hrx, its exact fork/build and Linux gfx1100/gfx1151 restrictions. HRX is distribution-specific, not a hardware class.",
       "upstream_lifecycle": "unknown"
@@ -940,7 +940,7 @@
         "text-generation"
       ],
       "sources": [
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve the selected Linux gfx1151 package and curated model restrictions. Do not treat arbitrary GGUF as compatible.",
       "upstream_lifecycle": "unknown"
@@ -961,7 +961,7 @@
       ],
       "sources": [
         "https://github.com/ROCm/FastFlowLM",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Native parity keeps published XDNA2 packages and existing operations. New modalities are upstream discovery claims until an adapter supports them.",
       "upstream_lifecycle": "unknown"
@@ -979,7 +979,7 @@
       ],
       "sources": [
         "https://ryzenai.docs.amd.com/en/latest/hybrid_oga.html",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Keep native recipe ryzenai-llm. Distinguish NPU-only and NPU+iGPU hybrid profiles, exact prepared artifacts, vendor OGA versions and OS restrictions.",
       "upstream_lifecycle": "unknown"
@@ -1007,7 +1007,7 @@
       ],
       "sources": [
         "https://github.com/ggml-org/whisper.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve native cpu/metal/npu/rocm/vulkan packaging first. CUDA and other upstream paths are additions. Core ML/OpenVINO/VitisAI acceleration can cover only selected stages.",
       "upstream_lifecycle": "unknown"
@@ -1024,8 +1024,8 @@
         "speech-recognition"
       ],
       "sources": [
-        "../../Dockerfile",
-        "../../runtime/futo_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/Dockerfile",
+        "https://github.com/Nulifyer/futo-transcribe/blob/main/adapter/futo_server.cpp",
         "https://gitlab.futo.org/keyboard/transcribe.cpp"
       ],
       "notes": "Pinned FUTO GitLab project. Native worker forces CPU and ASR4ALL architecture. Keep separate from handy-computer/transcribe.cpp despite the shared project name.",
@@ -1043,8 +1043,8 @@
         "speech-recognition"
       ],
       "sources": [
-        "../../Dockerfile",
-        "../../../src/cpp/server/backends/parakeet/parakeet_server.cpp"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/Dockerfile",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/parakeet/parakeet_server.cpp"
       ],
       "notes": "Native container pins mudler/parakeet.cpp. Preserve the selected CPU worker and bounded WAV contract, independently of the Parakeet model family.",
       "upstream_lifecycle": "unknown"
@@ -1063,7 +1063,7 @@
       ],
       "sources": [
         "https://github.com/moonshine-ai/moonshine",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve native moonshine CPU worker first. Current upstream toolkit and model revisions need their own adapter/version qualification.",
       "upstream_lifecycle": "unknown"
@@ -1081,8 +1081,8 @@
         "speech-synthesis"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/kokoro/kokoro_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/kokoro/kokoro_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Native recipe kokoro downloads lemonade-sdk/Kokoros. Model family Kokoro does not identify this implementation.",
       "upstream_lifecycle": "unknown"
@@ -1114,7 +1114,7 @@
       ],
       "sources": [
         "https://onnxruntime.ai/docs/execution-providers/",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve existing CPU worker scope. Every additional provider and model pipeline needs an explicit worker, export/companion contract and selected operation.",
       "upstream_lifecycle": "unknown"
@@ -1141,7 +1141,7 @@
       ],
       "sources": [
         "https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/build.md",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve native sd-cpp cpu/cuda/rocm/vulkan/metal scope. Candidate video and extra backend support does not establish Juiced protocol support.",
       "upstream_lifecycle": "unknown"
@@ -1160,8 +1160,8 @@
         "image-upscaling"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/thenoise/thenoise_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/thenoise/thenoise_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve packaged ROCm worker. Represent PyTorch and compiler-cache dependencies in its bundle identity, not a second independent resource reservation.",
       "upstream_lifecycle": "unknown"
@@ -1179,8 +1179,8 @@
         "speech-synthesis"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/openmoss/openmoss_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/openmoss/openmoss_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve selected pwilkin/openmoss package, checkpoints and voice-design behavior as bounded native operations.",
       "upstream_lifecycle": "unknown"
@@ -1199,8 +1199,8 @@
         "music-generation"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/acestep/acestep_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/acestep/acestep_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Keep multi-checkpoint acquisition and async-job/cancellation requirements. Fixed music service does not authorize arbitrary graphs.",
       "upstream_lifecycle": "unknown"
@@ -1219,8 +1219,8 @@
         "sound-generation"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/thinksound/thinksound_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/thinksound/thinksound_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve selected native provider, artifacts and operations without assuming every upstream model is supported.",
       "upstream_lifecycle": "unknown"
@@ -1239,8 +1239,8 @@
         "3d-generation"
       ],
       "sources": [
-        "../../../src/cpp/server/backends/trellis/trellis_server.cpp",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/backends/trellis/trellis_server.cpp",
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Carry selected existing 3D service scope. Native descriptor presence alone does not change conditional product disposition.",
       "upstream_lifecycle": "unknown"
@@ -1267,7 +1267,7 @@
       ],
       "sources": [
         "https://docs.vllm.ai/en/latest/getting_started/installation/",
-        "../../BACKENDS.md"
+        "https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/BACKENDS.md"
       ],
       "notes": "Preserve native ROCm package. CUDA/CPU/XPU additions and Metal/TPU/Ascend plugins are separate bundles and qualification cells.",
       "upstream_lifecycle": "unknown"

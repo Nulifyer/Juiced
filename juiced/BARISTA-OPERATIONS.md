@@ -187,19 +187,21 @@ events are transports, not substitutes for bounded typed operation results.
 
 ## Source owners
 
-- [Server route and native handlers](../src/cpp/server/server.cpp), including
+These owners are in the retired C++ service, readable at commit `e4427ccf`.
+
+- [Server route and native handlers](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/server.cpp), including
   fixed internal routes and native-prefix registration.
-- [Juiced routes, policy, operation and imports](../src/cpp/server/juiced/service.cpp).
-- [Execution selection and device observations](../src/cpp/server/juiced/execution.cpp).
-- [Cache publication, qualification and recovery](../src/cpp/server/juiced/cache.cpp).
-- [Capabilities](../src/cpp/server/juiced/capabilities.cpp) and
-  [protocol/voice compatibility](../src/cpp/server/juiced/compatibility.cpp).
-- [Removal](../src/cpp/server/juiced/removal.cpp) and
-  [retained preparation cleanup](../src/cpp/server/juiced/preparation.cpp).
-- [ModelManager](../src/cpp/server/model_manager.cpp),
-  [RuntimeConfig](../src/cpp/server/runtime_config.cpp),
-  [Router](../src/cpp/server/router.cpp) and
-  [ResourceAdmission](../src/cpp/server/resource_admission.cpp).
+- [Juiced routes, policy, operation and imports](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/service.cpp).
+- [Execution selection and device observations](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/execution.cpp).
+- [Cache publication, qualification and recovery](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/cache.cpp).
+- [Capabilities](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/capabilities.cpp) and
+  [protocol/voice compatibility](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/compatibility.cpp).
+- [Removal](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/removal.cpp) and
+  [retained preparation cleanup](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/juiced/preparation.cpp).
+- [ModelManager](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/model_manager.cpp),
+  [RuntimeConfig](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/runtime_config.cpp),
+  [Router](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/router.cpp) and
+  [ResourceAdmission](https://github.com/Nulifyer/Juiced/blob/e4427ccf/src/cpp/server/resource_admission.cpp).
 
 Reinspect the affected owner and update this inventory when native operations
 change. Keep operation implementations, permissions, resources and lifecycle

@@ -142,7 +142,7 @@ async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Juiced Rust experiment\nlemond --config PATH [--listen 127.0.0.1:13306] [--ui UI_DIST] [--broadcast]\nlemond --inspect-snapshot-store RUST_CACHE_DIR [--inspect-timeout-ms 5000]\nlemond --config PATH --import-native-settings-copy COPIED_SOURCE [--native-bindings JSON_FILE] [--include-native-aliases]\nlemond --config PATH --backup-settings-copy NEW_CAPSULE_DIRECTORY\nlemond --config NEW_DIRECTORY/config.json --restore-settings-copy CAPSULE_DIRECTORY\nSettings capsules preserve exact configuration and retained imported metadata, including pending ownership. They exclude weights, runtime packages and computation cache. Restore publishes configuration last and retries only matching owned files. Conflicting or partial file contents remain untouched.\nNative metadata import is offline and preserves its source. Explicit runtime bindings start Disabled. It does not replay native jobs/helpers or qualify a complete backup.\nInspection is read-only, non-atomic and grants no recovery authority. It does not migrate native snapshot formats.\nUses a separate rewrite config. Never point this at production configuration."
+                    "Juiced\nlemond --config PATH [--listen 127.0.0.1:13306] [--ui UI_DIST] [--broadcast]\nlemond --inspect-snapshot-store RUST_CACHE_DIR [--inspect-timeout-ms 5000]\nlemond --config PATH --import-native-settings-copy COPIED_SOURCE [--native-bindings JSON_FILE] [--include-native-aliases]\nlemond --config PATH --backup-settings-copy NEW_CAPSULE_DIRECTORY\nlemond --config NEW_DIRECTORY/config.json --restore-settings-copy CAPSULE_DIRECTORY\nSettings capsules preserve exact configuration and retained imported metadata, including pending ownership. They exclude weights, runtime packages and computation cache. Restore publishes configuration last and retries only matching owned files. Conflicting or partial file contents remain untouched.\nNative metadata import is offline and preserves its source. Explicit runtime bindings start Disabled. It does not replay native jobs/helpers or qualify a complete backup.\nInspection is read-only, non-atomic and grants no recovery authority. It does not migrate native snapshot formats."
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -252,10 +252,7 @@ async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let config_path = config_path.ok_or("--config PATH is required")?;
     let manager = Manager::open(config_path)?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
-    println!(
-        "Juiced Rust experiment listening on http://{}",
-        listener.local_addr()?
-    );
+    println!("Juiced listening on http://{}", listener.local_addr()?);
     let bound = listener.local_addr()?;
     juiced_service::wyoming::set_http_port(bound.port());
     manager.logs().service(

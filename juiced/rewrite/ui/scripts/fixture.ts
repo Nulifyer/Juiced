@@ -217,7 +217,7 @@ source = Bun.serve({
     const url = new URL(request.url);
     if (url.pathname === "/fixture.json") return Response.json({ model_file: resolve(directory, "fixture.gguf"), source_url: `${url.origin}/weights.gguf`, upload_file: resolve(directory, "Upload-Sample-Q8_0.gguf"), upload_split: ["Upload-Split-00001-of-00002.gguf", "Upload-Split-00002-of-00002.gguf", "mmproj-Upload-F16.gguf"].map((name) => resolve(directory, "upload-split", name)), import_root: resolve(directory, "import"), cache_hub: resolve(directory, "huggingface", "hub"), library_root: resolve(directory, "library"), sha256, bytes: weights.length, command: executable("juiced-test-worker"), args: ["--port", "{port}", "--model", "{model}", "--events", resolve(directory, "managed.events"), "--slot-save-path", "{cache}"] });
     if (url.pathname === "/repos/Nulifyer/Juiced/releases/latest") return Response.json({ tag_name: "v0.1.0", html_url: "https://github.com/Nulifyer/Juiced/releases/tag/v0.1.0" });
-    if (url.pathname === "/speech-fixture.wav") return new Response(Bun.file(resolve(root, "../../test/test_speech_de.wav")));
+    if (url.pathname === "/speech-fixture.wav") return new Response(Bun.file(resolve(root, "rust-tests/fixtures/test_speech_de.wav")));
     const releaseResponse = engineRelease(url);
     if (releaseResponse) return releaseResponse;
     const hubResponse = hub(url);

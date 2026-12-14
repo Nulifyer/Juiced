@@ -114,8 +114,7 @@ curl --fail-with-body http://localhost:8080/v1/3d/generations \
 
 Backend descriptors distinguish native, experimental, and guest implementations,
 and record the artifact formats each importer accepts. These declarations do not
-qualify every model or hardware combination. Check the selected profile in
-Juiced's Runtime pane and complete an inference test.
+qualify every model or hardware combination. Check the selected engine under
+**Engines & hardware** and complete an inference test.
 
-See [runtimes and hardware](../guide/runtimes.md) for user instructions and
-[generated backend metadata](https://github.com/Nulifyer/Juiced/blob/main/juiced/BACKENDS.md) for contributor reference.
+See [runtimes and hardware](../guide/runtimes.md) for user instructions.

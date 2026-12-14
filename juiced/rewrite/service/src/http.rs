@@ -1579,7 +1579,7 @@ pub fn router(manager: Arc<Manager>, auth: Auth, ui: Option<PathBuf>) -> Router 
             ApiError::new(
                 StatusCode::NOT_FOUND,
                 "unknown_endpoint",
-                "This endpoint is not implemented by the Rust experiment.",
+                "This endpoint is not implemented by this Juiced version.",
             )
         });
     let mut app = Router::new().route("/realtime", get(realtime));

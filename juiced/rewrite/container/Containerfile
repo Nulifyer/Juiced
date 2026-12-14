@@ -5,9 +5,7 @@ ARG RUNTIME_IMAGE=docker.io/library/debian:trixie-slim
 
 FROM ${RUST_IMAGE} AS service
 WORKDIR /src/juiced/rewrite
-# The service embeds the native model registry, the runtime catalog, the API reference and the user guide at compile time.
-COPY src/cpp/resources/server_models.json src/cpp/resources/architecture_defaults.json \
-    /src/src/cpp/resources/
+# The service embeds the runtime catalog, the API reference and the user guide at compile time.
 COPY docs/api/ /src/docs/api/
 COPY docs/guide/ /src/docs/guide/
 COPY juiced/rewrite/catalog-design/inventory.json catalog-design/
@@ -25,8 +23,6 @@ FROM ${BUN_IMAGE} AS ui
 WORKDIR /src/juiced/rewrite/ui
 COPY juiced/rewrite/ui/package.json juiced/rewrite/ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
-COPY juiced/ui/public/ /src/juiced/ui/public/
-COPY juiced/ui/LICENSE.t3code juiced/ui/T3-SOURCES.json /src/juiced/ui/
 COPY juiced/rewrite/ui/ ./
 RUN bun run build
 

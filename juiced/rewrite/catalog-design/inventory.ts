@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 
@@ -53,14 +52,9 @@ const root = dirname(import.meta.path);
 const inventory = JSON.parse(await readFile(resolve(root, "inventory.json"), "utf8")) as Inventory;
 const args = process.argv.slice(2);
 const check = args.includes("--check");
-const nativeIndex = args.indexOf("--native-root");
-const nativeRoot = nativeIndex === -1 ? undefined : args[nativeIndex + 1];
-const expectedArgs = check ? ["--check"] : [];
-if (nativeRoot) expectedArgs.push("--native-root", nativeRoot);
-if (JSON.stringify(args) !== JSON.stringify(expectedArgs)) {
-  throw new Error("Usage: bun inventory.ts [--check] [--native-root PATH]");
+if (JSON.stringify(args) !== JSON.stringify(check ? ["--check"] : [])) {
+  throw new Error("Usage: bun inventory.ts [--check]");
 }
-if (nativeIndex !== -1 && !nativeRoot) throw new Error("--native-root requires a path");
 
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -138,32 +132,6 @@ for (const family of inventory.model_family_examples) {
   requireValue(family.notes && new URL(family.source).protocol === "https:", "Incomplete family example");
 }
 
-if (nativeRoot) {
-  for (const source of inventory.native_reference.source_files) {
-    const bytes = await readFile(resolve(nativeRoot, source.path));
-    requireValue(createHash("sha256").update(bytes).digest("hex") === source.sha256, "Native source drift: " + source.path);
-  }
-  const reference = await readFile(resolve(nativeRoot, "juiced/BACKENDS.md"), "utf8");
-  function rows(marker: string) {
-    const start = "<!-- BEGIN GENERATED: " + marker + " -->";
-    const end = "<!-- END GENERATED: " + marker + " -->";
-    requireValue(reference.includes(start) && reference.includes(end), "Missing native table");
-    return reference.split(start)[1]!.split(end)[0]!.split("\n")
-      .filter(line => line.startsWith("|")).slice(2)
-      .map(line => line.slice(1, -1).split("|").map(cell => cell.trim().replace(/^`|`$/g, "")));
-  }
-  const overview = inventory.native_recipe_migrations.map(row => [
-    row.legacy_recipe, row.display_name, row.native_selectable_backend ? "yes" : "no",
-    row.native_uses_ctx_size ? "yes" : "no", row.native_backend_labels.join(", "),
-  ]);
-  const support = inventory.native_recipe_migrations.flatMap(row => row.native_support_rows.map(cell => [
-    row.legacy_recipe, cell.backend, cell.tier, cell.format, cell.os.join(", "), cell.device_declaration,
-  ]));
-  requireValue(JSON.stringify(rows("backends-overview")) === JSON.stringify(overview), "Native recipe matrix changed");
-  const sorted = (data: string[][]) => data.map(row => JSON.stringify(row)).sort();
-  requireValue(JSON.stringify(sorted(rows("backends-matrix"))) === JSON.stringify(sorted(support)), "Native support matrix changed");
-}
-
 function cell(value: string) {
   return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
@@ -233,6 +201,5 @@ console.log(JSON.stringify({
   native_support_rows: supportCount,
   local_source_references: "valid",
   generated_list: check ? "current" : "written",
-  native_reference: nativeRoot ? "exact rows and hashes match" : "not compared",
   execution_enabled: false,
 }, null, 2));

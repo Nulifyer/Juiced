@@ -938,11 +938,7 @@ async fn tiny_whisper_installed_runtime_transcribes_after_source_removal_promoti
     let manifest = PathBuf::from(
         std::env::var_os("JUICED_TEST_WHISPER_BUNDLE").expect("set JUICED_TEST_WHISPER_BUNDLE"),
     );
-    let wav = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap()
-        .join("test/test_speech_de.wav");
+    let wav = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/test_speech_de.wav");
     let mut receipt = installed_speech_runtime_pipeline(engine, model, manifest, wav).await;
     receipt["scope"] = json!(
         "Selected Linux CPU Whisper exact installed closure, all-prefix JSON/text transcription, managed promotion/restart/rollback. No transcription quality, ABI/hardware qualification, online acquisition or reclamation claim."

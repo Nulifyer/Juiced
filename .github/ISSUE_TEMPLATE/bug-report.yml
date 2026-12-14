@@ -13,14 +13,13 @@ body:
     id: platform
     attributes:
       label: Platform
-      description: Which operating system are you using?
+      description: How do you run Juiced?
       options:
-        - Windows
-        - Linux/Ubuntu
-        - Linux/Fedora
-        - Linux/Arch
-        - Linux/Other (please specify)
-        - macOS
+        - Docker or Podman container
+        - Docker Compose
+        - Built from source on Linux
+        - Built from source on Windows or macOS
+        - Other (please specify)
     validations:
       required: true
 
@@ -37,7 +36,7 @@ body:
     id: gpu
     attributes:
       label: GPU / APU Model
-      description: "Which GPU or APU are you using? You can find this in your system settings (Device Manager on Windows, `lspci | grep -i vga` on Linux, or About This Mac on macOS)."
+      description: "Which GPU or APU are you using? **Engines & hardware** lists what Juiced detected."
       placeholder: "e.g. AMD Radeon RX 7900 XTX, AMD Ryzen AI 9 HX 370"
     validations:
       required: false
@@ -53,8 +52,7 @@ body:
         - whisper.cpp
         - Kokoro TTS
         - FastFlowLM / NPU
-        - RyzenAI
-        - Desktop App / UI
+        - Console
         - lemonade (cli)
         - lemond (server)
         - Other / Not sure
@@ -76,7 +74,7 @@ body:
       label: Steps to Reproduce
       description: Step-by-step instructions to reproduce the issue.
       placeholder: |
-        1. Load model X with `lemonade run <model>`
+        1. Load model X with `lemonade load <model>`
         2. Send a request to ...
         3. See error ...
     validations:
@@ -98,29 +96,16 @@ body:
     attributes:
       label: Log Output
       description: |
-        Please reproduce the issue with debug logging enabled and paste the relevant log output below.
+        Paste the relevant log output below.
 
         **How to collect logs:**
-        1. Set the server to debug logging:
-           ```
-           lemonade config set log_level=debug
-           ```
-        2. Reproduce the issue.
-        3. Copy the relevant log output and paste it below, or attach the log file.
-
-        **Log file locations:**
-        - **Windows:** `%LOCALAPPDATA%\lemonade\logs\`
-        - **Linux/macOS:** `~/.local/share/lemonade/logs/` or run `lemonade logs`
+        - Open **Diagnostics → Logs** in the console and choose the service or the model as the source.
+        - Or read the service output with `docker logs --tail 200 juiced`.
+        - Or run `lemonade logs`.
 
         **Additional diagnostic commands (run these and paste the output):**
         - `lemonade status` — shows server info and loaded models
-
-        - `lemonade backends` — shows installed backends and driver status
-
-        **Platform-specific tips:**
-        - **Windows:** Check Event Viewer (Application log) if the server crashes silently.
-        - **Linux:** If using systemd, check `journalctl -u lemond` for service logs.
-        - **macOS:** Check Console.app or run `log show --predicate 'process == "lemond"' --last 5m`
+        - `lemonade backends` — shows installed engines
       render: shell
     validations:
       required: false

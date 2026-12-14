@@ -44,8 +44,8 @@ and invalidate an earlier observation. A failed check can retry without losing t
 draft or changing loading policy. Capacity details remain optional and compact.
 
 The standalone `ResourceSuitabilityTest` covers resource boundaries without a model.
-`juiced/tests/test_model_suitability.py` additionally captures a real CPU worker's
-settings, unloads it, and checks read-only HTTP assessment, Disabled preservation,
+The retired native [suitability test](https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/tests/test_model_suitability.py) also captured a real CPU worker's
+settings, unloaded it, and checked read-only HTTP assessment, Disabled preservation,
 profile mismatch, unknown automatic context and synthetic pressure. Its synthetic
 ceilings do not qualify real peak memory. UI fixtures cover stale responses, retry
 and desktop/tablet/phone layouts. Full P1 interference and device gates remain separate.

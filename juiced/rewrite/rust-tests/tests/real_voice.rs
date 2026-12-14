@@ -11,11 +11,7 @@ use support::{
 };
 
 fn speech_wav() -> (u32, Vec<i16>) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap()
-        .join("test/test_speech.wav");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/test_speech.wav");
     let decoded = juiced_service::audio::decode_wav(&std::fs::read(path).unwrap()).unwrap();
     (decoded.rate, decoded.samples)
 }

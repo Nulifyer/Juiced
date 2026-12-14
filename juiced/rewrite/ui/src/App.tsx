@@ -20,7 +20,7 @@ import { releaseLabel } from "./release";
 import { readTheme, saveTheme, themes, type Theme } from "./theme";
 import { clearToasts, dismiss, notify, useToasts } from "./toast";
 import { Button, Dialog, Empty, Icon, Menu, Tabs, type IconName } from "./ui";
-import logo from "../../../ui/public/juiced-icon.svg";
+import logo from "../assets/juiced-icon.svg";
 
 const destinations = [
   ["dashboard", "Dashboard", "dashboard"], ["models", "Models", "models"], ["policy", "Loading policy", "policy"],

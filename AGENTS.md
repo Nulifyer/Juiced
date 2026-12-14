@@ -4,141 +4,70 @@ This file provides guidance to agent driven code reviews when working with this 
 
 ## Project overview
 
-Juiced is an independent local model appliance. Its native core supervises model
-workers and serves standard client APIs. The current browser console lives in
-`juiced/ui/`, not the inherited `src/app/` or `src/web-app/` trees.
+Juiced is an independent local model appliance. A Rust service supervises model
+engines as subprocesses and serves standard client APIs and a browser console.
+All current source lives under `juiced/rewrite/`.
 
 The root README introduces the product. `docs/` owns current end-user how-to
 instructions. `CONTRIBUTING.md` owns developer setup and verification.
-`juiced/*.md` owns native contracts and future plans. Remove obsolete upstream
-website, blog, demo, and community automation artifacts rather than archiving
-them in the working tree. Git retains their history. Retain legal provenance and
-exact compatibility identifiers such as executable names and environment variables.
+`juiced/*.md` owns product contracts and future plans. The inherited C++ service,
+its tests and the earlier console were retired after v0.11.54; Git history at
+`e4427ccf` retains them. Retain legal provenance and exact compatibility
+identifiers such as executable names, environment variables and `lemonade_` MCP
+tool names.
 
 ## Architecture
 
 ### Executables
 
-- **lemond** — Pure HTTP server. Handles REST API, routes requests to backends, manages model loading/unloading. Configured via `config.json` in the lemonade config directory. CLI args: `[cache_dir] [config_dir] [--port PORT] [--host HOST]`.
-- **lemonade** — CLI client (`src/cpp/cli/`). Commands: `list`, `pull`, `delete`, `run`, `status`, `logs`, `launch`, `backends`, `scan`, etc. Communicates with router via HTTP. Discovers running server via UDP beacon.
-- **LemonadeServer.exe** (Windows) — SUBSYSTEM:WINDOWS GUI app that embeds `lemond` and shows a system tray icon. Auto-starts via Windows startup folder.
-- **lemonade-tray** (macOS/Linux) — Lightweight tray client that connects to a running `lemond`. Platform code in `src/cpp/tray/platform/`.
+- **lemond** (`juiced/rewrite/service/src/main.rs`) — the service: HTTP API, console hosting, engine supervision, model library and cache. Run with `--config PATH`.
+- **lemonade** (`juiced/rewrite/service/src/bin/lemonade.rs`) — CLI client that talks to `lemond` over HTTP.
 
-### Backend Abstraction
+### Service (`juiced/rewrite/service/src/`)
 
-`WrappedServer` (`src/cpp/include/lemon/wrapped_server.h`) is the abstract base class. Each backend inherits it and implements `load()`, `unload()`, `chat_completion()`, `completion()`, `responses()`, and optionally `install()` / `download_model()`. Backends run as **subprocesses** — Lemonade forwards HTTP requests to them.
+- `http.rs` registers routes and their authority. `native_api.rs` holds the native management routes; `protocols.rs` holds the OpenAI, Anthropic, Ollama and MCP adapters; `a1111.rs`, `realtime.rs` and `wyoming.rs` hold the other protocols.
+- `supervisor/` owns model state, loading policy, residency, launch and worker lifecycle.
+- `engines/` owns the engine catalog, release downloads, memory fit (`engines/memory.rs`) and engine settings.
+- `library/` owns Hugging Face search, repository resolution and local model files.
+- `admission/`, `cache/`, `artifacts/` and `storage/` own request admission, conversation snapshots, downloaded artifacts and storage roots.
+- `barista/` owns the optional operator assistant's tools and bundled docs.
+- `resources/server_models.json` and `resources/architecture_defaults.json` are the native model registry and per-architecture defaults, embedded at compile time. `docs_api.rs` and `barista/docs.rs` embed `docs/api/` and `docs/guide/`.
 
-Use `juiced/BACKENDS.md` for generated native backend metadata and
-`CONTRIBUTING.md` for current implementation ownership and checks.
+### Console (`juiced/rewrite/ui/`)
 
-### Router & Multi-Model Support
+Bun, TypeScript and React 19 with plain CSS. React, React DOM, react-markdown and
+remark-gfm are the only runtime dependencies. The build is static and the service
+serves it. Lists that grow with user data use the shared `Picker`.
 
-`Router` (`src/cpp/server/router.cpp`) manages a vector of `WrappedServer` instances. Routes requests based on model recipe, maintains LRU caches per model type (LLM, embedding, reranking, audio, image, TTS — see `model_types.h`), and enforces NPU exclusivity.
+### Release container (`juiced/rewrite/container/`)
 
-### Model Manager & Recipe System
+`Containerfile` builds the service and console into a Debian image with no
+engines or models. Engines install at runtime from upstream releases or the
+`Nulifyer/engine-builds` mirror, checked against pinned digests.
 
-`ModelManager` (`src/cpp/server/model_manager.cpp`) loads the registry from `src/cpp/resources/server_models.json`. Each model has "recipes" defining which backend and config to use. Backend versions are pinned in `src/cpp/resources/backend_versions.json`. Models download from Hugging Face.
+## Build and test
 
-### API Routes
-
-All endpoints are documented in `docs/api`.
-
-**Open AI endpoints:** `chat/completions`, `models`, `images/generations`, `audio/transcriptions`, `audio/speech`, and other standard APIs understood by many clients.
-
-**Native management endpoints:** `health`, `load`, `install`, `system-info`, `pull`, and more, retained by the native serving core and documented through the Juiced API guide.
-
-**Ollama-compatible endpoints:** `chat`, `generate`, `tags`, etc. for improved compatibility with Ollama clients.
-
-**Anthropic-compatible endpoints:** `POST /v1/messages` and `POST /v1/messages/count_tokens` — message completion, tool use, SSE streaming and backend-native token counting.
-
-**AUTOMATIC1111-compatible endpoints:** `/sdapi/v1/*` — Juiced's documented image subset, routed through the same native image workers and loading policies.
-
-**MCP gateway endpoint:** `POST /mcp` — Model Context Protocol (Streamable HTTP transport, spec `2025-06-18`). Exposes tools over a single JSON-RPC 2.0 endpoint.
-
-**WebSocket Realtime API**: OpenAI-compatible Realtime protocol for real-time audio transcription. Also supports streaming Lemonade logs over `/logs/stream`.
-
-**Internal endpoints:** `/internal/shutdown`, `/internal/config`, etc. enable clients that are bundled with the server to perform configuration and lifecycle tasks.
-
-Optional API key auth via `LEMONADE_API_KEY` env var (regular API endpoints) or `LEMONADE_ADMIN_API_KEY` env var (full access including internal endpoints). Clients prefer `LEMONADE_ADMIN_API_KEY` if set. CORS enabled on all routes.
-
-### Desktop & Web App
-
-- **Tauri app** — React 19 + TypeScript in `src/app/`, Rust host in `src/app/src-tauri/`. Uses native OS webview (WebView2 on Windows, WKWebView on macOS, webkit2gtk on Linux). Pure CSS (dark theme), context-based state. Key components: `ChatWindow.tsx`, `ModelManager.tsx`, `DownloadManager.tsx`, `BackendManager.tsx`. Feature panels: LLMChat, ImageGeneration, Transcription, TTS, Embedding, Reranking. The renderer keeps its `window.api` contract via `src/app/src/renderer/tauriShim.ts`, which maps each call to a Tauri `invoke()` or event `listen()`.
-- **Web app** — Browser-only version in `src/web-app/`. Reuses the shared renderer from `src/app/src/` via webpack's `entry`/`template` paths (no OS symlinks); the `BuildWebApp.cmake` script stages both trees side-by-side under `build/web-app-staging/` for the actual webpack build. Built via CMake `BUILD_WEB_APP=ON`. Served at `/app`. A mock `window.api` is injected by the C++ server (`src/cpp/server/server.cpp`) so the shared renderer works unchanged in the browser.
-
-### Key Dependencies
-
-**C++ (FetchContent):** cpp-httplib, nlohmann/json, CLI11, libcurl, zstd, libwebsockets, brotli (macOS), Schannel (Windows), SecureTransport (macOS), OpenSSL (Linux), etc.
-
-**Desktop app:** Tauri v2 (Rust), React 19, TypeScript 5.3, Webpack 5, markdown-it, highlight.js, katex. Rust crates: `tauri`, `tauri-plugin-{opener,clipboard-manager,single-instance,deep-link}`, `tokio`, `reqwest`, `serde`, etc.
-
-## Build Commands
-
-CMakeLists.txt is at the repository root. Build uses CMake presets — run the setup script first, then build with `--preset`.
+From `juiced/rewrite/`:
 
 ```bash
-# 1. Setup (configures build directory and installs deps)
-./setup.sh          # Linux / macOS
-./setup.ps1         # Windows (PowerShell)
+cargo build -p juiced-service --bins --features test-fixture --locked
+cargo test -p juiced-service --features test-fixture --locked
+cargo test -p juiced-rust-tests --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --features test-fixture --locked -- -D warnings
 
-# 2. Build C++ server
-cmake --build --preset default          # Linux / macOS (Ninja)
-cmake --build --preset windows          # Windows (Visual Studio 2022)
-cmake --build --preset vs18             # Windows (Visual Studio 2026)
-
-# 3. Tauri desktop app (optional, requires Node.js 20+ and Rust via rustup)
-cmake --build --preset default --target tauri-app    # Linux / macOS
-cmake --build --preset windows --target tauri-app    # Windows (VS 2022)
-cmake --build --preset vs18 --target tauri-app       # Windows (VS 2026)
-
-# 4. Web app (auto-built on all platforms)
-cmake --build --preset default --target web-app         # Linux / macOS
-cmake --build --preset windows --target web-app         # Windows
-
-# 5. Windows MSI installer (WiX 5.0+ required)
-cmake --build --preset windows --target wix_installer_minimal  # server + web-app
-cmake --build --preset windows --target wix_installer_full     # server + Tauri app + web-app
-
-# 6. macOS signed installer
-cmake --build --preset default --target package-macos
-
-# 7. Linux .deb / .rpm
-cd build && cpack            # .deb
-cd build && cpack -G RPM     # .rpm
+cd ui
+bun install --frozen-lockfile
+bun test test/
+bun run build
+bun run test:e2e
 ```
 
-CMake presets: `default` (Ninja, Release), `windows` (VS 2022), `vs18` (VS 2026), `debug` (Ninja, Debug).
-
-CMake options: `BUILD_WEB_APP` (ON by default on all platforms), `BUILD_TAURI_APP` (Linux only, include Tauri desktop app in deb), `LEMONADE_SYSTEMD_UNIT_NAME` (default: `lemond.service`).
-
-## Testing
-
-We have C++ unit tests, as well as integration tests in Python against a live server. Use `CONTRIBUTING.md` and `.github/workflows/juiced-release.yml` for current checks.
-
-C++ unit tests live in `test/cpp/` and are wired up in the root `CMakeLists.txt`. The packaging workflow builds the `cpp-ci-tests` aggregate target and runs `ctest -L cpp-ci`, so a test only runs in CI if it is both labeled `cpp-ci` **and** a dependency of that aggregate target.
-
-Integration tests auto-discover the `lemonade` CLI binary from the build directory; use `--cli-binary` to override:
-
-```bash
-pip install -r test/requirements.txt
-
-# CLI tests (no inference backend needed)
-python test/server_cli2.py
-
-# Endpoint tests (no inference backend needed)
-python test/server_endpoints.py
-
-# LLM tests (specify wrapped server and backend)
-python test/server_llm.py --wrapped-server llamacpp --backend vulkan
-
-# Audio transcription tests
-python test/server_whisper.py
-
-# Image generation tests (slow)
-python test/server_sd.py
-```
-
-Test utilities in `test/utils/` with `server_base.py` as the base class should be reused when defining new tests.
+`bun scripts/quick-check.ts` runs the quick lane and `--full` adds formatting,
+Clippy, the console build and the browser suite. CI runs the service checks on
+Linux, Windows and macOS (`.github/workflows/juiced-rewrite.yml`); the release
+workflow (`.github/workflows/juiced-release.yml`) also builds and smoke-tests the
+container.
 
 ## Code Style
 
@@ -148,58 +77,22 @@ Test utilities in `test/utils/` with `server_base.py` as the base class should b
 
 **Never write comments that explain WHAT the code does** — well-named identifiers already do that. Don't reference the current task, fix, or callers ("used by X", "added for the Y flow", "handles the case from issue #123") — those belong in the PR description and rot as the codebase evolves.
 
-### C++
-- C++17, `lemon::` namespace
-- `snake_case` for functions/variables, `CamelCase` for classes/types
-- 4-space indent, `#pragma once` for headers
-- Keep `#include` directives in alphabetical order within each include block
-- Platform guards: `#ifdef _WIN32`, `#ifdef __APPLE__`, `#ifdef __linux__`
-
-### Python
-- **Black** formatting (v26.1.0, enforced in CI)
-- Pylint with `.pylintrc`
-- Pre-commit hooks: trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files
+### Rust
+- `cargo fmt` formatting; Clippy with `-D warnings`.
+- `snake_case` for functions and variables, `CamelCase` for types.
 
 ### TypeScript/React
-- React 19, pure CSS (dark theme), context-based state
-- UI/frontend changes are handled by core maintainers only
-
-## Key Files
-
-| File | Purpose |
-|------|---------|
-| `CMakeLists.txt` | Root build config (version, deps, targets) |
-| `src/cpp/server/server.cpp` | HTTP route registration and all handlers |
-| `src/cpp/server/router.cpp` | Request routing and multi-model orchestration |
-| `src/cpp/server/model_manager.cpp` | Model registry, downloads, recipe resolution |
-| `src/cpp/include/lemon/wrapped_server.h` | Backend abstract base class |
-| `src/cpp/include/lemon/server_capabilities.h` | Backend capability interfaces |
-| `src/cpp/resources/server_models.json` | Model registry |
-| `src/cpp/resources/backend_versions.json` | Backend version pins |
-| `docs/tools/gen_backend_boilerplate.py` | Generates marked regions in `juiced/BACKENDS.md` and native `src/cpp/resources/defaults.json`. Do not hand-edit generated content; run with `--check` to detect drift. |
-| `src/cpp/server/anthropic_api.cpp` | Anthropic API compatibility |
-| `src/cpp/server/ollama_api.cpp` | Ollama API compatibility |
-| `src/cpp/server/mcp_server.cpp` | MCP gateway (POST /mcp) |
-| `src/cpp/include/lemon/websocket_server.h` | WebSocket Realtime API server |
-| `src/cpp/include/lemon/model_types.h` | Model type and device type enums |
-| `src/cpp/include/lemon/config_file.h` | config.json load/save/migrate |
-| `src/cpp/include/lemon/recipe_options.h` | Per-recipe JSON configuration |
-| `src/cpp/tray/tray_app.cpp` | Tray application UI and logic |
-| `src/app/src/renderer/ModelManager.tsx` | Model management UI |
-| `src/app/src/renderer/ChatWindow.tsx` | Chat interface |
+- React 19, plain CSS, `tsc --noEmit` clean.
+- UI/frontend changes are handled by core maintainers only.
 
 ## Critical Invariants
 
 These MUST be maintained in all changes:
 
-1. **Many-clients-one-server topology** — A single `lemond` can be driven by multiple desktop/tray/CLI clients, potentially on different machines. Per-client UI state (layout, zoom, view selection, the client's own base URL and API key) MUST live locally in the client, never in `lemond`. Do not move `app_settings.json` behind an HTTP endpoint. **Shared infrastructure config** (cloud provider URLs, backend version pins) lives in `lemond`'s `config.json` so it's visible to every client and to the CLI. **Cloud API keys** specifically MUST NOT be written to disk: they live in `LEMONADE_<PROVIDER>_API_KEY` env vars (persistent) or in `lemond`'s process memory via `POST /v1/cloud/auth` (ephemeral, dies on restart).
-2. **API key passthrough** — When `LEMONADE_API_KEY` is set, all API routes must enforce authentication.
-3. **Subprocess model** — Backends run as subprocesses (llama-server, whisper-server, sd-server, koko, flm, ryzenai-server, moonshine-server). They must NOT run in-process.
-4. **Recipe integrity** — Changes to `server_models.json` must have valid recipes referencing backends in `backend_versions.json`.
-5. **Cross-platform** — Code must compile on Windows (MSVC), Linux (GCC/Clang), macOS (AppleClang). Platform-specific code must use `#ifdef` guards.
-6. **No hardcoded paths** — Use path utilities. Windows/Linux/macOS paths differ.
-7. **Thread safety** — Router serves concurrent HTTP requests. Shared state must be properly guarded.
-8. **Web-app dependencies constrained by Debian native packaging** — `src/web-app/package.json` is kept separate from `src/app/package.json` because the native Debian package (`lemonade-server` .deb) must build using only npm modules available in Debian's `/usr/share/nodejs` (see `USE_SYSTEM_NODEJS_MODULES` in `src/web-app/webpack.config.js`). The old Electron app depended on packages Debian does not ship. Do NOT consolidate the two `package.json` files — the split is required for reproducible distro packaging.
-9. **Desktop app is on-demand; `lemond` runs independently** — On Windows, `LemonadeServer.exe` (which embeds `lemond` + tray icon) is the always-on process, auto-started via the Windows startup folder. The Tauri desktop app (`lemonade-app.exe`) is opened on demand when the user wants the UI and must not be added to startup. The desktop app must not embed or manage `lemond`'s lifecycle — it discovers the already-running server (UDP beacon for local, explicit base URL for remote) and speaks to it over HTTP.
-10. **Quad-prefix registration** — Every new endpoint MUST be registered under `/api/v0/`, `/api/v1/`, `/v0/`, AND `/v1/`. Documented exceptions: Ollama (`/api/*` without version prefix), Anthropic (`POST /v1/messages` and `/v1/messages/count_tokens`), AUTOMATIC1111 (`/sdapi/v1/*`), and MCP (`POST /mcp`) — each of those protocols mandates a fixed URL shape that conflicts with the quad-prefix scheme. All remain covered by authentication.
-11. **Client disconnect non-blocking guarantee (OpenAI non-streaming)** — Unrecoverable client socket disconnects or timeouts during OpenAI-compatible non-streaming inference (`chat/completions`, `completions`, `responses`; prefill or token generation) MUST trigger non-blocking upstream HTTP transfer aborts to the backend process without re-entering `Router` mutex scopes or triggering nuclear model reloads. Not currently covered: non-streaming paths through the Anthropic/Ollama/MCP gateways and streaming Omni (which runs inside the SSE content-provider after the handler scope ends).
+1. **Many-clients-one-server topology** — One `lemond` serves many browsers, CLIs and API clients, possibly on different machines. Per-client UI state (layout, view selection, the client's own base URL and credentials) lives in the client, never in `lemond`. Shared configuration lives in the service's `config.json`.
+2. **API key enforcement** — When API keys are configured (`LEMONADE_API_KEY`, `LEMONADE_ADMIN_API_KEY` or keys created in the console), every API route enforces authentication. Internal and operator routes require operator authority.
+3. **Subprocess model** — Engines (llama-server, whisper-server, sd-server and the rest) run as supervised subprocesses, never in-process.
+4. **Quad-prefix registration** — Every native endpoint is registered under `/api/v0/`, `/api/v1/`, `/v0/` and `/v1/`. Documented exceptions: Ollama (`/api/*` without a version prefix), Anthropic (`POST /v1/messages` and `/v1/messages/count_tokens`), AUTOMATIC1111 (`/sdapi/v1/*`) and MCP (`POST /mcp`). All remain covered by authentication.
+5. **Cross-platform** — The service must build and pass its tests on Linux, Windows and macOS. Platform-specific code uses `cfg` guards.
+6. **No hardcoded paths** — Derive paths from configuration and platform conventions.
+7. **Thread safety** — The service handles concurrent requests. Shared state must be properly guarded.

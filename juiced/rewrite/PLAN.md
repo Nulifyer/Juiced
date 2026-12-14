@@ -1,6 +1,6 @@
 # Rust and Bun rewrite plan
 
-This experiment explores replacing Juiced's serving core with Rust and its console tooling with Bun. It is isolated from the concurrent platform work. The current C++ service remains the release implementation.
+This plan replaced Juiced's serving core with Rust and its console tooling with Bun. The Rust service has been the release implementation since the v0.10 line; the C++ service, its tests and the earlier console were retired after v0.11.54 and remain in Git history at `e4427ccf`.
 
 The requested direction is confirmed by the November 10 user request. The module layout and sequence below are implementation proposals. They do not supersede the product scope in [the platform plan](../PLATFORM-PLAN.md).
 
@@ -30,9 +30,9 @@ The experimental config is explicit and separate from native Juiced state. It ne
 
 ## Native API preservation
 
-The [API parity inventory](api-parity/README.md) accounts for135 native application HTTP routes, four WebSocket paths and41 auxiliary route families across143 registration sites in the frozen native reference. It separately captures main's newer semantic contracts. The 59 published Rust routes have 38 same-path matches; those matches remain partial until their payloads, authority and behavior meet the retained contract. Native weight deletion and Rust registration removal, for example, currently differ despite sharing `/delete`.
+The retired [API parity inventory](https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/rewrite/api-parity/README.md) accounted for135 native application HTTP routes, four WebSocket paths and41 auxiliary route families across143 registration sites in the frozen native reference. It separately captures main's newer semantic contracts. The 59 published Rust routes have 38 same-path matches; those matches remain partial until their payloads, authority and behavior meet the retained contract. Native weight deletion and Rust registration removal, for example, currently differ despite sharing `/delete`.
 
-The Rust HTTP/socket scenario matrix covers every published Rust method and prefix. That subset gate does not prove native API completeness. Keep missing native endpoints and semantic migrations visible in `api-parity/inventory.json`; its validator rejects unreviewed registration drift. WebSockets, protocol-specific paths and auxiliary handlers have separate inventories rather than inflating the application API count.
+The Rust HTTP/socket scenario matrix covers every published Rust method and prefix. That subset gate does not prove native API completeness. That inventory recorded missing native endpoints and semantic migrations at the time the C++ source was retired.
 
 ## Runtime catalog integration
 

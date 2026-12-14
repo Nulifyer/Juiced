@@ -208,7 +208,7 @@ export function parseSnapshot(catalog: unknown, state: unknown, requests: unknow
   const s = state as { schema_version?: unknown; implementation?: unknown; version?: unknown; resources?: Resources; release?: unknown };
   const r = requests as { data?: unknown };
   if (c?.schema_version !== 1 || s?.schema_version !== 1 || s?.implementation !== "rust-experiment" || !Array.isArray(c.data) || !Array.isArray(r?.data) || typeof s.version !== "string" || !s.resources) {
-    throw new Error("This console needs the matching Rust experiment. Check the service URL.");
+    throw new Error("This console needs a matching Juiced service. Check the service URL.");
   }
   const positive = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
   const limitsValid = (value: unknown) => {

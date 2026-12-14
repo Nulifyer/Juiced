@@ -3,12 +3,11 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const output = resolve(root, "dist/licenses");
-const source = resolve(root, "../../ui");
 await mkdir(output, { recursive: true });
 for (const [from, to] of [
-  [resolve(source, "LICENSE.t3code"), "LICENSE.t3code"], [resolve(source, "T3-SOURCES.json"), "T3-SOURCES.json"],
+  [resolve(root, "licenses/LICENSE.t3code"), "LICENSE.t3code"], [resolve(root, "licenses/T3-SOURCES.json"), "T3-SOURCES.json"],
   [resolve(root, "T3-SOURCES.json"), "T3-SOURCES.console.json"],
-  [resolve(source, "public/fonts/LICENSE.Inter.txt"), "LICENSE.Inter.txt"], [resolve(source, "public/fonts/SOURCE.json"), "Inter-SOURCE.json"],
+  [resolve(root, "assets/fonts/LICENSE.Inter.txt"), "LICENSE.Inter.txt"], [resolve(root, "assets/fonts/SOURCE.json"), "Inter-SOURCE.json"],
 ]) await copyFile(from!, resolve(output, to!));
 
 type Manifest = { name: string; version: string; license?: string; dependencies?: Record<string, string> };

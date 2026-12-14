@@ -7,12 +7,10 @@ const root = resolve(import.meta.dir, "..");
 const flags = new Set(process.argv.slice(2));
 for (const flag of flags) if (!["--full", "--real", "--speech", "--power", "--resources"].includes(flag)) throw new Error(`Unknown check option ${flag}`);
 async function sourceIdentity() {
-  const files = new Set(["Cargo.toml", "Cargo.lock", "config.example.json", "service/Cargo.toml", "rust-tests/Cargo.toml", "ui/package.json", "ui/bun.lock", "ui/index.html", "ui/tsconfig.json", "ui/playwright.config.ts", "PLAN.md", "FEATURE-COVERAGE.json", "MAIN-SNAPSHOT.json", "api-parity/inventory.json", "api-parity/main-comparison.json", "catalog-design/inventory.json", "catalog-design/inventory.ts", "../../src/cpp/resources/backend_versions.json", "../../src/cpp/resources/server_models.json", "../../src/cpp/resources/architecture_defaults.json", "../../juiced/Dockerfile", "../../juiced/runtime/futo_server.cpp", "../../juiced/BACKENDS.md", "../../test/test_speech_de.wav"]);
-  const nativeApi = JSON.parse(await readFile(resolve(root, "api-parity/inventory.json"), "utf8")) as { sources: { path: string; hash_check: string }[] };
-  for (const source of nativeApi.sources) if (source.hash_check !== "snapshot_only") files.add(`../../${source.path}`);
+  const files = new Set(["Cargo.toml", "Cargo.lock", "config.example.json", "service/Cargo.toml", "rust-tests/Cargo.toml", "ui/package.json", "ui/bun.lock", "ui/index.html", "ui/tsconfig.json", "ui/playwright.config.ts", "PLAN.md", "FEATURE-COVERAGE.json", "MAIN-SNAPSHOT.json", "catalog-design/inventory.json", "catalog-design/inventory.ts", "service/resources/server_models.json", "service/resources/architecture_defaults.json", "rust-tests/fixtures/test_speech_de.wav", "rust-tests/fixtures/test_speech.wav"]);
   const mainPlan = JSON.parse(await readFile(resolve(root, "MAIN-SNAPSHOT.json"), "utf8")) as { files: { path: string }[] };
   for (const source of mainPlan.files) files.add(`../../${source.path}`);
-  for (const directory of ["service/src", "service/tests", "service/examples", "rust-tests/src", "rust-tests/tests", "ui/src", "ui/test", "ui/e2e", "ui/scripts", "scripts", "api-parity"]) {
+  for (const directory of ["service/src", "service/tests", "service/examples", "rust-tests/src", "rust-tests/tests", "ui/src", "ui/test", "ui/e2e", "ui/scripts", "scripts"]) {
     for await (const file of new Bun.Glob("**/*.{rs,ts,tsx,css}").scan({ cwd: resolve(root, directory), onlyFiles: true })) files.add(`${directory}/${file}`);
   }
   const hash = createHash("sha256");
@@ -51,9 +49,7 @@ try {
   await run(["cargo", "test", "-p", "juiced-rust-tests", "--locked"]);
   await run([process.execPath, "test", "test/"], resolve(root, "ui"));
   await run([process.execPath, "test", "scripts/plan.test.ts"]);
-  await run([process.execPath, "catalog-design/inventory.ts", "--check", "--native-root", resolve(root,"../..")]);
-  await run([process.execPath, "api-parity/inventory.ts", "--check"]);
-  await run([process.execPath, "test", "api-parity/inventory.test.ts"]);
+  await run([process.execPath, "catalog-design/inventory.ts", "--check"]);
   if (flags.has("--real")) {
     if (!process.env.JUICED_TEST_LLAMA_SERVER || !process.env.JUICED_TEST_GGUF) throw new Error("Set JUICED_TEST_LLAMA_SERVER and JUICED_TEST_GGUF for the real-engine lane.");
     await run(["cargo", "test", "-p", "juiced-rust-tests", "--test", "real_engine", "--locked", "tiny_gguf_", "--", "--ignored"]);

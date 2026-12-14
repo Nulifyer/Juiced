@@ -11,8 +11,8 @@ The repository retains its [license](https://github.com/Nulifyer/Juiced/blob/mai
 [inherited component notices](https://github.com/Nulifyer/Juiced/blob/main/LICENSES/inherited-components.txt),
 and source notices.
 The console includes presentation components derived from T3 Code under MIT.
-Their [license](https://github.com/Nulifyer/Juiced/blob/main/juiced/ui/LICENSE.t3code) and
-[source inventory](https://github.com/Nulifyer/Juiced/blob/main/juiced/ui/T3-SOURCES.json) remain in the UI source.
+Their [license](https://github.com/Nulifyer/Juiced/blob/main/juiced/rewrite/ui/licenses/LICENSE.t3code) and
+[source inventory](https://github.com/Nulifyer/Juiced/blob/main/juiced/rewrite/ui/licenses/T3-SOURCES.json) remain in the UI source.
 
 Juiced has its own console, runtime-management behavior, deployment image, and
 release process. Upstream packages and services use their own branding and

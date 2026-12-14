@@ -33,10 +33,7 @@ def main():
         for name in (
             "README.md",
             "CONTRIBUTING.md",
-            "src/cpp/README.md",
             "juiced/README.md",
-            "juiced/BACKENDS.md",
-            "juiced/MCP-TOOLS.md",
         )
     ] + sorted((ROOT / "docs").rglob("*.md"))
     errors = []

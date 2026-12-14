@@ -1,6 +1,3 @@
-# Local dev helper script (not tracked)
-.tauri-build-helper.sh
-
 ### Python template
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -186,20 +183,5 @@ CLAUDE.local.md
 .cursor/
 .cursor**
 
-# WiX Toolset build artifacts
-*.msi
-*.wixpdb
-
-# Juiced generated UI
-/juiced/ui/node_modules/
-/juiced/ui/*.tsbuildinfo
-/web/
-
-# The UI source utility module is not a generated native library.
-!/juiced/ui/src/lib/
-!/juiced/ui/src/lib/**
-
-# Operator UI browser acceptance artifacts
-/juiced/ui/test-results/
-/juiced/ui/playwright-report/
+# Browser acceptance output
 /test-results/

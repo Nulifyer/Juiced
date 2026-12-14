@@ -1,8 +1,8 @@
-# Juiced Rust and Bun rewrite
+# Juiced service and console
 
-This isolated rewrite runs a Rust model supervisor and a Bun/TypeScript/React console. It preserves Juiced's appliance design and T3-derived visual foundations. React and React DOM are the console's only runtime npm dependencies; the production console is static and needs no Bun process.
+Juiced runs a Rust model supervisor and a Bun/TypeScript/React console. It preserves Juiced's appliance design and T3-derived visual foundations. React, React DOM, react-markdown and remark-gfm are the console's only runtime npm dependencies; the production console is static and needs no Bun process.
 
-The [plan](PLAN.md) and [feature crosswalk](FEATURE-COVERAGE.json) retain all 211 catalogue features and six Juiced requirements. The current implementation covers selected foundation, lifecycle, artifact, cache, admission and protocol pipelines. It does not replace the release service or migrate production state. See [verification](VERIFICATION.md) for executed checks and open release gates.
+The [plan](PLAN.md) and [feature crosswalk](FEATURE-COVERAGE.json) retain all 211 catalogue features and six Juiced requirements. The current implementation covers selected foundation, lifecycle, artifact, cache, admission and protocol pipelines. It is the release service. See [verification](VERIFICATION.md) for executed checks and open release gates.
 
 ## Console
 
@@ -179,7 +179,7 @@ Operators can also issue keys. `GET /v1/juiced/access` (operator) returns `{"sch
 
 `POST /v1/juiced/protocols` (operator) with `{"protocol":"ollama","enabled":false}` turns a client protocol on or off: `openai`, `anthropic`, `ollama`, `mcp`, `automatic1111`, `realtime` or `wyoming`. All are on by default except Wyoming, whose switch is its own `wyoming.enabled` setting. Other switches persist as `"protocols":{"disabled":[...]}` in `config.json`. After authentication, a turned-off protocol's routes answer `404 protocol_disabled` in that protocol's error shape. Its routes leave `/v1/juiced/endpoints` and its entry leaves `/v1/juiced/protocols`. OpenAI covers `/models` and the inference routes under the native prefixes. Native management routes such as `/v1/juiced/*`, `/v1/health` and `/v1/models/{model}` are never switched off. `GET /v1/juiced/protocols/health` (operator) returns one entry per protocol: `id`, `title`, `enabled`, `status` (`healthy`, `idle`, `no_models`, `disabled` or `error`), `models` (enabled, downloaded models that serve it), `check` (an in-process request through the same authentication and protocol gate, using the caller's credential and a deliberately incomplete body so no inference starts: `ok`, `status`, `route`, `elapsed_ms`; for Wyoming the listener state), `last_request` (`at_unix_ms`, `status`; for Wyoming `outcome`), and `support`, `note` and `operations`. `healthy` means a request succeeded within the last hour.
 
-`GET /v1/juiced/endpoints` lists every implemented method, authority and prefix. The strict process-test matrix fails when a new Rust route lacks a scenario. The separate [native API inventory](api-parity/README.md) keeps missing routes and semantic differences visible; published-route coverage is not native API parity. Native routes use `/api/v0`, `/api/v1`, `/v0` and `/v1`. Protocol-mandated fixed paths are explicit exceptions.
+`GET /v1/juiced/endpoints` lists every implemented method, authority and prefix. The strict process-test matrix fails when a new Rust route lacks a scenario. The retired [native API inventory](https://github.com/Nulifyer/Juiced/blob/e4427ccf/juiced/rewrite/api-parity/README.md) recorded the native routes and semantic differences at retirement; published-route coverage is not native API parity. Native routes use `/api/v0`, `/api/v1`, `/v0` and `/v1`. Protocol-mandated fixed paths are explicit exceptions.
 
 | Family | Implemented operations |
 | --- | --- |
@@ -312,9 +312,9 @@ Profiling is optional Unix-only instrumentation at 199 Hz, enabled by `cpu-profi
 
 The remaining work includes portable complete runtime/device identity and immutable bundle promotion, consistent-generation backup/restore, complete packages/companions/private acquisition, physical memory pools/UMA and specialist services, routing/access policy, Barista's guarded tools and actual-model qualification, native CLI/tray/discovery, portable packaging and prior-release migration. Full final T3 browser inspection and the communicating release council follow the implementation gates.
 
-On Linux, readiness verifies the child generation, actual executable/module hashes and ownership of the private IPv4 loopback listener. These are process observations, not hardware or model qualification. Native module/listener observation is unavailable on other platforms, which cannot publish persistent snapshots through the current identity gate. Linux tests do not qualify Windows/macOS hierarchy, network filesystems, device support or host-crash durability. Managed startup and load hashing still need production-scale I/O measurements. No deployment, production migration or release cutover has occurred.
+On Linux, readiness verifies the child generation, actual executable/module hashes and ownership of the private IPv4 loopback listener. These are process observations, not hardware or model qualification. Native module/listener observation is unavailable on other platforms, which cannot publish persistent snapshots through the current identity gate. Linux tests do not qualify Windows/macOS hierarchy, network filesystems, device support or host-crash durability. Managed startup and load hashing still need production-scale I/O measurements.
 
-Visual provenance remains in [T3-SOURCES.json](../ui/T3-SOURCES.json). Builds retain T3 and Inter license/source metadata. The repository's Apache-2.0 license remains in effect.
+Visual provenance remains in [T3-SOURCES.json](ui/licenses/T3-SOURCES.json). Builds retain T3 and Inter license/source metadata. The repository's Apache-2.0 license remains in effect.
 
 
 ## Model aliases

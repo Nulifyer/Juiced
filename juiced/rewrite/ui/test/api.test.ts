@@ -51,7 +51,7 @@ test("snapshot polling forwards one cancellation signal to every inventory reque
     return Response.json({});
   }, { preconnect: fetch.preconnect }));
   const controller = new AbortController();
-  await expect(new Client("", "").snapshot(controller.signal)).rejects.toThrow("matching Rust experiment");
+  await expect(new Client("", "").snapshot(controller.signal)).rejects.toThrow("matching Juiced service");
   expect(seen).toEqual([controller.signal, controller.signal, controller.signal]);
 });
 

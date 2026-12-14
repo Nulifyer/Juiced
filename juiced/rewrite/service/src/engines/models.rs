@@ -1326,7 +1326,7 @@ pub fn ds4_registration(registration: &mut Value, context: Option<u64>, file_byt
     }
 }
 
-/// Native recipe defaults from `juiced/BACKENDS.md` (`parakeet_threads`, `asr4all_threads`,
+/// Native recipe defaults (`parakeet_threads`, `asr4all_threads`,
 /// `asr4all_commit`, `asr4all_right`), never above the host's usable threads.
 fn speech_threads(host: Option<u64>, maximum: u64) -> String {
     host.unwrap_or(SPEECH_DEFAULT_THREADS)

@@ -6,13 +6,12 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import { createGunzip } from "node:zlib";
 
 const root = resolve(import.meta.dir, "..");
-const repository = resolve(root, "../..");
 const cache = resolve(process.env.JUICED_WHISPER_CACHE ?? resolve(homedir(), ".cache/juiced-rewrite-whisper"));
 const output = resolve(root, "local/verification/speech");
 const bundleName = "whisper-v1.8.4-linux-cpu-x86_64";
 const archive = { name: `${bundleName}.tar.gz`, url: "https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-linux-cpu-x86_64.tar.gz", bytes: 4365860, sha256: "88df3f571d58871cd3f43e4a028df5dfe1463b24f8fd7df5dc4b7a2fb068ea0d" };
 const modelAsset = { name: "ggml-tiny.bin", url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin", bytes: 77691713, sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21" };
-const fixturePath = resolve(repository, "test/test_speech_de.wav");
+const fixturePath = resolve(root, "rust-tests/fixtures/test_speech_de.wav");
 const fixtureSha = "1f010435b3ed4a2776cc1739ae5b0e524c951c9312c2a4922893b00a15bde633";
 const engine = resolve(cache, bundleName, "whisper-server");
 const model = resolve(cache, modelAsset.name);
@@ -205,7 +204,7 @@ try {
   const flags = (await readFile("/proc/cpuinfo", "utf8")).match(/^flags\s*:\s*(.*)$/m)?.[1]?.split(/\s+/) ?? [];
   if (!flags.includes("avx2")) throw new Error("This selected native CPU archive requires an AVX2 host for the qualification run.");
   receipt.host = { platform: process.platform, architecture: process.arch, kernel: release(), logical_cpus: cpus().length, avx2_observed: true, bun: Bun.version };
-  receipt.identities = { archive, model: modelAsset, fixture: { path: "test/test_speech_de.wav", ...fixture }, engine: { path: "{bundle}/whisper-server", ...await hashFile(engine) }, bundle_files: bundle.files, script_sha256: (await hashFile(import.meta.path)).sha256 };
+  receipt.identities = { archive, model: modelAsset, fixture: { path: "juiced/rewrite/rust-tests/fixtures/test_speech_de.wav", ...fixture }, engine: { path: "{bundle}/whisper-server", ...await hashFile(engine) }, bundle_files: bundle.files, script_sha256: (await hashFile(import.meta.path)).sha256 };
   receipt.bundle = { schema_version: bundle.schema_version, implementation_id: bundle.implementation_id, entrypoint: bundle.entrypoint, library_directories: bundle.library_directories, file_count: bundle.files.length, source: "verified external archive extraction", immutable_promotion_qualified: false };
   receipt.upstream_license_observations = { engine: { declared: "MIT", source: "https://raw.githubusercontent.com/lemonade-sdk/whisper.cpp-rocm/v1.8.4/LICENSE" }, model: { declared: "MIT model-card metadata", source: "https://huggingface.co/ggerganov/whisper.cpp/raw/5359861c739e955e79d9a303bcbc70fb988958b1/README.md" }, archive_license_file_present: entries.some((entry) => /license/i.test(basename(entry.path))), complete_dependency_license_qualification: false };
   await writeFile(resolve(cache, "speech-runtime-bundle.json"), JSON.stringify(bundle, null, 2) + "\n", { mode: 0o600 });

@@ -26,7 +26,7 @@ The build has three stages. A Rust stage runs `cargo build --release --locked` f
 
 ## Engines
 
-The image ships no engines. Install them from Engines & hardware (or `POST /v1/juiced/engines/install`); each one downloads a pinned release, checks its SHA-256 and lands in `/data/runtime-packages`. FUTO publishes transcribe.cpp as source only, so [Nulifyer/futo-transcribe](https://github.com/Nulifyer/futo-transcribe) builds each new commit of the branch Juiced uses (CPU only, with `juiced/runtime/futo_server.cpp` as its HTTP adapter) and publishes it as a GitHub release, which Juiced pins and follows like any other engine release.
+The image ships no engines. Install them from Engines & hardware (or `POST /v1/juiced/engines/install`); each one downloads a pinned release, checks its SHA-256 and lands in `/data/runtime-packages`. FUTO publishes transcribe.cpp as source only, so [Nulifyer/futo-transcribe](https://github.com/Nulifyer/futo-transcribe) builds each new commit of the branch Juiced uses (CPU only, with its own `adapter/futo_server.cpp` as the HTTP adapter) and publishes it as a GitHub release, which Juiced pins and follows like any other engine release.
 
 Mount a separate volume at `/data/runtime-packages` to keep engines apart from settings and models. An empty volume is claimed on first start; one with unrelated content is refused.
 
