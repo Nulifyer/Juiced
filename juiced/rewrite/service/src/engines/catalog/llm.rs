@@ -6,7 +6,7 @@ use super::{
 use crate::config::Provider;
 
 const LLAMA: &str = super::ENGINE_BUILDS;
-const LLAMA_TAG: &str = "llama.cpp-b13171";
+const LLAMA_TAG: &str = "llama.cpp-b13729";
 const FLM: &str = super::ENGINE_BUILDS;
 const FLM_TAG: &str = "fastflowlm-v1.0.15";
 const HYBRID: &str = "Nulifyer/llama-xdna-hybrid";
@@ -328,7 +328,7 @@ macro_rules! cuda {
             Some($sm),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13171-linux-cuda-", $sm, ".tar.gz"),
+                concat!("llama-b13729-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -376,7 +376,7 @@ macro_rules! rocm {
             Some($target),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13171-linux-rocm-", $target, ".tar.gz"),
+                concat!("llama-b13729-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -649,9 +649,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13171-bin-ubuntu-x64.tar.gz",
-            23947989,
-            "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b",
+            "llama-b13729-bin-ubuntu-x64.tar.gz",
+            24831894,
+            "13beb4f4e63e957da0488131eaf19358097f2870ecb690e42eac845575c65d9e",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -661,86 +661,86 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13171-bin-ubuntu-vulkan-x64.tar.gz",
-            36947787,
-            "40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0",
+            "llama-b13729-bin-ubuntu-vulkan-x64.tar.gz",
+            29531390,
+            "5d42555c3cb8ca9094cde56b158dd30bad2e4f192a163d0b479c6bb621465817",
         ),
         ArchiveFormat::TarGz,
     ),
     cuda!(
         "sm_75",
-        448626034,
-        "e09ca5c94b38b7b0e8c3a2237b4c08859e441b7110adea6900dccc488244fcf1"
+        447839561,
+        "2f1c2fbdcf6e519032d52ff6f7c2e00fd8ad7be0afffb2e33172fac020628d6e"
     ),
     cuda!(
         "sm_80",
-        448270347,
-        "afe27de68f1ef30410d3a862e291d20b76d0172a23176249ff95a2bfeef0d905"
+        447454341,
+        "053361cfebc09ee5dbed6bb7649dddc176ab9fbafa31e019559ce59c98e76fba"
     ),
     cuda!(
         "sm_86",
-        446394606,
-        "1f5bb86e5cdd287fe02952a0afca1c20e0531d3d3193adf4c450cf9b53a738ad"
+        446258164,
+        "ae2899b70a0050d3df9171f5e6a5ab1892cdf2247c6fbd1325794a2316d36886"
     ),
     cuda!(
         "sm_89",
-        446541364,
-        "b4741e5ed8c25435cc05037543047a3ce2344c790c92dbdbdf6006c4fb9818c6"
+        446454200,
+        "236995db1d698ff7b701c5f0194d83ee0207f69bbb4439f07ebb15ef3b3084e5"
     ),
     cuda!(
         "sm_90",
-        448650096,
-        "75ce6b6d2a1cabe5aa155129f7c625b5423a6c26a36587b18085eb31b49bc9c4"
+        448203017,
+        "798a565994a14b8cfc322ff4f6aac66c27e0472ca618cd64b72f90bbc71cd94b"
     ),
     cuda!(
         "sm_100",
-        450808505,
-        "d80237bac7f364b5f14a7b7eea113464e5e3efdd2609de7e12f199fe9af4eedf"
+        449952713,
+        "1ce6eaf25d49a1ad5ce1f3ec64ed2a39e93e604a9d2ab8fd7df945a0cca2385b"
     ),
     cuda!(
         "sm_120",
-        450821109,
-        "55ac5dde92935a12d3285177b417f81fbc5e1464f28234c3dd92ba3cd2e993f3"
+        449892994,
+        "00c1a6fbec260e91ed5ec48715ac60c4a2c3f43cb71bba9c03033bff10fce590"
     ),
     cuda!(
         "sm_121",
-        450961657,
-        "a6349e9fe5631270f55cdd9dc2b9c831a0e6c852331bfb83560493a29c0ca260"
+        449976936,
+        "baa5c31b7663a9b87984df37cd45eeb94785303feecb4cf0b0d53b757bfe9a8d"
     ),
     rocm!(
         "gfx103X",
-        336926084,
-        "4a3c508af237e80f131157529248599243dcedc07456ddfd21ea999a9105846b"
+        360164503,
+        "8e678f3c5bc7b04b5f5ead0133970a4232d5d9b5e98e35b53c501d15a24882d1"
     ),
     rocm!(
         "gfx110X",
-        308575675,
-        "0339acd57fe5eb59deb6e882e1be34cbd01883c04330ea296ecc00742b23b866"
+        326681600,
+        "4c1cb97f76cc85b349759c944290c20680eca71e4a0fe66019d1692d80b41967"
     ),
     rocm!(
         "gfx1150",
-        178221131,
-        "01da3b5b13b82d7b5b5141ad0f21de8e595a5c64ae756df8e3d83780b6563674"
+        185203284,
+        "16b355438f69ea3084a503c3649f59191a90b919ef9833cfb7d88374c33b70ca"
     ),
     rocm!(
         "gfx1151",
-        181902398,
-        "07e609aa6bb23615ec02457f87e440e48c43e7f770edc61baf63eeaaac6c5c30"
+        188816624,
+        "85068bff54923e45acfc0eaf1a455891f2895b00ff37e53fbd12209e46cdff41"
     ),
     rocm!(
         "gfx120X",
-        608030309,
-        "1824f4732979b5bb607e10d4c273909b8e59c9f4a06bc2790464e238008761a4"
+        622843294,
+        "b5ccc232de99eeadb00fd7cbe536979d70b8336f237b8ccc2547c6ae7679229f"
     ),
     rocm!(
         "gfx908",
-        180246894,
-        "d80b3ea84d83584f19e492116f4cc95e7753fc2d7a7ab90eeeefad0e85a1d5dd"
+        185765896,
+        "1f164ee88074f22f23eab9ebea8fac0aaf64e8f850b3941eab09fb61f310b606"
     ),
     rocm!(
         "gfx90a",
-        295575365,
-        "5f69565421d37cd68be90129585c4b8655dd0a0b96b0f1e3d29881a8097c4d62"
+        301138164,
+        "f31b6623eee436609bc957e52e617f41e255102ce8e12d78fbed8c1a672e392a"
     ),
     linux(
         Engine::FastFlowLm,
