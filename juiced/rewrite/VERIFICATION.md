@@ -2,7 +2,7 @@
 
 Linux evidence, November 11, 2026, isolated worktree `/home/nulifyer/Projects/Juiced-rust-rewrite`, branch `explore/rust-bun-rewrite`, base `62e82570`. Changes remain uncommitted. The active release service and concurrent main checkout are separate.
 
-The current release task remains open in [the ledger](../../.agents/work/rewrite-release.md). These results establish selected behaviors; they do not close the complete [migration plan](PLAN.md).
+The release task this record served is closed in [its ledger](../../.agents/archive/rewrite-release.md). These results establish selected behaviors; they do not close the complete [migration plan](PLAN.md).
 
 The selected argument/configuration guards and Linux power integration passed the combined source-stable gate below. Global startup admission also passed a later complete gate. Canonical startup-input binding passed a later complete gate. The all-live-root batch also passed the latest complete gate below. Complete-generation migration and a full writer fence remain open. Complete product and platform acceptance remain open.
 

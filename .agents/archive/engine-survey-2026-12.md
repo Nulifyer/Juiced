@@ -1,5 +1,8 @@
 # Inference engine survey for a Juiced-owned engine
 
+Status: complete
+Closing note (2026-12-28): research input; its choices are in work/engine-refresh.md.
+
 Date: 2026-12-06. Scope: groundwork survey only, with no code changes.
 
 ## How to read this report

@@ -1,6 +1,7 @@
 # Gaps and console UX audit (November 2026)
 
-Status: v0.11.4 released and deployed (2026-11-16); 1af14d5e unreleased
+Status: complete
+Closing note (2026-12-28): no next action remained. Status before: v0.11.4 released and deployed (2026-11-16); 1af14d5e unreleased
 Owner: primary agent (integration, release, this ledger); helpers own their batches below
 Request source: user, 2026-11-16. "Ask fable to do some research ... find if there is anything missing from this, or if the ui/ux needs work", then "Address all it's feedback".
 

@@ -1,5 +1,8 @@
 # Selected Whisper physical settlement
 
+Status: complete
+Closing note (2026-12-28): design review only; implementation not confirmed, tracked in work/open-follow-ups.md.
+
 Read-only review of the selected Linux CPU speech pipeline. No engine, server,
 inference, build or acceptance test ran during this review. This records a gap
 and a proposed correction, not implementation or transcript-quality acceptance.

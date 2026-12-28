@@ -1,6 +1,7 @@
 # Native settings ownership and import
 
-Status: native import remains next-batch design only. This record does not establish native settings migration, complete backup, previous-release restore or execution qualification. No import implementation, service-binary builds or daemon runs were performed here. The separate observed configuration redaction gap and its bounded library fix are recorded below.
+Status: complete
+Closing note (2026-12-28): the selected import subset shipped with v0.10.0 adoption. Status before: native import remains next-batch design only. This record does not establish native settings migration, complete backup, previous-release restore or execution qualification. No import implementation, service-binary builds or daemon runs were performed here. The separate observed configuration redaction gap and its bounded library fix are recorded below.
 
 ## Scope and ownership
 

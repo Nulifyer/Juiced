@@ -1,0 +1,63 @@
+# Engine refresh and new engines
+
+Status: active
+Owner: nulifyer
+Repository: juiced/rewrite
+Base: main at ae5cc5ee (v0.11.54)
+Project: [plan phase 2](../PLAN.md), [catalog design](../../juiced/rewrite/catalog-design/DESIGN.md)
+Request source: user, 2026-12-06: "Update them all to latest and [add] the missing ones you found"; 2026-12-07: "I wanted juiced to have its own means of updating from the upstream at runtime". Standing authorization: "You may update and release juiced as needed for engine and backend updates".
+
+## Goal
+Every engine is current, installs and updates at runtime, and is managed the same way in the console, with one settings vocabulary covering context, KV cache and prompt caching across engines.
+
+## Acceptance checks
+- [ ] Each catalog pin is the latest upstream release or has a recorded reason.
+- [ ] Each new engine has a catalog entry, launch contract, tests and docs, and a smoke test where hardware allows.
+- [ ] The console installs, updates, removes and assigns every engine consistently.
+- [x] New engines released: mistral.rs, ExLlamaV3, ik_llama.cpp, SGLang, Strata (v0.11.35).
+
+## Scope
+In: engine catalog, launch and supervisor code for engines, `Nulifyer/engine-builds`, docs, tests, releases.
+Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OGA.
+
+## Current state
+Phase: moving the last engines to the mirror and closing console gaps.
+Plan: move ik_llama.cpp to engine-builds; show `<engine>-<tag>` versions in the console; close the gaps under Findings; then KTransformers.
+Dependencies: none
+Integration: work lands on main; releases through `v*` tags and stack 83.
+Next action: move ik_llama.cpp to engine-builds; the catalog still installs ikawrakow's images.
+
+## Decisions
+| Decision | Reason | Evidence |
+| --- | --- | --- |
+| Pins first, new engines after, separate releases | Pin bumps are low risk and unblock Qwen4 on CUDA and other AMD GPUs | user request; staleness table in conversation 2026-12-06 |
+| Engines update from their upstream projects at runtime; no bundle import, no Juiced-hosted engine builds | User 2026-12-07 | upstream.rs, supervisor/engine_updates.rs, docs/guide/runtimes.md "Update an engine" |
+| Catalog pin is the tested fallback; a newer upstream release with the same asset shape (binary) or package (PyPI / GitHub wheel, lock compiled with hashes at install) is offered beside it; updates install side by side and move models; automatic choice takes the newest install | Rollback without a Juiced release | rust-tests engines.rs upstream_updates_install_beside_the_tested_build_and_take_its_models |
+| A prerelease counts only when no stable release shares its asset series | ggml-org marks every b-tag prerelease but has a stable v1.1.1 | upstream.rs prereleases_count_only_in_a_series_without_stable_releases; live 2026-12-07: llama.cpp cpu/vulkan offered b13043 |
+| One repo, Nulifyer/engine-builds, mirrors every engine: `engines/<name>.json` says build (scripts/build-cmake.sh per CPU/Vulkan/CUDA sm/ROCm target, libraries bundled, rpath $ORIGIN) and/or copy (upstream assets unmodified, digest-checked); releases tagged `<engine>-<upstream tag>`; Daily workflow builds each engine's newest release; index.json on the `index` branch lists the newest 5 per engine in GitHub's listing shape | User 2026-12-07: "would it be better to just one nulifyer/engine-builds repo?" and "I want all the target engines in there, even if they are raw binaries … I can worry about licencing myself" | github.com/Nulifyer/engine-builds; upstream.rs engine_builds_releases_are_followed_through_its_index_per_engine |
+| engine-builds copies an upstream asset only from the exact release unless the config sets copy_from_earlier (Strata) | parakeet v0.6.0 has no assets; copying v0.5.0 files under a v0.6.0 tag would mislabel them | scripts/copy-assets.sh EARLIER |
+| Copy engines whose files are identical move to engine-builds in the catalog (same assets and digests, new repository and `<engine>-<tag>` tag) | One index for update checks; mirrored files survive upstream deletions | digests in index.json match catalog pins (checked 2026-12-07) |
+| Discover's engine filter is driven by per-file `engines` (format, task, GGUF architecture) | User 2026-12-07: search must show only models a chosen backend runs | library.rs runs_on; tests an_engine_search_lists_only_files_that_engine_runs |
+| TabbyAPI source from GitHub's archive of the pinned commit; engine-tabbyapi workflow job removed | No Juiced-hosted engine artifacts; archive bytes stable across downloads | catalog/llm.rs TABBYAPI |
+| vLLM ROCm "latest" means AMD's device-all nightly bundle, as Lemonade pins | lemonade-sdk/vllm-rocm stopped at 0.25.2.dev (Aug) | lemonade backend_versions.json `vllm.rocm` |
+
+## Findings
+| Finding | Evidence | Status |
+| --- | --- | --- |
+| Console gaps: install cancel (G6), rerank and classify panels (G8), FastFlowLM in the common flows (G9), per-build target notes (G7) | archive/console-engine-ux-audit-2026-12.md | open |
+| Extra arguments are editable only for llama.cpp models; a build kept only for rollback cannot be removed | v0.11.42 notes | open |
+| Engine moves: the console does not show `restart_failed`; `POST /juiced/engines/switch` is synchronous, about 62 s per busy model; setting a model to Hot does not load it | v0.11.44 notes | open |
+| ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
+| TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
+
+## Changes
+| Path or artifact | Change | Verification |
+| --- | --- | --- |
+| Nulifyer/engine-builds | Shared mirror with daily builds and one index | Daily releases through 2026-12-28 |
+| service/src/engines, engine_settings.rs | Descriptors, runtime updates, per-engine settings | released through v0.11.54; detail in git before 2026-12-28 |
+
+## Risks and unknowns
+- engine-builds keeps every release, about 7 GB a day for llama.cpp alone. Pruning must keep each tag a Juiced release pins; needs the user's decision.
+- Strata and the AMD vLLM bundle have no upstream check, so they update only with a Juiced release.
+- mistral.rs refuses split GGUFs, and its KV size setting fails at load on the CPU build.
+- Not served live on mage when last recorded: FastFlowLM, ONNX Runtime, AceStep, Trellis, TheNoise.

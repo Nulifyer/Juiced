@@ -1,6 +1,7 @@
 # Console redesign
 
-Status: active
+Status: complete
+Closing note (2026-12-28): superseded as the coordination record by drop-in-replacement.md; console shipped.
 Owner: primary agent (UI files, integration, this ledger)
 Repository: /home/nulifyer/Projects/Juiced-rust-rewrite, branch explore/rust-bun-rewrite
 Request source: user, 2026-11-11. Console "looks very verbose"; prefers clean and compact; features missing versus v0.9.2. Then: "this is a rewrite so we don't need to respect anything as far as the UI goes… make it GREAT rather than tons of redundant buttons, weird splits in search, random folding sections… a proper great UI/UX experience to go along with our newer really fast and efficient backend." User likes the page split (testing services, backend & hardware, cache, loading policy, dashboard, diagnostics).

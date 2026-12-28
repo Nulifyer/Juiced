@@ -1,6 +1,7 @@
 # Model variants, Discover and model management
 
-Status: done (v0.11.41 released and deployed 2026-12-11; follow-ups listed)
+Status: complete
+Closing note (2026-12-28): leftovers moved to work/open-follow-ups.md. Status before: done (v0.11.41 released and deployed 2026-12-11; follow-ups listed)
 Owner: primary agent (Opus 5.5 session 31b172a5)
 Repository: /home/kyle/Projects/juiced, shipped code in juiced/rewrite (Rust service, Bun console)
 Base: main at 38464f3a (stale); release line origin/explore/rust-bun-rewrite at d89c9dc6

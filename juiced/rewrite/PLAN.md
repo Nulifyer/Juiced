@@ -36,7 +36,7 @@ The Rust HTTP/socket scenario matrix covers every published Rust method and pref
 
 ## Runtime catalog integration
 
-The November 10 [runtime catalog design](catalog-design/DESIGN.md) and its [maintained inventory](catalog-design/inventory.json) are now planning inputs for R1–R9. The [generated integration list](catalog-design/INTEGRATIONS.md) is the readable projection; update `inventory.json` and run `bun catalog-design/inventory.ts`, rather than editing that projection or generated native backend tables. The [design-task record](../../.agents/work/runtime-catalog-design.md) retains its separate ownership and evidence.
+The November 10 [runtime catalog design](catalog-design/DESIGN.md) and its [maintained inventory](catalog-design/inventory.json) are now planning inputs for R1–R9. The [generated integration list](catalog-design/INTEGRATIONS.md) is the readable projection; update `inventory.json` and run `bun catalog-design/inventory.ts`, rather than editing that projection or generated native backend tables. The [design-task record](../../.agents/archive/runtime-catalog-design.md) retains its separate ownership and evidence.
 
 The source snapshot records main `8e4b3384`, four exact native file hashes, all 18 native recipes and all 44 support rows. There are 69 inventory identities: 19 parity, 12 proposed first additions, 27 conditional, six attach-first services, three packaging/client-local references and two legacy entries. The 28 compute-path IDs and 21 workload tags describe discovery vocabulary, not supported combinations. Validation with an explicit native checkout checks the retained rows and hashes; it does not run or qualify those integrations.
 

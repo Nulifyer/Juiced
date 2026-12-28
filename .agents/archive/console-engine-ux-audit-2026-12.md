@@ -1,6 +1,7 @@
 # Console engine, runtime and model UX audit (December 2026)
 
-Status: research only, read-only audit. No code changed.
+Status: complete
+Closing note (2026-12-28): audit input for engine-refresh, which tracks the gaps still open. Status before: research only, read-only audit. No code changed.
 Base: /home/kyle/Projects/juiced-qwen4 at 773a1043 (v0.11.23).
 Request source: engine-refresh-2026-12.md follow-up, "fully integrated experience for all of them and a cohesive UI/UX to manage them and to manage the models and runtimes".
 Scope: console `juiced/rewrite/ui/src` and the service routes it calls in `juiced/rewrite/service/src`. Paths below are relative to `juiced/rewrite/` unless they start with `.agents/`.

@@ -1,6 +1,7 @@
 # Rewrite as a drop-in replacement for Juiced v0.9.2
 
-Status: released as v0.10.0 (2026-11-15); later work listed below
+Status: complete
+Closing note (2026-12-28): leftovers moved to work/open-follow-ups.md. Status before: released as v0.10.0 (2026-11-15); later work listed below
 Owner: primary agent (integration, container, release, deployment, this ledger)
 Request source: user, 2026-11-12. The homelab switched stack 83 to `rewrite-preview` and it failed: existing models missing, port changed. "The rewrite should be a drop in replacement for the existing stable release of juiced." Use the same release pipeline (`juiced-release.yml`) with `.rc` releases; this is a major version. Deploy with the homelab Portainer tooling and inspect https://juiced.swarm.nulteck.com/ yourself. Compose settings may be tweaked (Codex added junk), but keep volume data and Traefik settings.
 

@@ -1,6 +1,7 @@
 # v0.9.2 parity: what the rewrite still lacks
 
-Status: active (audit done 2026-11-12; nothing implemented yet)
+Status: complete
+Closing note (2026-12-28): batches B1-B6 shipped in v1.0.0-rc.16 and rc.17; the differential probe lost its reference when ae5cc5ee retired the C++ service. Status before: active (audit done 2026-11-12; nothing implemented yet)
 Owner: primary agent
 Request source: user, 2026-11-12: "at least have the things from v0.9.2, then work on the rest".
 Baseline: native tag `v0.9.2` (fd6ffaf7) compared with rewrite tag `v1.0.0-rc.12` (edabee1c).

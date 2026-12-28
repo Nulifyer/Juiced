@@ -96,3 +96,7 @@ These MUST be maintained in all changes:
 5. **Cross-platform** — The service must build and pass its tests on Linux, Windows and macOS. Platform-specific code uses `cfg` guards.
 6. **No hardcoded paths** — Derive paths from configuration and platform conventions.
 7. **Thread safety** — The service handles concurrent requests. Shared state must be properly guarded.
+
+## Project records
+
+This project keeps its plan, decisions, status, task ledgers, and upkeep list in `.agents/`. Before substantial work, read `.agents/README.md`, which says which files to read and how to keep them, then the ledger in `.agents/work/` for your task. Before changing an area, search `.agents/` for it. Check `.agents/UPKEEP.md`, when present, before a release and before changing a path it lists.

@@ -1,6 +1,7 @@
 # Rust rewrite release completion
 
-Status: superseded for v0.10.0 (later work only)
+Status: dropped
+Closing note (2026-12-28): superseded by drop-in-replacement.md on 2026-11-15; its deferred checks are in work/open-follow-ups.md. Status before: superseded for v0.10.0 (later work only)
 Owner: primary agent in explore/rust-bun-rewrite
 Repository: /home/nulifyer/Projects/Juiced-rust-rewrite
 Base: 62e82570d2d5625addff0da636420f68d27b80d7

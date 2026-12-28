@@ -1,5 +1,8 @@
 # Barista tool design (primary agent, 2026-11-12)
 
+Status: complete
+Closing note (2026-12-28): design shipped with the v0.10 line; juiced/BARISTA.md holds the contract.
+
 Goal from the user: start one model by hand, then let it set up the rest of Juiced. Barista must be able to finish real setup jobs end to end: acquire and run models that fit, wire clients, tune, diagnose, clean up. Contract: juiced/BARISTA.md rev 2 (tool groups Inspect, Configure, Acquire, Maintain, Compare, Explain; skills; authority rechecked per dispatch; no shell; no conversion/quantization).
 
 ## Jobs Barista must complete (acceptance stories)

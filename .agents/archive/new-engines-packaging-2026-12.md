@@ -1,5 +1,8 @@
 # New Linux engines: packaging and integration paths (December 2026)
 
+Status: complete
+Closing note (2026-12-28): research input for work/engine-refresh.md.
+
 Research date: 2026-12-06. Scope: how Juiced could install and supervise seven
 engines on Linux x86_64, using the existing catalog shapes in
 `juiced/rewrite/service/src/engines/catalog/llm.rs`:

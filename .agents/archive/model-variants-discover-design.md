@@ -1,6 +1,7 @@
 # Design: resolve any model repo, browse the catalog, manage models
 
-Status: revision 3 (2026-12-10): table placement and unsloth table parts corrected from live Hub checks; phases 1-3 implemented on integrate/model-variants-discover
+Status: complete
+Closing note (2026-12-28): implemented and released in v0.11.41. Status before: revision 3 (2026-12-10): table placement and unsloth table parts corrected from live Hub checks; phases 1-3 implemented on integrate/model-variants-discover
 Ledger: [model-variants-discover.md](model-variants-discover.md)
 References (session 31b172a5 scratchpad): `model-variants-reference.md` (variant and Hub API research, primary sources), `upstream-lemonade-review.md` (upstream Lemonade at 8f520ce4). Upstream still uses filename rules and curated suggestions; ideas taken from it are marked "upstream".
 
