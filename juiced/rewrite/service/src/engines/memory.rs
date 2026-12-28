@@ -1019,7 +1019,9 @@ struct RecipeFile {
 
 #[derive(Clone, serde::Deserialize)]
 struct RecipeEntry {
-    basename: String,
+    basename: Option<String>,
+    /// For models whose publishers name their files differently or not at all.
+    architecture: Option<String>,
     arguments: Vec<String>,
     reason: String,
 }
@@ -1075,11 +1077,16 @@ impl LlamaDefaults {
         if shape.publisher_sampling {
             family = without_samplers(family);
         }
-        let recipe = shape.basename.as_deref().and_then(|name| {
+        let matching = |wanted: Option<&str>, key: fn(&RecipeEntry) -> Option<&str>| {
+            let wanted = wanted?.trim();
             recipes()
                 .iter()
-                .find(|recipe| recipe.basename.eq_ignore_ascii_case(name.trim()))
-        });
+                .find(|recipe| key(recipe).is_some_and(|key| key.eq_ignore_ascii_case(wanted)))
+        };
+        let recipe = matching(shape.basename.as_deref(), |recipe| {
+            recipe.basename.as_deref()
+        })
+        .or_else(|| matching(architecture, |recipe| recipe.architecture.as_deref()));
         let speculative_recipe =
             recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
         Self {

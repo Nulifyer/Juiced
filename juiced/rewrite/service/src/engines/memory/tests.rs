@@ -563,6 +563,32 @@ fn a_recipe_matches_by_basename_and_outranks_the_model_file_and_family() {
 }
 
 #[test]
+fn an_architecture_recipe_covers_unnamed_files_and_replaces_the_gpu_prompt_batch() {
+    let defaults = LlamaDefaults::for_model(&ModelShape::default(), Some("muse-glimmer"))
+        .on_gpu(true)
+        .with_drafter(Some(crate::library::quant::DraftKind::Dflash));
+    let mut args = Vec::new();
+    defaults.apply(&mut args);
+    let value = |flag: &str| {
+        let found: Vec<_> = pairs(&args)
+            .into_iter()
+            .filter(|(name, _)| name == flag)
+            .map(|(_, value)| value.unwrap_or_default())
+            .collect();
+        assert_eq!(found.len(), 1, "{flag} in {args:?}");
+        found[0].clone()
+    };
+    assert_eq!(value("--spec-type"), "draft-dflash");
+    assert_eq!(value("--spec-draft-n-max"), "7");
+    assert_eq!(value("--ubatch-size"), "512");
+    assert!(
+        LlamaDefaults::for_model(&ModelShape::default(), Some("llama"))
+            .recipe
+            .is_empty()
+    );
+}
+
+#[test]
 fn saved_short_flags_block_the_matching_tuned_defaults() {
     let defaults = LlamaDefaults::for_model(&ModelShape::default(), None)
         .with_tuned(&["--flash-attn", "on", "--ubatch-size", "1024"].map(str::to_owned));

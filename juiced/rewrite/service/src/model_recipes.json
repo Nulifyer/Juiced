@@ -1,5 +1,5 @@
 {
-  "_comment": "Curated llama.cpp arguments for specific models, matched by the GGUF general.basename, or general.name when the file has no basename (case-insensitive). Juiced adds them at launch unless the model's saved arguments set the same flag or the operator turns Juiced defaults off. Add a recipe only with a measurement behind it.",
+  "_comment": "Curated llama.cpp arguments for specific models, matched by the GGUF general.basename, or general.name when the file has no basename (case-insensitive), and otherwise by general.architecture. Juiced adds them at launch unless the model's saved arguments set the same flag or the operator turns Juiced defaults off. Add a recipe only with a measurement behind it.",
   "schema_version": 1,
   "recipes": [
     {
@@ -16,6 +16,11 @@
       "basename": "Qwen4-35B-A3B",
       "arguments": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU"],
       "reason": "Measured on a Radeon 890M (ROCm, b13032, UD-IQ4_XS): MTP at draft depth 2 writes fresh code at 27.4 tok/s and rewrites files at 32.1 tok/s, against 23.5 and 28.8 at llama.cpp's default depth and 22.4 and 22.2 without drafting; reading the Engram table from the mapped file on the CPU halves load time (5.5 s against 11.5 s) at the same speed. A q8_0 KV cache, a 1024-token ubatch and Vulkan were slower."
+    },
+    {
+      "architecture": "muse-glimmer",
+      "arguments": ["--spec-draft-n-max", "7", "--ubatch-size", "512"],
+      "reason": "Measured on a Radeon 890M (ROCm, b13741, Muse Glimmer 1.5 30B UD-Q4_K_XL with its DFlash drafter): draft depth 7, the publisher's value, writes code at 13.8 tok/s, prose at 10.5 and rewrites files at 25.3, against 12.6, 9.0 and 20.4 at depth 5; a 512-token ubatch reads prompts at 164 tok/s against 132 at 2048."
     }
   ]
 }
