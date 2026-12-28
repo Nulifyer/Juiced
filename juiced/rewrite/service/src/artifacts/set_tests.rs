@@ -885,3 +885,23 @@ fn work_on_the_services_own_files_has_no_time_limit_but_still_stops_when_cancell
         "artifact_interrupted"
     );
 }
+
+#[tokio::test]
+async fn an_installed_model_can_be_held_while_downloads_fill_the_job_limit() {
+    let (_directory, store) = store();
+    let spec = specification(&store).await;
+    let model = spec.members[1].artifact.clone();
+    let published = store
+        .publish_set(spec, store.generation(), &operation())
+        .unwrap();
+    let downloads: Vec<_> = (0..ArtifactLimits::default().maximum_active_jobs)
+        .map(|_| store.set_work().unwrap())
+        .collect();
+    assert_eq!(store.set_work().err().unwrap().code(), "artifact_limit");
+    store.hold_set(&published.id, &operation()).unwrap();
+    store
+        .hold_binding_with(&model, Some(&published.id), true)
+        .unwrap();
+    drop(downloads);
+    store.set_work().unwrap();
+}

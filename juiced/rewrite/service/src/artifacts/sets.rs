@@ -456,7 +456,7 @@ impl ArtifactStore {
     ) -> Result<ArtifactSetLease, ArtifactError> {
         set_id(id)?;
         operation.check()?;
-        let _work = self.set_work()?;
+        let _work = self.hold_work()?;
         self.verify_mutation()?;
         let (specification, hold) = {
             let mut runtime = self.runtime.lock().map_err(|_| ArtifactError::Corrupt)?;

@@ -1337,6 +1337,16 @@ impl ArtifactStore {
     }
 
     fn set_work(&self) -> Result<SetWork, ArtifactError> {
+        self.tracked_work(self.limits.maximum_active_jobs)
+    }
+
+    /// Reading an installed model's files, tracked for shutdown but never refused because
+    /// downloads fill the job limit.
+    fn hold_work(&self) -> Result<SetWork, ArtifactError> {
+        self.tracked_work(usize::MAX)
+    }
+
+    fn tracked_work(&self, maximum: usize) -> Result<SetWork, ArtifactError> {
         let mut runtime = self.runtime.lock().map_err(|_| ArtifactError::Corrupt)?;
         if self.stopping.load(Ordering::Acquire) {
             return Err(ArtifactError::Stop);
@@ -1346,7 +1356,7 @@ impl ArtifactStore {
                 .upgrade()
                 .is_some_and(|control| !control.done.load(Ordering::Acquire))
         });
-        if runtime.active_work() >= self.limits.maximum_active_jobs {
+        if runtime.active_work() >= maximum {
             return Err(ArtifactError::Limit);
         }
         let control = Arc::new(Control::new());
