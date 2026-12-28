@@ -716,6 +716,9 @@ fn gguf_engines(
             ))
         });
     match header.or(stated) {
+        Some((architecture, _, _)) if models::TRANSCRIBER_ARCHITECTURES.contains(&architecture) => {
+            vec![Engine::LlamaCpp]
+        }
         Some((architecture, true, _)) if listing::encoder_architecture(architecture) => Vec::new(),
         Some((architecture, true, encoder)) => {
             let task = match task {

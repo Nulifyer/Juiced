@@ -1226,6 +1226,13 @@ impl Manager {
         let format = select_engine(format, request.engine.as_deref())?;
         let companion_arguments =
             models::companion_arguments(&format, &companions).map_err(|error| match error {
+                models::CompanionError::Required(code @ "audio_projector_required") => {
+                    ApiError::new(
+                        StatusCode::CONFLICT,
+                        code,
+                        "This speech model needs its audio encoder, the mmproj file published beside it. Download the model again with its projector.",
+                    )
+                }
                 models::CompanionError::Required(code) => ApiError::new(
                     StatusCode::CONFLICT,
                     code,

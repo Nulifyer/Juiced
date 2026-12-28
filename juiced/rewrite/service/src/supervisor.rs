@@ -4472,15 +4472,10 @@ impl Manager {
             startup: preparation.resources.clone(),
             plan: plan.clone(),
             _cache: self.cache.clone(),
-            speech: (worker
-                .spec
-                .execution_profile
-                .adapter
-                .media_operation()
-                .is_some())
-            .then(Arc::default),
+            speech: worker.spec.media_worker().then(Arc::default),
             state: (plan.has_cache_binding()
                 || (worker.spec.max_inflight == 1
+                    && !worker.spec.media_worker()
                     && worker.spec.execution_profile.adapter.llama_server()))
             .then(|| Arc::new(state::RetainedStates::default())),
             writer_model: self.cache.as_ref().map(|_| worker.record_model.clone()),

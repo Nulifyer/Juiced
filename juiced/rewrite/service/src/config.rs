@@ -460,7 +460,7 @@ impl Provider {
     }
     pub fn transcription_path(self) -> &'static str {
         match self {
-            Self::Parakeet => "/v1/audio/transcriptions",
+            Self::Parakeet | Self::LlamaCpp => "/v1/audio/transcriptions",
             _ => "/inference",
         }
     }
@@ -507,6 +507,18 @@ pub struct ModelSpec {
     /// tell its choices from settings saved since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_origin: Option<LaunchOrigin>,
+}
+
+impl ModelSpec {
+    /// A llama.cpp speech model: one slot that only transcribes.
+    pub fn transcriber(&self) -> bool {
+        self.max_inflight == 1 && self.operations == [Operation::Transcription]
+    }
+    /// Workers that serve one media request at a time and hold their claim until it ends.
+    pub fn media_worker(&self) -> bool {
+        self.execution_profile.adapter.media_operation().is_some()
+            || (self.execution_profile.adapter == Provider::LlamaCpp && self.transcriber())
+    }
 }
 
 /// The arguments Juiced itself chose when it registered the model. Empty for a model a
@@ -1008,6 +1020,7 @@ impl Config {
                 .iter()
                 .find(|operation| operation.single_slot_media())
                 && !profile.adapter.media_operations().contains(operation)
+                && !(profile.adapter == Provider::LlamaCpp && model.transcriber())
             {
                 return Err(format!(
                     "{} requires its explicit single-slot media adapter",

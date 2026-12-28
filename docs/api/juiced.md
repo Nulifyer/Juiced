@@ -358,7 +358,11 @@ pairs by its header, whatever its name says. The nvidia and Jmica Nemotron
 Transcribe repositories ship a nemo-speech encoder instead (architecture `pee`,
 no `clip.*` keys) that llama.cpp can't load, so their builds run as text-only
 chat. `/v1/audio/transcriptions` doesn't route to these
-models. A language model whose attention isn't causal
+models. Cohere Transcribe 2 (`general.architecture` `cohere_asr_v2`, such as
+`ggml-org/cohere-transcribe-2.0-nano-GGUF`) is the exception: llama.cpp runs it
+only as speech to text, so it serves `/v1/audio/transcriptions` and never chats.
+It needs its audio projector; adding it without one returns 409
+`audio_projector_required`. A language model whose attention isn't causal
 (`<architecture>.attention.causal` false, or `causal: false` in the Hugging
 Face summary) writes no text, so it never chats: a cross-encoder reranker
 tagged `text-classification`, such as `gpustack/bge-reranker-v2-m3-GGUF`, is

@@ -113,6 +113,11 @@ curl --fail-with-body http://localhost:8080/v1/audio/transcriptions \
 The returned transcription depends on the selected backend and audio format.
 Use a short WAV file for a first check.
 
+Cohere Transcribe 2 runs on llama.cpp and takes `response_format` `json` or
+`text`, no `prompt`, and at most 35 seconds of audio per request. A longer
+recording returns 413 `transcription_too_long`. Without `language` it detects
+the language.
+
 ## Generate speech
 
 Choose an enabled speech model and a voice it supports. Replace both example

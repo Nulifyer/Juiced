@@ -129,6 +129,24 @@ pub fn worker_request(
         Provider::Asr4all if !request.prompt.is_empty() || request.temperature != 0.0 => Err(
             unsupported("FUTO asr4all supports neither prompt biasing nor temperature sampling."),
         ),
+        Provider::LlamaCpp if !matches!(format, ResponseFormat::Json | ResponseFormat::Text) => {
+            Err(unsupported(
+                "llama.cpp speech models support response_format json or text.",
+            ))
+        }
+        Provider::LlamaCpp if !request.prompt.is_empty() => {
+            Err(unsupported("llama.cpp speech models take no prompt."))
+        }
+        Provider::LlamaCpp => {
+            let mut form = Form::new()
+                .part("file", request.file_part())
+                .text("response_format", "json")
+                .text("temperature", request.temperature.to_string());
+            if request.language != "auto" {
+                form = form.text("language", request.language);
+            }
+            Ok((path, form))
+        }
         Provider::Parakeet | Provider::Moonshine | Provider::Asr4all => {
             // These engines read only 16-bit PCM WAV; float, 24-bit or stereo uploads are rewritten.
             if adapter != Provider::Moonshine
@@ -181,6 +199,26 @@ fn upstream_error() -> ApiError {
         StatusCode::BAD_GATEWAY,
         "invalid_transcription_response",
         "The speech worker returned a malformed or oversized response.",
+    )
+}
+/// llama-server's refusal of audio longer than an encoder-decoder model reads at once.
+const LLAMA_AUDIO_TOO_LONG: &[u8] = b"takes a single media chunk";
+
+pub fn worker_rejection(reply: &[u8]) -> ApiError {
+    if reply
+        .windows(LLAMA_AUDIO_TOO_LONG.len())
+        .any(|window| window == LLAMA_AUDIO_TOO_LONG)
+    {
+        return ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "transcription_too_long",
+            "This recording is longer than the speech model reads in one request. Split it into shorter clips or use a whisper.cpp model.",
+        );
+    }
+    ApiError::new(
+        StatusCode::BAD_GATEWAY,
+        "transcription_rejected",
+        "The speech worker rejected this audio request. Check its format and the selected worker.",
     )
 }
 fn pcm16_wav(file: &[u8]) -> Option<Bytes> {
@@ -428,11 +466,25 @@ impl<'de> Deserialize<'de> for JsonResponse {
 }
 
 pub fn validate_response(
+    adapter: crate::config::Provider,
     bytes: Bytes,
     format: ResponseFormat,
 ) -> Result<ValidatedResponse, ApiError> {
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err(upstream_error());
+    }
+    // llama-server answers transcriptions only as JSON.
+    if adapter == crate::config::Provider::LlamaCpp && format == ResponseFormat::Text {
+        #[derive(Deserialize)]
+        struct Reply {
+            text: String,
+        }
+        serde_json::from_slice::<JsonResponse>(&bytes).map_err(|_| upstream_error())?;
+        let reply = serde_json::from_slice::<Reply>(&bytes).map_err(|_| upstream_error())?;
+        return Ok(ValidatedResponse {
+            bytes: Bytes::from(reply.text),
+            content_type: format.content_type(),
+        });
     }
     match format {
         ResponseFormat::Json | ResponseFormat::VerboseJson => {
@@ -685,7 +737,12 @@ mod tests {
     fn response_validation_preserves_verbose_json_and_plain_json_looking_transcripts() {
         let input = Bytes::from_static(br#"{"text":"h\u00e9llo","segments":[{"start":0,"end":1,"text":"hi"}],"language":"en"}"#);
         let pointer = input.as_ptr();
-        let validated = validate_response(input.clone(), ResponseFormat::VerboseJson).unwrap();
+        let validated = validate_response(
+            crate::config::Provider::WhisperCpp,
+            input.clone(),
+            ResponseFormat::VerboseJson,
+        )
+        .unwrap();
         assert_eq!(validated.bytes.as_ptr(), pointer);
         assert_eq!(validated.bytes, input);
         assert_eq!(validated.content_type, "application/json");
@@ -704,7 +761,9 @@ mod tests {
             ] {
                 let bytes = Bytes::copy_from_slice(text.as_bytes());
                 assert_eq!(
-                    validate_response(bytes.clone(), format).unwrap().bytes,
+                    validate_response(crate::config::Provider::WhisperCpp, bytes.clone(), format)
+                        .unwrap()
+                        .bytes,
                     bytes
                 );
             }
@@ -721,15 +780,27 @@ mod tests {
             b"[]",
             b"null",
         ] {
-            let error = validate_response(Bytes::copy_from_slice(body), ResponseFormat::Json)
-                .err()
-                .unwrap();
+            let error = validate_response(
+                crate::config::Provider::WhisperCpp,
+                Bytes::copy_from_slice(body),
+                ResponseFormat::Json,
+            )
+            .err()
+            .unwrap();
             assert_eq!(error.status, StatusCode::BAD_GATEWAY);
             assert!(!error.message.contains("private"));
         }
-        assert!(validate_response(Bytes::from_static(b"\xff"), ResponseFormat::Text).is_err());
         assert!(
             validate_response(
+                crate::config::Provider::WhisperCpp,
+                Bytes::from_static(b"\xff"),
+                ResponseFormat::Text
+            )
+            .is_err()
+        );
+        assert!(
+            validate_response(
+                crate::config::Provider::WhisperCpp,
                 Bytes::from(vec![b'x'; MAX_RESPONSE_BYTES + 1]),
                 ResponseFormat::Text
             )
@@ -761,6 +832,7 @@ mod tests {
             (Provider::Asr4all, "/inference"),
             (Provider::Moonshine, "/inference"),
             (Provider::WhisperCpp, "/inference"),
+            (Provider::LlamaCpp, "/v1/audio/transcriptions"),
         ] {
             let (selected, _) = worker_request(
                 adapter,
@@ -770,6 +842,16 @@ mod tests {
             assert_eq!(selected, path);
         }
         let rejected = Some("unsupported_transcription_option");
+        for (format, prompt) in [
+            (ResponseFormat::Srt, ""),
+            (ResponseFormat::VerboseJson, ""),
+            (ResponseFormat::Json, "bias"),
+        ] {
+            assert_eq!(
+                code(Provider::LlamaCpp, request(&wav, format, "en", prompt, 0.0)),
+                rejected
+            );
+        }
         for adapter in [Provider::Parakeet, Provider::Asr4all] {
             assert_eq!(
                 code(
@@ -835,5 +917,28 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn llama_server_json_becomes_the_requested_text() {
+        let reply = |body: &'static [u8]| {
+            validate_response(
+                crate::config::Provider::LlamaCpp,
+                Bytes::from_static(body),
+                ResponseFormat::Text,
+            )
+        };
+        let text = reply(br#"{"text":"Turn on the lights.","usage":{"type":"tokens"}}"#).unwrap();
+        assert_eq!(text.bytes, "Turn on the lights.");
+        assert_eq!(text.content_type, "text/plain; charset=utf-8");
+        assert!(reply(b"Turn on the lights.").is_err());
+        assert!(reply(br#"{"error":{"message":"x"}}"#).is_err());
+    }
+
+    #[test]
+    fn audio_past_the_models_window_is_named() {
+        let long = br#"{"error":{"code":400,"message":"this encoder-decoder model takes a single media chunk, the audio may be too long"}}"#;
+        assert_eq!(worker_rejection(long).code, "transcription_too_long");
+        assert_eq!(worker_rejection(b"{}").code, "transcription_rejected");
     }
 }

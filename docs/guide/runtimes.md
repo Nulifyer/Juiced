@@ -318,6 +318,7 @@ published SHA-256.
 
 | Engine | Used for | Linux builds | Notes |
 | --- | --- | --- | --- |
+| llama.cpp | Speech to text with Cohere Transcribe 2 | CPU, Vulkan, CUDA, ROCm | Up to 35 seconds of audio per request. Needs build b13729 or newer. |
 | whisper.cpp | Speech to text | CPU, Vulkan, ROCm | NPU and Metal builds need Windows or macOS. |
 | Parakeet | Speech to text | CPU | |
 | Moonshine | Speech to text | CPU | |

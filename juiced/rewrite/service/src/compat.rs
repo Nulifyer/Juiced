@@ -943,13 +943,9 @@ async fn mcp_transcribe(
     lease.speech_reply_eof();
     if !status.is_success() {
         lease.finish("upstream_error", Some(status.as_u16()));
-        return Err(ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "transcription_rejected",
-            "The speech worker rejected this audio request. Check its format and the selected worker.",
-        ));
+        return Err(crate::speech::worker_rejection(&output));
     }
-    let validated = crate::speech::validate_response(Bytes::from(output), format)
+    let validated = crate::speech::validate_response(lease.adapter(), Bytes::from(output), format)
         .inspect_err(|_| lease.finish("upstream_error", Some(status.as_u16())))?;
     lease.finish("completed", Some(status.as_u16()));
     Ok((validated.bytes, format))

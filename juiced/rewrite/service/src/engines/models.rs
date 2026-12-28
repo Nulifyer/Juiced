@@ -169,14 +169,25 @@ pub enum ModelFormat {
     },
 }
 
+/// GGUF architectures that llama.cpp runs only as speech to text, on
+/// `/v1/audio/transcriptions`. Their audio encoder is the projector file.
+pub const TRANSCRIBER_ARCHITECTURES: &[&str] = &["cohere_asr_v2"];
+
 /// The GGUF architecture of Qwen3.6-35B-A3B and its fine-tunes, the one Strata's engine runs.
 pub const STRATA_ARCHITECTURE: &str = "qwen35moe";
 
 impl ModelFormat {
+    pub fn transcriber(&self) -> bool {
+        matches!(self, Self::Gguf { declared, .. } if declared
+            .architecture
+            .as_deref()
+            .is_some_and(|architecture| TRANSCRIBER_ARCHITECTURES.contains(&architecture)))
+    }
     /// Engines that can serve this format; the first is the automatic choice. Strata's engine
     /// runs only Qwen3.6-35B-A3B's GGUF architecture.
     pub fn engines(&self) -> Vec<Engine> {
         match self {
+            Self::Gguf { .. } if self.transcriber() => vec![Engine::LlamaCpp],
             Self::Gguf { declared, .. } => {
                 let mut engines = vec![
                     Engine::LlamaCpp,
@@ -971,6 +982,9 @@ pub fn companion_arguments(
                     _ => return Err(CompanionError::Unsupported),
                 }
             }
+            if format.transcriber() && !arguments.iter().any(|argument| argument == "--mmproj") {
+                return Err(CompanionError::Required("audio_projector_required"));
+            }
             Ok(arguments)
         }
         _ if companions.is_empty() => Ok(Vec::new()),
@@ -1065,7 +1079,11 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
             (
                 json!(args),
                 options,
-                json!(["chat/completions", "completions", "responses"]),
+                if inputs.format.transcriber() {
+                    json!(["audio/transcriptions"])
+                } else {
+                    json!(["chat/completions", "completions", "responses"])
+                },
             )
         }
         ModelFormat::WhisperGgml { .. } => (

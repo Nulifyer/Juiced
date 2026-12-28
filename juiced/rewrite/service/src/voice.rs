@@ -118,11 +118,7 @@ pub async fn transcribe(
     lease.speech_reply_eof();
     if !status.is_success() {
         lease.finish("upstream_error", Some(status.as_u16()));
-        return Err(ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "transcription_rejected",
-            "The speech worker rejected this audio request. Check its format and the selected worker.",
-        ));
+        return Err(crate::speech::worker_rejection(&output));
     }
     let malformed = || {
         ApiError::new(
@@ -131,17 +127,18 @@ pub async fn transcribe(
             "The speech worker returned a malformed or oversized response.",
         )
     };
-    let text =
-        crate::speech::validate_response(Bytes::from(output), crate::speech::ResponseFormat::Json)
-            .ok()
-            .and_then(|validated| {
-                serde_json::from_slice::<serde_json::Value>(&validated.bytes).ok()
-            })
-            .and_then(|value| {
-                value["text"]
-                    .as_str()
-                    .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-            });
+    let text = crate::speech::validate_response(
+        lease.adapter(),
+        Bytes::from(output),
+        crate::speech::ResponseFormat::Json,
+    )
+    .ok()
+    .and_then(|validated| serde_json::from_slice::<serde_json::Value>(&validated.bytes).ok())
+    .and_then(|value| {
+        value["text"]
+            .as_str()
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+    });
     match text {
         Some(text) => {
             lease.finish("completed", Some(status.as_u16()));

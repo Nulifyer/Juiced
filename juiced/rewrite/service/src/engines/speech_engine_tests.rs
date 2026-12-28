@@ -402,6 +402,46 @@ fn speech_registrations_use_native_defaults_and_pass_the_argument_grammar() {
 }
 
 #[test]
+fn a_transcriber_gguf_registers_on_llama_cpp_for_transcription_only() {
+    let file = written(&gguf_with_architecture("cohere_asr_v2"));
+    let (format, bytes) = models::detect(file.path()).unwrap();
+    assert!(format.transcriber());
+    assert_eq!(format.engines(), [Engine::LlamaCpp]);
+    assert_eq!(
+        models::companion_arguments(&format, &[]).unwrap_err(),
+        CompanionError::Required("audio_projector_required")
+    );
+    let arguments = models::companion_arguments(
+        &format,
+        &[models::Companion {
+            name: "mmproj.gguf".into(),
+            role: ArtifactRole::Projector,
+        }],
+    )
+    .unwrap();
+    let package = format!("package-{}", "c".repeat(64));
+    let registration = models::registration(&models::ProfileInputs {
+        id: "speech",
+        model_file: &PathBuf::from("weights"),
+        artifact: None,
+        artifact_set: None,
+        package: &package,
+        backend: "rocm",
+        gpu: true,
+        cpu_threads: Some(8),
+        format: &format,
+        estimate: &models::estimate(&format, bytes, Some(4096)),
+        companion_arguments: &arguments,
+    });
+    let crate::config::Registration(spec) = serde_json::from_value(registration).unwrap();
+    assert_eq!(spec.operations, [crate::config::Operation::Transcription]);
+    assert_eq!(spec.execution_profile.adapter, Provider::LlamaCpp);
+    assert!(spec.media_worker());
+    let (chat, _) = models::detect(written(&gguf_with_architecture("llama")).path()).unwrap();
+    assert!(!chat.transcriber());
+}
+
+#[test]
 fn speech_worker_arguments_reject_unmanaged_ports_files_and_hosts() {
     use crate::runtime_arguments::validate;
     let args = |values: &[&str]| {
