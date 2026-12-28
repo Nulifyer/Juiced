@@ -3427,6 +3427,7 @@ impl Manager {
             engine_support: None,
             // Protected request profiles accept only text parts, so images would be refused.
             vision: worker.spec.execution_profile.binds_projector()
+                && !worker.spec.transcriber()
                 && !(worker.protected_memory && worker.spec.resource_profile.is_some()),
             preparation_pending: worker.preparing.load(Ordering::Acquire),
             startup_waiting: worker.startup_waiting.load(Ordering::Acquire),
