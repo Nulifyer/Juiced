@@ -12,7 +12,7 @@ v0.11.55 is the latest release; it adds Cohere Transcribe 2 on llama.cpp and run
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Finish the Inkling 2 Mini comparison on mage; the Glimmer recipe goes out with the next release.
+User decides on the Inkling 2 Mini recommendation (keep Qwen4 on mage); the Glimmer recipe goes out with the next release.
 
 ## Blockers
 - None known.

@@ -16,6 +16,8 @@ import tempfile
 import time
 import urllib.request
 
+from hard_tasks import HARD
+
 BASE = os.environ.get("JUICED", "https://juiced.swarm.nulteck.com/v1")
 
 
@@ -295,6 +297,9 @@ TASKS = {
 }
 
 
+TASKS.update(HARD)
+
+
 def gen_logs(ws):
     rng = random.Random(7)
     os.makedirs(os.path.join(ws, "logs"))
@@ -370,7 +375,7 @@ def run_agent(model, sampling, max_tokens, max_turns, root, log, only=None, prea
             read_n += tm.get("prompt_n") or 0
             m = res["choices"][0]["message"]
             calls = m.get("tool_calls") or []
-            msgs.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
+            msgs.append({"role": "assistant", "content": m.get("content") or "", **({"reasoning_content": m["reasoning_content"]} if m.get("reasoning_content") else {}), **({"tool_calls": calls} if calls else {})})
             if not calls:
                 msgs.append(U("Continue. Use the tools, and call finish when you are done."))
                 continue
