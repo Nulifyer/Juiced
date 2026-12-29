@@ -212,7 +212,7 @@ mod linux {
         collections::{BTreeMap, BTreeSet},
         ffi::OsString,
         fs::{self, File, Metadata, OpenOptions},
-        io::Read,
+        io::{BufRead, BufReader, Read},
         os::fd::AsRawFd,
         os::unix::{
             ffi::{OsStrExt, OsStringExt},
@@ -1225,18 +1225,49 @@ mod linux {
         }
         Ok(listeners)
     }
+    fn open_table(pid: u32, table: &str) -> Result<BufReader<File>, Refusal> {
+        File::open(format!("/proc/{pid}/net/{table}"))
+            .map(BufReader::new)
+            .map_err(|_| unavailable())
+    }
+    /// The header and listening rows of a kernel TCP table. The table also has a row for every
+    /// other connection on the host, tens of thousands on a busy one, so those are not kept.
+    fn listener_rows(mut table: impl BufRead, deadline: Instant) -> Result<Vec<u8>, Refusal> {
+        let mut kept = Vec::new();
+        let mut row = Vec::new();
+        loop {
+            deadline_check(deadline)?;
+            row.clear();
+            let count = (&mut table)
+                .take(4096)
+                .read_until(b'\n', &mut row)
+                .map_err(|_| unavailable())?;
+            if count == 0 {
+                return Ok(kept);
+            }
+            if row.last() != Some(&b'\n') {
+                return Err(malformed());
+            }
+            let state = row
+                .split(u8::is_ascii_whitespace)
+                .filter(|field| !field.is_empty())
+                .nth(3);
+            if !kept.is_empty() && state.is_some_and(|state| state != b"0A") {
+                continue;
+            }
+            if row.len() > (2 * 1024 * 1024_usize).saturating_sub(kept.len()) {
+                return Err(Refusal::unqualified(
+                    "runtime_listener_limit",
+                    "The TCP listener inventory exceeds its inspection limit.",
+                ));
+            }
+            kept.extend_from_slice(&row);
+        }
+    }
     fn listeners(pid: u32, port: u16, deadline: Instant) -> Result<BTreeSet<u64>, Refusal> {
         let sockets = owned_sockets(pid, deadline)?;
-        let ipv4 = bounded_read(
-            Path::new(&format!("/proc/{pid}/net/tcp")),
-            2 * 1024 * 1024,
-            deadline,
-        )?;
-        let ipv6 = bounded_read(
-            Path::new(&format!("/proc/{pid}/net/tcp6")),
-            2 * 1024 * 1024,
-            deadline,
-        )?;
+        let ipv4 = listener_rows(open_table(pid, "tcp")?, deadline)?;
+        let ipv6 = listener_rows(open_table(pid, "tcp6")?, deadline)?;
         let listeners = listener_table(&ipv4, port, false, &sockets, deadline)?;
         listener_table(&ipv6, port, true, &sockets, deadline)?;
         if listeners.is_empty() {
@@ -1282,7 +1313,7 @@ mod linux {
     mod tests {
         use super::*;
         use std::{
-            io::{BufRead, BufReader, Write},
+            io::Write,
             process::{Child, Command, Stdio},
             time::Duration,
         };
@@ -1602,6 +1633,30 @@ mod linux {
             child.0.wait().unwrap();
             assert!(verify_generation(&observed, deadline()).is_err());
             assert!(verify_loopback_listener(&observed, port, deadline()).is_err());
+        }
+
+        #[test]
+        fn a_host_with_many_connections_keeps_only_its_listening_rows() {
+            let header = "  sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+            let row = |state: &str| {
+                format!(
+                    "0: 0100007F:1234 0100007F:9999 {state} 0000:0000 00:0000 0000 1000 0 42 1 0000000000000000 100 0 0 10 0\n"
+                )
+            };
+            let table = format!("{header}{}{}", row("06").repeat(40_000), row("0A"));
+            assert!(table.len() > 2 * 1024 * 1024);
+            let kept = listener_rows(table.as_bytes(), deadline()).unwrap();
+            assert_eq!(kept, format!("{header}{}", row("0A")).into_bytes());
+            assert!(listener_rows(&table.as_bytes()[..table.len() - 1], deadline()).is_err());
+            assert_eq!(
+                listener_rows(
+                    format!("{header}{}", row("0A").repeat(40_000)).as_bytes(),
+                    deadline()
+                )
+                .unwrap_err()
+                .code,
+                "runtime_listener_limit"
+            );
         }
 
         #[test]
