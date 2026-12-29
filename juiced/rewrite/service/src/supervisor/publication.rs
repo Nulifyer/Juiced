@@ -307,6 +307,7 @@ impl Manager {
         let old_config = std::mem::replace(&mut **guard, next);
         self.refresh_aliases(&guard.aliases);
         self.residency.refresh(guard);
+        self.request_defaults.refresh(guard);
         self.budget
             .limit
             .store(guard.resident_budget_bytes, Ordering::Release);

@@ -58,6 +58,9 @@ number. Fields not listed here are operator details and may change.
 | `thinking.request_values` | `[false, true]` for `enable_thinking`. For `reasoning_effort`, the levels the loaded engine reports as rendering distinctly (`chat_template_caps.reasoning_effort_levels`), else `null`. A template that echoes any string lists every level llama.cpp probes, not only those the model was trained on |
 | `thinking.effort_levels` | The `reasoning_effort` levels the loaded engine reports as rendering distinctly, also on models whose `request_control` is `enable_thinking`. `null` while the model is unloaded, on other engines and on models without levels |
 | `thinking.default` | `on` or `off` from the launch settings; else `on` for `enable_thinking` (llama-server enables it unless told otherwise) and for templates that start the reply in reasoning; else `null` |
+| `thinking.default_level` | The level Juiced uses when a request doesn't choose one, or `null` when none is saved. Absent on engines that can't use one. See [set request defaults](#set-request-defaults) |
+| `default_language` | On speech-to-text models that take a language, the language Juiced uses when a request names none; absent when it is detected |
+| `embedding_dimensions` | On embedding models, how many numbers a vector has, from the model file; absent when unknown |
 | `tool_calls.supported` | `true`, `false` or `null` |
 | `thinking.source`, `tool_calls.source` | Evidence: `engine_template_caps` or `engine_chat_template` (the loaded engine), `gguf_chat_template` (the weights' chat template), `launch_chat_template`, `launch_arguments` or `operations`; `reason` explains a `null` |
 | `labels` | Native labels derived from the same evidence: `chat`, `embeddings`, `transcription`, `tts`, `image`, `vision`, `reasoning`, `tool-calling` |
@@ -72,6 +75,28 @@ Context is never a naive division of the launch total: llama-server pads the tot
 to 256 tokens, divides it between slots unless the cache is unified, pads again and
 caps the result at the training context. For example `--ctx-size 1000 --parallel 3`
 gives 512 tokens per request, not 333.
+
+## Set request defaults
+
+`POST /v1/models/{model}/request-defaults` saves what Juiced fills in when a
+request leaves it out. It needs operator authority, applies from the next request
+and never restarts the model. Send only the keys to change; `null` clears one.
+
+| Key | Models | Values |
+| --- | --- | --- |
+| `thinking` | Chat models on llama.cpp and ik_llama.cpp | A thinking level such as `low`, or `none` for off |
+| `language` | Speech-to-text models on whisper.cpp and llama.cpp | A two- or three-letter code such as `en`, or `auto` |
+
+```bash
+curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defaults \
+  -H 'Content-Type: application/json' \
+  -d '{"thinking":"low"}'
+```
+
+A request that names a level, a thinking switch or a language keeps its own.
+`GET /v1/models/{model}/options` returns the saved values as `request_defaults`.
+A model that can't use a default answers `400` with
+`thinking_default_unsupported` or `language_default_unsupported`.
 
 The catalog response carries a top-level `revision` and a weak `ETag`. Both change
 when a model is added or removed, its policy, options or load state change, or an

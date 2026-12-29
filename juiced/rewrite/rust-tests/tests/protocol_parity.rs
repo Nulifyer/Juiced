@@ -642,3 +642,93 @@ async fn thinking_levels_reach_the_engine_from_every_protocol() {
     );
     assert_eq!(model("fixture.one")["request_values"], json!([false, true]));
 }
+
+#[tokio::test]
+async fn a_saved_thinking_level_applies_when_a_request_names_none_and_needs_no_restart() {
+    let mut path = PathBuf::new();
+    let server = Server::configured(true, |config| {
+        path = PathBuf::from(config["models"][0]["args"][5].as_str().unwrap())
+            .with_file_name("bodies.jsonl");
+        let model = &mut config["models"][0];
+        model["provider"] = json!("llama-cpp");
+        model["options"] = json!({"parallel_slots": 2, "context_tokens": 512});
+        model["args"].as_array_mut().unwrap().extend([
+            json!("--capture-bodies"),
+            json!(path),
+            json!("--strict-effort"),
+        ]);
+    })
+    .await;
+    let talk = json!([{"role":"user","content":"hi"}]);
+    let sent = async |route: &str, body: Value| {
+        let response = post(&server, route, body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().get("x-lemonade-warning").is_none());
+        response.bytes().await.unwrap();
+        take_bodies(&path).remove(0)
+    };
+    let chat = json!({"model":"fixture.one","messages":talk});
+    let body = sent("/v1/chat/completions", chat.clone()).await;
+    assert!(body.get("reasoning_effort").is_none());
+    let before = server.model("fixture.one").await;
+
+    let save = async |route: &str, body: Value| {
+        let response = server
+            .request(Method::POST, route, Some(body), server.admin_key())
+            .await
+            .unwrap();
+        (response.status(), response.json::<Value>().await.unwrap())
+    };
+    let path_for = |prefix: &str| format!("{prefix}/models/fixture.one/request-defaults");
+    let refused = post(&server, &path_for("/v1"), json!({"thinking": "low"})).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    for prefix in ["/api/v0", "/api/v1", "/v0", "/v1"] {
+        let (status, saved) = save(&path_for(prefix), json!({"thinking": "HIGH"})).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["request_defaults"], json!({"thinking": "high"}));
+    }
+    let after = server.model("fixture.one").await;
+    assert!(before["pid"].is_u64());
+    assert_eq!(after["pid"], before["pid"]);
+    assert_eq!(after["thinking"]["default_level"], "high");
+    let options = server.get("models/fixture.one/options").await;
+    assert_eq!(options["request_defaults"]["thinking"], "high");
+
+    let body = sent("/v1/chat/completions", chat.clone()).await;
+    assert_eq!(body["reasoning_effort"], "high");
+    let body = sent("/v1/responses", json!({"model":"fixture.one","input":"hi"})).await;
+    assert_eq!(body["reasoning"]["effort"], "high");
+    let body = sent(
+        "/v1/messages",
+        json!({"model":"fixture.one","max_tokens":8,"messages":talk}),
+    )
+    .await;
+    assert_eq!(body["reasoning_effort"], "high");
+    let mut low = chat.clone();
+    low["reasoning_effort"] = json!("low");
+    let body = sent("/v1/chat/completions", low).await;
+    assert_eq!(body["reasoning_effort"], "low");
+    let mut off = chat.clone();
+    off["enable_thinking"] = json!(false);
+    let body = sent("/v1/chat/completions", off).await;
+    assert!(body.get("reasoning_effort").is_none());
+
+    let (status, _) = save(&path_for("/v1"), json!({"thinking": "none"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let body = sent("/v1/chat/completions", chat.clone()).await;
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+
+    for (body, code) in [
+        (json!({}), "request_defaults_body"),
+        (json!({"thinking": "very much"}), "invalid_thinking_default"),
+        (json!({"language": "de"}), "language_default_unsupported"),
+    ] {
+        let (status, error) = save(&path_for("/v1"), body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["code"], code);
+    }
+    let (_, cleared) = save(&path_for("/v1"), json!({"thinking": null})).await;
+    assert_eq!(cleared["request_defaults"], json!({"thinking": null}));
+    let body = sent("/v1/chat/completions", chat).await;
+    assert!(body.get("reasoning_effort").is_none());
+}

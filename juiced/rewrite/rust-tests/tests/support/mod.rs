@@ -92,7 +92,7 @@ pub const OPERATOR_READ_ROUTES: [&str; 34] = [
     "/juiced/protocols/health",
     "/juiced/barista",
 ];
-pub const WRITE_ROUTES: [&str; 50] = [
+pub const WRITE_ROUTES: [&str; 51] = [
     "/juiced/engines/install",
     "/juiced/engines/remove",
     "/juiced/engines/switch",
@@ -106,6 +106,7 @@ pub const WRITE_ROUTES: [&str; 50] = [
     "/juiced/release",
     "/models/register",
     "/models/{model}/options",
+    "/models/{model}/request-defaults",
     "/models/{model}/artifacts",
     "/models/{model}/runtime",
     "/models/{model}/variants",
@@ -316,6 +317,12 @@ fn diagnostic_route(path: &str) -> &'static str {
                 .is_some_and(|id| !id.is_empty() && !id.contains('/'))
             {
                 return "/models/{model}/options";
+            }
+            if model
+                .strip_suffix("/request-defaults")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+            {
+                return "/models/{model}/request-defaults";
             }
             if model
                 .strip_suffix("/fit")

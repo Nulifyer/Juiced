@@ -23,6 +23,7 @@ struct FileFacts {
     architecture: Option<String>,
     size_label: Option<String>,
     trained: Option<u64>,
+    embedding: Option<u64>,
     template: Option<TemplateFacts>,
 }
 
@@ -56,6 +57,7 @@ fn read_file_facts(path: &Path) -> Option<Arc<FileFacts>> {
         architecture: summary.architecture,
         size_label: summary.size_label,
         trained: summary.training_context_tokens,
+        embedding: summary.embedding_length,
         template: summary
             .chat_template
             .filter(|template| !template.is_empty())
@@ -127,6 +129,7 @@ impl Discovered {
             self.view.max_inflight,
             self.fields.get("context"),
             self.fields.get("thinking"),
+            self.fields.get("default_language"),
             self.fields.get("tool_calls"),
             self.fields.get("max_output_tokens")
         ])
@@ -498,7 +501,14 @@ impl Manager {
             fields.insert("max_output_tokens".into(), json!(predict));
             fields.insert("max_completion_tokens".into(), json!(predict));
         }
-        let (thinking, tools) = if !chat {
+        if let Some(size) = file
+            .as_ref()
+            .and_then(|facts| facts.embedding)
+            .filter(|_| view.operations.contains(&Operation::Embeddings) && !chat)
+        {
+            fields.insert("embedding_dimensions".into(), json!(size));
+        }
+        let (mut thinking, tools) = if !chat {
             (
                 support(Some(false), Some("operations"), None),
                 support(Some(false), Some("operations"), None),
@@ -511,6 +521,13 @@ impl Manager {
         } else {
             chat_support(file.as_deref(), launch, engine.as_deref(), view.downloaded)
         };
+        let defaults = self.request_defaults(&view.id);
+        if llama && chat {
+            thinking["default_level"] = json!(defaults.thinking);
+        }
+        if let Some(language) = defaults.language {
+            fields.insert("default_language".into(), json!(language));
+        }
         let mut labels = Vec::new();
         for (operation, label) in [
             (Operation::Chat, "chat"),

@@ -896,7 +896,7 @@ async fn mcp_transcribe(
     let (base, mut lease) = manager
         .begin_queued(&model, Operation::Transcription, priority)
         .await?;
-    let transcription = crate::speech::Transcription {
+    let mut transcription = crate::speech::Transcription {
         model,
         file: Bytes::from(request.audio),
         filename: request.filename,
@@ -905,6 +905,9 @@ async fn mcp_transcribe(
         language: request.language,
         prompt: request.prompt,
     };
+    if transcription.language.is_empty() {
+        transcription.language = manager.default_language(lease.model_id());
+    }
     let (path, form) = crate::speech::worker_request(lease.adapter(), transcription)
         .inspect_err(|_| lease.finish("rejected", Some(400)))?;
     lease.speech_dispatched();

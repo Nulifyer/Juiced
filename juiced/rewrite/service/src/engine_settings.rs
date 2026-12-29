@@ -49,8 +49,9 @@ pub struct Setting {
     pub advanced: bool,
 }
 
-pub const GROUPS: [(&str, &str); 7] = [
+pub const GROUPS: [(&str, &str); 8] = [
     ("context", "Context and requests"),
+    ("input", "Input"),
     ("kv_cache", "KV cache"),
     ("prompt_cache", "Prompt caching"),
     ("batching", "Batching"),
@@ -92,7 +93,7 @@ const fn top_p(flag: &'static str) -> Setting {
             max: 1.0,
             whole: false,
         },
-        advanced: false,
+        advanced: true,
     }
 }
 
@@ -109,7 +110,7 @@ const fn min_p(flag: &'static str) -> Setting {
             max: 1.0,
             whole: false,
         },
-        advanced: false,
+        advanced: true,
     }
 }
 
@@ -126,7 +127,7 @@ const fn repetition_penalty(flag: &'static str) -> Setting {
             max: 100.0,
             whole: false,
         },
-        advanced: false,
+        advanced: true,
     }
 }
 
@@ -171,7 +172,7 @@ const VLLM: &[Setting] = &[
         help: "FP8 halves KV cache memory and may lower quality. Auto follows the model.",
         flag: "--kv-cache-dtype",
         kind: Kind::Choice(&["auto", "fp8", "fp8_e4m3", "fp8_e5m2", "bfloat16", "float16"]),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "prefix_caching",
@@ -182,7 +183,7 @@ const VLLM: &[Setting] = &[
         kind: Kind::Switch {
             off: Some("--no-enable-prefix-caching"),
         },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "batch_size",
@@ -230,7 +231,7 @@ const VLLM: &[Setting] = &[
             max: 2_147_483_647.0,
             whole: true,
         },
-        advanced: false,
+        advanced: true,
     },
     min_p(VLLM_GENERATION),
     repetition_penalty(VLLM_GENERATION),
@@ -246,7 +247,7 @@ const CACHE_RAM: Setting = Setting {
         min: 0,
         max: 1_048_576,
     },
-    advanced: false,
+    advanced: true,
 };
 
 const CTX_CHECKPOINTS: Setting = Setting {
@@ -263,7 +264,7 @@ const CTX_CHECKPOINTS: Setting = Setting {
 /// reservation; Juiced writes llama.cpp's own `--no-mmproj`.
 const VISION: Setting = Setting {
     key: "vision",
-    group: "execution",
+    group: "input",
     label: "Image input",
     help: "Off runs the model as text only: its vision projector stays on disk and out of memory. Only models with a projector use it.",
     flag: crate::companions::TEXT_ONLY,
@@ -298,7 +299,7 @@ const IK_LLAMA: &[Setting] = &[
         help: "Rearranges weights at load into layouts the CPU multiplies faster. The model then loads into RAM instead of being mapped from disk.",
         flag: "--run-time-repack",
         kind: Kind::Switch { off: None },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "mla",
@@ -327,7 +328,7 @@ const THREADS: Setting = Setting {
     help: "CPU threads the engine uses. Empty lets the engine choose.",
     flag: "--threads",
     kind: Kind::Count { min: 1, max: 1024 },
-    advanced: false,
+    advanced: true,
 };
 
 const WHISPER: &[Setting] = &[
@@ -350,7 +351,7 @@ const WHISPER: &[Setting] = &[
         help: "Transcripts the engine compares at each step. Larger can be more accurate and is slower.",
         flag: "--beam-size",
         kind: Kind::Count { min: 1, max: 16 },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "best_of",
@@ -371,7 +372,7 @@ const PARAKEET: &[Setting] = &[
         help: "Transcriptions the engine runs at once.",
         flag: "--concurrency",
         kind: Kind::Count { min: 1, max: 64 },
-        advanced: false,
+        advanced: true,
     },
     THREADS,
 ];
@@ -445,7 +446,7 @@ const EXLLAMAV3: &[Setting] = &[
         help: "Q8 halves cache memory with little quality loss; Q6 and Q4 save more.",
         flag: "--cache-mode",
         kind: Kind::Choice(&["FP16", "Q8", "Q6", "Q4"]),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "batch_size",
@@ -504,7 +505,7 @@ const SGLANG: &[Setting] = &[
         help: "FP8 halves KV cache memory and may lower quality. Auto follows the model.",
         flag: "--kv-cache-dtype",
         kind: Kind::Choice(crate::sglang::KV_CACHE_TYPES),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "prefix_caching",
@@ -513,7 +514,7 @@ const SGLANG: &[Setting] = &[
         help: "Keeps finished requests' KV cache in a radix tree, so a shared system prompt or earlier turns are not read again.",
         flag: "--disable-radix-cache",
         kind: Kind::Disable,
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "hierarchical_cache",
@@ -522,7 +523,7 @@ const SGLANG: &[Setting] = &[
         help: "Moves prefixes evicted from GPU memory to host memory instead of dropping them, so longer histories stay cached.",
         flag: "--enable-hierarchical-cache",
         kind: Kind::Switch { off: None },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "hierarchical_cache_gib",
@@ -586,7 +587,7 @@ const SGLANG: &[Setting] = &[
             max: 2_147_483_647.0,
             whole: true,
         },
-        advanced: false,
+        advanced: true,
     },
     min_p(SGLANG_SAMPLING),
     repetition_penalty(SGLANG_SAMPLING),
@@ -621,7 +622,7 @@ const MISTRALRS: &[Setting] = &[
         help: "Stores the KV cache in blocks so requests share memory. CUDA builds only; Auto turns it on there.",
         flag: "--paged-attn",
         kind: Kind::Choice(&["auto", "on", "off"]),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "kv_cache_bytes",
@@ -642,7 +643,7 @@ const MISTRALRS: &[Setting] = &[
         help: "FP8 halves paged KV cache memory and may lower quality.",
         flag: "--pa-cache-type",
         kind: Kind::Choice(&["auto", "f8e4m3"]),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "prefix_cache_count",
@@ -651,7 +652,7 @@ const MISTRALRS: &[Setting] = &[
         help: "Earlier prompts whose KV cache is kept for reuse, such as a shared system prompt. 0 turns prefix caching off.",
         flag: "--prefix-cache-n",
         kind: Kind::Count { min: 0, max: 1024 },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "batch_size",
@@ -708,7 +709,7 @@ const STRATA: &[Setting] = &[
         help: "Lower precision leaves more VRAM for experts and may lower quality. Empty keeps FP32.",
         flag: "--kv",
         kind: Kind::Choice(&["fp32", "fp16", "fp8", "fp4"]),
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "prefix_cache_count",
@@ -717,7 +718,7 @@ const STRATA: &[Setting] = &[
         help: "Conversation checkpoints kept between requests, about 118 MB of RAM each, so a follow-up turn is not read from the start. 0 turns them off.",
         flag: "--prompt-cache",
         kind: Kind::Count { min: 0, max: 64 },
-        advanced: false,
+        advanced: true,
     },
     Setting {
         key: "conversation_cache_mib",

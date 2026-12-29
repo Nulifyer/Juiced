@@ -1059,3 +1059,48 @@ async fn slow_unread_multipart_reserves_bounded_ingress_without_blocking_auth_he
         1
     );
 }
+
+#[tokio::test]
+async fn a_saved_language_applies_only_when_the_request_names_none() {
+    let server = speech::server(|_| {}).await;
+    let audio = speech::audio();
+    let language = async |sent: Option<&str>| {
+        let mut parts = vec![
+            Part::Text("model", "fixture.one"),
+            Part::File("file", "probe.wav", "audio/wav", &audio),
+        ];
+        if let Some(sent) = sent {
+            parts.push(Part::Text("language", sent));
+        }
+        let response = speech::send(
+            &server,
+            "/v1/audio/transcriptions",
+            &parts,
+            server.read_key(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json::<Value>().await.unwrap()["received_fields"]["language"].clone()
+    };
+    let save = async |body: Value| {
+        server
+            .request(
+                reqwest::Method::POST,
+                "/v1/models/fixture.one/request-defaults",
+                Some(body),
+                server.admin_key(),
+            )
+            .await
+            .unwrap()
+    };
+    let saved: Value = save(json!({"language": "DE"})).await.json().await.unwrap();
+    assert_eq!(saved["request_defaults"], json!({"language": "de"}));
+    assert_eq!(server.model("fixture.one").await["default_language"], "de");
+    assert_eq!(language(None).await, "de");
+    assert_eq!(language(Some("fr")).await, "fr");
+    assert_eq!(language(Some("auto")).await, "auto");
+    let refused = save(json!({"language": "german"})).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    save(json!({"language": "auto"})).await;
+    assert_eq!(language(None).await, "auto");
+}

@@ -50,6 +50,9 @@ a loaded llama.cpp model has.
   `unsupported_reasoning_effort` with the levels to use, and an `enable_thinking`
   value that contradicts the level wins.
 
+A request that sends no level and no thinking switch uses the level saved under
+**Thinking** in the model's settings, if there is one.
+
 Models without levels receive the field unchanged, and so do other engines. Levels that
 arrive through the Anthropic or Ollama API are dropped there, and in protected memory
 mode, with a warning.
@@ -135,8 +138,10 @@ Use a short WAV file for a first check.
 
 Cohere Transcribe 2 runs on llama.cpp and takes `response_format` `json` or
 `text`, no `prompt`, and at most 35 seconds of audio per request. A longer
-recording returns 413 `transcription_too_long`. Without `language` it detects
-the language.
+recording returns 413 `transcription_too_long`.
+
+Without `language`, whisper.cpp and llama.cpp models use the language saved in the
+model's settings, or detect it when none is saved. `auto` always detects.
 
 ## Generate speech
 

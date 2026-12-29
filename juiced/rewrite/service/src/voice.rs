@@ -62,7 +62,7 @@ pub async fn transcribe(
     manager: &Arc<Manager>,
     model: &str,
     samples: &[i16],
-    language: String,
+    requested_language: Option<&str>,
 ) -> Result<String, ApiError> {
     if samples.is_empty() || samples.len() > MAX_TRANSCRIPTION_SAMPLES {
         return Err(ApiError::new(
@@ -71,13 +71,13 @@ pub async fn transcribe(
             "Send between one sample and the bounded transcription duration of audio.",
         ));
     }
-    let request = crate::speech::Transcription {
+    let mut request = crate::speech::Transcription {
         model: model.to_owned(),
         file: Bytes::from(audio::wav(samples, audio::WHISPER_RATE)),
         filename: "audio.wav".to_owned(),
         response_format: crate::speech::ResponseFormat::Json,
         temperature: 0.0,
-        language,
+        language: requested_language.map_or_else(String::new, |value| language(Some(value))),
         prompt: String::new(),
     };
     let (base, mut lease) = manager
@@ -87,6 +87,9 @@ pub async fn transcribe(
             crate::admission::Priority::Interactive,
         )
         .await?;
+    if request.language.is_empty() {
+        request.language = manager.default_language(lease.model_id());
+    }
     let (path, form) = crate::speech::worker_request(lease.adapter(), request)
         .inspect_err(|_| lease.finish("rejected", Some(400)))?;
     lease.speech_dispatched();

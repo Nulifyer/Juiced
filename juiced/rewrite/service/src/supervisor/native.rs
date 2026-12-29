@@ -324,7 +324,7 @@ impl Manager {
             .map_err(|error| ApiError::new(StatusCode::CONFLICT, error.code, error.message))?
             .1;
         Ok(
-            serde_json::json!({"model":id,"revision":revision,"provider":profile.adapter,"options_authority":"native-settings","editable_fields":["context_tokens"],"saved":projection,"effective_launch":effective,"physical_slots":physical_slots,"context_semantics":"context_tokens is a total launch budget; serving context requires engine observation"}),
+            serde_json::json!({"model":id,"revision":revision,"provider":profile.adapter,"options_authority":"native-settings","editable_fields":["context_tokens"],"saved":projection,"effective_launch":effective,"physical_slots":physical_slots,"request_defaults":self.request_defaults_view(id),"context_semantics":"context_tokens is a total launch budget; serving context requires engine observation"}),
         )
     }
 

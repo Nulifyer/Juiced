@@ -30,6 +30,7 @@ pub use aliases::AliasChange;
 mod images;
 mod options;
 pub use options::{OptionsApply, OptionsError, SettingsChange};
+pub use request_defaults::RequestDefaultsChange;
 mod artifact_inventory;
 mod artifact_revision;
 mod auto_models;
@@ -78,6 +79,7 @@ mod physical;
 mod publication;
 mod quant_sync;
 mod releases;
+mod request_defaults;
 pub use quant_sync::VariantSync;
 mod residency;
 pub use residency::{KeepAlive, ResidencyChange, ResidencyView, UnloadReason, parse_keep_alive};
@@ -2009,6 +2011,7 @@ pub struct Manager {
     shutting_down: std::sync::atomic::AtomicBool,
     paused: std::sync::atomic::AtomicBool,
     residency: residency::Residency,
+    request_defaults: request_defaults::Saved,
     protocol_gate: Arc<crate::protocol_access::Gate>,
     releases: Arc<crate::releases::Releases>,
     /// The last model check per model, with the launch fingerprint it ran against.
@@ -2490,6 +2493,7 @@ impl Manager {
             session_lineage: Arc::new(sessions::Lineages::load(config_root.as_ref())),
             session_saves: Arc::new(tokio::sync::Semaphore::new(2)),
             residency: residency::Residency::new(&config),
+            request_defaults: request_defaults::Saved::new(&config),
             protocol_gate: Arc::new(crate::protocol_access::Gate::new(&config.protocols)),
             releases: Arc::new(crate::releases::Releases::new(config.release_check)),
             checks: Mutex::new(load_model_checks(config_root.as_ref())),
@@ -2712,6 +2716,7 @@ impl Manager {
         view["tuned"] = serde_json::to_value(&spec.tuned).unwrap_or(serde_json::Value::Null);
         view["juiced_defaults"] = serde_json::Value::Bool(spec.juiced_defaults);
         drop(config);
+        view["request_defaults"] = self.request_defaults_view(id);
         view["companions"] = self.companions_view(id).await;
         if view["companions"]["projector"].is_null()
             && let Some(schema) = view.pointer_mut("/engine_settings/schema")

@@ -267,6 +267,7 @@ define_routes! {
     (get, "/models/{model}", model_detail, "read"),
     (get, "/models/{model}/options", model_options, "read"),
     (post, "/models/{model}/options", model_options_set, "operator"),
+    (post, "/models/{model}/request-defaults", model_request_defaults_set, "operator"),
     (get, "/models/{model}/variants", model_variants, "operator"),
     (post, "/models/{model}/variants", model_variants_sync, "operator"),
     (get, "/models/{model}/fit", model_fit, "operator"),
@@ -1449,6 +1450,17 @@ async fn model_artifacts_set(
         .await
         .map(Json)
 }
+async fn model_request_defaults_set(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(change): ApiJson<crate::supervisor::RequestDefaultsChange>,
+) -> Result<Json<Value>, ApiError> {
+    state
+        .manager
+        .set_request_defaults(&id, change)
+        .await
+        .map(Json)
+}
 async fn model_options_set(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1995,11 +2007,14 @@ async fn transcription(
     ApiMultipart(multipart): ApiMultipart,
 ) -> Result<Response, ApiError> {
     let priority = request_priority(&context, &headers)?;
-    let request = crate::speech::parse(multipart).await?;
+    let mut request = crate::speech::parse(multipart).await?;
     let (base, mut lease) = state
         .manager
         .begin_queued(&request.model, Operation::Transcription, priority)
         .await?;
+    if request.language.is_empty() {
+        request.language = state.manager.default_language(lease.model_id());
+    }
     let format = request.response_format;
     let (path, form) = crate::speech::worker_request(lease.adapter(), request)
         .inspect_err(|_| lease.finish("rejected", Some(400)))?;
@@ -2275,6 +2290,20 @@ pub(crate) async fn forward_prioritized(
         } else {
             "this model has no thinking levels"
         };
+        if let Some(filled) = manager
+            .request_defaults(lease.model_id())
+            .thinking
+            .and_then(|level| {
+                crate::model_discovery::fill_effort(
+                    &body,
+                    facts.as_deref()?,
+                    &level,
+                    operation == Operation::Responses,
+                )
+            })
+        {
+            body = Bytes::from(filled);
+        }
         body = fit_effort(body, policy, translated.then_some(ignored), &mut warnings)?;
     }
     if let Some(routed) = manager

@@ -16,6 +16,7 @@ fn concrete_route(path: &str) -> &str {
     match path {
         "/models/{model}" => "/models/fixture.one",
         "/models/{model}/options" => "/models/fixture.one/options",
+        "/models/{model}/request-defaults" => "/models/fixture.one/request-defaults",
         "/models/{model}/files" => "/models/fixture.one/files",
         "/models/{model}/artifacts" => "/models/fixture.one/artifacts",
         "/models/{model}/runtime" => "/models/fixture.one/runtime",

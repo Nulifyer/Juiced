@@ -1648,16 +1648,27 @@ impl Manager {
         let defaults = shape.as_ref().map_or(Value::Null, |read| {
             defaults_view(spec, template.arguments(), &planned, read, &companions)
         });
-        Some((
-            settings_fields(
-                &saved,
-                running.as_ref().map(|(launched, _, _, _)| launched),
-                reported,
-                &automatic,
-            ),
-            metrics.unwrap_or(Value::Null),
-            defaults,
-        ))
+        let mut fields = settings_fields(
+            &saved,
+            running.as_ref().map(|(launched, _, _, _)| launched),
+            reported,
+            &automatic,
+        );
+        let chosen = crate::launch_provenance::template(
+            spec.execution_profile.adapter,
+            template.arguments(),
+            spec.launch_origin
+                .as_ref()
+                .map(|origin| origin.arguments.as_slice()),
+            crate::launch_provenance::Facts::default(),
+        );
+        for (key, flag) in [("context", "--ctx-size"), ("slots", "--parallel")] {
+            fields[key]["set_by_operator"] =
+                json!(chosen.find(flag).is_some_and(
+                    |argument| argument.source == crate::launch_provenance::Source::Operator
+                ));
+        }
+        Some((fields, metrics.unwrap_or(Value::Null), defaults))
     }
 }
 

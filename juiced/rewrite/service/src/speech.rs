@@ -64,6 +64,7 @@ pub struct Transcription {
     pub filename: String,
     pub response_format: ResponseFormat,
     pub temperature: f64,
+    /// Empty when the request names none.
     pub language: String,
     pub prompt: String,
 }
@@ -319,7 +320,7 @@ pub async fn parse(mut multipart: Multipart) -> Result<Transcription, ApiError> 
     let mut file_name = "audio".to_owned();
     let mut response_format = ResponseFormat::Json;
     let mut temperature = 0.0;
-    let mut language = "auto".to_owned();
+    let mut language = String::new();
     let mut prompt = String::new();
     let mut total = 0;
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
@@ -567,7 +568,7 @@ mod tests {
         assert_eq!(parsed.filename, "recording.wav");
         assert_eq!(parsed.response_format, ResponseFormat::Json);
         assert_eq!(parsed.temperature, 0.0);
-        assert_eq!(parsed.language, "auto");
+        assert!(parsed.language.is_empty());
         assert!(parsed.prompt.is_empty());
         assert!(is_wav(&parsed.file));
     }
@@ -588,9 +589,10 @@ mod tests {
         .unwrap();
         assert_eq!(custom.language, "de");
         assert_eq!(custom.temperature, 0.25);
-        let default = request(&[("model", None, b"m"), ("file", None, b"audio")], false)
+        let mut default = request(&[("model", None, b"m"), ("file", None, b"audio")], false)
             .await
             .unwrap();
+        default.language = "auto".into();
         let form = default.form();
         let boundary = form.boundary().to_owned();
         let req = Request::builder()

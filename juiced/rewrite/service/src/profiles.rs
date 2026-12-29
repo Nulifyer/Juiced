@@ -1341,6 +1341,7 @@ pub struct GgufSummary {
     /// `general.size_label`, such as `8B` or `30B-A3B`.
     pub size_label: Option<String>,
     pub training_context_tokens: Option<u64>,
+    pub embedding_length: Option<u64>,
     pub chat_template: Option<String>,
 }
 
@@ -1372,7 +1373,7 @@ pub fn read_gguf_summary<R: Read + Seek>(reader: &mut R) -> Result<GgufSummary, 
         ));
     }
     let mut summary = GgufSummary::default();
-    let mut contexts = Vec::new();
+    let mut sizes = Vec::new();
     for _ in 0..entries {
         let key = input.string(1024)?;
         let kind = input.u32()?;
@@ -1382,19 +1383,30 @@ pub fn read_gguf_summary<R: Read + Seek>(reader: &mut R) -> Result<GgufSummary, 
             summary.size_label = Some(input.string(128)?);
         } else if key == "tokenizer.chat_template" && kind == 8 {
             summary.chat_template = Some(input.string(MAX_STRING_BYTES)?);
-        } else if key.ends_with(".context_length") && matches!(kind, 0..=5 | 10 | 11) {
-            contexts.push((key, input.integer(kind)?));
+        } else if [
+            ".context_length",
+            ".embedding_length",
+            ".embedding_length_out",
+        ]
+        .iter()
+        .any(|suffix| key.ends_with(suffix))
+            && matches!(kind, 0..=5 | 10 | 11)
+        {
+            sizes.push((key, input.integer(kind)?));
         } else {
             input.skip_value(kind)?;
         }
     }
-    summary.training_context_tokens = summary.architecture.as_ref().and_then(|architecture| {
-        let target = format!("{architecture}.context_length");
-        contexts
-            .into_iter()
+    let architecture = summary.architecture.clone().unwrap_or_default();
+    let size = |name: &str| {
+        let target = format!("{architecture}.{name}");
+        sizes
+            .iter()
             .find(|(key, _)| *key == target)
-            .and_then(|(_, value)| value)
-    });
+            .and_then(|(_, value)| *value)
+    };
+    summary.training_context_tokens = size("context_length");
+    summary.embedding_length = size("embedding_length_out").or_else(|| size("embedding_length"));
     Ok(summary)
 }
 

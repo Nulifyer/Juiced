@@ -507,6 +507,38 @@ pub struct ModelSpec {
     /// tell its choices from settings saved since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_origin: Option<LaunchOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_defaults: Option<RequestDefaults>,
+}
+
+/// Values Juiced fills in when a request leaves them out.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDefaults {
+    /// `none`, or the reasoning level a chat request runs at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    /// The language code a transcription runs with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+impl RequestDefaults {
+    pub fn thinking_level(value: &str) -> Option<String> {
+        let level = value.trim().to_ascii_lowercase();
+        if crate::model_discovery::thinking_off(&level) {
+            return Some("none".to_owned());
+        }
+        ((1..=32).contains(&level.len())
+            && level
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+        .then_some(level)
+    }
+    pub fn language_code(value: &str) -> Option<String> {
+        ((2..=3).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphabetic()))
+            .then(|| value.to_ascii_lowercase())
+    }
 }
 
 impl ModelSpec {
@@ -728,6 +760,7 @@ impl From<LegacyModelSpec> for ModelSpec {
             tuned: None,
             launch_origin: None,
             adapter_scale: None,
+            request_defaults: None,
         }
     }
 }
@@ -988,6 +1021,15 @@ impl Config {
         for model in &self.models {
             let profile = &model.execution_profile;
             profile.validate()?;
+            if let Some(defaults) = &model.request_defaults
+                && (defaults.thinking.as_ref().is_some_and(|level| {
+                    RequestDefaults::thinking_level(level).as_ref() != Some(level)
+                }) || defaults.language.as_ref().is_some_and(|language| {
+                    RequestDefaults::language_code(language).as_ref() != Some(language)
+                }))
+            {
+                return Err(format!("{} has an invalid request default", model.id));
+            }
             if let Some(resources) = &model.resource_profile {
                 resources.validate().map_err(|error| error.to_string())?;
             }

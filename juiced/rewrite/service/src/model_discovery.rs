@@ -452,6 +452,62 @@ pub fn fit_effort(
     })
 }
 
+/// Fields a client may use to steer thinking; any of them means it chose for itself.
+const THINKING_BUDGETS: [&str; 3] = [
+    "/thinking_budget_tokens",
+    "/reasoning_budget",
+    "/reasoning_budget_tokens",
+];
+
+/// Adds the model's saved thinking level to a request that says nothing about thinking.
+/// `None` leaves the request alone, also when the loaded template cannot take the level.
+pub fn fill_effort(
+    body: &[u8],
+    facts: &EngineFacts,
+    level: &str,
+    responses: bool,
+) -> Option<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    let chosen = EFFORT_PLACES
+        .iter()
+        .chain(&THINKING_BUDGETS)
+        .chain(&["/chat_template_kwargs/enable_thinking"])
+        .any(|place| value.pointer(place).is_some_and(|value| !value.is_null()));
+    if chosen {
+        return None;
+    }
+    let switch = facts
+        .template
+        .as_ref()
+        .and_then(|facts| facts.thinking_control)
+        == Some("chat_template_kwargs.enable_thinking");
+    if thinking_off(level) && switch {
+        let kwargs = object_entry(&mut value, "chat_template_kwargs")?;
+        kwargs.insert("enable_thinking".into(), Value::Bool(false));
+        return serde_json::to_vec(&value).ok();
+    }
+    let level = facts.effort_policy.as_ref()?.resolve(level)?;
+    if responses {
+        object_entry(&mut value, "reasoning")?.insert("effort".into(), Value::String(level));
+    } else {
+        value
+            .as_object_mut()?
+            .insert("reasoning_effort".into(), Value::String(level));
+    }
+    serde_json::to_vec(&value).ok()
+}
+
+fn object_entry<'a>(
+    body: &'a mut Value,
+    key: &str,
+) -> Option<&'a mut serde_json::Map<String, Value>> {
+    let entry = body.as_object_mut()?.entry(key).or_insert(Value::Null);
+    if entry.is_null() {
+        *entry = Value::Object(serde_json::Map::new());
+    }
+    entry.as_object_mut()
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
@@ -542,6 +598,47 @@ mod tests {
         assert!(automatic.automatic);
         assert_eq!(automatic.per_request, Some(2048));
         assert_eq!(plan(&["--parallel", "2"], None), None);
+    }
+
+    #[test]
+    fn a_saved_level_fills_only_requests_silent_about_thinking() {
+        let facts = engine_facts(&json!({
+            "chat_template": "{% if enable_thinking %}{% endif %}{{ reasoning_effort }}",
+            "chat_template_caps": {"reasoning_effort_levels": ["low", "high", "xhigh"]}
+        }));
+        let fill = |body: Value, level: &str, responses| {
+            fill_effort(body.to_string().as_bytes(), &facts, level, responses)
+                .map(|body| serde_json::from_slice::<Value>(&body).unwrap())
+        };
+        assert_eq!(
+            fill(
+                json!({"model": "m", "reasoning_effort": null}),
+                "low",
+                false
+            )
+            .unwrap(),
+            json!({"model": "m", "reasoning_effort": "low"})
+        );
+        assert_eq!(
+            fill(json!({"reasoning": {"summary": "auto"}}), "max", true).unwrap(),
+            json!({"reasoning": {"summary": "auto", "effort": "xhigh"}})
+        );
+        assert_eq!(
+            fill(json!({"chat_template_kwargs": {"x": 1}}), "none", false).unwrap(),
+            json!({"chat_template_kwargs": {"x": 1, "enable_thinking": false}})
+        );
+        for silent in [
+            json!({"reasoning_effort": "high"}),
+            json!({"reasoning": {"effort": "high"}}),
+            json!({"chat_template_kwargs": {"enable_thinking": true}}),
+            json!({"chat_template_kwargs": {"reasoning_effort": "high"}}),
+            json!({"thinking_budget_tokens": 100}),
+        ] {
+            assert_eq!(fill(silent.clone(), "low", false), None, "{silent}");
+        }
+        let plain = engine_facts(&json!({"chat_template": "{{ messages }}"}));
+        assert_eq!(fill_effort(b"{}", &plain, "low", false), None);
+        assert_eq!(fill_effort(b"{}", &plain, "none", false), None);
     }
 
     #[test]

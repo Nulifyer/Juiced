@@ -825,7 +825,7 @@ async fn transcribe(
                 &shared.manager,
                 model,
                 &samples,
-                crate::voice::language(request.language.as_deref()),
+                request.language.as_deref(),
             )
             .await
         }

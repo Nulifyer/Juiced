@@ -1311,8 +1311,8 @@ fn mcp_transcription(args: &Value) -> Result<McpTranscription, ()> {
         .unwrap_or_else(|| "audio".to_owned());
     let language = optional_text("language", 3)?
         .map(|language| language.to_ascii_lowercase())
-        .unwrap_or_else(|| "auto".to_owned());
-    if language != "auto"
+        .unwrap_or_default();
+    if !matches!(language.as_str(), "" | "auto")
         && !((2..=3).contains(&language.len()) && language.bytes().all(|b| b.is_ascii_alphabetic()))
     {
         return Err(());

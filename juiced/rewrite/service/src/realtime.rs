@@ -669,13 +669,7 @@ async fn transcriber(
         let samples = audio::resample(&job.samples, INPUT_RATE, audio::WHISPER_RATE);
         let result = match &model {
             Some(model) => {
-                crate::voice::transcribe(
-                    &manager,
-                    model,
-                    &samples,
-                    crate::voice::language(job.language.as_deref()),
-                )
-                .await
+                crate::voice::transcribe(&manager, model, &samples, job.language.as_deref()).await
             }
             None => Err(ApiError::new(
                 StatusCode::CONFLICT,
