@@ -599,7 +599,7 @@ async fn transcription_timeout_and_unframed_response_limit_retire_exact_workers_
                 .unwrap()
                 .extend([json!("--speech-physical-release-file"), json!(path)]);
             if timeout {
-                config["request_timeout_ms"] = json!(100);
+                config["request_timeout_ms"] = json!(500);
             } else {
                 config["models"][0]["args"]
                     .as_array_mut()
