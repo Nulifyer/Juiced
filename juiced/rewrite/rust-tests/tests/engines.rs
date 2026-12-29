@@ -24,8 +24,8 @@ use tokio::{
 const LLAMA_CPU_REPOSITORY: &str = "Nulifyer/engine-builds";
 const LLAMA_CPU_TAG: &str = "llama.cpp-b13729";
 const LLAMA_CPU_ASSET: &str = "llama-b13729-bin-ubuntu-x64.tar.gz";
-const LLAMA_NEWER_TAG: &str = "llama.cpp-b13800";
-const LLAMA_NEWER_ASSET: &str = "llama-b13800-bin-ubuntu-x64.tar.gz";
+const LLAMA_NEWER_TAG: &str = "llama.cpp-b99999";
+const LLAMA_NEWER_ASSET: &str = "llama-b99999-bin-ubuntu-x64.tar.gz";
 const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
 const IK_CPU_TAG: &str = "cpu-server-5325";
 const IK_NEWER_TAG: &str = "cpu-server-5400";
@@ -405,7 +405,7 @@ async fn engine_server_from(
     let worker = std::fs::read(binary("juiced-test-worker", "JUICED_TEST_WORKER")).unwrap();
     let llama = release_archive_with("llama-b13729", &worker, extra);
     let whisper = release_archive("whisper-v1.9.6-linux-cpu-x86_64", b"not published");
-    let newer = release_archive_with("llama-b13800", &worker, extra);
+    let newer = release_archive_with("llama-b99999", &worker, extra);
     let mut releases = BTreeMap::new();
     releases.insert(
         (

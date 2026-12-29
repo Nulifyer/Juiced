@@ -59,6 +59,13 @@ release.
    engine's details, or **Install tested** to install the tested version.
    Remove the build you no longer want once no model uses it.
 
+Juiced itself is also released as engines update. An automatic release moves the
+tested versions to the newest engine-builds releases. Before it, llama.cpp,
+whisper.cpp and stable-diffusion.cpp answer a real request on a CPU when they
+changed, and every changed build is checked for its digest and libraries. GPU and
+NPU builds do not run on their device before the release. A Juiced update does not
+change the engines you have installed.
+
 The check reads `https://api.github.com`, `https://raw.githubusercontent.com`
 and `https://pypi.org`. GitHub allows
 60 anonymous requests an hour. Set `JUICED_GITHUB_TOKEN` to a read-only GitHub token to raise that limit.

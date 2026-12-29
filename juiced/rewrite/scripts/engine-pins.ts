@@ -1,0 +1,163 @@
+// Moves the engine catalog's pins to the newest Nulifyer/engine-builds releases and works out the
+// next Juiced version. `bun scripts/engine-pins.ts [--write] [--out FILE]`; without --write it only reports.
+// ENGINE_HOLD names engines to leave alone, separated by spaces.
+import { Glob } from "bun";
+import { resolve } from "node:path";
+
+export type Asset = { name: string; size: number; digest: string | null };
+export type Release = { tag_name: string; published_at: string; html_url: string; draft: boolean; prerelease: boolean; assets: Asset[] };
+export type Level = "minor" | "patch";
+export type Move = { old: Asset; new: Asset };
+export type Change = { engine: string; from: string; to: string; level: Level; url: string; assets: Move[] };
+export type Held = { engine: string; from: string; to: string; reason: string };
+
+const REPOSITORY = "Nulifyer/engine-builds";
+const ROOT = resolve(import.meta.dir, "..");
+const CATALOG = ["service/src/engines/catalog/llm.rs", "service/src/engines/catalog/media.rs"];
+const FOLLOWERS = ["service/src/engines/*.rs", "rust-tests/tests/*.rs", "ui/scripts/*.ts"];
+
+const hash = /(?<=-\d+-)[0-9a-f]{7,40}$/;
+const shape = (tag: string) => tag.replace(hash, "H").replace(/\d+/g, "N");
+const numbers = (tag: string) => (tag.replace(hash, "").match(/\d+/g) ?? []).map(Number);
+
+export function compare(left: string, right: string): number {
+  const [a, b] = [numbers(left), numbers(right)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+  return 0;
+}
+
+/** Dotted versions follow semantic versioning; build counters such as b13729 only ever count up, so they are patches. */
+export function level(from: string, to: string): Level {
+  const [a, b] = [from, to].map((tag) => tag.match(/(\d+)\.(\d+)/));
+  return a && b && (a[1] !== b[1] || a[2] !== b[2]) ? "minor" : "patch";
+}
+
+export function latestVersion(tags: string[]): [number, number, number] {
+  const versions = tags.map((tag) => tag.match(/^v(\d+)\.(\d+)\.(\d+)$/)).filter((match) => match !== null).map((match) => [Number(match[1]), Number(match[2]), Number(match[3])] as [number, number, number]);
+  const latest = versions.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).at(-1);
+  if (!latest) throw new Error("no released version tag");
+  return latest;
+}
+
+export function nextVersion(tags: string[], levels: Level[]): string {
+  const [major, minor, patch] = latestVersion(tags);
+  return levels.includes("minor") ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
+}
+
+/** The newest release of the pin's series, or null when the pin is current. */
+export function newest(engine: string, pinned: string, releases: Release[]): Release | null {
+  return releases
+    .filter((release) => !release.draft && !release.prerelease && release.tag_name.startsWith(`${engine}-`) && shape(release.tag_name) === shape(pinned) && compare(release.tag_name, pinned) > 0)
+    .sort((a, b) => compare(b.tag_name, a.tag_name))[0] ?? null;
+}
+
+const digest = (asset: Asset) => asset.digest?.match(/^sha256:([0-9a-f]{64})$/)?.[1] ?? null;
+
+/** Rewrites every pinned tag, asset name, size and digest of one engine. Throws when the new release cannot replace the old one exactly. */
+export function move(files: Map<string, string>, engine: string, old: Release, next: Release): { files: Map<string, string>; assets: Move[] } {
+  const [from, to] = [old.tag_name, next.tag_name].map((tag) => tag.slice(engine.length + 1)) as [string, string];
+  const runtime = (tag: string) => tag.match(/rocm[\d.]+/)?.[0];
+  if (runtime(from) !== runtime(to)) throw new Error(`the bundled runtime moved from ${runtime(from)} to ${runtime(to)}`);
+  const tokens = ([[from, to], [from.replace(/^\D+/, ""), to.replace(/^\D+/, "")]] as const).filter(([token], index) => index === 0 || token.includes("."));
+  const catalog = CATALOG.map((path) => files.get(path) ?? "").join("\n");
+  const replace = new Map<string, string>([[old.tag_name, next.tag_name]]);
+  const assets: Move[] = [];
+  const sizes: { size: number; sha: string; newSize: number }[] = [];
+  for (const asset of old.assets) {
+    const sha = digest(asset);
+    if (!sha || !catalog.includes(sha)) continue;
+    const token = tokens.find(([token]) => asset.name.includes(token));
+    const name = token ? asset.name.replace(token[0], token[1]) : asset.name;
+    const found = next.assets.find((candidate) => candidate.name === name);
+    const newSha = found && digest(found);
+    if (found && !Number.isSafeInteger(found.size)) throw new Error(`${name} has no usable size`);
+    if (!found || !newSha) throw new Error(`${next.tag_name} has no ${name} with a digest`);
+    if (token) {
+      const end = asset.name.indexOf(token[0]) + token[0].length;
+      replace.set(asset.name.slice(0, end), asset.name.slice(0, end).replace(token[0], token[1]));
+    }
+    replace.set(sha, newSha);
+    sizes.push({ size: asset.size, sha, newSize: found.size });
+    assets.push({ old: asset, new: found });
+  }
+  if (!assets.length) throw new Error(`no pinned digest belongs to ${old.tag_name}`);
+  const result = new Map<string, string>();
+  for (const [path, text] of files) {
+    let output = text;
+    for (const { size, sha, newSize } of sizes) {
+      output = output.replace(new RegExp(`(\\d+)(,\\s*"${sha}")`, "g"), (_, bytes: string, rest: string) => {
+        if (Number(bytes) !== size) throw new Error(`${path} pins ${bytes} bytes for ${sha}, but the release says ${size}`);
+        return `${newSize}${rest}`;
+      });
+    }
+    if (!CATALOG.includes(path)) for (const { size, newSize } of sizes) if (size > 1_000_000) output = output.replace(new RegExp(`\\b${size}\\b`, "g"), String(newSize));
+    for (const [before, after] of replace) output = output.replaceAll(new RegExp(`${before.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "g"), after);
+    result.set(path, output);
+  }
+  const moved = CATALOG.map((path) => result.get(path) ?? "").join("\n");
+  for (const { old: asset, new: found } of assets) {
+    if (!moved.includes(digest(found)!)) throw new Error(`${found.name} was not pinned`);
+    if (digest(asset) !== digest(found) && moved.includes(digest(asset)!)) throw new Error(`${asset.name} is still pinned`);
+  }
+  return { files: result, assets };
+}
+
+export function notes(changes: Change[], held: Held[], commits: string[]): string {
+  const version = (engine: string, tag: string) => tag.slice(engine.length + 1);
+  const line = (change: Change) => `- [${change.engine} ${version(change.engine, change.to)}](${change.url}), from ${version(change.engine, change.from)}`;
+  const parts = [`Engine updates:\n\n${changes.map(line).join("\n")}`];
+  const others = commits.filter((subject) => subject && !/^(docs|test|ci)\b/.test(subject));
+  if (others.length) parts.push(`Also in this release:\n\n${others.map((subject) => `- ${subject}`).join("\n")}`);
+  if (held.length) parts.push(`Not updated:\n\n${held.map((item) => `- ${item.engine} ${version(item.engine, item.to)}: ${item.reason}`).join("\n")}`);
+  return `${parts.join("\n\n")}\n`;
+}
+
+async function get(url: string): Promise<unknown> {
+  const token = url.startsWith("https://api.github.com/") ? process.env.GH_TOKEN : undefined;
+  const response = await fetch(url, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return response.json();
+}
+
+async function main() {
+  const out = process.argv.includes("--out") ? process.argv[process.argv.indexOf("--out") + 1] : undefined;
+  const releases = (await get(`https://raw.githubusercontent.com/${REPOSITORY}/index/index.json`)) as Release[];
+  let files = new Map<string, string>();
+  for (const pattern of [...CATALOG, ...FOLLOWERS]) for (const path of new Glob(pattern).scanSync(ROOT)) files.set(path, await Bun.file(resolve(ROOT, path)).text());
+  const before = files;
+  const engines = [...new Set(releases.map((release) => release.tag_name))];
+  const catalog = CATALOG.map((path) => files.get(path)).join("\n");
+  const configs = (await get(`https://api.github.com/repos/${REPOSITORY}/contents/engines`)) as { name: string }[];
+  const changes: Change[] = [];
+  const held: Held[] = [];
+  const hold = (process.env.ENGINE_HOLD ?? "").split(/[\s,]+/);
+  for (const engine of configs.map((config) => config.name.replace(/\.json$/, "")).sort()) {
+    const pins = [...catalog.matchAll(new RegExp(`"(${engine.replaceAll(".", "\\.")}-[^"\\s]+)"`, "g"))].map((match) => match[1]!);
+    const pinned = pins.find((pin) => engines.some((tag) => shape(tag) === shape(pin)));
+    const next = pinned && newest(engine, pinned, releases);
+    if (!pinned) console.log(`not pinned: ${engine}`);
+    if (!pinned || !next) continue;
+    if (hold.includes(engine)) {
+      held.push({ engine, from: pinned, to: next.tag_name, reason: "held by the maintainer" });
+      continue;
+    }
+    try {
+      const old = (await get(`https://api.github.com/repos/${REPOSITORY}/releases/tags/${pinned}`)) as Release;
+      const moved = move(files, engine, old, next);
+      files = moved.files;
+      changes.push({ engine, from: pinned, to: next.tag_name, level: level(pinned.slice(engine.length), next.tag_name.slice(engine.length)), url: next.html_url, assets: moved.assets });
+    } catch (error) {
+      held.push({ engine, from: pinned, to: next.tag_name, reason: (error as Error).message });
+    }
+  }
+  const tags = (await Bun.$`git tag --list ${"v*"}`.cwd(ROOT).text()).split("\n");
+  const commits = (await Bun.$`git log --format=%s ${`v${latestVersion(tags).join(".")}..HEAD`}`.cwd(ROOT).text()).split("\n");
+  const plan = { version: changes.length ? nextVersion(tags, changes.map((change) => change.level)) : null, changes, held, notes: notes(changes, held, commits) };
+  if (process.argv.includes("--write")) for (const [path, text] of files) if (before.get(path) !== text) await Bun.write(resolve(ROOT, path), text);
+  if (out) await Bun.write(out, JSON.stringify(plan, null, 2));
+  for (const change of changes) console.log(`${change.from} -> ${change.to} (${change.level}, ${change.assets.length} builds)`);
+  for (const item of held) console.log(`held ${item.from} -> ${item.to}: ${item.reason}`);
+  console.log(plan.version ? `next version ${plan.version}` : "every pin is current");
+}
+
+if (import.meta.main) await main();

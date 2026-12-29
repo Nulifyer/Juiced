@@ -70,6 +70,29 @@ not qualify unseen models or hardware.
 and macOS. `.github/workflows/juiced-release.yml` runs the release gates, builds
 the container and smoke-tests the exact image before publishing it.
 
+## Release engine updates
+
+`Nulifyer/engine-builds` rebuilds every upstream engine release daily. Twice a
+day `.github/workflows/juiced-engines.yml` moves the engine catalog to the
+newest builds with `scripts/engine-pins.ts`, runs the release gates on that
+commit, and tests the changed engines in the finished image with
+`container/engine-test.sh`. When everything passes it pushes the commit to
+`main`, tags it, and publishes the image and the release notes. A failed test
+publishes nothing. If a step fails after the tag exists, use **Re-run failed
+jobs**; a full re-run finds nothing to do and leaves the tag without an image.
+
+- The release is a minor when an engine's own major or minor version changed, and
+  a patch otherwise. Build counters such as llama.cpp's `b13800` count as patches.
+- It releases whatever is on `main`, so keep `main` releasable. The notes list
+  those commits.
+- Set the repository variable `ENGINE_RELEASES` to `off` to stop scheduled
+  releases, or `ENGINE_HOLD` to a list such as `llama.cpp whisper.cpp` to leave
+  engines alone.
+- Run the workflow by hand without `publish` to test without releasing.
+
+It does not cover vLLM, SGLang, ExLlamaV3, ik_llama.cpp, Strata, FUTO transcribe
+or the llama.cpp hybrid build, whose pins live outside engine-builds.
+
 ## Build the container
 
 From the repository root:

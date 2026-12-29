@@ -1,0 +1,99 @@
+name: Juiced engine release
+# Nulifyer/engine-builds rebuilds every upstream engine release daily. This moves the catalog to
+# the newest builds, tests them and releases Juiced: a patch, or a minor when an engine's own
+# major or minor version changed. Repository variables: ENGINE_RELEASES=off stops it, and
+# ENGINE_HOLD lists engines to leave alone.
+on:
+  schedule:
+    - cron: '40 16,22 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Release when every test passes
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: juiced-engine-release
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: vars.ENGINE_RELEASES != 'off' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      ref: ${{ steps.commit.outputs.ref }}
+      branch: ${{ steps.commit.outputs.branch }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Move the catalog to the newest engine builds
+        id: plan
+        shell: bash
+        env:
+          ENGINE_HOLD: ${{ vars.ENGINE_HOLD }}
+        run: |
+          building=$(gh api 'repos/Nulifyer/engine-builds/actions/runs?per_page=20' --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$building" != 0 ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "engine-builds is still building; the next run takes the whole set." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bun juiced/rewrite/scripts/engine-pins.ts --write --out "$RUNNER_TEMP/engine-plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "version=$(jq -r '.version // empty' "$RUNNER_TEMP/engine-plan.json")" >> "$GITHUB_OUTPUT"
+      - name: Commit to a temporary branch
+        id: commit
+        if: steps.plan.outputs.version
+        shell: bash
+        run: |
+          (cd juiced/rewrite && rustup toolchain install && cargo fmt --all)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          title=$(jq -r '[.changes[] | .to] | join(", ")' "$RUNNER_TEMP/engine-plan.json")
+          git commit --quiet --all -m "build(engines): $title" -m "$(jq -r .notes "$RUNNER_TEMP/engine-plan.json")"
+          branch="engine-release/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git push --quiet origin "HEAD:refs/heads/$branch"
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.version
+        with:
+          name: engine-plan
+          path: ${{ runner.temp }}/engine-plan.json
+          overwrite: true
+  release:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/juiced-release.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+      version: ${{ needs.plan.outputs.version }}
+      publish: ${{ github.event_name == 'schedule' || inputs.publish }}
+  cleanup:
+    needs: [plan, release]
+    if: always() && needs.plan.outputs.branch != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the temporary branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.plan.outputs.branch }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
+          fi
