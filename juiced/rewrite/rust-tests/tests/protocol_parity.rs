@@ -533,3 +533,95 @@ async fn real_llama_server_renders_thinking_off_for_every_protocol() {
         "{tool}"
     );
 }
+
+#[tokio::test]
+async fn thinking_levels_reach_the_engine_from_every_protocol() {
+    let mut path = PathBuf::new();
+    let server = Server::configured(true, |config| {
+        path = PathBuf::from(config["models"][0]["args"][5].as_str().unwrap())
+            .with_file_name("bodies.jsonl");
+        for model in config["models"].as_array_mut().unwrap() {
+            model["provider"] = json!("llama-cpp");
+            model["options"] = json!({"parallel_slots": 2, "context_tokens": 512});
+            model["args"]
+                .as_array_mut()
+                .unwrap()
+                .extend([json!("--capture-bodies"), json!(path)]);
+        }
+        config["models"][0]["args"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("--strict-effort"));
+    })
+    .await;
+    let talk = json!([{"role":"user","content":"hi"}]);
+    let sent = async |route: &str, body: Value| {
+        let response = post(&server, route, body).await;
+        let warning = response
+            .headers()
+            .get("x-lemonade-warning")
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        (status, warning, text, take_bodies(&path))
+    };
+
+    let chat =
+        |level: &str| json!({"model":"fixture.one","messages":talk,"reasoning_effort":level});
+    let (status, warning, text, bodies) = sent("/v1/chat/completions", chat("medium")).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(bodies[0]["reasoning_effort"], "high");
+    assert_eq!(warning, "Used effort high: this model has no medium");
+    let (_, warning, _, bodies) = sent("/v1/chat/completions", chat("low")).await;
+    assert_eq!(bodies[0]["reasoning_effort"], "low");
+    assert_eq!(warning, "");
+    let (status, _, text, bodies) = sent("/v1/chat/completions", chat("bogus")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains("unsupported_reasoning_effort"), "{text}");
+    assert!(bodies.is_empty());
+
+    let (_, _, _, bodies) = sent(
+        "/v1/responses",
+        json!({"model":"fixture.one","input":"hi","reasoning":{"effort":"minimal"}}),
+    )
+    .await;
+    assert_eq!(bodies[0]["reasoning"]["effort"], "low");
+
+    let anthropic = |model: &str| json!({"model":model,"max_tokens":8,"messages":talk,"output_config":{"effort":"max"}});
+    let (status, warning, text, bodies) = sent("/v1/messages", anthropic("fixture.one")).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(bodies[0]["reasoning_effort"], "xhigh");
+    assert!(warning.contains("Used effort xhigh"), "{warning}");
+    let ollama =
+        |model: &str| json!({"model":model,"messages":talk,"stream":false,"think":"medium"});
+    let (_, _, _, bodies) = sent("/api/chat", ollama("fixture.one")).await;
+    assert_eq!(bodies[0]["reasoning_effort"], "high");
+    assert_eq!(bodies[0]["chat_template_kwargs"]["enable_thinking"], true);
+
+    for (route, body) in [
+        ("/v1/messages", anthropic("fixture.two")),
+        ("/api/chat", ollama("fixture.two")),
+    ] {
+        let (status, warning, text, bodies) = sent(route, body).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(bodies[0].get("reasoning_effort").is_none(), "{bodies:?}");
+        assert!(warning.contains("no thinking levels"), "{warning}");
+    }
+
+    let catalog = server.get("juiced/catalog").await;
+    let model = |id: &str| {
+        catalog["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == id)
+            .unwrap()["thinking"]
+            .clone()
+    };
+    assert_eq!(
+        model("fixture.one")["effort_levels"],
+        json!(["low", "high", "xhigh"])
+    );
+    assert_eq!(model("fixture.one")["request_values"], json!([false, true]));
+}

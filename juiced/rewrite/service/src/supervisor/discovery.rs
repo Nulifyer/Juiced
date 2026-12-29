@@ -276,6 +276,22 @@ impl Manager {
         self.engine_facts_for(id, &running).await?.per_request
     }
 
+    /// How a running llama-server worker's template treats reasoning levels.
+    pub(crate) async fn effort_policy(
+        &self,
+        id: &str,
+    ) -> Option<crate::model_discovery::EffortPolicy> {
+        let worker = self.worker(id).ok()?;
+        if !worker.spec.execution_profile.adapter.llama_server() {
+            return None;
+        }
+        let running = Self::running_facts(&worker)?;
+        self.engine_facts_for(id, &running)
+            .await?
+            .effort_policy
+            .clone()
+    }
+
     fn running_facts(worker: &Worker) -> Option<RunningFacts> {
         let state = worker.state.try_lock().ok()?;
         let run = state.running.as_ref()?;
@@ -637,6 +653,7 @@ fn chat_support(
             Some(_) => json!(levels),
             None => Value::Null,
         };
+        value["effort_levels"] = json!(levels.filter(|_| facts.thinking));
         // llama-server enables thinking unless a request or launch setting turns it off.
         let engine_default = match control {
             Some("chat_template_kwargs.enable_thinking") => Some("on"),

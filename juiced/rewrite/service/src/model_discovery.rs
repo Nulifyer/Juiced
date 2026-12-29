@@ -1,6 +1,7 @@
 //! What a client needs to register a model: per-request context, output limit and the chat
 //! features its template supports. Every value names its evidence; nothing is guessed.
 
+use crate::protocols::label;
 use serde_json::Value;
 
 /// Version of the discovery fields on catalog, model list and capability entries.
@@ -219,6 +220,7 @@ pub struct EngineFacts {
     pub vision: Option<bool>,
     /// Effort values the template renders distinctly, from `chat_template_caps`.
     pub effort_levels: Option<Vec<String>>,
+    pub effort_policy: Option<EffortPolicy>,
 }
 
 /// Reads the llama-server `/props` fields that describe one request: the slot context
@@ -251,7 +253,181 @@ pub fn engine_facts(props: &Value) -> EngineFacts {
                     .collect::<Vec<_>>()
             })
             .filter(|levels| !levels.is_empty()),
+        effort_policy: caps.and_then(|caps| effort_policy(caps, props)),
     }
+}
+
+/// What a loaded template does with `reasoning_effort`, from llama-server's own probe of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EffortPolicy {
+    levels: Vec<String>,
+    /// The template of a model that refuses levels: a word it quotes is one it may accept.
+    strict_template: Option<String>,
+}
+
+fn effort_policy(caps: &Value, props: &Value) -> Option<EffortPolicy> {
+    let words = |key: &str| -> Vec<String> {
+        caps.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let levels = words("reasoning_effort_levels");
+    if levels.is_empty() {
+        return None;
+    }
+    let strict = !words("reasoning_effort_rejected").is_empty();
+    Some(EffortPolicy {
+        levels,
+        strict_template: props["chat_template"]
+            .as_str()
+            .filter(|_| strict)
+            .map(str::to_owned),
+    })
+}
+
+pub(crate) const EFFORT_SCALE: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn thinking_off(word: &str) -> bool {
+    matches!(word, "none" | "off")
+}
+
+impl EffortPolicy {
+    /// The word to send for `requested`, or `None` when the template cannot take it.
+    /// Between two equally near levels the higher one wins.
+    fn resolve(&self, requested: &str) -> Option<String> {
+        let word = requested.trim().to_ascii_lowercase();
+        if thinking_off(&word) || self.levels.contains(&word) {
+            return Some(word);
+        }
+        let rank = |word: &str| EFFORT_SCALE.iter().position(|level| *level == word);
+        if let Some(wanted) = rank(&word) {
+            return self
+                .levels
+                .iter()
+                .filter_map(|level| Some((rank(level)?, level)))
+                .min_by_key(|(at, _)| (at.abs_diff(wanted), std::cmp::Reverse(*at)))
+                .map(|(_, level)| level.clone());
+        }
+        let Some(template) = &self.strict_template else {
+            return Some(requested.to_owned());
+        };
+        [requested, &word]
+            .into_iter()
+            .find(|word| {
+                template.contains(&format!("'{word}'")) || template.contains(&format!("\"{word}\""))
+            })
+            .map(str::to_owned)
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EffortChange {
+    pub body: Option<Vec<u8>>,
+    pub warnings: Vec<String>,
+}
+
+const EFFORT_PLACES: [&str; 3] = [
+    "/reasoning_effort",
+    "/chat_template_kwargs/reasoning_effort",
+    "/reasoning/effort",
+];
+
+fn remove_effort(body: &mut Value) {
+    for (parent, key) in [
+        ("", "reasoning_effort"),
+        ("/chat_template_kwargs", "reasoning_effort"),
+        ("/reasoning", "effort"),
+    ] {
+        if let Some(object) = body.pointer_mut(parent).and_then(Value::as_object_mut) {
+            object.remove(key);
+        }
+    }
+}
+
+/// Fits a request's reasoning level to the loaded template. `translated` marks a level that came
+/// from another protocol: a model without levels never sees it, since some engines refuse the
+/// field. An explicit thinking switch wins over a level that contradicts it, because templates
+/// raise an error for the pair. `Err` carries the message for a word the template cannot take.
+pub fn fit_effort(
+    body: &[u8],
+    policy: Option<&EffortPolicy>,
+    translated: bool,
+) -> Result<EffortChange, String> {
+    let unchanged = Ok(EffortChange::default());
+    if !contains(body, b"effort\"") || (policy.is_none() && !translated) {
+        return unchanged;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
+        return unchanged;
+    };
+    let requested: Vec<(&str, String)> = EFFORT_PLACES
+        .iter()
+        .filter_map(|place| Some((*place, value.pointer(place)?.as_str()?.to_owned())))
+        .collect();
+    let Some((_, first)) = requested.first() else {
+        return unchanged;
+    };
+    let mut warnings = Vec::new();
+    let mut changed = false;
+    let Some(policy) = policy else {
+        warnings.push(format!(
+            "Ignored effort {}: this model has no thinking levels",
+            label(first)
+        ));
+        remove_effort(&mut value);
+        return Ok(EffortChange {
+            body: serde_json::to_vec(&value).ok(),
+            warnings,
+        });
+    };
+    let switch = value
+        .pointer("/chat_template_kwargs/enable_thinking")
+        .and_then(Value::as_bool);
+    let reads_switch = policy
+        .strict_template
+        .as_ref()
+        .is_some_and(|template| template.contains("enable_thinking"));
+    let conflict = switch.filter(|_| reads_switch).is_some_and(|on| {
+        requested
+            .iter()
+            .any(|(_, word)| thinking_off(&word.trim().to_ascii_lowercase()) == on)
+    });
+    if conflict {
+        warnings.push("Ignored effort: the thinking switch in this request overrides it".into());
+        remove_effort(&mut value);
+        changed = true;
+    } else {
+        for (place, word) in requested {
+            let Some(level) = policy.resolve(&word) else {
+                return Err(format!(
+                    "Reasoning effort {} is not a level this model has. Use {}, or none to turn thinking off.",
+                    label(&word),
+                    policy.levels.join(", ")
+                ));
+            };
+            if level != word {
+                if !level.eq_ignore_ascii_case(word.trim()) {
+                    let note = format!(
+                        "Used effort {level}: this model has no {}",
+                        label(&word.trim().to_ascii_lowercase())
+                    );
+                    if !warnings.contains(&note) {
+                        warnings.push(note);
+                    }
+                }
+                *value.pointer_mut(place).expect("place was read") = Value::String(level);
+                changed = true;
+            }
+        }
+    }
+    Ok(EffortChange {
+        body: changed.then(|| serde_json::to_vec(&value).ok()).flatten(),
+        warnings,
+    })
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -469,5 +645,108 @@ mod tests {
         assert_eq!(facts.tools, Some(false));
         assert_eq!(facts.vision, Some(true));
         assert_eq!(engine_facts(&json!({})), EngineFacts::default());
+    }
+
+    fn policy(levels: &[&str], rejected: &[&str], template: &str) -> EffortPolicy {
+        engine_facts(&json!({
+            "chat_template": template,
+            "chat_template_caps": {
+                "reasoning_effort_levels": levels, "reasoning_effort_rejected": rejected
+            }
+        }))
+        .effort_policy
+        .unwrap()
+    }
+
+    fn strict() -> EffortPolicy {
+        policy(
+            &["low", "high", "xhigh"],
+            &["minimal", "medium", "max"],
+            "{% if enable_thinking %}{% endif %}{% if reasoning_effort not in ('xhigh', 'high', 'low', 'off', 'Turbo') %}",
+        )
+    }
+
+    fn fitted(body: Value, policy: Option<&EffortPolicy>, translated: bool) -> (Value, usize) {
+        let change = fit_effort(body.to_string().as_bytes(), policy, translated).unwrap();
+        let sent = change
+            .body
+            .map_or(body, |bytes| serde_json::from_slice(&bytes).unwrap());
+        (sent, change.warnings.len())
+    }
+
+    #[test]
+    fn a_missing_level_becomes_the_nearest_one_the_model_has() {
+        let strict = strict();
+        for (asked, sent, warnings) in [
+            ("minimal", "low", 1),
+            ("low", "low", 0),
+            ("medium", "high", 1),
+            ("high", "high", 0),
+            ("HIGH", "high", 0),
+            ("xhigh", "xhigh", 0),
+            ("max", "xhigh", 1),
+            ("none", "none", 0),
+            ("off", "off", 0),
+            ("Turbo", "Turbo", 0),
+        ] {
+            assert_eq!(
+                fitted(json!({"reasoning_effort": asked}), Some(&strict), false),
+                (json!({"reasoning_effort": sent}), warnings),
+                "{asked}"
+            );
+        }
+        assert_eq!(
+            fitted(
+                json!({"reasoning": {"effort": "medium", "summary": "auto"}}),
+                Some(&strict),
+                false
+            )
+            .0,
+            json!({"reasoning": {"effort": "high", "summary": "auto"}})
+        );
+        assert_eq!(
+            fitted(
+                json!({"chat_template_kwargs": {"reasoning_effort": "max"}}),
+                Some(&strict),
+                false
+            )
+            .0,
+            json!({"chat_template_kwargs": {"reasoning_effort": "xhigh"}})
+        );
+        let error = fit_effort(br#"{"reasoning_effort":"bogus"}"#, Some(&strict), false);
+        assert!(error.unwrap_err().contains("low, high, xhigh"));
+    }
+
+    #[test]
+    fn a_lenient_template_keeps_words_of_its_own_and_its_unrelated_switch() {
+        let lenient = policy(&["low", "medium", "high"], &[], "{{ reasoning_effort }}");
+        for (asked, sent) in [("xhigh", "high"), ("minimal", "low"), ("ultra", "ultra")] {
+            assert_eq!(
+                fitted(json!({"reasoning_effort": asked}), Some(&lenient), false).0,
+                json!({"reasoning_effort": sent})
+            );
+        }
+        let body =
+            json!({"reasoning_effort": "low", "chat_template_kwargs": {"enable_thinking": false}});
+        assert_eq!(
+            fitted(body.clone(), Some(&lenient), false),
+            (body.clone(), 0)
+        );
+        assert_eq!(
+            fitted(body, Some(&strict()), false),
+            (
+                json!({"chat_template_kwargs": {"enable_thinking": false}}),
+                1
+            )
+        );
+    }
+
+    #[test]
+    fn a_model_without_levels_gets_only_the_level_its_client_sent_natively() {
+        let body = json!({"model": "m", "reasoning_effort": "medium"});
+        assert_eq!(fitted(body.clone(), None, false), (body.clone(), 0));
+        assert_eq!(fitted(body, None, true), (json!({"model": "m"}), 1));
+        let talk = json!({"messages": [{"content": "\"effort\""}]});
+        assert_eq!(fitted(talk.clone(), Some(&strict()), true), (talk, 0));
     }
 }

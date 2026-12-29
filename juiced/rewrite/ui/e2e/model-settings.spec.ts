@@ -246,6 +246,28 @@ test("selected models change policy together and the list sorts", async ({ page,
   }
 });
 
+test("a model with thinking levels offers them in the chat test", async ({ page }) => {
+  await page.route("**/v1/juiced/catalog", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const model of body.data) if (model.id === hotModel) model.thinking = { effort_levels: ["low", "high", "xhigh"] };
+    await route.fulfill({ response, json: body });
+  });
+  await open(page);
+  await navigate(page, "Test services");
+  await tryModel(page, hotModel);
+  const level = page.getByLabel("Thinking level");
+  await expect(level.locator("option")).toHaveText(["Default", "low", "high", "xhigh"]);
+  await level.selectOption("xhigh");
+  const chat = page.getByRole("region", { name: "Chat test" });
+  await chat.getByLabel("Prompt").fill("Think hard");
+  const sent = page.waitForRequest((outgoing) => outgoing.method() === "POST" && new URL(outgoing.url()).pathname === "/v1/chat/completions");
+  await chat.getByRole("button", { name: "Send" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ reasoning_effort: "xhigh" });
+  await page.getByRole("switch", { name: "Thinking" }).click();
+  await expect(level).toBeDisabled();
+});
+
 test("chat tests send max tokens and the thinking switch", async ({ page }) => {
   await open(page);
   await navigate(page, "Test services");

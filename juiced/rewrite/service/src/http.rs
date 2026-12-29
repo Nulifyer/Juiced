@@ -2181,6 +2181,7 @@ async fn forward(
         priority,
         cache_context,
         automatic,
+        false,
     )
     .await
 }
@@ -2199,8 +2200,27 @@ pub(crate) async fn forward_request(
         crate::admission::Priority::Interactive,
         cache_context,
         automatic,
+        true,
     )
     .await
+}
+
+fn fit_effort(
+    body: Bytes,
+    policy: Option<&crate::model_discovery::EffortPolicy>,
+    translated: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Bytes, ApiError> {
+    let change =
+        crate::model_discovery::fit_effort(&body, policy, translated).map_err(|message| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "unsupported_reasoning_effort",
+                message,
+            )
+        })?;
+    warnings.extend(change.warnings);
+    Ok(change.body.map_or(body, Bytes::from))
 }
 
 type ReplyRewrites = (
@@ -2215,7 +2235,15 @@ pub(crate) async fn forward_prioritized(
     priority: crate::admission::Priority,
     cache_context: Option<(&RequestContext, Option<&str>, &str)>,
     automatic: crate::sessions::Hint<'_>,
+    translated: bool,
 ) -> Result<Response, ApiError> {
+    let levelled = matches!(operation, Operation::Chat | Operation::Responses);
+    let mut warnings = Vec::new();
+    let body = if translated && levelled && manager.memory_protected() {
+        fit_effort(body, None, true, &mut warnings)?
+    } else {
+        body
+    };
     let original_body = if operation == Operation::Chat && !manager.memory_protected() {
         crate::model_discovery::normalize_thinking(&body).map_or(body, Bytes::from)
     } else {
@@ -2233,6 +2261,10 @@ pub(crate) async fn forward_prioritized(
     };
     drop(model);
     let mut body = body.unwrap_or(original_body);
+    if levelled && !manager.memory_protected() {
+        let policy = manager.effort_policy(lease.model_id()).await;
+        body = fit_effort(body, policy.as_ref(), translated, &mut warnings)?;
+    }
     if let Some(routed) = manager
         .prepare_session(
             &mut lease,
@@ -2464,6 +2496,11 @@ pub(crate) async fn forward_prioritized(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    if let Ok(warning) = header::HeaderValue::from_str(&warnings.join(" | "))
+        && !warnings.is_empty()
+    {
+        response.headers_mut().insert("x-lemonade-warning", warning);
+    }
     Ok(response)
 }
 /// Text generation may wait this many stall periods for its first byte: prefill of a long prompt,

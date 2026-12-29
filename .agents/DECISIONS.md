@@ -13,6 +13,7 @@
 - 2026-12-29-subprocess-engines: Engines stay subprocesses, not Docker-managed containers (rejected: mounting the Docker socket). Evidence: user, 2026-12-29; .agents/work/container-runtimes/exploration.md. Revisit when: a wanted engine ships only as an image.
 - 2026-12-29-automatic-engine-releases: GitHub releases Juiced when newer engine builds exist and the tests pass; minor when an engine's major or minor version changed, else patch. Evidence: user, 2026-12-29; .github/workflows/juiced-engines.yml.
 - 2026-12-29-engines-update-with-juiced: Installed engines update only by updating Juiced, which then installs its pinned builds and moves the models (rejected: fetching newer upstream engines inside Juiced). Python engines wait for the operator, and their pins for a GPU test. Evidence: user, 2026-12-29; service/src/supervisor/engine_updates.rs.
+- 2026-12-29-nearest-thinking-level: A `reasoning_effort` the loaded model lacks becomes its nearest level with a warning, and Anthropic and Ollama levels reach the model, so clients need no per-model setup (rejected: passing levels through unchanged, which made Qwen4 refuse `medium`). Evidence: user, 2026-12-29; `docs/api/openai.md`. Revisit when: llama-server maps levels itself.
 
 ## Open decisions
 - Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).

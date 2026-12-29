@@ -85,6 +85,7 @@ struct Fixture {
     speech_release: Option<PathBuf>,
     speech_physical_release: Option<PathBuf>,
     parallel: u32,
+    strict_effort: bool,
     context: u32,
     cache: Option<PathBuf>,
     slot: Mutex<Vec<u8>>,
@@ -1488,6 +1489,7 @@ async fn main() {
         inference_delay: arg("--inference-delay-ms")
             .and_then(|value| value.parse().ok())
             .unwrap_or(0),
+        strict_effort: args.iter().any(|value| value == "--strict-effort"),
         parallel: arg("--parallel")
             .or_else(|| arg("-np"))
             .and_then(|value| value.parse().ok())
@@ -1548,7 +1550,7 @@ async fn main() {
         .route("/__fixture/state",get(state_observation))
         .route("/v1/embeddings", post(embeddings))
         .route("/v1/messages/count_tokens", post(|| async { Json(json!({"input_tokens":7})) }))
-        .route("/props", get(|State(fixture): State<Arc<Fixture>>| async move { Json(json!({"total_slots":fixture.parallel,"default_generation_settings":{"n_ctx":fixture.context},"build_info":"fixture"})) }))
+        .route("/props", get(fixture_props))
         .route("/metrics", get(|| async { "# HELP llamacpp:spec_decode_num_draft_tokens_total Speculative: Total draft tokens generated\nllamacpp:spec_decode_num_draft_tokens_total 105\nllamacpp:spec_decode_num_accepted_tokens_total 48\nllamacpp:spec_decode_num_drafts_total 35\n" }))
         .route("/slots/{slot}", post(slot_action))
         .route("/slots",get(inspect_slots))
@@ -1561,6 +1563,21 @@ async fn main() {
         .await
         .unwrap();
     axum::serve(listener, app).await.unwrap();
+}
+
+async fn fixture_props(State(fixture): State<Arc<Fixture>>) -> Json<Value> {
+    let mut props = json!({"total_slots":fixture.parallel,"default_generation_settings":{"n_ctx":fixture.context},"build_info":"fixture"});
+    if fixture.strict_effort {
+        props["chat_template"] = json!(
+            "{% if enable_thinking %}{% endif %}{% if reasoning_effort not in ('xhigh', 'high', 'low', 'off') %}{% endif %}"
+        );
+        props["chat_template_caps"] = json!({
+            "supports_tools": false, "supports_tool_calls": false,
+            "reasoning_effort_levels": ["low", "high", "xhigh"],
+            "reasoning_effort_rejected": ["minimal", "medium", "max"]
+        });
+    }
+    Json(props)
 }
 
 async fn fixture_tokenize(Json(body): Json<Value>) -> Json<Value> {

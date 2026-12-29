@@ -26,6 +26,8 @@ export type Model = {
   residency?: Residency;
   /** The worker binds a vision projector, so chat messages may include images. */
   vision?: boolean;
+  /** `effort_levels` are the reasoning levels the loaded engine's template has. */
+  thinking?: { effort_levels?: string[] | null } | null;
   /** While loading, when the service started the engine process. */
   loading_started_unix_ms?: number;
   /** How long the last successful load on this engine took. */

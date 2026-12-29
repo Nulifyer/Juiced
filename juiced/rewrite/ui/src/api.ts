@@ -13,6 +13,12 @@ export function chatTokenCeiling(model: Pick<Model, "request_limits">): number |
   return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? limit : null;
 }
 
+/** The levels worth offering: a single level leaves nothing to choose. */
+export function effortLevels(model: Pick<Model, "thinking">): string[] {
+  const levels = model.thinking?.effort_levels;
+  return Array.isArray(levels) && levels.length > 1 ? levels : [];
+}
+
 /** Thinking spends reply tokens before the answer starts, so a thinking reply gets a larger default. */
 export function chatTestTokenLimit(model: Pick<Model, "request_limits">, thinking = false): number {
   const wanted = thinking ? 8192 : 1024;
@@ -37,10 +43,10 @@ export class Client {
     throw new ApiError("The worker returned an unsupported chat response. Check the selected service's compatibility.", 200, "invalid_chat_response");
   }
 
-  async streamChat(model: string, messages: { role: string; content: MessageContent }[], maxTokens: number, onUpdate: (update: ChatStreamUpdate) => void, signal?: AbortSignal, thinking?: boolean): Promise<ChatStreamUpdate> {
+  async streamChat(model: string, messages: { role: string; content: MessageContent }[], maxTokens: number, onUpdate: (update: ChatStreamUpdate) => void, signal?: AbortSignal, thinking?: boolean, effort?: string): Promise<ChatStreamUpdate> {
     const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
     if (this.key) headers.Authorization = `Bearer ${this.key}`;
-    const body = { model, messages, stream: true, max_tokens: maxTokens, stream_options: { include_usage: true }, ...(thinking === undefined ? {} : { chat_template_kwargs: { enable_thinking: thinking } }) };
+    const body = { model, messages, stream: true, max_tokens: maxTokens, stream_options: { include_usage: true }, ...(thinking === undefined ? {} : { chat_template_kwargs: { enable_thinking: thinking } }), ...(effort ? { reasoning_effort: effort } : {}) };
     if (requestBytes(body) > REQUEST_LIMIT_BYTES) throw new ApiError(tooLarge, 413, "request_too_large");
     const response = await fetch(`${this.base}/v1/chat/completions`, { method: "POST", headers, signal, cache: "no-store", redirect: "error", body: JSON.stringify(body) });
     if (!response.ok || !response.body) {

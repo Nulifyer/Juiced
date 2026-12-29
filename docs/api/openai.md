@@ -31,9 +31,27 @@ Native clients' forms also work on `/v1/chat/completions`: a top-level
 `thinking: {"type":"enabled"|"disabled"}`. Juiced moves them into
 `chat_template_kwargs.enable_thinking` and drops the top-level fields; a value already
 in `chat_template_kwargs` wins. Anthropic `thinking` and Ollama `think` map the same
-way. Juiced does not add `reasoning_effort` and does not prepend `/no_think`; a
-`reasoning_effort` you send reaches llama-server unchanged. Under a protected request
-profile these fields are refused.
+way. Juiced does not prepend `/no_think`. Under a protected request profile these
+fields are refused.
+
+## Choose how much a model thinks
+
+Send `reasoning_effort` on `/v1/chat/completions` or `reasoning.effort` on
+`/v1/responses`. `thinking.effort_levels` in the model's catalog entry lists the levels
+a loaded llama.cpp model has.
+
+- `minimal`, `low`, `medium`, `high`, `xhigh` and `max` always work. When the model
+  lacks the one you send, Juiced uses the nearest level it has, the higher of two
+  equally near ones, and names it in the `X-Lemonade-Warning` response header. A model
+  with `low`, `high` and `xhigh` runs `medium` as `high`.
+- `none` and `off` pass through. Use `enable_thinking: false` to turn thinking off
+  on any model with that switch.
+- On a model that refuses levels it does not know, any other word returns `400`
+  `unsupported_reasoning_effort` with the levels to use, and an `enable_thinking`
+  value that contradicts the level wins.
+
+Models without levels receive the field unchanged, and so do other engines.
+
 Set `stream` to `true` for a supported streaming path and use a client that reads
 server-sent events. Tool use and vision require model and backend support.
 

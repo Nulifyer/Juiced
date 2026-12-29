@@ -500,6 +500,15 @@ async fn forward(
     .await
     .map_err(from_api)
 }
+fn absorb_warnings(response: &Response, warnings: &mut Vec<String>) {
+    if let Some(added) = response
+        .headers()
+        .get("x-lemonade-warning")
+        .and_then(|value| value.to_str().ok())
+    {
+        warnings.push(added.to_owned());
+    }
+}
 async fn collect(response: Response) -> Result<Value, CodecError> {
     let status = response.status();
     let bytes = to_bytes(response.into_body(), MAX_RESPONSE_BYTES)
@@ -560,8 +569,9 @@ async fn anthropic(
 ) -> Response {
     let result = async {
         let input = parse_body(&headers, body, false)?;
-        let request = protocols::anthropic_request(input, count)?;
+        let mut request = protocols::anthropic_request(input, count)?;
         let response = forward(&state, &headers, &request, &context).await?;
+        absorb_warnings(&response, &mut request.warnings);
         if request.stream && response.status().is_success() {
             let response = stream_response(
                 response,
@@ -646,7 +656,7 @@ async fn ollama(
                 })
             })
             .transpose()?;
-        let request = protocols::ollama_request(input, operation)?;
+        let mut request = protocols::ollama_request(input, operation)?;
         if let (Some(keep_alive), Some(model)) = (keep_alive, request.body["model"].as_str()) {
             state
                 .manager
@@ -654,6 +664,7 @@ async fn ollama(
                 .map_err(from_api)?;
         }
         let response = forward(&state, &headers, &request, &context).await?;
+        absorb_warnings(&response, &mut request.warnings);
         let model = request.body["model"].as_str().unwrap_or_default();
         let created_at = utc_now();
         if request.stream && response.status().is_success() {

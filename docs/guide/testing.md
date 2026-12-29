@@ -15,7 +15,8 @@ for the chosen model's service.
 
 **Max reply** caps each reply in tokens, up to the model's output limit. Turn
 **Thinking** off to ask a reasoning model to answer directly. Other models
-ignore it.
+ignore it. Once a model with thinking levels is loaded, **Level** sets how much it
+thinks.
 
 Under each reply, the token count and speed are followed by the reply's context
 numbers when the engine reports them, for example **1,650 prompt · 1,631 cached

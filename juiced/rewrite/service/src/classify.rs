@@ -101,6 +101,7 @@ pub(crate) async fn classify(
         priority,
         None,
         crate::sessions::Hint::default(),
+        false,
     )
     .await?;
     if !response.status().is_success() {

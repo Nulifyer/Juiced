@@ -106,6 +106,7 @@ pub(crate) async fn rerank(
         priority,
         None,
         crate::sessions::Hint::default(),
+        false,
     )
     .await
 }

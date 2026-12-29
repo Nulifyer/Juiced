@@ -116,7 +116,7 @@ fn warn(warnings: &mut Vec<String>, message: impl Into<String>) {
         warnings.push(message);
     }
 }
-fn label(text: &str) -> String {
+pub(crate) fn label(text: &str) -> String {
     text.chars()
         .take(64)
         .map(|c| if c.is_ascii_graphic() { c } else { '?' })
@@ -431,7 +431,14 @@ pub fn anthropic_request(input: Value, count_tokens: bool) -> Result<ProtocolReq
         }
     }
     if let Some(config) = input.get("output_config") {
-        ignore_extra(config, &["format"], &mut warnings)?;
+        ignore_extra(config, &["format", "effort"], &mut warnings)?;
+        match config.get("effort") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(level)) if !count_tokens => {
+                output["reasoning_effort"] = json!(level)
+            }
+            Some(_) => warn(&mut warnings, "Ignored 'effort' field"),
+        }
         if let Some(format) = config.get("format") {
             ignore_extra(format, &["type", "schema"], &mut warnings)?;
             match text(format, "type")? {
@@ -784,10 +791,10 @@ pub fn ollama_request(
                 None | Some(Value::Null) => {}
                 Some(Value::Bool(enabled)) => output["enable_thinking"] = json!(enabled),
                 Some(Value::String(level))
-                    if ["low", "medium", "high"].contains(&level.as_str()) =>
+                    if crate::model_discovery::EFFORT_SCALE.contains(&level.as_str()) =>
                 {
-                    warn(&mut warnings, "Mapped think level to enabled thinking");
                     output["enable_thinking"] = json!(true);
+                    output["reasoning_effort"] = json!(level);
                 }
                 Some(_) => warn(&mut warnings, "Ignored unsupported think value"),
             }
@@ -1652,14 +1659,16 @@ pub fn mcp_request(mut input: Value) -> McpDispatch {
             body.as_object_mut().unwrap().remove("allow_download");
             if operation == "chat/completions" {
                 // Native v0.9.2 kept small MCP token budgets from being spent on reasoning.
-                body.as_object_mut()
+                let kwargs = body
+                    .as_object_mut()
                     .unwrap()
                     .entry("chat_template_kwargs")
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
-                    .unwrap()
-                    .entry("enable_thinking")
-                    .or_insert(json!(false));
+                    .unwrap();
+                if !kwargs.contains_key("reasoning_effort") {
+                    kwargs.entry("enable_thinking").or_insert(json!(false));
+                }
             }
             body["stream"] = json!(false);
             McpDispatch::Inference {
@@ -1683,7 +1692,7 @@ pub fn mcp_request(mut input: Value) -> McpDispatch {
 pub fn mcp_tools() -> Value {
     json!({"tools":[
         {"name":"lemonade_list_models","description":"List policy-enabled downloaded model services.","inputSchema":{"type":"object","properties":{"include_available":{"type":"boolean"},"include_suggested":{"type":"boolean"}},"additionalProperties":false}},
-        {"name":"lemonade_chat","description":"Run one chat request. Tools execute in the client, never here. Omit model to use a loaded chat model, else a downloaded one. Thinking is off unless chat_template_kwargs.enable_thinking is true.","inputSchema":{"type":"object","required":["messages"],"properties":{"model":{"type":"string","minLength":1},"messages":{"type":"array","minItems":1},"temperature":{"type":"number"},"top_p":{"type":"number"},"max_tokens":{"type":"integer","minimum":1},"stop":{},"seed":{"type":"integer"},"tools":{"type":"array"},"tool_choice":{},"response_format":{"type":"object"},"chat_template_kwargs":{"type":"object"},"allow_download":{"type":"boolean","description":"Accepted for compatibility; Juiced never downloads from inference."}},"additionalProperties":false}},
+        {"name":"lemonade_chat","description":"Run one chat request. Tools execute in the client, never here. Omit model to use a loaded chat model, else a downloaded one. Thinking is off unless chat_template_kwargs sets enable_thinking to true or names a reasoning_effort level.","inputSchema":{"type":"object","required":["messages"],"properties":{"model":{"type":"string","minLength":1},"messages":{"type":"array","minItems":1},"temperature":{"type":"number"},"top_p":{"type":"number"},"max_tokens":{"type":"integer","minimum":1},"stop":{},"seed":{"type":"integer"},"tools":{"type":"array"},"tool_choice":{},"response_format":{"type":"object"},"chat_template_kwargs":{"type":"object"},"allow_download":{"type":"boolean","description":"Accepted for compatibility; Juiced never downloads from inference."}},"additionalProperties":false}},
         {"name":"lemonade_complete","description":"Run one prompt completion.","inputSchema":{"type":"object","required":["model","prompt"],"properties":{"model":{"type":"string","minLength":1},"prompt":{"type":"string"},"temperature":{"type":"number"},"top_p":{"type":"number"},"max_tokens":{"type":"integer","minimum":1},"stop":{},"seed":{"type":"integer"}},"additionalProperties":false}},
         {"name":"lemonade_embed","description":"Embed text using one enabled embedding model.","inputSchema":{"type":"object","required":["model","input"],"properties":{"model":{"type":"string","minLength":1},"input":{}},"additionalProperties":false}},
         {"name":"lemonade_transcribe_audio","description":"Transcribe base64 audio (WAV preferred) with an enabled transcription model. Omit model to use a loaded one, else a downloaded one. Returns the transcript, then the full JSON response for JSON formats.","inputSchema":{"type":"object","required":["audio_base64"],"properties":{"audio_base64":{"type":"string","minLength":1},"model":{"type":"string","minLength":1},"filename":{"type":"string"},"language":{"type":"string","description":"auto or a two- or three-letter code."},"prompt":{"type":"string"},"response_format":{"type":"string","enum":["json","text","srt","verbose_json","vtt"]},"temperature":{"type":"number","minimum":0,"maximum":1},"allow_download":{"type":"boolean","description":"Accepted for compatibility; Juiced never downloads from inference."}},"additionalProperties":false}},
@@ -2248,13 +2257,13 @@ mod tests {
         assert_eq!(converted.body["messages"][2]["content"], "ok");
         assert_eq!(converted.body["tools"].as_array().unwrap().len(), 1);
         assert_eq!(converted.body["enable_thinking"], true);
+        assert_eq!(converted.body["reasoning_effort"], "low");
         for field in [
             "metadata",
             "service_tier",
             "context_management",
             "cache_control",
             "budget_tokens",
-            "effort",
         ] {
             assert!(
                 converted
@@ -2277,9 +2286,11 @@ mod tests {
         );
         let mut request = anthropic();
         request["metadata"] = json!({"user_id":"private"});
+        request["output_config"] = json!({"effort":"medium"});
         request.as_object_mut().unwrap().remove("max_tokens");
         let counted = anthropic_request(request, true).unwrap();
         assert!(counted.body.get("metadata").is_none());
+        assert!(counted.body.get("reasoning_effort").is_none());
         let mut request = anthropic();
         request["messages"] = json!("not an array");
         assert!(anthropic_request(request, false).is_err());

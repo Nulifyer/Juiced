@@ -73,7 +73,10 @@ output limit; `-1` and `-2` mean no limit. The options can also appear at the to
 level, where they override `options`. `num_ctx` is accepted, but the context size
 comes from the model's loading settings.
 
-`think: false` turns reasoning off on models whose chat template supports it.
+`think: false` turns reasoning off on models whose chat template supports it. A level
+such as `think: "low"` turns it on and sets how much the model thinks. Levels the model
+lacks become the [nearest one it has](openai.md#choose-how-much-a-model-thinks); models
+without levels ignore it with a warning.
 
 Other options and fields are ignored, not rejected. Examples are `num_thread`,
 `num_gpu`, and `system`, `context` or `raw: false` on `/api/generate`. Generation

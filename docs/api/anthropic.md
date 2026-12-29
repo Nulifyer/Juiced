@@ -30,6 +30,10 @@ reply also lists them in `warnings`; a stream lists them in `message_delta`.
 `thinking: {"type":"disabled"}` turns reasoning off on models whose chat template
 supports it.
 
+`output_config.effort` sets how much a model with thinking levels thinks. Levels the
+model lacks become the [nearest one it has](openai.md#choose-how-much-a-model-thinks).
+On other models the effort is ignored with a warning. Token counting ignores it.
+
 `POST /v1/messages/count_tokens` requires backend-native message token counting.
 The pinned llama.cpp builds supply that capability. Do not assume
 another engine implements it.
