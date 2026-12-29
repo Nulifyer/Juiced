@@ -240,43 +240,8 @@ pub struct Environment {
     pub source: EnvironmentSource,
     /// Disk space the installed environment needs, checked before anything downloads.
     pub installed_bytes: u64,
-    /// Where newer releases of the engine are published, so Juiced can lock and install
-    /// them without a release of its own.
-    pub upstream: Option<&'static PythonUpstream>,
-}
-
-/// The upstream release a Python environment installs, and how to lock a newer one.
-#[derive(Debug, Serialize)]
-pub struct PythonUpstream {
-    /// The release this environment installs, as its project names it.
-    pub release: &'static str,
-    pub source: PythonRelease,
-    /// The requirements `uv pip compile` locks for another release: `{version}` is its
-    /// version and `{wheel}` the URL of its wheel, pinned to the published digest.
-    #[serde(skip)]
-    pub requirements: &'static str,
-    /// The environment's name for another release, with `{version}`.
-    pub display: &'static str,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum PythonRelease {
-    /// The newest version of a PyPI package.
-    Pypi { package: &'static str },
-    /// A wheel attached to the project's GitHub releases, named like `asset` in the
-    /// release tagged `PythonUpstream::release`.
-    GithubWheel {
-        repository: &'static str,
-        asset: &'static str,
-    },
-}
-
-impl PythonUpstream {
-    /// The version a release tag names.
-    pub fn version(release: &str) -> &str {
-        release.strip_prefix('v').unwrap_or(release)
-    }
+    /// The engine release this environment installs, as its project names it.
+    pub release: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -295,10 +260,6 @@ pub enum EnvironmentSource {
         /// Package indexes in place of PyPI with `torch_backend`, for vendors that publish
         /// their PyTorch builds on their own index. The first is the primary index.
         indexes: &'static [&'static str],
-        /// Requirements to lock at install time in place of `lock`, for a newer upstream
-        /// release than the catalog pinned.
-        #[serde(skip)]
-        compile: Option<&'static str>,
     },
     /// The release publishes a relocatable environment as a `.tar.gz` split into these
     /// parts. The build asset is the first part.
@@ -361,16 +322,9 @@ impl Environment {
                 lock_sha256,
                 source,
                 indexes,
-                compile,
                 ..
             } => {
-                let mut pin = match compile {
-                    Some(requirements) => format!(
-                        "uv-compiled:{python}:{torch_backend}:{:x}",
-                        <sha2::Sha256 as sha2::Digest>::digest(requirements.as_bytes())
-                    ),
-                    None => format!("uv:{python}:{torch_backend}:{lock_sha256}"),
-                };
+                let mut pin = format!("uv:{python}:{torch_backend}:{lock_sha256}");
                 if let Some(source) = source {
                     pin = format!("{pin}:{}", source.sha256);
                 }
@@ -438,8 +392,8 @@ impl Runtime {
 pub fn release_tag(build: &Build) -> &'static str {
     build
         .environment
-        .and_then(|environment| environment.upstream)
-        .map_or(build.tag, |upstream| upstream.release)
+        .and_then(|environment| environment.release)
+        .unwrap_or(build.tag)
 }
 
 impl Build {
@@ -567,9 +521,6 @@ pub(super) const fn with_runtime(build: Build, runtime: &'static Runtime) -> Bui
 
 /// The repository that builds and mirrors every engine release Juiced follows from it.
 pub const ENGINE_BUILDS: &str = "Nulifyer/engine-builds";
-/// Its `index.json`: the newest releases of each engine, in GitHub's release listing shape.
-pub const ENGINE_BUILDS_INDEX: &str =
-    "https://raw.githubusercontent.com/Nulifyer/engine-builds/index/index.json";
 
 pub const THEROCK_HOST: &str = "https://stable.repo.amd.com";
 /// AMD's framework nightlies, which publish the portable vLLM ROCm environments.
@@ -683,9 +634,39 @@ pub enum Unresolved {
     CpuUnsupported,
 }
 
+/// `JUICED_TEST_ENGINE_PIN=OLD_TAG>NEW_TAG` stands in for a later version of Juiced: the build
+/// pinned at `OLD_TAG` is pinned at `NEW_TAG` instead.
+#[cfg(feature = "test-fixture")]
+fn repinned(build: Build) -> Build {
+    let Ok(pin) = std::env::var("JUICED_TEST_ENGINE_PIN") else {
+        return build;
+    };
+    let Some((old, new)) = pin.split_once('>').filter(|(old, _)| *old == build.tag) else {
+        return build;
+    };
+    let number = |tag: &'static str| tag.rsplit('-').next().unwrap_or(tag);
+    let new = super::upstream::intern(new);
+    Build {
+        tag: new,
+        asset: super::upstream::intern(
+            &build
+                .asset
+                .replace(number(super::upstream::intern(old)), number(new)),
+        ),
+        ..build
+    }
+}
+
 /// Multi-GPU hosts get the highest CUDA compute capability with a published build and a
 /// discrete AMD GPU over an integrated one, matching the native installer.
 pub fn resolve(engine: Engine, backend: &str, host: &HostReport) -> Result<Build, Unresolved> {
+    let build = pinned(engine, backend, host);
+    #[cfg(feature = "test-fixture")]
+    let build = build.map(repinned);
+    build
+}
+
+fn pinned(engine: Engine, backend: &str, host: &HostReport) -> Result<Build, Unresolved> {
     let candidates: Vec<&Build> = builds()
         .filter(|build| build.engine == engine && build.backend == backend)
         .collect();

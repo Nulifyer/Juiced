@@ -281,7 +281,6 @@ define_routes! {
     (get, "/juiced/runtime-packages", runtime_packages, "operator"),
     (get, "/juiced/engines", engines, "operator"),
     (post, "/juiced/engines/install", engine_install, "operator"),
-    (post, "/juiced/engines/updates", engine_updates, "operator"),
     (post, "/juiced/engines/remove", engine_remove, "operator"),
     (post, "/juiced/engines/switch", engine_switch, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
@@ -1355,17 +1354,10 @@ async fn runtime_import(
         .await
 }
 async fn engines(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
-    state.manager.refresh_engine_updates().await;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(state.manager.engines().await?),
     ))
-}
-async fn engine_updates(
-    State(state): State<AppState>,
-    ApiJson(request): ApiJson<crate::supervisor::EngineUpdateCheck>,
-) -> Result<Json<Value>, ApiError> {
-    state.manager.check_engine_updates(request).await.map(Json)
 }
 async fn engine_install(
     State(state): State<AppState>,

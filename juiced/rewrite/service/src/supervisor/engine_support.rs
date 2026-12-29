@@ -163,30 +163,27 @@ impl Manager {
         Some(failure)
     }
 
-    /// The refusal, with what the update source offers: a newer build of the same engine, the
-    /// build this release of Juiced was tested with, and other engines for the same files.
+    /// The refusal, with what this version of Juiced offers instead: its own build when an
+    /// older one refused, and other engines for the same files.
     pub(super) async fn engine_support_offer(&self, failure: &Failure) -> Value {
         let engine = Engine::parse(&failure.engine);
         let architecture = failure.architecture.as_deref();
         let mut update = Value::Null;
-        let mut tested = Value::Null;
+        let mut current = false;
         let mut others = Vec::new();
         if let Ok((snapshot, inventory)) = self.host().await {
             if let (Some(engine), Some(backend)) = (engine, failure.backend.as_deref())
                 && let Ok(pinned) = catalog::resolve(engine, backend, &snapshot.report)
             {
-                let pinned_tag = catalog::release_tag(&pinned);
-                tested = json!(pinned_tag);
-                let newest = self
-                    .engine_updates
-                    .newer(&pinned)
-                    .map_or_else(|| pinned_tag.to_owned(), |update| update.tag);
-                let newer = failure.version.as_deref().is_none_or(|installed| {
-                    newest != installed
-                        && crate::engines::upstream::later(&newest, installed) != Some(false)
-                });
-                if newer {
-                    update = json!({"tag": newest, "tested": newest == pinned_tag});
+                let tag = catalog::release_tag(&pinned);
+                if failure
+                    .version
+                    .as_deref()
+                    .is_none_or(|installed| crate::engines::upstream::behind(tag, installed))
+                {
+                    update = json!({"tag": tag});
+                } else {
+                    current = true;
                 }
             }
             if let Some(engine) = engine {
@@ -195,12 +192,7 @@ impl Manager {
                     .await
                     .map(|inventory| crate::engines::installed_packages(&inventory))
                     .unwrap_or_default();
-                let offered = crate::engines::installable_offering(
-                    &inventory,
-                    &snapshot.report,
-                    &installed,
-                    &|build| self.engine_updates.newer(build),
-                );
+                let offered = crate::engines::installable(&inventory, &snapshot.report, &installed);
                 for candidate in alternatives(engine, architecture) {
                     let builds: Vec<_> = installed
                         .iter()
@@ -231,11 +223,10 @@ impl Manager {
                 }
             }
         }
-        let checked = self.engine_updates.view()["checked_at_unix_ms"].is_u64();
         let mut message = failure.message(&display(&failure.engine));
-        if update.is_null() && checked {
+        if current {
             message = failure.reason(&display(&failure.engine));
-            message.push_str(" No newer build is published.");
+            message.push_str(" This version of Juiced has no newer build.");
             if let Some(other) = others.first() {
                 message.push_str(&format!(
                     " {} can also run this model's files.",
@@ -257,8 +248,6 @@ impl Manager {
             "failed_at_unix_ms": failure.failed_at_unix_ms,
             "message": message,
             "update": update,
-            "tested_tag": tested,
-            "updates_checked": checked,
             "alternatives": others,
         })
     }

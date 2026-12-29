@@ -7,7 +7,7 @@ const support = {
   log_line: "llama_model_load: error loading model: error loading model architecture: unknown model architecture: 'qwen9'",
   model: modelId, failed_at_unix_ms: 1765324800000,
   message: "This llama.cpp build (version b13046) can't run qwen9. A newer build may.",
-  update: { tag: "llama.cpp-b13146", tested: false }, tested_tag: "llama.cpp-b13046", updates_checked: true,
+  update: { tag: "llama.cpp-b13146" },
   alternatives: [{ engine: "ik_llama.cpp", display: "ik_llama.cpp", installed: false }],
 };
 
@@ -41,7 +41,7 @@ test("an engine build that refused a model offers its update and a try-anyway lo
   const inspector = await openModel(page, modelId);
   const notice = inspector.getByRole("alert").filter({ hasText: "can't run qwen9" });
   await expect(notice).toContainText("This llama.cpp build (version b13046) can't run qwen9. A newer build may.");
-  await expect(notice).toContainText("b13146 is the newest published build. Juiced was tested with b13046.");
+  await expect(notice).toContainText("This version of Juiced comes with b13146.");
   await capture(page, "load-problem-engine", async () => { await expect(notice).toBeVisible(); });
 
   await notice.getByText("Engine log").click();
@@ -49,18 +49,18 @@ test("an engine build that refused a model offers its update and a try-anyway lo
 
   await notice.getByRole("button", { name: "Update llama.cpp to b13146" }).click();
   await expect(toasts(page).getByRole("status")).toContainText(`Updated llama.cpp to b13146. Load ${modelId} again.`);
-  expect(installs).toEqual([expect.objectContaining({ engine: "llama.cpp", backend: "vulkan", tag: "llama.cpp-b13146" })]);
+  expect(installs).toEqual([expect.objectContaining({ engine: "llama.cpp", backend: "vulkan" })]);
 
   await notice.getByRole("button", { name: "Try anyway" }).click();
   await expect.poll(() => loads).toEqual([{ model: modelId, load_anyway: true }]);
 });
 
 test("with no newer build the notice names the other engines that read the files", async ({ page }) => {
-  await patchCatalog(page, { engine_support: { ...support, update: null, message: "This llama.cpp build (version b13046) can't run qwen9. No newer build is published. ik_llama.cpp can also run this model's files." } });
+  await patchCatalog(page, { engine_support: { ...support, update: null, message: "This llama.cpp build (version b13046) can't run qwen9. This version of Juiced has no newer build. ik_llama.cpp can also run this model's files." } });
   await open(page);
   const inspector = await openModel(page, modelId);
   const notice = inspector.getByRole("alert").filter({ hasText: "can't run qwen9" });
-  await expect(notice).toContainText("No newer build is published.");
+  await expect(notice).toContainText("This version of Juiced has no newer build.");
   await expect(notice).toContainText("To use it, install it under Engines, then add this model again with that engine.");
   await expect(notice.getByRole("button", { name: /^Update/ })).toHaveCount(0);
   await notice.getByRole("button", { name: "Open ik_llama.cpp" }).click();

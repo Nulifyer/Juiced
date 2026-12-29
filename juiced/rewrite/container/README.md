@@ -248,7 +248,7 @@ curl -X POST http://localhost:8080/v1/juiced/engines/install \
   -d '{"engine":"llama.cpp","backend":"cuda","expected_generation":0}'
 ```
 
-Read `expected_generation` from `GET /v1/juiced/engines` first. Installed engines stay in `/data/runtime-packages` across container restarts and image upgrades. Juiced offers newer upstream engine releases without a new image (see the runtimes guide), and earlier packages stay installed for rollback.
+Read `expected_generation` from `GET /v1/juiced/engines` first. Installed engines stay in `/data/runtime-packages` across container restarts and image upgrades. A new image brings newer engines: after it starts, Juiced installs its build of each installed engine and moves the models, and keeps the build each model came from for rollback (see the runtimes guide).
 
 ## Updating GPU userspace
 

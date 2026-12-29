@@ -3,20 +3,20 @@
 ## Binding decisions
 - 2026-11-09-no-weight-production: Juiced finds existing quants and never converts, quantizes or repacks weights; user direction. Evidence: juiced/PLATFORM-PLAN.md.
 - 2026-12-06-models-not-agents: Juiced covers running models; agent, tool and MCP growth belongs to a separate future product. Evidence: user, 2026-12-06.
-- 2026-12-07-engines-from-upstream: Engines install and update at runtime from upstream or our mirror, so updates never wait for a Juiced release (rejected: user-uploaded bundles). Evidence: service/src/engines/upstream.rs.
 - 2026-12-07-one-engine-mirror: `Nulifyer/engine-builds` builds or copies every engine and publishes one index (rejected: a repository per engine). Evidence: github.com/Nulifyer/engine-builds.
 - 2026-12-07-no-ryzen-ai-oga: Ryzen AI OGA is dropped. Evidence: user, 2026-12-07.
-- 2026-12-07-catalog-pin-fallback: The catalog pin is the tested fallback; newer upstream builds install beside it and take its models. Evidence: rust-tests engines.rs.
 - 2026-12-10-no-model-suggestions: Discover browses the live catalog and names no recommended models, because suggestions date. Evidence: user, 2026-12-10.
 - 2026-12-10-evidence-over-filenames: File roles come from headers and repository layout before names, and each launch setting carries its source. Evidence: service/src/library/resolve.rs.
 - 2026-12-11-release-from-main: Work, tags and releases happen on `main`. Evidence: e7cb6949.
 - 2026-12-11-fable-ui-review: Fable reviews moderate or larger UI changes before release; small UI fixes skip it. Evidence: user, 2026-12-11.
 - 2026-12-12-kld-for-quants: Compare post-training quants by KL divergence from a near-lossless reference, not by perplexity, which ranked Qwen4 quants wrongly. Evidence: mage benchmarks, 2026-12-12. Revisit when: a quant is trained (QAT or QAD), since KLD does not measure its task quality.
 - 2026-12-29-subprocess-engines: Engines stay subprocesses, not Docker-managed containers (rejected: mounting the Docker socket). Evidence: user, 2026-12-29; .agents/work/container-runtimes/exploration.md. Revisit when: a wanted engine ships only as an image.
-- 2026-12-29-automatic-engine-releases: GitHub releases Juiced when engine-builds has newer engines and the tests pass; minor when an engine's major or minor version changed, else patch. Runtime updates stay available between releases. Evidence: user, 2026-12-29; .github/workflows/juiced-engines.yml.
+- 2026-12-29-automatic-engine-releases: GitHub releases Juiced when newer engine builds exist and the tests pass; minor when an engine's major or minor version changed, else patch. Evidence: user, 2026-12-29; .github/workflows/juiced-engines.yml.
+- 2026-12-29-engines-update-with-juiced: Installed engines update only by updating Juiced, which then installs its pinned builds and moves the models (rejected: fetching newer upstream engines inside Juiced). Evidence: user, 2026-12-29; service/src/supervisor/engine_updates.rs.
 
 ## Open decisions
 - Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).
 
 ## Superseded decisions
 - 2026-12-07-futo-only-mirror: One mirror repository per engine; replaced by 2026-12-07-one-engine-mirror.
+- 2026-12-07-engines-from-upstream: Engines update at runtime from upstream, with the catalog pin as the tested fallback; replaced by 2026-12-29-engines-update-with-juiced.

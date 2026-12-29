@@ -24,56 +24,56 @@ requirements. Complete an inference test after all three are available.
 
 ## Update an engine
 
-Engines download from GitHub releases or PyPI, not from Juiced, and each
-download is checked against the SHA-256 digest its release publishes. Python
-engines come from PyPI (vLLM, SGLang) or from the project's GitHub release wheel
-(ExLlamaV3). Juiced locks every package of a new release with its hash when it
-installs it. Juiced looks for newer releases every 6 hours while the Engines
-list is open, so engines update without a new Juiced version.
+Engines update with Juiced. Each Juiced release names one build of every engine,
+and the [release notes](https://github.com/Nulifyer/Juiced/releases) list the
+engines it changed. Juiced never fetches a newer engine than its release names.
+
+Update the Juiced container and restart it. Once your Hot models have loaded on
+their current build, Juiced:
+
+1. Downloads the new build of each engine you have installed and checks it against
+   the digest pinned in the release.
+2. Moves the models to it. A loaded or Hot model restarts on the new build. A model
+   that is serving a request moves when it is idle.
+3. Removes older builds that no model uses. The build a model ran on before the
+   update stays, so you can move back.
+
+**Engines & hardware** shows the download. If an update fails, Juiced tries it
+again twice, five minutes apart, and the build then shows **Update** so you can
+start it yourself. An engine you installed from a later release than the one Juiced
+names stays as it is.
+
+If a new build misbehaves, return a model to the build it ran on before with **Roll
+back to previous**, as under [Switch a model's engine](#switch-a-models-engine). Keep the new
+build installed: Juiced does not repeat an update it already has, so the model stays
+where you put it until the next Juiced update that brings a newer build.
+
+Set `JUICED_ENGINE_UPDATES=manual` to start every engine update yourself: builds
+then show **Update** and nothing downloads until you select it. The offline artifact
+source policy also stops engine downloads.
+
+### Where engines come from
+
+A new Juiced release follows within a day of new engine builds, once its tests
+pass. When they changed, llama.cpp, ik_llama.cpp, whisper.cpp and
+stable-diffusion.cpp answer a real request on a CPU first. GPU and NPU builds do
+not run on their device before the release.
 
 Most binary engines come from
 [engine-builds](https://github.com/Nulifyer/engine-builds). Within a day of each
 upstream release, it either builds the release from source or copies upstream's
 own files unchanged. Each GPU build targets one CUDA architecture or ROCm GPU
-family, so downloads stay small. Juiced reads the repository's `index.json` to find new releases.
+family, so downloads stay small.
 The family builds hold code for gfx1030, gfx1031, gfx1032, gfx1034, gfx1100,
 gfx1101, gfx1102, gfx1200 and gfx1201. Radeon iGPUs such as the 780M (gfx1103)
 and the 680M (gfx1035) have no ROCm build, so they use Vulkan.
-FUTO transcribe still comes from its own repository,
+FUTO transcribe comes from its own repository,
 [futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
 each new FUTO commit the same way. ik_llama.cpp comes from its project's
-container images.
-Strata is the exception: a newer Strata build arrives only with a Juiced
-release.
+container images. vLLM and SGLang come from PyPI and ExLlamaV3 from its project's
+release wheel, each with every package pinned by its hash.
 
-1. Open **Engines & hardware**. The toolbar shows when Juiced last checked.
-   Select **Check for updates** to check now.
-2. A build with a newer release shows **Update** and the new version. Select the
-   engine to see the release date, a link to its release notes, and the version
-   this Juiced release was tested with.
-3. Select **Update**. Juiced installs the new release beside the old one and moves
-   the models on the old build to it. A loaded or Hot model restarts on the new
-   build. Models that are serving a request stay where they are; move them later
-   from the engine's details.
-4. If the new release misbehaves, select **Move models** on the old build in the
-   engine's details, or **Install tested** to install the tested version.
-   Remove the build you no longer want once no model uses it.
-
-Juiced itself is also released as engines update. An automatic release moves the
-tested versions to the newest engine-builds releases. Before it, llama.cpp,
-whisper.cpp and stable-diffusion.cpp answer a real request on a CPU when they
-changed, and every changed build is checked for its digest and libraries. GPU and
-NPU builds do not run on their device before the release. A Juiced update does not
-change the engines you have installed.
-
-The check reads `https://api.github.com`, `https://raw.githubusercontent.com`
-and `https://pypi.org`. GitHub allows
-60 anonymous requests an hour. Set `JUICED_GITHUB_TOKEN` to a read-only GitHub token to raise that limit.
-Set `JUICED_ENGINE_UPDATE_CHECKS=manual` to check only when you select **Check for
-updates**. The offline artifact source policy turns checks off.
-
-The vLLM ROCm environment does not check for updates yet: its build pins AMD's
-own packages, so it updates with Juiced releases.
+Strata and the vLLM ROCm environment are moved by hand, so they change less often.
 
 ## When an engine build can't run a model
 
@@ -85,13 +85,13 @@ or a launch flag. The model's **Overview** tab then shows, for example, "This
 llama.cpp build (version b13046) can't run qwen9", with the engine's own log line
 under **Engine log**.
 
-- If a newer build is published, select **Update llama.cpp to b13146** to install
-  it in place. The note says whether that build is the one this Juiced release was
-  tested with. Load the model again once the update finishes.
-- If Juiced has not checked for builds yet, select **Check for updates**.
-- If no newer build is published, the notice names the other installed or
+- If this version of Juiced comes with a newer build than the one installed, select
+  **Update llama.cpp to b13146** to install it in place. Load the model again once
+  the update finishes.
+- If you already have that build, the notice names the other installed or
   installable engines that read the same files. Select **Open** to go to that
-  engine, then add the model again with it.
+  engine, then add the model again with it. A later Juiced release may bring a
+  build that runs the model.
 - **Try anyway** starts the load again without the warning.
 
 Juiced remembers the refusal in `engine-support.json` in the configuration
@@ -189,7 +189,8 @@ or add a folder with `model.onnx`, `tokenizer.json` and `config.json` (an
 
 The previous build stays available. Select **Roll back to previous** to return to
 it. Switching does not change the weights, settings or loading policy.
-Saved conversations restore only with the engine build that made them.
+Saved conversations restore only with the engine build that made them, so an engine
+update starts them again from the full prompt.
 
 To keep a llama.cpp model on its GPU build but run it on the processor, select
 **CPU only** under **Run on** in **Launch settings**. **GPU** offloads every layer.

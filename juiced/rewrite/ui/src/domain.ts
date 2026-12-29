@@ -39,7 +39,7 @@ export type ForcedLoad = { reasons: string[]; reservation_bytes: number; free_by
 export type EngineSupport = {
   engine: string; display: string; backend: string | null; package: string; version: string | null; architecture: string | null;
   kind: string; detail: string; log_line: string; model: string; failed_at_unix_ms: number; message: string;
-  update: { tag: string; tested: boolean } | null; tested_tag: string | null; updates_checked: boolean;
+  update: { tag: string } | null;
   alternatives: { engine: string; display: string; installed: boolean }[];
 };
 export type SessionCache = { path: string; key: string | null; slot: number; restore_ms?: number; saved_previous: boolean };
@@ -194,8 +194,8 @@ const optionalText = (value: unknown) => value === null || typeof value === "str
 export function cleanPredictions(model: Model): Model {
   const support = model.engine_support as unknown as Record<string, unknown> | undefined;
   const update = support?.update as Record<string, unknown> | null | undefined;
-  const supportValid = !!support && typeof support === "object" && text(support.engine) && text(support.display) && text(support.message) && text(support.kind) && optionalText(support.backend) && optionalText(support.version) && optionalText(support.tested_tag) && typeof support.updates_checked === "boolean"
-    && (update === null || (!!update && text(update.tag) && typeof update.tested === "boolean"))
+  const supportValid = !!support && typeof support === "object" && text(support.engine) && text(support.display) && text(support.message) && text(support.kind) && optionalText(support.backend) && optionalText(support.version)
+    && (update === null || (!!update && text(update.tag)))
     && Array.isArray(support.alternatives) && support.alternatives.every((other) => other && text(other.engine) && text(other.display) && typeof other.installed === "boolean");
   const forced = model.forced_load as unknown as Record<string, unknown> | undefined;
   const forcedValid = !!forced && Array.isArray(forced.reasons) && forced.reasons.every(text) && Number.isSafeInteger(forced.reservation_bytes) && Number.isSafeInteger(forced.free_bytes);

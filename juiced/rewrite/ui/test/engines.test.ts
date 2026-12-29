@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkedText, downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
 import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
@@ -113,30 +113,18 @@ describe("engine choices", () => {
   });
 });
 
-describe("upstream updates", () => {
-  const document = (row: Record<string, unknown>, updates: unknown = { checked_at_unix_ms: 1_000_000, checking: false, failed_repositories: ["pwilkin/openmoss"] }) => parseEngines({
+describe("engine updates", () => {
+  const vulkan = (installed_package: string | null) => engineGroups(parseEngines({
     generation: 4,
     engines: [describe_("llama.cpp", "llama.cpp", "Chat and embeddings", "llamacpp")],
-    installable: [{ engine: "llama.cpp", backend: "vulkan", availability: "available", recommended: true, reasons: [], build: { tag: "b13100", archive_bytes: 50 }, ...row }],
+    installable: [{ engine: "llama.cpp", backend: "vulkan", availability: "available", recommended: true, reasons: [], build: { tag: "b13100", archive_bytes: 50 }, installed_package }],
     installed: [{ package: "package-old", engine: "llama.cpp", release: { backend: "vulkan", tag: "b13035" }, models: [{ model: "a" }] }],
     jobs: [],
-    updates,
+  }), [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
+  test("a build older than the one this Juiced comes with offers the update", () => {
+    expect(vulkan(null)).toMatchObject({ state: "installable", version: "b13100", replaces: "b13035" });
   });
-  test("a newer upstream release is an update from the installed build, naming the tested one", () => {
-    const engines = document({ installed_package: null, tested_tag: "b13035", upstream: { published_at: "2026-12-08T01:02:03Z", release_url: "https://github.com/ggml-org/llama.cpp/releases/tag/b13100" } });
-    const chip = engineGroups(engines, [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
-    expect(chip).toMatchObject({ state: "installable", version: "b13100", replaces: "b13035", tested: "b13035", upstream: { published_at: "2026-12-08T01:02:03Z" } });
-    expect(engines.updates).toEqual({ checked_at_unix_ms: 1_000_000, checking: false, failed: ["pwilkin/openmoss"] });
-  });
-  test("the tested release is offered as before when no upstream release is newer", () => {
-    const chip = engineGroups(document({ installed_package: null, build: { tag: "b13035" } }, undefined), [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
-    expect(chip).toMatchObject({ tested: null, upstream: null, version: "b13035" });
-  });
-  test("the toolbar says when Juiced last looked upstream", () => {
-    expect(checkedText({ checked_at_unix_ms: null, checking: false, failed: [] })).toBe("Not checked for updates yet");
-    expect(checkedText({ checked_at_unix_ms: 0, checking: true, failed: [] })).toBe("Checking for updates…");
-    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 20_000)).toBe("Checked for updates just now");
-    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 5 * 60_000)).toBe("Checked for updates 5 min ago");
-    expect(checkedText({ checked_at_unix_ms: 0, checking: false, failed: [] }, 3 * 3_600_000)).toBe("Checked for updates 3 h ago");
+  test("a build the service calls current shows its own release", () => {
+    expect(vulkan("package-old")).toMatchObject({ state: "installed", version: "b13035", replaces: null });
   });
 });

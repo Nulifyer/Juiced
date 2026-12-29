@@ -288,7 +288,10 @@ async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         .map(|(source, roots)| manager.start_native_adoption(source, roots));
     manager.watch_local_models();
     let startup_manager = manager.clone();
-    let startup = tokio::spawn(async move { startup_manager.start_hot().await });
+    let startup = tokio::spawn(async move {
+        startup_manager.start_hot().await;
+        startup_manager.update_engines().await;
+    });
     let shutdown_manager = manager.clone();
     let startup_abort = startup.abort_handle();
     let (shutdown_start, mut shutdown_started) = tokio::sync::oneshot::channel();

@@ -485,14 +485,13 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
             lock,
             source,
             indexes,
-            compile,
             ..
         } => uv(
             &request,
             &root,
             python,
             torch_backend,
-            Lock::from(lock, *compile),
+            lock,
             *source,
             indexes,
         )?,
@@ -632,19 +631,6 @@ type Layout = (PathBuf, Vec<PathBuf>, BTreeMap<String, String>);
 const ZIG_CC: &str =
     "#!/bin/sh\nexec \"${0%/*}/../lib/python3.12/site-packages/ziglang/zig\" cc \"$@\"\n";
 
-/// The hash-locked requirements an environment installs: pinned in the catalog, or locked
-/// at install time for a newer upstream release.
-enum Lock {
-    Pinned(&'static str),
-    Compile(&'static str),
-}
-
-impl Lock {
-    fn from(lock: &'static str, compile: Option<&'static str>) -> Self {
-        compile.map_or(Self::Pinned(lock), Self::Compile)
-    }
-}
-
 /// How uv finds PyTorch: its own backend selection, or a vendor's indexes before PyPI.
 fn index_arguments<'a>(torch_backend: &'a str, indexes: &[&'a str]) -> Vec<&'a str> {
     match indexes {
@@ -665,7 +651,7 @@ fn uv(
     root: &Path,
     python: &str,
     torch_backend: &str,
-    lock: Lock,
+    lock: &str,
     source: Option<&super::catalog::SourceTree>,
     indexes: &[&str],
 ) -> Result<Layout, Error> {
@@ -730,33 +716,7 @@ fn uv(
     let minor = python.rsplit_once('.').map_or(python, |(minor, _)| minor);
     let interpreter = PathBuf::from("python/bin").join(format!("python{minor}"));
     let requirements = request.staging.join("requirements.txt");
-    match lock {
-        Lock::Pinned(lock) => fs::write(&requirements, lock)?,
-        Lock::Compile(wanted) => {
-            let input = request.staging.join("requirements.in");
-            fs::write(&input, wanted)?;
-            (request.log)(format!("Locking {}", request.environment.version));
-            let input = input.to_string_lossy().into_owned();
-            let output = requirements.to_string_lossy().into_owned();
-            let minor = python.rsplit_once('.').map_or(python, |(minor, _)| minor);
-            let mut arguments = vec![
-                "pip",
-                "compile",
-                &input,
-                "--python-version",
-                minor,
-                "--python-platform",
-                "x86_64-manylinux_2_28",
-                "--generate-hashes",
-                "--no-header",
-                "--no-annotate",
-                "-o",
-                &output,
-            ];
-            arguments.extend(index_arguments(torch_backend, indexes));
-            run(request, &uv, &arguments, &environment)?;
-        }
-    }
+    fs::write(&requirements, lock)?;
     (request.log)(format!("Installing {} wheels", request.environment.version));
     let python_path = root.join(&interpreter).to_string_lossy().into_owned();
     let requirements_path = requirements.to_string_lossy().into_owned();

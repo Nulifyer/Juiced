@@ -1,242 +1,197 @@
 use super::*;
 use crate::engines::{
-    catalog::{self, Build, Engine},
-    download,
-    upstream::{self, Listing, Source, Update},
+    catalog::{self, Build},
+    upstream,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
-/// How long a check stays current before the engine list starts another in the background.
-const FRESH: Duration = Duration::from_secs(6 * 60 * 60);
+const PASSES: u32 = 3;
+const PASS_RETRY: Duration = Duration::from_secs(5 * 60);
+const JOB_POLL: Duration = Duration::from_millis(500);
+const BUSY_RETRY: Duration = Duration::from_secs(60);
+const BUSY_ROUNDS: u32 = 60;
 
-type Key = (Engine, &'static str, Option<&'static str>, &'static str);
-/// Updates found, and the sources that could not be read.
-type Found = (Vec<(Key, Update)>, Vec<String>);
-
-fn key(build: &Build) -> Key {
-    (
-        build.engine,
-        build.backend,
-        build.gpu_target,
-        build.architecture,
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EngineUpdateCheck {
-    /// One engine's name, or `all`.
-    pub engine: String,
-}
-
-#[derive(Default)]
-struct State {
-    checked_unix_ms: Option<u64>,
-    checked: Option<Instant>,
-    checking: bool,
-    updates: Vec<(Key, Update)>,
-    failed: Vec<String>,
-}
-
-/// The newest upstream release of each engine build this host can run, from the last check.
-#[derive(Default)]
-pub struct EngineUpdates {
-    state: Mutex<State>,
-}
-
-impl EngineUpdates {
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|error| error.into_inner())
-    }
-
-    /// A newer upstream release of `build`, when the last check found one.
-    pub(super) fn newer(&self, build: &Build) -> Option<Update> {
-        let wanted = key(build);
-        self.lock()
-            .updates
-            .iter()
-            .find(|(key, update)| *key == wanted && upstream::differs(build, update))
-            .map(|(_, update)| update.clone())
-    }
-
-    pub(super) fn view(&self) -> Value {
-        let state = self.lock();
-        json!({
-            "checked_at_unix_ms": state.checked_unix_ms,
-            "checking": state.checking,
-            "failed_repositories": state.failed,
-        })
-    }
-
-    /// Claims the next check; `false` while one runs or, unless `forced`, the last is fresh.
-    fn begin(&self, forced: bool) -> bool {
-        let mut state = self.lock();
-        if state.checking || (!forced && state.checked.is_some_and(|at| at.elapsed() < FRESH)) {
-            return false;
-        }
-        state.checking = true;
-        true
-    }
-
-    fn finish(&self, result: Option<Found>) {
-        let mut state = self.lock();
-        state.checking = false;
-        if let Some((updates, failed)) = result {
-            state.updates = updates;
-            state.failed = failed;
-        }
-        state.checked = Some(Instant::now());
-        state.checked_unix_ms = Some(unix_time_ms());
-    }
-}
-
-/// Automatic checks are on unless `JUICED_ENGINE_UPDATE_CHECKS=manual`; the operator can
-/// always check from the Engines page.
+/// `JUICED_ENGINE_UPDATES=manual` leaves updates to the operator. The older variable had the
+/// same meaning.
 fn automatic() -> bool {
-    std::env::var("JUICED_ENGINE_UPDATE_CHECKS").as_deref() != Ok("manual")
+    ["JUICED_ENGINE_UPDATES", "JUICED_ENGINE_UPDATE_CHECKS"]
+        .into_iter()
+        .all(|name| std::env::var(name).as_deref() != Ok("manual"))
 }
 
 impl Manager {
-    /// Reads the newest releases of the engine builds this host can run from their upstream
-    /// projects. Builds whose project is unreachable keep their last known state.
-    pub async fn check_engine_updates(
-        self: &Arc<Self>,
-        request: EngineUpdateCheck,
-    ) -> Result<Value, ApiError> {
-        let only = match request.engine.as_str() {
-            "all" => None,
-            name => Some(Engine::parse(name).ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "unknown_engine",
-                    "Name an engine from GET /juiced/engines, or all.",
-                )
-            })?),
-        };
-        let policy = self.config.lock().await.artifact_source_policy;
-        if policy == crate::artifacts::SourcePolicy::Offline {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "engine_source_offline",
-                "The artifact source policy is offline; engine update checks are disabled.",
-            ));
-        }
-        if !self.engine_updates.begin(true) {
-            return Ok(self.engine_updates.view());
-        }
-        let result = self.read_upstream(policy, only).await;
-        self.engine_updates.finish(result.ok());
-        Ok(self.engine_updates.view())
-    }
-
-    /// Starts a background check when automatic checks are on and the last one is stale.
-    pub async fn refresh_engine_updates(self: &Arc<Self>) {
-        let policy = self.config.lock().await.artifact_source_policy;
-        if policy == crate::artifacts::SourcePolicy::Offline
-            || !automatic()
-            || !self.engine_updates.begin(false)
-        {
+    /// Moves installed engines to the builds this version of Juiced pins, so updating Juiced
+    /// updates its engines. Runs after Hot models have loaded: each keeps answering on its
+    /// old build until the new one is ready.
+    pub async fn update_engines(self: &Arc<Self>) {
+        if !automatic() {
             return;
         }
-        let manager = self.clone();
-        tokio::spawn(async move {
-            let result = manager.read_upstream(policy, None).await;
-            manager.engine_updates.finish(result.ok());
-        });
-    }
-
-    async fn read_upstream(
-        &self,
-        policy: crate::artifacts::SourcePolicy,
-        only: Option<Engine>,
-    ) -> Result<Found, ApiError> {
-        let (snapshot, _) = self.host().await?;
-        let mut builds: Vec<(Build, Source)> = Vec::new();
-        for build in catalog::builds().filter(|build| only.is_none_or(|only| build.engine == only))
-        {
-            if builds
-                .iter()
-                .any(|(known, _)| known.engine == build.engine && known.backend == build.backend)
+        for pass in 1..=PASSES {
+            if self.config.lock().await.artifact_source_policy
+                == crate::artifacts::SourcePolicy::Offline
             {
-                continue;
+                return;
             }
-            if let Ok(resolved) = catalog::resolve(build.engine, build.backend, &snapshot.report)
-                && let Some(source) = upstream::source(&resolved)
-            {
-                builds.push((resolved, source));
-            }
-        }
-        let mut sources: Vec<Source> = builds.iter().map(|(_, source)| *source).collect();
-        sources.sort_unstable();
-        sources.dedup();
-        let releases = &self.engine_releases;
-        let listings = futures_util::future::join_all(sources.iter().map(|source| async move {
-            match source {
-                Source::Github(repository) => {
-                    download::releases(&upstream::listing_url(releases, repository), policy)
-                        .await
-                        .map(Listing::Github)
-                }
-                Source::Pypi(package) => {
-                    download::pypi(&upstream::pypi_url(&releases.pypi, package), policy)
-                        .await
-                        .map(Listing::Pypi)
-                }
-                Source::Registry(_, repository) => {
-                    download::image_tags(&releases.registry, repository, policy)
-                        .await
-                        .map(Listing::Registry)
-                }
-            }
-        }))
-        .await;
-        let mut updates = Vec::new();
-        let mut failed = Vec::new();
-        for (source, listing) in sources.iter().zip(listings) {
-            let Ok(listing) = listing else {
-                failed.push(source.name());
-                continue;
-            };
-            for (build, _) in builds.iter().filter(|(_, from)| from == source) {
-                let update = match (&listing, build.image) {
-                    (Listing::Registry(tags), Some(image)) => {
-                        let Some(tag) = upstream::newest_tag(build, tags) else {
-                            continue;
-                        };
-                        match download::image_manifest(
-                            &releases.registry,
-                            image.repository,
-                            &tag,
-                            policy,
-                        )
-                        .await
-                        {
-                            Ok(manifest) => upstream::image_update(build, &tag, &manifest),
-                            Err(_) => {
-                                if !failed.contains(&source.name()) {
-                                    failed.push(source.name());
-                                }
-                                None
-                            }
+            let mut failed = false;
+            match self.engines_behind().await {
+                Ok(builds) => {
+                    for build in builds {
+                        if let Err(error) = self.update_engine(&build).await {
+                            failed = true;
+                            self.logs.service(
+                                crate::logs::Level::Warning,
+                                &format!(
+                                    "{} {} did not update to {}: {error}.",
+                                    build.engine.name(),
+                                    build.backend,
+                                    catalog::release_tag(&build)
+                                ),
+                            );
                         }
                     }
-                    (listing, _) => upstream::newer(build, listing),
-                };
-                if let Some(update) = update {
-                    updates.push((key(build), update));
+                }
+                Err(_) => failed = true,
+            }
+            if !failed || pass == PASSES || self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
+            tokio::time::sleep(PASS_RETRY).await;
+        }
+    }
+
+    async fn installed_engines(&self) -> Result<(u64, Vec<crate::engines::Installed>), ApiError> {
+        let packages = self.package_inventory().await?;
+        let mut installed = crate::engines::installed_packages(&packages);
+        installed.extend(Self::environment_packages(
+            &self.environment_records().await,
+        ));
+        Ok((
+            packages["generation"].as_u64().unwrap_or_default(),
+            installed,
+        ))
+    }
+
+    /// The pinned build of every installed engine backend whose installed builds are all older.
+    async fn engines_behind(&self) -> Result<Vec<Build>, ApiError> {
+        let (snapshot, _) = self.host().await?;
+        let (_, installed) = self.installed_engines().await?;
+        let backends: BTreeSet<_> = installed
+            .iter()
+            .filter(|package| package.installed)
+            .filter_map(|package| Some((package.engine?, package.backend.clone()?)))
+            .collect();
+        Ok(backends
+            .into_iter()
+            .filter_map(|(engine, backend)| {
+                catalog::resolve(engine, &backend, &snapshot.report).ok()
+            })
+            .filter(|build| {
+                let mut same = installed
+                    .iter()
+                    .filter(|package| same_build(package, build))
+                    .peekable();
+                same.peek().is_some()
+                    && same.all(|package| {
+                        package
+                            .tag
+                            .as_deref()
+                            .is_none_or(|tag| upstream::behind(catalog::release_tag(build), tag))
+                    })
+            })
+            .collect())
+    }
+
+    async fn update_engine(self: &Arc<Self>, build: &Build) -> Result<(), String> {
+        let (generation, installed) = self
+            .installed_engines()
+            .await
+            .map_err(|error| error.code.to_owned())?;
+        let previous: Vec<String> = installed
+            .into_iter()
+            .filter(|package| same_build(package, build))
+            .map(|package| package.package)
+            .collect();
+        let (_, started) = self
+            .install_engine(EngineInstall {
+                engine: build.engine.name().into(),
+                backend: build.backend.into(),
+                expected_generation: generation,
+            })
+            .await
+            .map_err(|error| error.code.to_owned())?;
+        let Some(id) = started["job"]["id"].as_str() else {
+            return Ok(());
+        };
+        let job = loop {
+            let job = self
+                .engine_job(id)
+                .ok_or_else(|| "engine_install_interrupted".to_owned())?;
+            match job["state"].as_str() {
+                Some("complete") => break job,
+                Some("failed") => {
+                    return Err(job["error"].as_str().unwrap_or("engine_install").to_owned());
+                }
+                _ => tokio::time::sleep(JOB_POLL).await,
+            }
+        };
+        let package = job["package"].as_str().unwrap_or_default().to_owned();
+        self.logs.service(
+            crate::logs::Level::Info,
+            &format!(
+                "Updated {} {} to {}.",
+                build.engine.name(),
+                build.backend,
+                catalog::release_tag(build)
+            ),
+        );
+        if job["skipped_models"]
+            .as_array()
+            .is_some_and(|models| busy(models))
+        {
+            self.move_busy_models(&previous, &package).await;
+        }
+        // A build that a model runs on, or ran on before this update, is refused here and stays.
+        for old in previous.iter().filter(|old| **old != package) {
+            let _ = self
+                .remove_engine_builds(build.engine, build.backend, Some(old))
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn move_busy_models(self: &Arc<Self>, previous: &[String], package: &str) {
+        for _ in 0..BUSY_ROUNDS {
+            tokio::time::sleep(BUSY_RETRY).await;
+            let mut waiting = false;
+            for from_package in previous.iter().filter(|previous| *previous != package) {
+                if let Ok(reply) = self
+                    .switch_engine_models(EngineSwitch {
+                        from_package: from_package.clone(),
+                        to_package: package.to_owned(),
+                    })
+                    .await
+                {
+                    waiting |= reply["skipped"]
+                        .as_array()
+                        .is_some_and(|models| busy(models));
                 }
             }
+            if !waiting || self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
         }
-        // Builds this check did not read, or whose source failed, keep what the previous
-        // check found for them.
-        let previous = self.engine_updates.lock().updates.clone();
-        updates.extend(previous.into_iter().filter(|((engine, backend, ..), _)| {
-            !builds.iter().any(|(build, source)| {
-                build.engine == *engine
-                    && build.backend == *backend
-                    && !failed.contains(&source.name())
-            })
-        }));
-        Ok((updates, failed))
     }
+}
+
+fn same_build(package: &crate::engines::Installed, build: &Build) -> bool {
+    package.installed
+        && package.engine == Some(build.engine)
+        && package.backend.as_deref() == Some(build.backend)
+        && package.gpu_target.as_deref() == build.gpu_target
+}
+
+fn busy(models: &[Value]) -> bool {
+    models.iter().any(|model| model["code"] == "worker_busy")
 }

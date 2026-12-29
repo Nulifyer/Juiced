@@ -112,30 +112,6 @@ async fn open_with(
     Err(DownloadError::SourcePolicy)
 }
 
-const GITHUB_API_PREFIX: &str = "https://api.github.com/";
-const RELEASE_LISTING_BYTES: usize = 16 * 1024 * 1024;
-
-async fn document(
-    url: &str,
-    policy: SourcePolicy,
-    limit: usize,
-    token: Option<&str>,
-) -> Result<Vec<u8>, DownloadError> {
-    let auth = token.map(|token| Auth {
-        prefix: GITHUB_API_PREFIX,
-        token,
-    });
-    read_document(
-        url,
-        policy,
-        "application/vnd.github+json",
-        limit,
-        auth,
-        false,
-    )
-    .await
-}
-
 async fn read_document(
     url: &str,
     policy: SourcePolicy,
@@ -163,26 +139,6 @@ async fn read_document(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-/// The newest releases of a GitHub repository. `JUICED_GITHUB_TOKEN`, when set, raises
-/// GitHub's limit of 60 anonymous API requests an hour.
-pub async fn releases(
-    url: &str,
-    policy: SourcePolicy,
-) -> Result<Vec<super::upstream::Release>, DownloadError> {
-    let token = std::env::var("JUICED_GITHUB_TOKEN").ok();
-    let body = document(url, policy, RELEASE_LISTING_BYTES, token.as_deref()).await?;
-    super::upstream::parse_releases(&body).ok_or(DownloadError::DigestUnavailable)
-}
-
-/// The newest release of a PyPI package.
-pub async fn pypi(
-    url: &str,
-    policy: SourcePolicy,
-) -> Result<super::upstream::PypiRelease, DownloadError> {
-    let body = document(url, policy, RELEASE_LISTING_BYTES, None).await?;
-    super::upstream::parse_pypi(&body).ok_or(DownloadError::DigestUnavailable)
 }
 
 const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
@@ -217,29 +173,6 @@ fn registry_auth<'a>(base: &'a str, token: &'a str) -> Auth<'a> {
         prefix: base.trim_end_matches('/'),
         token,
     }
-}
-
-/// The tags of an image repository.
-pub async fn image_tags(
-    base: &str,
-    repository: &str,
-    policy: SourcePolicy,
-) -> Result<Vec<String>, DownloadError> {
-    let token = registry_token(base, repository, policy).await?;
-    let url = format!(
-        "{}/v2/{repository}/tags/list?n=10000",
-        base.trim_end_matches('/')
-    );
-    let body = read_document(
-        &url,
-        policy,
-        "application/json",
-        RELEASE_LISTING_BYTES,
-        Some(registry_auth(base, &token)),
-        true,
-    )
-    .await?;
-    super::upstream::parse_tags(&body).ok_or(DownloadError::DigestUnavailable)
 }
 
 /// The linux/amd64 manifest of an image tag: its digest and its layers' digests and sizes.
@@ -280,7 +213,15 @@ pub async fn published_digest(
     asset: &str,
     policy: SourcePolicy,
 ) -> Result<(String, u64), DownloadError> {
-    let body = document(release_url, policy, RELEASE_DOCUMENT_BYTES, None).await?;
+    let body = read_document(
+        release_url,
+        policy,
+        "application/vnd.github+json",
+        RELEASE_DOCUMENT_BYTES,
+        None,
+        false,
+    )
+    .await?;
     digest_from_release(&body, asset)
 }
 

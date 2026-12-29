@@ -43,7 +43,6 @@ pub use artifact_revision::ArtifactRevisionChange;
 pub(crate) use discovery::{Discovered, loaded_entry, model_type, revision as catalog_revision};
 mod engine_support;
 mod engine_updates;
-pub use engine_updates::EngineUpdateCheck;
 mod engines;
 mod environments;
 pub use engines::{AddModelError, EngineInstall, EngineRemove, EngineSwitch, ModelAdd};
@@ -1955,7 +1954,6 @@ pub struct Manager {
     runtime_definitions: crate::catalog::Catalog,
     hardware: crate::hardware::Detector,
     engine_jobs: engines::EngineJobs,
-    engine_updates: engine_updates::EngineUpdates,
     native_adoption: native_adoption::Status,
     flm_jobs: flm::FlmJobs,
     auto_models: auto_models::AutoModels,
@@ -2455,7 +2453,6 @@ impl Manager {
             runtime_definitions,
             hardware: crate::hardware::Detector::from_environment(),
             engine_jobs: engines::EngineJobs::default(),
-            engine_updates: engine_updates::EngineUpdates::default(),
             native_adoption: native_adoption::Status::default(),
             flm_jobs: flm::FlmJobs::default(),
             auto_models: auto_models::AutoModels::default(),

@@ -66,10 +66,10 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
                     &format!("{:x}", Sha256::digest(lock.as_bytes())),
                     lock_sha256
                 );
-                assert!(lock.contains(match build.engine {
-                    Engine::ExLlamaV3 => "exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.0/",
-                    Engine::Sglang => "sglang==1.0.0 \\",
-                    _ => "vllm==0.34.0 \\",
+                let release = environment.release.unwrap();
+                assert!(lock.contains(&match build.engine {
+                    Engine::ExLlamaV3 => format!("exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/{release}/"),
+                    engine => format!("{}=={release} \\", engine.name()),
                 }));
                 assert!(lock.contains("ziglang==0.17.1 \\"));
                 for requirement in lock
@@ -452,9 +452,7 @@ fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
         api: crate::engines::GITHUB_API.into(),
         runtimes: catalog::THEROCK_HOST.into(),
         vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
-        pypi: crate::engines::PYPI.into(),
         registry: crate::engines::REGISTRY.into(),
-        engine_index: catalog::ENGINE_BUILDS_INDEX.into(),
         pinned_digests: true,
     };
     assert_eq!(

@@ -180,10 +180,6 @@ pub struct EngineInstall {
     pub engine: String,
     pub backend: String,
     pub expected_generation: u64,
-    /// The release to install: the tested one or the newer upstream one the last update check
-    /// found. The newest known release when omitted.
-    #[serde(default)]
-    pub tag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -350,8 +346,7 @@ impl Manager {
             "installation_active": packages["installation_active"],
             "recommendations": recommendations,
             "engines": Engine::all().map(Engine::descriptor).collect::<Vec<_>>(),
-            "installable": crate::engines::installable_offering(&inventory, report, &installed, &|build| self.engine_updates.newer(build)),
-            "updates": self.engine_updates.view(),
+            "installable": crate::engines::installable(&inventory, report, &installed),
             "installed": installed_view,
             "jobs": self.engine_jobs.views(),
             "compatibility": "unqualified",
@@ -394,7 +389,7 @@ impl Manager {
             ));
         }
         let (snapshot, inventory) = self.host().await?;
-        let tested = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
+        let build = catalog::resolve(engine, &request.backend, &snapshot.report).map_err(|reason| {
             ApiError::new(
                 StatusCode::CONFLICT,
                 "engine_build_unavailable",
@@ -407,23 +402,6 @@ impl Manager {
                 },
             )
         })?;
-        let newer = self.engine_updates.newer(&tested);
-        let build = match request.tag.as_deref() {
-            Some(tag) if tag == catalog::release_tag(&tested) => tested,
-            Some(tag) => match newer.filter(|update| update.tag == tag) {
-                Some(update) => crate::engines::upstream::apply(tested, &update),
-                None => {
-                    return Err(ApiError::new(
-                        StatusCode::CONFLICT,
-                        "engine_release_unknown",
-                        "That release is neither the tested one nor the newest upstream release. Check for updates and retry.",
-                    ));
-                }
-            },
-            None => newer.map_or(tested, |update| {
-                crate::engines::upstream::apply(tested, &update)
-            }),
-        };
         if inventory.backends.iter().any(|variant| {
             variant.recipe == catalog::recipe_of(engine, &request.backend)
                 && variant.backend == request.backend
@@ -813,9 +791,8 @@ impl Manager {
             let manifest = download::image_manifest(&registry, image.repository, build.tag, policy)
                 .await
                 .map_err(DownloadError::code)?;
-            let update = crate::engines::upstream::image_update(&build, build.tag, &manifest)
+            let listed = crate::engines::upstream::from_manifest(build, &manifest)
                 .ok_or("engine_digest_unavailable")?;
-            let listed = crate::engines::upstream::apply(build, &update);
             job.update(|status| {
                 status.total_bytes = Some(listed.archive_bytes);
                 status.archive_sha256 = Some(manifest.digest.clone());

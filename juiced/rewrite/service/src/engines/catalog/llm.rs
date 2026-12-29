@@ -1,7 +1,7 @@
 use super::{
     ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
-    PythonRelease, PythonUpstream, Runtime, RuntimeHost, SourceTree, SupportRow, arm64, image,
-    linux, with_environment, with_runtime,
+    Runtime, RuntimeHost, SourceTree, SupportRow, arm64, image, linux, with_environment,
+    with_runtime,
 };
 use crate::config::Provider;
 
@@ -118,7 +118,7 @@ const UV_TAG: &str = "0.13.13";
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// vLLM 0.34.0 with PyTorch 2.14 for CUDA 13.0 (sm_75 through sm_121), installed by uv
+/// vLLM with PyTorch 2.14 for CUDA 13.0 (sm_75 through sm_121), installed by uv
 /// from hash-pinned wheels.
 pub(super) const VLLM_CUDA: Environment = Environment {
     version: "vllm 0.34.0 (CUDA 13.0)",
@@ -129,18 +129,12 @@ pub(super) const VLLM_CUDA: Environment = Environment {
         lock_sha256: "bff40364bdd6c3a2265fafd59694fd2210c8235e9907dcdbb70339b02e44a3e2",
         source: None,
         indexes: &[],
-        compile: None,
     },
     installed_bytes: 12 * GIB,
-    upstream: Some(&PythonUpstream {
-        release: "0.34.0",
-        source: PythonRelease::Pypi { package: "vllm" },
-        requirements: "vllm=={version}\nziglang==0.17.1\n",
-        display: "vllm {version} (CUDA 13.0)",
-    }),
+    release: Some("0.34.0"),
 };
 
-/// SGLang 1.0.0 with PyTorch 2.14 for CUDA 13.0. Its kernels compile at first start with
+/// SGLang with PyTorch 2.14 for CUDA 13.0. Its kernels compile at first start with
 /// NVIDIA's nvcc wheel, pinned to the CUDA 13.0 headers PyTorch's runtime ships.
 static SGLANG_CUDA: Environment = Environment {
     version: "sglang 1.0.0 (CUDA 13.0)",
@@ -151,15 +145,9 @@ static SGLANG_CUDA: Environment = Environment {
         lock_sha256: "186c5ce156537ffab65a710090240636a47b981a196e2561b6fe1133f5fcf018",
         source: None,
         indexes: &[],
-        compile: None,
     },
     installed_bytes: 12 * GIB,
-    upstream: Some(&PythonUpstream {
-        release: "1.0.0",
-        source: PythonRelease::Pypi { package: "sglang" },
-        requirements: "sglang=={version}\nnvidia-cuda-nvcc==13.0.*\nnvidia-cuda-crt==13.0.*\nnvidia-nvvm==13.0.*\nnvidia-cuda-cccl==13.0.*\nziglang==0.17.1\n",
-        display: "sglang {version} (CUDA 13.0)",
-    }),
+    release: Some("1.0.0"),
 };
 
 /// TabbyAPI publishes no releases, so its source comes from GitHub's archive of one commit.
@@ -171,28 +159,7 @@ static TABBYAPI: SourceTree = SourceTree {
     directory: "tabbyapi",
 };
 
-/// TabbyAPI's Linux dependencies (its pyproject.toml at the pinned commit), with the C
-/// compiler Triton needs for its launcher stubs.
-macro_rules! tabbyapi_requirements {
-    () => {
-        "flash-linear-attention>=0.5.0\nfastapi-slim>=0.115\npydantic>=2.11,<3\nruamel.yaml\nrich\nuvicorn>=0.28.1\njinja2>=3.1.0\nloguru\nsse-starlette>=2.2.0\npackaging\ntokenizers>=0.21.0\nnumpy\naiofiles\naiohttp\nasync_lru\nhuggingface_hub\npsutil\nhttptools>=0.5.0\npillow\nrequests\nuvloop\nsetuptools\nziglang==0.17.1\n"
-    };
-}
-
-static EXLLAMAV3_CUDA_UPSTREAM: PythonUpstream = PythonUpstream {
-    release: "v1.7.0",
-    source: PythonRelease::GithubWheel {
-        repository: "turboderp-org/exllamav3",
-        asset: "exllamav3-1.7.0+cu132.torch2.11.0-cp312-cp312-linux_x86_64.whl",
-    },
-    requirements: concat!(
-        "torch==2.11.0\ntriton\nexllamav3 @ {wheel}\n",
-        tabbyapi_requirements!()
-    ),
-    display: "exllamav3 {version} + TabbyAPI 5a9afb16 (CUDA 13.0)",
-};
-
-/// ExLlamaV3 1.7.0 with PyTorch 2.11 for CUDA 13.0, served by TabbyAPI.
+/// ExLlamaV3 with PyTorch 2.11 for CUDA 13.0, served by TabbyAPI.
 static EXLLAMAV3_CUDA: Environment = Environment {
     version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (CUDA 13.0)",
     source: EnvironmentSource::Uv {
@@ -202,10 +169,9 @@ static EXLLAMAV3_CUDA: Environment = Environment {
         lock_sha256: "b38da90797408bf2f40b1d6ea67fda25a156b5632adb3ff4983a25dd38c07d1f",
         source: Some(&TABBYAPI),
         indexes: &[],
-        compile: None,
     },
     installed_bytes: 10 * GIB,
-    upstream: Some(&EXLLAMAV3_CUDA_UPSTREAM),
+    release: Some("v1.7.0"),
 };
 
 /// AMD publishes PyTorch for ROCm, with one device package per GPU target, on its own indexes.
@@ -215,7 +181,7 @@ const AMD_INDEXES: &[&str] = &[
     "https://pypi.org/simple",
 ];
 
-/// ExLlamaV3 1.7.0 with PyTorch 2.13 for ROCm 10.0, served by TabbyAPI.
+/// ExLlamaV3 with PyTorch 2.13 for ROCm 10.0, served by TabbyAPI.
 static EXLLAMAV3_ROCM_GFX1150: Environment = Environment {
     version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
     source: EnvironmentSource::Uv {
@@ -225,21 +191,9 @@ static EXLLAMAV3_ROCM_GFX1150: Environment = Environment {
         lock_sha256: "c7608f491808436782f68679639778b5900263dab4f9452095fab86f857ce177",
         source: Some(&TABBYAPI),
         indexes: AMD_INDEXES,
-        compile: None,
     },
     installed_bytes: 7 * GIB,
-    upstream: Some(&PythonUpstream {
-        release: "v1.7.0",
-        source: PythonRelease::GithubWheel {
-            repository: "turboderp-org/exllamav3",
-            asset: "exllamav3-1.7.0+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
-        },
-        requirements: concat!(
-            "torch==2.13.0+rocm10.0.0\namd-torch-device-gfx1150==2.13.0+rocm10.0.0\nexllamav3 @ {wheel}\n",
-            tabbyapi_requirements!()
-        ),
-        display: "exllamav3 {version} + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
-    }),
+    release: Some("v1.7.0"),
 };
 static EXLLAMAV3_ROCM_GFX1151: Environment = Environment {
     version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
@@ -250,21 +204,9 @@ static EXLLAMAV3_ROCM_GFX1151: Environment = Environment {
         lock_sha256: "4eedaf4a80724b74b2b5bed4c8bb08455965f03b35a42171b822e31dc4c95e50",
         source: Some(&TABBYAPI),
         indexes: AMD_INDEXES,
-        compile: None,
     },
     installed_bytes: 7 * GIB,
-    upstream: Some(&PythonUpstream {
-        release: "v1.7.0",
-        source: PythonRelease::GithubWheel {
-            repository: "turboderp-org/exllamav3",
-            asset: "exllamav3-1.7.0+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
-        },
-        requirements: concat!(
-            "torch==2.13.0+rocm10.0.0\namd-torch-device-gfx1151==2.13.0+rocm10.0.0\nexllamav3 @ {wheel}\n",
-            tabbyapi_requirements!()
-        ),
-        display: "exllamav3 {version} + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
-    }),
+    release: Some("v1.7.0"),
 };
 macro_rules! exllamav3_rocm {
     ($target:literal, $environment:expr) => {
@@ -302,7 +244,7 @@ static VLLM_ROCM: Environment = Environment {
         sha256: VLLM_ROCM_SHA256,
     },
     installed_bytes: 23 * GIB,
-    upstream: None,
+    release: None,
 };
 macro_rules! vllm_rocm {
     ($target:literal) => {

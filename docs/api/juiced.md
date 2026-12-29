@@ -111,9 +111,7 @@ A model's `engine_support` object describes the recorded refusal:
 | `kind`, `detail` | `architecture`, `tensor_type`, `missing_key`, `missing_tensor`, `tokenizer` or `argument`, and the name the engine printed |
 | `log_line`, `model`, `failed_at_unix_ms` | The engine's log line, the model that failed and when |
 | `message` | The sentence the console shows |
-| `update` | `{tag, tested}` for the build an update would install, or `null`. `tested` is true when it is the build this Juiced release was tested with |
-| `tested_tag` | The tested build, or `null` |
-| `updates_checked` | Whether Juiced has looked for newer builds yet |
+| `update` | `{tag}` of the build this version of Juiced comes with, when it is newer than the one that refused, or `null` |
 | `alternatives` | `[{engine, display, installed}]` other engines that read the same files |
 
 Refusals are kept in `engine-support.json` in the configuration folder, at most
