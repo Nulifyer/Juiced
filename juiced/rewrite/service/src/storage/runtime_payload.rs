@@ -61,7 +61,7 @@ fn open(parent: &File, name: &Path, flags: i32, mode: u32) -> io::Result<File> {
             parent.as_raw_fd(),
             name.as_ptr(),
             flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-            mode as libc::mode_t,
+            mode as libc::c_uint,
         )
     };
     if fd < 0 {

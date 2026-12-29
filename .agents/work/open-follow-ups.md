@@ -38,7 +38,6 @@ Next action: recheck an item against the code before starting it.
 | Barista can invent console paths in how-to answers | archive/drop-in-replacement.md | open |
 | Whisper requests cancelled mid-computation: the proposed settlement change is not confirmed as implemented | archive/whisper-settlement-design.md | open |
 | Release checks deferred on 2026-11-15: council review, full browser inspection, flame-graph profiling, artifact-controller ownership | archive/rewrite-release.md | deferred by the user |
-| Runtime identity reads `/proc/PID/net/tcp` with a 2 MiB limit, so a host with about 14,000 or more closing connections fails chats with "observation exceeded its byte limit" | service/src/runtime_identity.rs `listeners()`; seen on kdesk 2026-12-28 | open |
 | A cold start rehashes every artifact before it answers: about 2 minutes for 212 GB on mage, and Docker marks the container unhealthy meanwhile. `JUICED_REMEMBER_CHECKSUMS=1` is the existing opt-out | mage, 2026-12-28 | open |
 | An idle loaded llama.cpp model reads as 100% GPU use on mage | mage, 2026-12-28 | open; cause not checked |
 

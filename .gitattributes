@@ -1,1 +1,6 @@
 *.py text eol=lf
+juiced/rewrite/**/*.md text eol=lf
+juiced/rewrite/**/*.txt text eol=lf
+juiced/rewrite/**/*.lock text eol=lf
+juiced/rewrite/**/*.json text eol=lf
+docs/**/*.md text eol=lf

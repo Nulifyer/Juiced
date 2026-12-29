@@ -22,19 +22,19 @@ jobs:
         working-directory: juiced/rewrite
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust stable
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
       - name: Build actual daemon and fixture executables
-        run: cargo +stable build --all-features --locked
+        run: cargo build --all-features --locked
       - name: Native domain and lifecycle contracts
-        run: cargo +stable test -p juiced-service --features test-fixture --locked
+        run: cargo test -p juiced-service --features test-fixture --locked
       - name: Process and socket functional API pipelines
-        run: cargo +stable test -p juiced-rust-tests --locked
+        run: cargo test -p juiced-rust-tests --locked
       - name: Formatting and lint
         if: matrix.os != 'windows-2025'
         run: |
-          cargo +stable fmt --all --check
-          cargo +stable clippy --workspace --all-targets --features test-fixture --locked -- -D warnings
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --features test-fixture --locked -- -D warnings
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

@@ -906,7 +906,9 @@ fn open_read_child(directory: &File, filename: &Path) -> io::Result<File> {
     {
         use std::os::unix::fs::MetadataExt;
         let metadata = file.metadata()?;
-        if metadata.dev() != before.st_dev || metadata.ino() != before.st_ino {
+        // `st_dev` is `i32` on macOS.
+        #[allow(clippy::unnecessary_cast)]
+        if metadata.dev() != before.st_dev as u64 || metadata.ino() != before.st_ino {
             return Err(read_changed());
         }
     }

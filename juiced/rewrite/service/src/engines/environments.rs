@@ -552,7 +552,15 @@ pub fn install(request: InstallRequest<'_>) -> Result<Record, Error> {
     if let Ok(directory) = fs::File::open(request.store) {
         use std::os::fd::AsRawFd;
         // SAFETY: the descriptor is open for the duration of the call.
-        unsafe { libc::syncfs(directory.as_raw_fd()) };
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::syncfs(directory.as_raw_fd())
+        };
+        // SAFETY: as above.
+        #[cfg(not(target_os = "linux"))]
+        unsafe {
+            libc::fsync(directory.as_raw_fd())
+        };
     }
     Ok(record)
 }
