@@ -409,6 +409,9 @@ legend { font-size: .8rem; font-weight: 500; margin-bottom: 8px; }
 .toast.success { border-color: var(--good-border); color: var(--good); }
 .toast.error { border-color: var(--bad-border); color: var(--bad); }
 .toast span { flex: 1; }
+/* On a phone a message can lie over the button it is about, so taps on its text reach the page. */
+.toasts { pointer-events: none; }
+.toast button { pointer-events: auto; }
 .global-footer { gap: 16px; }
 .global-footer > span { display: inline-flex; align-items: center; gap: 5px; }
 .global-footer strong { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
