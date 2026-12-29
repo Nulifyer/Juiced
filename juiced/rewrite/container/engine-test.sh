@@ -42,9 +42,9 @@ archive() {
     dir="$work/$1"; mkdir "$dir"
     IFS=$'\t' read -r repository from to old new digest < <(jq -r --argjson i "$1" '[.changes[] | . as $c | .assets[] | [$c.repository, $c.from, $c.to, .old.name, .new.name, .new.digest]][$i] | @tsv' "$plan")
     url=https://github.com/$repository/releases/download
-    curl -fsSL --retry 3 -o "$dir/archive" "$url/$from/$old"
+    curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$dir/archive" "$url/$from/$old"
     missing "$dir/archive" >"$dir/before"
-    curl -fsSL --retry 3 -o "$dir/archive" "$url/$to/$new"
+    curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$dir/archive" "$url/$to/$new"
     echo "${digest#sha256:}  $dir/archive" | sha256sum --check --quiet
     missing "$dir/archive" >"$dir/after"
     rm "$dir/archive"
@@ -121,7 +121,7 @@ for build in $installed; do
     whisper.cpp)
         step "transcribe with whisper.cpp"
         pull speech ggerganov/whisper.cpp:ggml-tiny.bin whispercpp
-        curl -fsSL --retry 3 -o "$work/speech.wav" https://github.com/ggml-org/whisper.cpp/raw/v1.9.6/samples/jfk.wav
+        curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$work/speech.wav" https://github.com/ggml-org/whisper.cpp/raw/v1.9.6/samples/jfk.wav
         reply=$(curl -fsS --max-time 300 -H "Authorization: Bearer $key" "$base/audio/transcriptions" -F model=speech -F "file=@$work/speech.wav" | jq -r .text)
         echo "$reply"; grep -qi 'your country' <<<"$reply" || fail "wrong transcript" ;;
     sd.cpp)
