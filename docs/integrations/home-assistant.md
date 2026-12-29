@@ -14,6 +14,11 @@ The current listener advertises enabled transcription models and Kokoro speech
 models. It provides English PCM speech. Model-specific language or voice support
 still applies.
 
+When you enable several transcription models, Home Assistant keeps getting the
+one it used first. Another model takes over only while that one is disabled, or
+for good once you remove it. To choose a model yourself, open
+**Connect → Wyoming** and set **Speech to text**.
+
 ## Enable the listener
 
 Add this environment entry to the Juiced container:

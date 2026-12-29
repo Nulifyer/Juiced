@@ -9,7 +9,7 @@ import { VoiceSelect } from "./VoiceSelect";
 import { useOperation, useResource } from "./useResource";
 
 type Settings = { enabled: boolean; listen: string; stt_model: string | null; tts_model: string | null; tts_voice: string | null };
-type View = { generation: number; settings: Settings; listening: boolean; address: string | null; error: string | null; connections: number; last: { type: string; outcome: string; duration_ms: number; at_unix_ms: number } | null; ttsModel: string | null; voices: string[] };
+type View = { generation: number; settings: Settings; listening: boolean; address: string | null; error: string | null; connections: number; last: { type: string; outcome: string; duration_ms: number; at_unix_ms: number } | null; sttModels: string[]; sttDefault: string | null; ttsModel: string | null; voices: string[] };
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
 export function parseWyoming(value: unknown): View {
@@ -22,6 +22,7 @@ export function parseWyoming(value: unknown): View {
     listening: body.listener?.listening === true, address: text(body.listener?.address), error: text(body.listener?.error?.message),
     connections: typeof body.active_connections === "number" ? body.active_connections : 0,
     last: body.last_event && typeof body.last_event.type === "string" ? body.last_event : null,
+    sttModels: Array.isArray(body.resolved?.stt_models) ? body.resolved.stt_models.filter((model: unknown) => typeof model === "string") : [], sttDefault: text(body.resolved?.stt_default),
     ttsModel: text(body.resolved?.tts_model), voices: Array.isArray(body.resolved?.tts_voices) ? body.resolved.tts_voices.filter((voice: unknown) => typeof voice === "string") : [],
   };
 }
@@ -56,9 +57,10 @@ export function WyomingSettings({ client, models, online }: { client: Client; mo
     <div className="form-grid wyoming-grid">
       <div><label htmlFor="wyoming-listen">Listen on</label><input id="wyoming-listen" value={current.listen} disabled={blocked} spellCheck={false} onChange={(event) => edit({ listen: event.target.value })} /></div>
       <div><label htmlFor="wyoming-stt">Speech to text</label><ModelSelect id="wyoming-stt" models={speech} disabledModels="never" value={current.stt_model ?? ""} disabled={blocked} leading={[["", "Every enabled speech model"]]} onChange={(id) => edit({ stt_model: id || null })} /></div>
-      <div><label htmlFor="wyoming-tts">Text to speech</label><ModelSelect id="wyoming-tts" models={tts} disabledModels="never" value={current.tts_model ?? ""} disabled={blocked} leading={[["", "First enabled voice model"]]} onChange={(id) => edit({ tts_model: id || null, tts_voice: null })} /></div>
+      <div><label htmlFor="wyoming-tts">Text to speech</label><ModelSelect id="wyoming-tts" models={tts} disabledModels="never" value={current.tts_model ?? ""} disabled={blocked} leading={[["", data.settings.tts_model === null && data.ttsModel ? `Automatic (${data.ttsModel})` : "Automatic"]]} onChange={(id) => edit({ tts_model: id || null, tts_voice: null })} /></div>
       <div><label htmlFor="wyoming-voice">Voice</label><VoiceSelect id="wyoming-voice" voices={voiceList} value={current.tts_voice ?? ""} disabled={blocked || voiceList.length === 0} leading={[["", voiceList[0] ? `Default (${voiceList[0]})` : "Default"]]} placeholder="Default" onChange={(voice) => edit({ tts_voice: voice || null })} /></div>
     </div>
+    {current.stt_model === null && data.settings.stt_model === null && data.sttDefault && data.sttModels.length > 1 && <p className="field-help">Home Assistant gets {data.sttDefault} unless it asks for another model. Choose a model above to offer only that one.</p>}
     {dirty && <div className="action-row"><Button variant="primary" disabled={blocked} onClick={() => save(current, "Wyoming settings saved.")}>Save</Button><Button disabled={operation.busy} onClick={() => setDraft(null)}>Cancel</Button></div>}
     {operation.error && <p className="inline-error" role="alert">{operation.error}</p>}
     {data.last && <p className="field-help">Last {data.last.type === "transcribe" ? "transcription" : "speech"}: {data.last.outcome === "completed" ? `done in ${(data.last.duration_ms / 1000).toFixed(1)} s` : data.last.outcome.replaceAll("_", " ")}.</p>}

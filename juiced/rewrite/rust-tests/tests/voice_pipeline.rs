@@ -77,6 +77,13 @@ async fn wyoming_listener_restarts_on_change_and_serves_describe_transcribe_and_
     assert_eq!(info.data["asr"][0]["models"][0]["installed"], true);
     assert_eq!(info.data["tts"], json!([]));
 
+    assert_eq!(enabled["resolved"]["stt_default"], "fixture.one");
+    let remembered: Value = serde_json::from_slice(
+        &std::fs::read(server.config_path.with_file_name("wyoming-defaults.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(remembered["stt"], "fixture.one");
+
     let stereo: Vec<u8> = voice::tone(48_000, 500, 0.3)
         .into_iter()
         .flat_map(|sample| [sample, sample])

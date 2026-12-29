@@ -308,6 +308,8 @@ pub fn advertised_voices(resolved: &Resolved, pinned: Option<&str>) -> Vec<Strin
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Resolved {
     pub stt_models: Vec<String>,
+    /// The speech model a client gets when it names none.
+    pub stt_default: Option<String>,
     pub tts_model: Option<String>,
     pub tts_voices: Vec<String>,
 }
@@ -317,12 +319,13 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
         Some(model) => vec![model.clone()],
         None => crate::voice::models(manager, Operation::Transcription).await,
     };
+    let stt_default = default_model(manager, settings, Voice::Stt, &stt_models).await;
     let tts_model = match &settings.tts_model {
         Some(model) => Some(model.clone()),
-        None => crate::voice::models(manager, Operation::Speech)
-            .await
-            .into_iter()
-            .next(),
+        None => {
+            let enabled = crate::voice::models(manager, Operation::Speech).await;
+            default_model(manager, settings, Voice::Tts, &enabled).await
+        }
     };
     let mut tts_voices = Vec::new();
     if let Some(model) = &tts_model {
@@ -340,9 +343,66 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
     }
     Resolved {
         stt_models,
+        stt_default,
         tts_model,
         tts_voices,
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Voice {
+    Stt,
+    Tts,
+}
+
+/// The models Wyoming uses when its settings name none, kept so that enabling another model
+/// does not change which one a home assistant gets.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub(crate) struct Defaults {
+    #[serde(default)]
+    stt: Option<String>,
+    #[serde(default)]
+    tts: Option<String>,
+}
+
+impl Defaults {
+    /// A remembered model that is disabled gives way without being forgotten; one that was
+    /// removed is replaced.
+    pub(crate) fn choose(
+        &mut self,
+        voice: Voice,
+        enabled: &[String],
+        registered: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let kept = match voice {
+            Voice::Stt => &mut self.stt,
+            Voice::Tts => &mut self.tts,
+        };
+        if let Some(model) = kept.as_ref().filter(|model| enabled.contains(model)) {
+            return Some(model.clone());
+        }
+        let first = enabled.first()?;
+        if !kept.as_deref().is_some_and(registered) {
+            *kept = Some(first.clone());
+        }
+        Some(first.clone())
+    }
+}
+
+async fn default_model(
+    manager: &Manager,
+    settings: &Settings,
+    voice: Voice,
+    enabled: &[String],
+) -> Option<String> {
+    let pinned = match voice {
+        Voice::Stt => &settings.stt_model,
+        Voice::Tts => &settings.tts_model,
+    };
+    if pinned.is_some() || !settings.enabled {
+        return pinned.clone().or_else(|| enabled.first().cloned());
+    }
+    manager.wyoming_default(voice, enabled).await
 }
 
 pub fn info(resolved: &Resolved, pinned_voice: Option<&str>) -> Event {
@@ -806,9 +866,10 @@ async fn resolve_stt(
         Some(model) => vec![model.clone()],
         None => crate::voice::models(manager, Operation::Transcription).await,
     };
-    requested
-        .and_then(|name| models.iter().find(|model| *model == name).cloned())
-        .or_else(|| models.into_iter().next())
+    match requested.and_then(|name| models.iter().find(|model| *model == name)) {
+        Some(model) => Some(model.clone()),
+        None => default_model(manager, settings, Voice::Stt, &models).await,
+    }
 }
 
 async fn synthesize(shared: &Shared, settings: &Settings, event: &Event) -> Vec<Event> {
@@ -1003,6 +1064,7 @@ mod tests {
         );
         let resolved = Resolved {
             stt_models: vec!["asr4all-l-gptq-Q8_0".into()],
+            stt_default: None,
             tts_model: Some("kokoro-v1".into()),
             tts_voices: listed,
         };
@@ -1018,6 +1080,7 @@ mod tests {
     fn pinned_voices_stay_advertised_and_an_empty_pack_keeps_the_default() {
         let resolved = Resolved {
             stt_models: Vec::new(),
+            stt_default: None,
             tts_model: Some("kokoro".into()),
             tts_voices: vec!["ef_dora".into(), "bm_george".into(), "jf_alpha".into()],
         };
@@ -1030,6 +1093,31 @@ mod tests {
             ..resolved
         };
         assert_eq!(advertised_voices(&only_default, None), ["af_heart"]);
+    }
+
+    #[test]
+    fn enabling_another_model_keeps_the_default_until_it_is_removed() {
+        let models = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let mut defaults = Defaults::default();
+        let mut choose = |enabled: &[&str], registered: &[&str]| {
+            defaults.choose(Voice::Stt, &models(enabled), |id| registered.contains(&id))
+        };
+        assert_eq!(choose(&[], &[]), None);
+        assert_eq!(choose(&["whisper"], &["whisper"]).unwrap(), "whisper");
+        let both = ["nano", "whisper"];
+        assert_eq!(choose(&both, &both).unwrap(), "whisper");
+        assert_eq!(choose(&["nano"], &both).unwrap(), "nano");
+        assert_eq!(
+            choose(&both, &both).unwrap(),
+            "whisper",
+            "a model that was only disabled comes back"
+        );
+        assert_eq!(choose(&["nano"], &["nano"]).unwrap(), "nano");
+        assert_eq!(choose(&both, &both).unwrap(), "nano");
+        assert_eq!(
+            defaults.choose(Voice::Tts, &models(&["kokoro"]), |_| true),
+            Some("kokoro".into())
+        );
     }
 
     #[test]

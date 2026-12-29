@@ -15,6 +15,7 @@ much space each store uses, what is safe to delete, and how much room is left.
 | `/data/kv-cache` | Saved sessions and manual snapshots | Saved sessions are evicted to stay within the session budget |
 | `/data/acquisitions.json` | In-flight downloads, so they survive a restart | Entries leave when a download's model exists or the download is removed |
 | `/data/api-keys.json` | Access keys, stored as hashes | Only keys you revoke |
+| `/data/wyoming-defaults.json` | The speech and voice models Wyoming uses when you chose none | Never. You can delete it to let Juiced choose again |
 | `/data/file-checksums.json` | Checksums of model files already read in full, only with `JUICED_REMEMBER_CHECKSUMS=1` | Never. You can delete it to make Juiced read every file again |
 | `/library/*` | Read-only weight mounts | Never |
 
