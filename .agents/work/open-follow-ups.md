@@ -40,7 +40,6 @@ Next action: recheck an item against the code before starting it.
 | Release checks deferred on 2026-11-15: council review, full browser inspection, flame-graph profiling, artifact-controller ownership | archive/rewrite-release.md | deferred by the user |
 | A cold start rehashes every artifact before it answers: about 2 minutes for 212 GB on mage, and Docker marks the container unhealthy meanwhile. `JUICED_REMEMBER_CHECKSUMS=1` is the existing opt-out | mage, 2026-12-28 | open |
 | An idle loaded llama.cpp model reads as 100% GPU use on mage | mage, 2026-12-28 | open; cause not checked |
-| The service compiles on Windows and macOS but not every service test passes there: 26 of 920 fail on Windows (locked files, free disk space, path separators) and 18 of 1,090 on macOS (mostly cache snapshot inspection). rust-tests have not run on either | `juiced-rewrite.yml` run 52608544688, 2026-12-29 | open; the user decides whether to support them or make the project Linux only |
 
 ## Changes
 | Path or artifact | Change | Verification |

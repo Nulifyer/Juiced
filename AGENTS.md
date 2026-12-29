@@ -65,7 +65,7 @@ bun run test:e2e
 
 `bun scripts/quick-check.ts` runs the quick lane and `--full` adds formatting,
 Clippy, the console build and the browser suite. CI runs the service checks on
-Linux, Windows and macOS (`.github/workflows/juiced-rewrite.yml`); the release
+Linux (`.github/workflows/juiced-rewrite.yml`); the release
 workflow (`.github/workflows/juiced-release.yml`) also builds and smoke-tests the
 container.
 
@@ -93,7 +93,7 @@ These MUST be maintained in all changes:
 2. **API key enforcement** — When API keys are configured (`LEMONADE_API_KEY`, `LEMONADE_ADMIN_API_KEY` or keys created in the console), every API route enforces authentication. Internal and operator routes require operator authority.
 3. **Subprocess model** — Engines (llama-server, whisper-server, sd-server and the rest) run as supervised subprocesses, never in-process.
 4. **Quad-prefix registration** — Every native endpoint is registered under `/api/v0/`, `/api/v1/`, `/v0/` and `/v1/`. Documented exceptions: Ollama (`/api/*` without a version prefix), Anthropic (`POST /v1/messages` and `/v1/messages/count_tokens`), AUTOMATIC1111 (`/sdapi/v1/*`) and MCP (`POST /mcp`). All remain covered by authentication.
-5. **Cross-platform** — The service must build and pass its tests on Linux, Windows and macOS. Platform-specific code uses `cfg` guards.
+5. **Linux only** — Juiced runs on Linux, directly or in its container. Windows and macOS are not built, tested or supported; don't add code for them.
 6. **No hardcoded paths** — Derive paths from configuration and platform conventions.
 7. **Thread safety** — The service handles concurrent requests. Shared state must be properly guarded.
 

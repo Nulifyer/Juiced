@@ -66,9 +66,10 @@ Browser tests require Playwright Chromium (`bunx playwright install chromium` in
 `ui/`), or set `JUICED_TEST_CHROMIUM` to an installed browser. Fixture tests do
 not qualify unseen models or hardware.
 
-`.github/workflows/juiced-rewrite.yml` runs the service checks on Linux, Windows
-and macOS. `.github/workflows/juiced-release.yml` runs the release gates, builds
-the container and smoke-tests the exact image before publishing it.
+`.github/workflows/juiced-rewrite.yml` runs the service checks on Linux, the
+only platform Juiced supports. `.github/workflows/juiced-release.yml` runs the
+release gates, builds the container and smoke-tests the exact image before
+publishing it.
 
 ## Release engine updates
 

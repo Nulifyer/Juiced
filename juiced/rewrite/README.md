@@ -296,7 +296,7 @@ On Linux, `--real` also tests two actual workers sharing one installed runtime p
 
 `--power` runs positive OS-inhibitor and daemon-lifecycle checks. It requires Linux, accessible logind and `JUICED_TEST_POWER_INHIBIT=1`. An unavailable inhibitor fails that explicit lane. The ordinary quick lane uses controlled actor tests and verifies disabled mode without requiring host power-management services.
 
-Each run writes a source-bound receipt to `local/verification/latest.json` and reports concurrent source changes. CI separately configures Linux, Windows and macOS process checks; configured CI is not native-platform acceptance evidence.
+Each run writes a source-bound receipt to `local/verification/latest.json` and reports concurrent source changes. CI runs the process checks on Linux.
 
 ```bash
 cargo run --release -p juiced-service --example allocations

@@ -15,6 +15,7 @@
 - 2026-12-29-engines-update-with-juiced: Installed engines update only by updating Juiced, which then installs its pinned builds and moves the models (rejected: fetching newer upstream engines inside Juiced). Python engines wait for the operator, and their pins for a GPU test. Evidence: user, 2026-12-29; service/src/supervisor/engine_updates.rs.
 - 2026-12-29-drop-npu-rocm-hybrid: Juiced no longer offers our llama.cpp NPU and ROCm build; imported settings run on ROCm, and FastFlowLM stays the NPU engine. Evidence: user, 2026-12-29.
 - 2026-12-29-nearest-thinking-level: A `reasoning_effort` the loaded model lacks becomes its nearest level with a warning, and Anthropic and Ollama levels reach the model, so clients need no per-model setup (rejected: passing levels through unchanged, which made Qwen4 refuse `medium`). Evidence: user, 2026-12-29; `docs/api/openai.md`. Revisit when: llama-server maps levels itself.
+- 2026-12-29-linux-only: Juiced runs on Linux, directly or in its container; Windows and macOS are not built, tested or supported (rejected: fixing the 26 and 18 service tests that failed there). Replaces the native Windows and macOS packaging in the platform and rewrite plans. Evidence: user, 2026-12-29.
 
 ## Open decisions
 - Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).
