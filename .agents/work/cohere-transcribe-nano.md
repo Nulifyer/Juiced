@@ -12,7 +12,7 @@ Decide whether Cohere Transcribe 2 Nano should replace Juiced's current speech-t
 
 ## Acceptance checks
 - [x] Transcription accuracy and speed measured against whisper-large-v3-turbo on the same audio.
-- [ ] The user decides whether Home Assistant uses Nano or stays on whisper-large-v3-turbo.
+- [x] Home Assistant uses Nano on mage.
 - [x] Short voice-command audio (the Home Assistant case) checked, not only read speech.
 - [x] Engine route chosen from the measured options (llama.cpp).
 - [x] Juiced installs the engine, pulls the model and serves it on `/v1/audio/transcriptions` and Wyoming.
@@ -22,15 +22,16 @@ In: model and engine choice, the engine adapter, its settings, console and docs.
 Out: training or converting weights; streaming speech; the 2B sibling unless Nano falls short.
 
 ## Current state
-Phase: shipped in v0.11.55 and running on mage; Home Assistant's Wyoming route is pinned to whisper-large-v3-turbo until the user decides.
+Phase: shipped in v0.11.55 and running on mage; Home Assistant's speech entity `stt.redux` reaches it through the Wyoming route; whisper-large-v3-turbo stays loaded.
 Dependencies: none
-Integration: released in v0.11.55 (79c84f8a); mage runs it with policy on-demand.
-Next action: ask the user whether to set Wyoming's `stt_model` to Nano and make it hot on mage.
+Integration: released in v0.11.55 (79c84f8a); mage runs it hot.
+Next action: the user tries it by voice; close this ledger if they keep it.
 
 ## Decisions
 | Decision | Reason | Evidence |
 | --- | --- | --- |
 | Serve it with llama.cpp, not transcribe.cpp | Same accuracy and speed; Juiced already runs and updates llama.cpp, and transcribe.cpp has no HTTP server | user, 2026-12-28: "do it on mage via Juiced, edit an push changes for Juiced if needed" |
+| Switch Home Assistant to Nano | Faster and at least as accurate on English | user, 2026-12-28: "we can also try switching whisper to nano" |
 
 ## Findings
 | Finding | Evidence | Status |

@@ -6,12 +6,13 @@ v0.11.55 is the latest release; it adds Cohere Transcribe 2 on llama.cpp and run
 
 ## Active tasks
 - [Muse Glimmer 1.5](work/muse-glimmer.md), nulifyer, active
+- [Inkling 2 Mini](work/inkling-2-mini.md), nulifyer, active
 - [Cohere Transcribe 2 Nano](work/cohere-transcribe-nano.md), nulifyer, active
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Ask the user whether Home Assistant moves to Transcribe 2 Nano; the Glimmer recipe goes out with the next release.
+Finish the Inkling 2 Mini comparison on mage; the Glimmer recipe goes out with the next release.
 
 ## Blockers
 - None known.
