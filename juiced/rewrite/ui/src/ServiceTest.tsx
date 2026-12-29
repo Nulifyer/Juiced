@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatTestTokenLimit, chatTokenCeiling, effortLevels, replyLimitNote, type Client } from "./api";
+import { chatTestTokenLimit, chatTokenCeiling, effortLevels, effortName, replyLimitNote, type Client } from "./api";
 import { eligible, operationEligible, type Model } from "./domain";
 import { speechModels } from "./speech";
 import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
@@ -53,7 +53,7 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
       {current.kind === "chat" && <span className="chat-options">
         <label className="inline-field">Max reply <input className="short-input" inputMode="numeric" aria-label="Max tokens per reply" value={maxTokens} placeholder={String(chatTestTokenLimit(current.model, thinking))} onChange={(event) => setMaxTokens(event.target.value.replace(/\D/g, ""))} /> tokens</label>
         <Switch checked={thinking} label="Thinking" onChange={setThinking}>Thinking</Switch>
-        {levels.length > 0 && <label className="inline-field">Level <select aria-label="Thinking level" value={level} disabled={!thinking} onChange={(event) => setEffort(event.target.value)}><option value="">Default</option>{levels.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>}
+        {levels.length > 0 && <label className="inline-field">Level <select aria-label="Thinking level" value={level} disabled={!thinking} onChange={(event) => setEffort(event.target.value)}><option value="">Default</option>{levels.map((name) => <option key={name} value={name}>{effortName(name)}</option>)}</select></label>}
         <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}. Turning thinking off asks a reasoning model to answer directly; other models ignore it.{levels.length > 0 ? " Level sets how much this model thinks." : ""}</HelpTip>
       </span>}
     </div>

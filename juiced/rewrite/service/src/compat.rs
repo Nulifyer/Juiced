@@ -506,7 +506,7 @@ fn absorb_warnings(response: &Response, warnings: &mut Vec<String>) {
         .get("x-lemonade-warning")
         .and_then(|value| value.to_str().ok())
     {
-        warnings.push(added.to_owned());
+        warnings.extend(added.split(" | ").map(str::to_owned));
     }
 }
 async fn collect(response: Response) -> Result<Value, CodecError> {

@@ -242,54 +242,45 @@ impl Manager {
         serde_json::from_slice(&bytes).ok()
     }
 
-    async fn engine_facts_for(&self, id: &str, running: &RunningFacts) -> Option<Arc<EngineFacts>> {
-        if let Some((generation, pid, facts)) = engine_cache()
+    async fn engine_facts_for(
+        &self,
+        id: &str,
+        base: &str,
+        pid: u32,
+        worker_generation: u64,
+    ) -> Option<Arc<EngineFacts>> {
+        if let Some((generation, cached_pid, facts)) = engine_cache()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(id)
-            && *generation == running.generation
-            && *pid == running.pid
+            && *generation == worker_generation
+            && *cached_pid == pid
         {
             return Some(facts.clone());
         }
-        let facts = Arc::new(engine_facts(&self.engine_props(&running.base).await?));
+        let facts = Arc::new(engine_facts(&self.engine_props(base).await?));
         if facts.per_request.is_some() {
             engine_cache()
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .insert(
-                    id.to_owned(),
-                    (running.generation, running.pid, facts.clone()),
-                );
+                .insert(id.to_owned(), (worker_generation, pid, facts.clone()));
         }
         Some(facts)
     }
 
-    /// The context one request may hold on a running llama-server worker: its slot `n_ctx`,
-    /// read from `/props` once per worker generation.
-    pub(crate) async fn slot_context(&self, id: &str) -> Option<u64> {
-        let worker = self.worker(id).ok()?;
-        if !worker.spec.execution_profile.adapter.llama_server() {
-            return None;
-        }
-        let running = Self::running_facts(&worker)?;
-        self.engine_facts_for(id, &running).await?.per_request
-    }
-
-    /// How a running llama-server worker's template treats reasoning levels.
-    pub(crate) async fn effort_policy(
+    /// What the llama-server worker serving `lease` reports on `/props`, read once per worker
+    /// generation. It takes no worker lock, so a request that is loading or starting beside this
+    /// one cannot hide the answer.
+    pub(crate) async fn lease_facts(
         &self,
-        id: &str,
-    ) -> Option<crate::model_discovery::EffortPolicy> {
-        let worker = self.worker(id).ok()?;
-        if !worker.spec.execution_profile.adapter.llama_server() {
+        lease: &super::RequestLease,
+        base: &str,
+    ) -> Option<Arc<EngineFacts>> {
+        if !lease.adapter().llama_server() {
             return None;
         }
-        let running = Self::running_facts(&worker)?;
-        self.engine_facts_for(id, &running)
-            .await?
-            .effort_policy
-            .clone()
+        self.engine_facts_for(lease.model_id(), base, lease.pid?, lease.generation)
+            .await
     }
 
     fn running_facts(worker: &Worker) -> Option<RunningFacts> {
@@ -450,7 +441,10 @@ impl Manager {
             None
         };
         let engine = match &running {
-            Some(running) if llama && probe => self.engine_facts_for(&view.id, running).await,
+            Some(running) if llama && probe => {
+                self.engine_facts_for(&view.id, &running.base, running.pid, running.generation)
+                    .await
+            }
             Some(running) if llama => engine_cache()
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())

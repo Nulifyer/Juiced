@@ -44,13 +44,15 @@ a loaded llama.cpp model has.
   lacks the one you send, Juiced uses the nearest level it has, the higher of two
   equally near ones, and names it in the `X-Lemonade-Warning` response header. A model
   with `low`, `high` and `xhigh` runs `medium` as `high`.
-- `none` and `off` pass through. Use `enable_thinking: false` to turn thinking off
-  on any model with that switch.
+- `none` and `off` turn thinking off when the model's template allows it. Use
+  `enable_thinking: false` to turn it off on any model with that switch.
 - On a model that refuses levels it does not know, any other word returns `400`
   `unsupported_reasoning_effort` with the levels to use, and an `enable_thinking`
   value that contradicts the level wins.
 
-Models without levels receive the field unchanged, and so do other engines.
+Models without levels receive the field unchanged, and so do other engines. Levels that
+arrive through the Anthropic or Ollama API are dropped there, and in protected memory
+mode, with a warning.
 
 Set `stream` to `true` for a supported streaming path and use a client that reads
 server-sent events. Tool use and vision require model and backend support.

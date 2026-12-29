@@ -890,6 +890,7 @@ html, body { height: 100%; overflow: hidden; }
 .engine-defaults { margin-top: 14px; }
 .engine-defaults .action-row { margin-top: 12px; }
 .chat-options { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+.chat-options select { min-width: 0; }
 .chat-options .short-input { width: 76px; flex: 0 0 76px; }
 @media (max-width: 540px) { .chat-options { margin-left: 0; } }
 .storage-limits { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }

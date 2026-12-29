@@ -13,6 +13,9 @@ export function chatTokenCeiling(model: Pick<Model, "request_limits">): number |
   return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? limit : null;
 }
 
+const effortNames: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+export const effortName = (level: string) => effortNames[level] ?? level;
+
 /** The levels worth offering: a single level leaves nothing to choose. */
 export function effortLevels(model: Pick<Model, "thinking">): string[] {
   const levels = model.thinking?.effort_levels;

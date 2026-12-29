@@ -791,7 +791,8 @@ pub fn ollama_request(
                 None | Some(Value::Null) => {}
                 Some(Value::Bool(enabled)) => output["enable_thinking"] = json!(enabled),
                 Some(Value::String(level))
-                    if crate::model_discovery::EFFORT_SCALE.contains(&level.as_str()) =>
+                    if crate::model_discovery::EFFORT_SCALE
+                        .contains(&level.to_ascii_lowercase().as_str()) =>
                 {
                     output["enable_thinking"] = json!(true);
                     output["reasoning_effort"] = json!(level);
@@ -1666,6 +1667,13 @@ pub fn mcp_request(mut input: Value) -> McpDispatch {
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
                     .unwrap();
+                let off = kwargs
+                    .get("reasoning_effort")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::model_discovery::thinking_off);
+                if off {
+                    kwargs.remove("reasoning_effort");
+                }
                 if !kwargs.contains_key("reasoning_effort") {
                     kwargs.entry("enable_thinking").or_insert(json!(false));
                 }

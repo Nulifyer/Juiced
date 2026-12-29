@@ -609,6 +609,23 @@ async fn thinking_levels_reach_the_engine_from_every_protocol() {
         assert!(warning.contains("no thinking levels"), "{warning}");
     }
 
+    let crowd = futures_util::future::join_all(
+        (0..24).map(|_| post(&server, "/v1/chat/completions", chat("max"))),
+    )
+    .await;
+    for response in crowd {
+        if response.status() == StatusCode::OK {
+            assert!(response.headers().contains_key("x-lemonade-warning"));
+        }
+    }
+    let bodies = take_bodies(&path);
+    assert!(!bodies.is_empty());
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body["reasoning_effort"] == "xhigh")
+    );
+
     let catalog = server.get("juiced/catalog").await;
     let model = |id: &str| {
         catalog["data"]

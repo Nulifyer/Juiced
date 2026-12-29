@@ -2208,17 +2208,16 @@ pub(crate) async fn forward_request(
 fn fit_effort(
     body: Bytes,
     policy: Option<&crate::model_discovery::EffortPolicy>,
-    translated: bool,
+    ignored: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> Result<Bytes, ApiError> {
-    let change =
-        crate::model_discovery::fit_effort(&body, policy, translated).map_err(|message| {
-            ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "unsupported_reasoning_effort",
-                message,
-            )
-        })?;
+    let change = crate::model_discovery::fit_effort(&body, policy, ignored).map_err(|message| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_reasoning_effort",
+            message,
+        )
+    })?;
     warnings.extend(change.warnings);
     Ok(change.body.map_or(body, Bytes::from))
 }
@@ -2240,7 +2239,12 @@ pub(crate) async fn forward_prioritized(
     let levelled = matches!(operation, Operation::Chat | Operation::Responses);
     let mut warnings = Vec::new();
     let body = if translated && levelled && manager.memory_protected() {
-        fit_effort(body, None, true, &mut warnings)?
+        fit_effort(
+            body,
+            None,
+            Some("levels are not available in protected memory mode"),
+            &mut warnings,
+        )?
     } else {
         body
     };
@@ -2261,9 +2265,17 @@ pub(crate) async fn forward_prioritized(
     };
     drop(model);
     let mut body = body.unwrap_or(original_body);
+    let facts = manager.lease_facts(&lease, &base).await;
     if levelled && !manager.memory_protected() {
-        let policy = manager.effort_policy(lease.model_id()).await;
-        body = fit_effort(body, policy.as_ref(), translated, &mut warnings)?;
+        let policy = facts
+            .as_ref()
+            .and_then(|facts| facts.effort_policy.as_ref());
+        let ignored = if facts.is_none() && lease.adapter().llama_server() {
+            "this model's thinking levels could not be read"
+        } else {
+            "this model has no thinking levels"
+        };
+        body = fit_effort(body, policy, translated.then_some(ignored), &mut warnings)?;
     }
     if let Some(routed) = manager
         .prepare_session(
@@ -2299,7 +2311,7 @@ pub(crate) async fn forward_prioritized(
         _ => None,
     };
     let context_capacity = if lease.adapter().llama_server() {
-        manager.slot_context(lease.model_id()).await
+        facts.as_ref().and_then(|facts| facts.per_request)
     } else {
         context_flag.and_then(|flag| crate::vllm::context_argument(lease.worker_arguments(), flag))
     };

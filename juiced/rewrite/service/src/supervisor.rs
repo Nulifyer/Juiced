@@ -1565,6 +1565,7 @@ pub struct RequestLease {
     cache_identity: Option<SnapshotIdentity>,
     fingerprint: Arc<str>,
     generation: u64,
+    pid: Option<u32>,
     session: Option<sessions::Ticket>,
     _physical: Option<PhysicalClaims>,
     speech: Option<SpeechTransfer>,
@@ -5002,6 +5003,7 @@ impl Manager {
             .expect("loaded worker")
             .child
             .generation();
+        let pid = state.running.as_ref().expect("loaded worker").child.id();
         *worker
             .cache_identity
             .lock()
@@ -5084,6 +5086,7 @@ impl Manager {
                 completion_deadline,
                 fingerprint,
                 generation,
+                pid,
                 session: None,
                 cache_identity: None,
                 record: Some(RequestRecord {

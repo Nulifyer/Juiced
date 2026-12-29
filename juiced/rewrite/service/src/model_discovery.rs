@@ -291,8 +291,8 @@ fn effort_policy(caps: &Value, props: &Value) -> Option<EffortPolicy> {
 
 pub(crate) const EFFORT_SCALE: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
-fn thinking_off(word: &str) -> bool {
-    matches!(word, "none" | "off")
+pub(crate) fn thinking_off(word: &str) -> bool {
+    matches!(word.trim().to_ascii_lowercase().as_str(), "none" | "off")
 }
 
 impl EffortPolicy {
@@ -304,13 +304,14 @@ impl EffortPolicy {
             return Some(word);
         }
         let rank = |word: &str| EFFORT_SCALE.iter().position(|level| *level == word);
-        if let Some(wanted) = rank(&word) {
-            return self
+        if let Some(wanted) = rank(&word)
+            && let Some((_, level)) = self
                 .levels
                 .iter()
                 .filter_map(|level| Some((rank(level)?, level)))
                 .min_by_key(|(at, _)| (at.abs_diff(wanted), std::cmp::Reverse(*at)))
-                .map(|(_, level)| level.clone());
+        {
+            return Some(level.clone());
         }
         let Some(template) = &self.strict_template else {
             return Some(requested.to_owned());
@@ -348,17 +349,17 @@ fn remove_effort(body: &mut Value) {
     }
 }
 
-/// Fits a request's reasoning level to the loaded template. `translated` marks a level that came
-/// from another protocol: a model without levels never sees it, since some engines refuse the
-/// field. An explicit thinking switch wins over a level that contradicts it, because templates
+/// Fits a request's reasoning level to the loaded template. `ignored` is set for a level that
+/// came from another protocol: without a policy the engine never sees it, since some refuse the
+/// field, and the text says why. An explicit thinking switch wins over a level that contradicts it, because templates
 /// raise an error for the pair. `Err` carries the message for a word the template cannot take.
 pub fn fit_effort(
     body: &[u8],
     policy: Option<&EffortPolicy>,
-    translated: bool,
+    ignored: Option<&str>,
 ) -> Result<EffortChange, String> {
     let unchanged = Ok(EffortChange::default());
-    if !contains(body, b"effort\"") || (policy.is_none() && !translated) {
+    if !contains(body, b"effort\"") || (policy.is_none() && ignored.is_none()) {
         return unchanged;
     }
     let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
@@ -375,8 +376,9 @@ pub fn fit_effort(
     let mut changed = false;
     let Some(policy) = policy else {
         warnings.push(format!(
-            "Ignored effort {}: this model has no thinking levels",
-            label(first)
+            "Ignored effort {}: {}",
+            label(first),
+            ignored.unwrap_or_default()
         ));
         remove_effort(&mut value);
         return Ok(EffortChange {
@@ -391,16 +393,36 @@ pub fn fit_effort(
         .strict_template
         .as_ref()
         .is_some_and(|template| template.contains("enable_thinking"));
-    let conflict = switch.filter(|_| reads_switch).is_some_and(|on| {
-        requested
-            .iter()
-            .any(|(_, word)| thinking_off(&word.trim().to_ascii_lowercase()) == on)
-    });
-    if conflict {
+    let conflict = switch
+        .filter(|_| reads_switch)
+        .is_some_and(|on| requested.iter().any(|(_, word)| thinking_off(word) == on));
+    // llama-server reads `none` only at the top level; inside the kwargs the template raises.
+    let kwargs_off = value
+        .pointer(EFFORT_PLACES[1])
+        .and_then(Value::as_str)
+        .is_some_and(thinking_off);
+    if kwargs_off && reads_switch && switch.is_none() {
+        remove_effort(&mut value);
+        value["chat_template_kwargs"]["enable_thinking"] = Value::Bool(false);
+        changed = true;
+    } else if conflict {
         warnings.push("Ignored effort: the thinking switch in this request overrides it".into());
         remove_effort(&mut value);
         changed = true;
     } else {
+        // A model launched with thinking off refuses a level unless the request turns it on.
+        if reads_switch
+            && switch.is_none()
+            && !requested.iter().any(|(_, word)| thinking_off(word))
+            && let Some(kwargs) = value.as_object_mut().and_then(|body| {
+                body.entry("chat_template_kwargs")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                    .as_object_mut()
+            })
+        {
+            kwargs.insert("enable_thinking".into(), Value::Bool(true));
+            changed = true;
+        }
         for (place, word) in requested {
             let Some(level) = policy.resolve(&word) else {
                 return Err(format!(
@@ -667,7 +689,8 @@ mod tests {
     }
 
     fn fitted(body: Value, policy: Option<&EffortPolicy>, translated: bool) -> (Value, usize) {
-        let change = fit_effort(body.to_string().as_bytes(), policy, translated).unwrap();
+        let ignored = translated.then_some("no levels");
+        let change = fit_effort(body.to_string().as_bytes(), policy, ignored).unwrap();
         let sent = change
             .body
             .map_or(body, |bytes| serde_json::from_slice(&bytes).unwrap());
@@ -689,9 +712,13 @@ mod tests {
             ("off", "off", 0),
             ("Turbo", "Turbo", 0),
         ] {
+            let mut expected = json!({"reasoning_effort": sent});
+            if !matches!(sent, "none" | "off") {
+                expected["chat_template_kwargs"] = json!({"enable_thinking": true});
+            }
             assert_eq!(
                 fitted(json!({"reasoning_effort": asked}), Some(&strict), false),
-                (json!({"reasoning_effort": sent}), warnings),
+                (expected, warnings),
                 "{asked}"
             );
         }
@@ -702,7 +729,7 @@ mod tests {
                 false
             )
             .0,
-            json!({"reasoning": {"effort": "high", "summary": "auto"}})
+            json!({"reasoning": {"effort": "high", "summary": "auto"}, "chat_template_kwargs": {"enable_thinking": true}})
         );
         assert_eq!(
             fitted(
@@ -711,9 +738,22 @@ mod tests {
                 false
             )
             .0,
-            json!({"chat_template_kwargs": {"reasoning_effort": "xhigh"}})
+            json!({"chat_template_kwargs": {"reasoning_effort": "xhigh", "enable_thinking": true}})
         );
-        let error = fit_effort(br#"{"reasoning_effort":"bogus"}"#, Some(&strict), false);
+        for off in ["none", "off"] {
+            assert_eq!(
+                fitted(
+                    json!({"chat_template_kwargs": {"reasoning_effort": off}}),
+                    Some(&strict),
+                    false
+                ),
+                (
+                    json!({"chat_template_kwargs": {"enable_thinking": false}}),
+                    0
+                )
+            );
+        }
+        let error = fit_effort(br#"{"reasoning_effort":"bogus"}"#, Some(&strict), None);
         assert!(error.unwrap_err().contains("low, high, xhigh"));
     }
 
@@ -726,6 +766,9 @@ mod tests {
                 json!({"reasoning_effort": sent})
             );
         }
+        let unranked = policy(&["deep", "quick"], &[], "{{ reasoning_effort }}");
+        let body = json!({"reasoning_effort": "medium"});
+        assert_eq!(fitted(body.clone(), Some(&unranked), false), (body, 0));
         let body =
             json!({"reasoning_effort": "low", "chat_template_kwargs": {"enable_thinking": false}});
         assert_eq!(
