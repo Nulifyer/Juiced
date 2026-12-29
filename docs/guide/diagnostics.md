@@ -53,7 +53,9 @@ Aggregate counters do not establish one worker's cache use or available context.
    show the date.
 3. Read who sent it under the model: the protocol (OpenAI, Ollama, Anthropic,
    AUTOMATIC1111, MCP, Realtime, Wyoming, Console or Juiced) and the API key's
-   name. The key itself is never shown.
+   name. The key itself is never shown. A line starting with **Juiced added** or
+   **Juiced set thinking to** names what the model's
+   [recipe](settings.md#recipes) filled in.
 4. Read its status, prompt and output tokens, and speed.
 5. Use the **Duration** bar to see where the time went: queue, prompt, generate,
    and other work. Bars share one scale, so a slow request stands out.

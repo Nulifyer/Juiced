@@ -673,6 +673,10 @@ mod engines {
         );
         let image_id = image_model["model"]["id"].as_str().unwrap().to_owned();
         assert_eq!(image_id, "sd_turbo-f16-q8_0");
+        let options = server.get(&format!("models/{image_id}/options")).await;
+        assert_eq!(options["image_defaults"]["steps"], 4, "{options}");
+        assert_eq!(options["image_defaults"]["cfg_scale"], 1.0, "{options}");
+        assert_eq!(options["image_defaults"]["width"], 512, "{options}");
 
         let (status, speech_model) = server
             .post(

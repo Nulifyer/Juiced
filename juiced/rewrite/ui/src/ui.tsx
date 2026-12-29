@@ -50,9 +50,9 @@ export function HelpTip({ label, children }: { label: string; children: ReactNod
   const place = (popup: HTMLElement) => {
     const anchor = trigger.current?.getBoundingClientRect();
     if (!anchor) return;
-    const width = popup.offsetWidth, gutter = 12;
+    const width = popup.offsetWidth, height = popup.offsetHeight, gutter = 12, below = anchor.bottom + 6;
     popup.style.left = `${Math.max(gutter, Math.min(anchor.left, innerWidth - width - gutter))}px`;
-    popup.style.top = `${anchor.bottom + 6}px`;
+    popup.style.top = `${below + height + gutter <= innerHeight ? below : Math.max(gutter, anchor.top - 6 - height)}px`;
   };
   return <>
     <button ref={trigger} type="button" className="help-trigger" aria-label={`About ${label}`} popoverTarget={id}><Icon name="info" size={14} /></button>

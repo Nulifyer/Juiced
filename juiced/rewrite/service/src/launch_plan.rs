@@ -342,11 +342,14 @@ pub(crate) fn model_defaults(
     let Some((declared, shape)) = read() else {
         return ModelDefaults::default();
     };
-    let defaults =
-        crate::engines::memory::LlamaDefaults::for_model(&shape, declared.architecture.as_deref())
-            .on_gpu(crate::supervisor::runs_on_gpu(spec))
-            .with_drafter(drafter)
-            .with_tuned(spec.current_tuning());
+    let defaults = crate::engines::memory::LlamaDefaults::for_model(
+        &shape,
+        declared.architecture.as_deref(),
+        crate::supervisor::recipe_backend(spec),
+    )
+    .on_gpu(crate::supervisor::runs_on_gpu(spec))
+    .with_drafter(drafter)
+    .with_tuned(spec.current_tuning());
     let mut applied = defaults.apply(&mut arguments.to_vec());
     let mut shadowed: Vec<_> = defaults
         .entries()
@@ -398,7 +401,7 @@ pub(crate) fn plan_rows(
             &entry.flag,
             entry.value.clone(),
             entry.source.into(),
-            entry.reason.clone(),
+            entry.explanation(),
         );
     }
     if let Some(alias) = alias {
@@ -575,6 +578,7 @@ fn parser_entries(
                 value,
                 source: crate::engines::memory::DefaultSource::Family,
                 reason: "vLLM parser for this checkpoint's architecture.".into(),
+                evidence: None,
             });
         }
     }

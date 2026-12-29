@@ -2290,21 +2290,38 @@ pub(crate) async fn forward_prioritized(
         } else {
             "this model has no thinking levels"
         };
-        if let Some(filled) = manager
+        let recipe = manager.lease_recipe(&lease).await;
+        let mut filled = crate::supervisor::Filled::default();
+        let level = manager
             .request_defaults(lease.model_id())
             .thinking
-            .and_then(|level| {
+            .or_else(|| recipe.thinking.map(|thinking| thinking.level.clone()));
+        if let Some(level) = level
+            && let Some(next) = facts.as_deref().and_then(|facts| {
                 crate::model_discovery::fill_effort(
                     &body,
-                    facts.as_deref()?,
+                    facts,
                     &level,
                     operation == Operation::Responses,
                 )
             })
         {
-            body = Bytes::from(filled);
+            body = Bytes::from(next);
+            filled.thinking = Some(level);
         }
         body = fit_effort(body, policy, translated.then_some(ignored), &mut warnings)?;
+        if let Some((next, values)) =
+            recipe
+                .sampling
+                .zip(facts.as_deref())
+                .and_then(|(sampling, facts)| {
+                    crate::model_discovery::fill_sampling(&body, facts, recipe.launched, sampling)
+                })
+        {
+            body = Bytes::from(next);
+            filled.sampling = Some(values);
+        }
+        lease.observe_filled(filled);
     }
     if let Some(routed) = manager
         .prepare_session(

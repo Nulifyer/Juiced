@@ -1350,6 +1350,7 @@ impl Manager {
                 let defaults = crate::engines::memory::LlamaDefaults::for_model(
                     shape,
                     declared.architecture.as_deref(),
+                    (engine == Engine::LlamaCpp).then_some(choice.backend.as_str()),
                 )
                 .on_gpu(choice.gpu);
                 let plan = |context| {
@@ -1478,6 +1479,13 @@ impl Manager {
                 )
             })?;
         spec.companions = in_place;
+        if spec.execution_profile.adapter == crate::config::Provider::StableDiffusionCpp
+            && let Some(repo) = self.model_repository(&spec).await
+            && let Some(image) = crate::engines::recipes::image(&repo)
+        {
+            spec.execution_profile.args =
+                crate::media::apply_image_defaults(&spec.execution_profile.args, image)?;
+        }
         spec.launch_origin = crate::config::LaunchOrigin::of(&spec.execution_profile);
         {
             let config = self.config.lock().await;

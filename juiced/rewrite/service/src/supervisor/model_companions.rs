@@ -297,6 +297,18 @@ impl Manager {
 impl Manager {
     /// The attached projector, drafter and adapter, each with its size and whether the next
     /// launch uses it.
+    /// The upstream release an installed engine package came from, such as `b13741`.
+    pub(super) async fn engine_tag(&self, package: Option<&str>) -> Option<String> {
+        let package = package?;
+        let inventory = self.package_inventory().await.ok()?;
+        inventory["packages"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["id"] == package)?["provenance"]["release"]["tag"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
     pub(super) async fn companions_view(&self, id: &str) -> Value {
         let Ok(worker) = self.worker(id) else {
             return Value::Null;
@@ -312,17 +324,11 @@ impl Manager {
             template.arguments(),
             options.as_ref(),
         );
-        let build = match spec.execution_profile.runtime_package() {
-            Some(package) => self.package_inventory().await.ok().and_then(|inventory| {
-                inventory["packages"]
-                    .as_array()?
-                    .iter()
-                    .find(|entry| entry["id"] == package)?["provenance"]["release"]["tag"]
-                    .as_str()
-                    .and_then(companions::build_number)
-            }),
-            None => None,
-        };
+        let build = self
+            .engine_tag(spec.execution_profile.runtime_package())
+            .await
+            .as_deref()
+            .and_then(companions::build_number);
         let members: Vec<(String, ArtifactRole, u64)> = worker
             ._artifact
             .as_ref()

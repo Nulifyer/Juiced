@@ -914,7 +914,8 @@ html, body { height: 100%; overflow: hidden; }
 .inline-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; font-size: .8rem; }
 .inline-note .action-row { gap: 4px; }
 .defaults-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .8rem; }
-.defaults-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.defaults-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; }
+.defaults-list li > .muted { flex: none; max-width: calc(100% - 36px); }
 .defaults-list code { overflow-wrap: anywhere; }
 .launch-arguments { list-style: none; margin: 10px 0 0; padding: 0; display: grid; font-size: .8rem; }
 .launch-arguments li { display: grid; gap: 2px; padding: 6px 0; min-width: 0; }

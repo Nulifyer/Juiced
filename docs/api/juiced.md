@@ -59,6 +59,8 @@ number. Fields not listed here are operator details and may change.
 | `thinking.effort_levels` | The `reasoning_effort` levels the loaded engine reports as rendering distinctly, also on models whose `request_control` is `enable_thinking`. `null` while the model is unloaded, on other engines and on models without levels |
 | `thinking.default` | `on` or `off` from the launch settings; else `on` for `enable_thinking` (llama-server enables it unless told otherwise) and for templates that start the reply in reasoning; else `null` |
 | `thinking.default_level` | The level Juiced uses when a request doesn't choose one, or `null` when none is saved. Absent on engines that can't use one. See [set request defaults](#set-request-defaults) |
+| `thinking.recipe` | A tested thinking level for this model, as `level`, `reason` and `evidence`. It applies while `default_level` is `null`; absent when there is none |
+| `speech` | On speech-to-text models with known limits, `max_seconds` (the longest clip) and `languages` (codes it knows); absent otherwise |
 | `default_language` | On speech-to-text models that take a language, the language Juiced uses when a request names none; absent when it is detected |
 | `embedding_dimensions` | On embedding models, how many numbers a vector has, from the model file; absent when unknown |
 | `tool_calls.supported` | `true`, `false` or `null` |
@@ -94,6 +96,15 @@ curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defa
 ```
 
 A request that names a level, a thinking switch or a language keeps its own.
+
+Without a saved level, a model's [recipe](../guide/settings.md#recipes) can supply
+one. A recipe can also add sampler values to a chat or responses request that sets
+none of `temperature`, `top_p`, `top_k`, `min_p`, `typical_p`, `repeat_penalty`,
+`repetition_penalty`, `presence_penalty`, `frequency_penalty`, `mirostat` or
+`samplers`.
+`model_defaults.request_sampling` in `GET /v1/models/{model}/options` holds those
+values, and `"juiced_defaults": false` turns both off.
+
 `GET /v1/models/{model}/options` returns the saved values as `request_defaults`.
 A model that can't use a default answers `400` with
 `thinking_default_unsupported` or `language_default_unsupported`.
@@ -174,7 +185,9 @@ milliseconds), and the engine-reported `input_tokens`, `output_tokens`,
 `prompt_processed_tokens`. A chat or completion record adds `context_tokens`, the
 tokens one request could hold on the engine that served it (llama-server's slot
 `n_ctx`, or the context length a vLLM or SGLang worker was launched with), when
-Juiced knows it. Prompt-cache requests add `session_cache` with its
+Juiced knows it. `filled` lists what Juiced added because the request left it out:
+`thinking` (a level) and `sampling` (sampler values); it is absent when nothing was
+added. Prompt-cache requests add `session_cache` with its
 `path`, `slot`, and `restore_ms` when restored. `path` says what happened:
 `restored` (Juiced loaded a saved state first), `slot-hit` (the engine still
 held the start of the prompt: the same conversation, or at least 64 reused

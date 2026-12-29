@@ -1,3 +1,4 @@
+import type { Evidence } from "./modelDefaults";
 import type { Residency } from "./Residency";
 import { parseRelease, type ReleaseNotice } from "./release";
 
@@ -27,11 +28,13 @@ export type Model = {
   /** The worker binds a vision projector, so chat messages may include images. */
   vision?: boolean;
   /** `effort_levels` are the reasoning levels the loaded engine's template has. */
-  thinking?: { effort_levels?: string[] | null; supported?: boolean | null; request_control?: string | null; default?: string | null; default_level?: string | null } | null;
+  thinking?: { effort_levels?: string[] | null; supported?: boolean | null; request_control?: string | null; default?: string | null; default_level?: string | null; recipe?: { level: string; reason: string; evidence?: Evidence | null } | null } | null;
   engine?: string | null;
   context?: { per_request_tokens?: number | null } | null;
   /** Numbers in one vector of an embedding model. */
   embedding_dimensions?: number;
+  /** What a speech model takes: its longest clip and the languages it knows. */
+  speech?: { max_seconds: number; languages: string[] };
   /** The language a transcription runs with when the request names none. */
   default_language?: string;
   /** While loading, when the service started the engine process. */
@@ -58,6 +61,8 @@ export type RequestRecord = {
   /** Tokens one request could hold on the engine that served it. */
   context_tokens?: number | null;
   protocol?: string | null; key_name?: string | null; captured?: boolean;
+  /** What Juiced added because the request left it out. */
+  filled?: { thinking?: string; sampling?: Record<string, number> };
 };
 export type CacheControlMemory = { state: "accounted" | "unavailable" | "legacy"; reason: string | null; metadata_bytes: number; scratch_bytes: number; reserved_bytes: number; outstanding_bytes: number; active_operations: number; bounds?: { bootstrap_bytes: number; metadata_bytes: number; scratch_bytes: number; state_scratch_bytes: number; page_scratch_bytes: number; response_bytes: number } };
 export type RuntimeControlMemory = { state: "accounted" | "legacy"; metadata_bytes: number; binding_bytes: number; binding_count: number; scratch_bytes: number; active_operations: number; reserved_bytes: number; outstanding_bytes: number; bounds: { metadata_bytes: number; bootstrap_bytes: number; import_bytes: number; response_work_bytes: number; response_bytes: number; binding_work_bytes: number } };

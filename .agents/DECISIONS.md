@@ -16,6 +16,7 @@
 - 2026-12-29-drop-npu-rocm-hybrid: Juiced no longer offers our llama.cpp NPU and ROCm build; imported settings run on ROCm, and FastFlowLM stays the NPU engine. Evidence: user, 2026-12-29.
 - 2026-12-29-nearest-thinking-level: A `reasoning_effort` the loaded model lacks becomes its nearest level with a warning, and Anthropic and Ollama levels reach the model, so clients need no per-model setup (rejected: passing levels through unchanged, which made Qwen4 refuse `medium`). Evidence: user, 2026-12-29; `docs/api/openai.md`. Revisit when: llama-server maps levels itself.
 - 2026-12-29-linux-only: Juiced runs on Linux, directly or in its container; Windows and macOS are not built, tested or supported (rejected: fixing the 26 and 18 service tests that failed there). Replaces the native Windows and macOS packaging in the platform and rewrite plans. Evidence: user, 2026-12-29.
+- 2026-12-29-recipes-by-evidence: Measured speed settings apply only on the backend they were measured on; publisher and community values are labelled as such; per-request samplers apply only to requests that set none. Evidence: user accepted D1, D3, D5, D7 and D8, 2026-12-29; service/src/model_recipes.json.
 
 ## Open decisions
 - Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).

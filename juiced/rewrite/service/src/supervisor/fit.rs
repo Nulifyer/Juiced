@@ -27,11 +27,12 @@ const FIT_TIMEOUT: Duration = Duration::from_secs(20);
 const FIT_OUTPUT_LIMIT: usize = 64 * 1024;
 const MAX_FIT_SLOTS: u64 = 256;
 const FIT_CACHE_ENTRIES: usize = 256;
-const GPU_LIBRARIES: [&str; 4] = [
-    "libggml-vulkan",
-    "libggml-hip",
-    "libggml-cuda",
-    "libggml-metal",
+/// The library that marks each GPU backend's build, and the backend's name in the engine catalog.
+const GPU_LIBRARIES: [(&str, &str); 4] = [
+    ("libggml-vulkan", "vulkan"),
+    ("libggml-hip", "rocm"),
+    ("libggml-cuda", "cuda"),
+    ("libggml-metal", "metal"),
 ];
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -74,11 +75,15 @@ pub(super) fn with_model_defaults(
     companions: &crate::companions::Launch,
 ) -> Vec<String> {
     if spec.juiced_defaults && spec.execution_profile.native_model_id().is_none() {
-        memory::LlamaDefaults::for_model(&shape.1, shape.0.architecture.as_deref())
-            .on_gpu(runs_on_gpu(spec))
-            .with_drafter(companions.draft_kind)
-            .with_tuned(spec.current_tuning())
-            .apply(&mut args);
+        memory::LlamaDefaults::for_model(
+            &shape.1,
+            shape.0.architecture.as_deref(),
+            recipe_backend(spec),
+        )
+        .on_gpu(runs_on_gpu(spec))
+        .with_drafter(companions.draft_kind)
+        .with_tuned(spec.current_tuning())
+        .apply(&mut args);
     }
     args
 }
@@ -98,14 +103,26 @@ pub(crate) fn runs_on_gpu(spec: &ModelSpec) -> bool {
 }
 
 pub(super) fn bundle_gpu(bundle: Option<&BundleSpec>) -> Option<bool> {
-    bundle.map(|bundle| {
-        bundle.files.iter().any(|file| {
-            file.path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| GPU_LIBRARIES.iter().any(|prefix| name.starts_with(prefix)))
-        })
+    bundle.map(|bundle| gpu_backend(bundle).is_some())
+}
+
+fn gpu_backend(bundle: &BundleSpec) -> Option<&'static str> {
+    bundle.files.iter().find_map(|file| {
+        let name = file.path.file_name()?.to_str()?;
+        GPU_LIBRARIES
+            .iter()
+            .find(|(prefix, _)| name.starts_with(prefix))
+            .map(|(_, backend)| *backend)
     })
+}
+
+/// The backend whose measured recipes fit this model's engine. They were all measured on
+/// llama.cpp's own builds, so ik_llama.cpp has none.
+pub(crate) fn recipe_backend(spec: &ModelSpec) -> Option<&'static str> {
+    if spec.execution_profile.adapter != crate::config::Provider::LlamaCpp {
+        return None;
+    }
+    gpu_backend(spec.execution_profile.runtime_bundle()?)
 }
 
 fn companion_bytes(
@@ -763,10 +780,14 @@ pub(super) fn placement_plan(
         }
     }
     let companions = companion_launch(spec, worker, template.arguments(), options.as_ref());
-    let defaults = memory::LlamaDefaults::for_model(&read.1, read.0.architecture.as_deref())
-        .on_gpu(runs_on_gpu(spec))
-        .with_drafter(companions.draft_kind)
-        .with_tuned(spec.current_tuning());
+    let defaults = memory::LlamaDefaults::for_model(
+        &read.1,
+        read.0.architecture.as_deref(),
+        recipe_backend(spec),
+    )
+    .on_gpu(runs_on_gpu(spec))
+    .with_drafter(companions.draft_kind)
+    .with_tuned(spec.current_tuning());
     for entry in defaults.entries() {
         let flag = entry.flag.as_str();
         if PLACEMENT_FLAGS_BUT_OVERRIDES.contains(&flag) {
@@ -1437,12 +1458,17 @@ fn defaults_view(
     planned: &[String],
     (declared, shape): &(DeclaredContext, ModelShape),
     companions: &crate::companions::Launch,
+    build: Option<&str>,
 ) -> Value {
     let native = spec.execution_profile.native_model_id().is_some();
-    let defaults = memory::LlamaDefaults::for_model(shape, declared.architecture.as_deref())
-        .on_gpu(runs_on_gpu(spec))
-        .with_drafter(companions.draft_kind)
-        .with_tuned(spec.current_tuning());
+    let defaults = memory::LlamaDefaults::for_model(
+        shape,
+        declared.architecture.as_deref(),
+        recipe_backend(spec),
+    )
+    .on_gpu(runs_on_gpu(spec))
+    .with_drafter(companions.draft_kind)
+    .with_tuned(spec.current_tuning());
     let mut seen: Vec<String> = Vec::new();
     let entries: Vec<Value> = defaults
         .entries()
@@ -1458,7 +1484,7 @@ fn defaults_view(
                 "off"
             };
             seen.push(entry.flag.clone());
-            json!({"flag": entry.flag, "value": entry.value, "source": entry.source, "reason": entry.reason, "state": state})
+            json!({"flag": entry.flag, "value": entry.value, "source": entry.source, "reason": entry.reason, "evidence": entry.evidence, "state": state})
         })
         .collect();
     let value =
@@ -1480,12 +1506,38 @@ fn defaults_view(
         }
     };
     let sampling = shape.sampling;
+    use crate::engines::recipes;
+    let names = memory::recipe_names(shape, declared.architecture.as_deref());
+    let request_sampling = recipes::sampling(names)
+        .filter(|_| spec.operations.contains(&crate::config::Operation::Chat))
+        .map(|recipe| {
+            let mut view = json!(recipe);
+            view["state"] = json!(if memory::sets_sampler(saved) {
+                "overridden"
+            } else if spec.juiced_defaults && !native {
+                "applied"
+            } else {
+                "off"
+            });
+            view
+        });
+    let speeds = recipes::speeds(names);
+    let elsewhere: Vec<&str> = match recipes::speed(names, recipe_backend(spec)) {
+        Some(_) => Vec::new(),
+        None => speeds
+            .iter()
+            .flat_map(|speed| speed.backends.iter().map(String::as_str))
+            .collect(),
+    };
     json!({
         "available": !native,
         "enabled": spec.juiced_defaults && !native,
         "tuned_trial": spec.tuned.as_ref().is_some_and(|tuned| tuned.measurements["trial"] == true),
         "tuned_stale": spec.tuned.as_ref().is_some_and(|tuned| tuned.runtime_package.as_deref() != spec.execution_profile.runtime_package()),
         "entries": entries,
+        "engine_build": build,
+        "request_sampling": request_sampling,
+        "speed_measured_on": elsewhere,
         "sampler": {
             "temperature": from(&["--temp", "--temperature"], sampling.temperature.map(Value::from)),
             "top_k": from(&["--top-k"], sampling.top_k.map(Value::from)),
@@ -1645,8 +1697,18 @@ impl Manager {
             }
             None => ((None, None), None),
         };
+        let build = self
+            .engine_tag(spec.execution_profile.runtime_package())
+            .await;
         let defaults = shape.as_ref().map_or(Value::Null, |read| {
-            defaults_view(spec, template.arguments(), &planned, read, &companions)
+            defaults_view(
+                spec,
+                template.arguments(),
+                &planned,
+                read,
+                &companions,
+                build.as_deref(),
+            )
         });
         let mut fields = settings_fields(
             &saved,

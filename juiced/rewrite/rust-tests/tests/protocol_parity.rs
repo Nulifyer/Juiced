@@ -732,3 +732,87 @@ async fn a_saved_thinking_level_applies_when_a_request_names_none_and_needs_no_r
     let body = sent("/v1/chat/completions", chat).await;
     assert!(body.get("reasoning_effort").is_none());
 }
+
+#[tokio::test]
+async fn a_recipe_fills_thinking_and_sampler_values_and_the_history_says_so() {
+    let mut path = PathBuf::new();
+    let server = Server::configured(true, |config| {
+        path = PathBuf::from(config["models"][0]["args"][5].as_str().unwrap())
+            .with_file_name("bodies.jsonl");
+        let mut tuned = config["models"][0].clone();
+        tuned["provider"] = json!("llama-cpp");
+        tuned["options"] = json!({"parallel_slots": 2, "context_tokens": 512});
+        tuned["args"].as_array_mut().unwrap().extend([
+            json!("--capture-bodies"),
+            json!(path),
+            json!("--strict-effort"),
+        ]);
+        let directory = path.parent().unwrap().to_owned();
+        let model = |id: &str, architecture: &'static str, extra: &[&str]| {
+            let file = directory.join(format!("{id}.gguf"));
+            let entries = [(
+                "general.architecture",
+                support::gguf::Entry::Text(architecture),
+            )];
+            std::fs::write(&file, support::gguf::build(&entries)).unwrap();
+            let mut model = tuned.clone();
+            model["id"] = json!(id);
+            model["model_file"] = json!(file);
+            model["args"]
+                .as_array_mut()
+                .unwrap()
+                .extend(extra.iter().map(|flag| json!(flag)));
+            model
+        };
+        config["models"] = json!([
+            model("fixture.one", "qwen35", &[]),
+            model("saved", "qwen35", &["--temp", "0.2"]),
+            model("glimmer", "muse-glimmer", &[]),
+        ]);
+    })
+    .await;
+    let sent = async |body: Value| {
+        let response = post(&server, "/v1/chat/completions", body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.bytes().await.unwrap();
+        take_bodies(&path).remove(0)
+    };
+    let chat = |model: &str, extra: Value| {
+        let mut body = json!({"model": model, "messages": [{"role":"user","content":"hi"}]});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let off = json!({"chat_template_kwargs": {"enable_thinking": false}});
+
+    let body = sent(chat("fixture.one", json!({}))).await;
+    assert!(body.get("temperature").is_none(), "{body}");
+    let body = sent(chat("fixture.one", off.clone())).await;
+    assert_eq!(body["temperature"], 0.7);
+    assert_eq!(body["presence_penalty"], 1.5);
+    let filled = || async { server.get("juiced/requests").await["data"][0]["filled"].clone() };
+    server
+        .wait_for(async || filled().await["sampling"]["top_p"] == 0.8)
+        .await;
+    let mut own = off.clone();
+    own["temperature"] = json!(0);
+    let body = sent(chat("fixture.one", own)).await;
+    assert_eq!(body["temperature"], 0);
+    assert!(body.get("presence_penalty").is_none(), "{body}");
+    let body = sent(chat("saved", off)).await;
+    assert!(body.get("temperature").is_none(), "{body}");
+
+    let body = sent(chat("glimmer", json!({}))).await;
+    assert_eq!(body["reasoning_effort"], "low");
+    server
+        .wait_for(async || filled().await["thinking"] == "low")
+        .await;
+    let view = server.model("glimmer").await["thinking"].clone();
+    assert_eq!(view["default_level"], Value::Null);
+    assert_eq!(view["recipe"]["level"], "low");
+    assert_eq!(view["recipe"]["evidence"]["kind"], "measured");
+    let sampling =
+        server.get("models/saved/options").await["model_defaults"]["request_sampling"].clone();
+    assert_eq!(sampling["state"], "overridden");
+}

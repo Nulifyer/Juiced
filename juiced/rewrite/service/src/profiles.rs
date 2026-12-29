@@ -1338,6 +1338,8 @@ pub fn read_gguf<R: Read + Seek>(reader: &mut R) -> Result<DeclaredContext, Erro
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GgufSummary {
     pub architecture: Option<String>,
+    /// `general.basename`, or `general.name` when the file has none.
+    pub basename: Option<String>,
     /// `general.size_label`, such as `8B` or `30B-A3B`.
     pub size_label: Option<String>,
     pub training_context_tokens: Option<u64>,
@@ -1374,11 +1376,20 @@ pub fn read_gguf_summary<R: Read + Seek>(reader: &mut R) -> Result<GgufSummary, 
     }
     let mut summary = GgufSummary::default();
     let mut sizes = Vec::new();
+    let mut general_name = None;
     for _ in 0..entries {
         let key = input.string(1024)?;
         let kind = input.u32()?;
         if key == "general.architecture" && kind == 8 {
             summary.architecture = Some(input.string(128)?);
+        } else if key == "general.basename" && kind == 8 {
+            summary.basename = input
+                .lenient_string(256)?
+                .filter(|name| !name.trim().is_empty());
+        } else if key == "general.name" && kind == 8 {
+            general_name = input
+                .lenient_string(256)?
+                .filter(|name| !name.trim().is_empty());
         } else if key == "general.size_label" && kind == 8 {
             summary.size_label = Some(input.string(128)?);
         } else if key == "tokenizer.chat_template" && kind == 8 {
@@ -1405,6 +1416,7 @@ pub fn read_gguf_summary<R: Read + Seek>(reader: &mut R) -> Result<GgufSummary, 
             .find(|(key, _)| *key == target)
             .and_then(|(_, value)| *value)
     };
+    summary.basename = summary.basename.or(general_name);
     summary.training_context_tokens = size("context_length");
     summary.embedding_length = size("embedding_length_out").or_else(|| size("embedding_length"));
     Ok(summary)

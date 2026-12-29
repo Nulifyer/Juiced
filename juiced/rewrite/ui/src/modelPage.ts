@@ -16,9 +16,11 @@ export function languageName(code: string): string {
 
 /** Languages whisper models take, by the codes they use. */
 const whisperCodes = "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo yue zh".split(" ");
-export function languageChoices(saved: string | null): [string, string][] {
-  return [...new Set([...whisperCodes, ...(saved ? [saved] : [])])].map((code): [string, string] => [code, languageName(code)]).sort((left, right) => left[1].localeCompare(right[1]));
+export function languageChoices(saved: string | null, known: string[] = whisperCodes): [string, string][] {
+  return [...new Set([...known, ...(saved ? [saved] : [])])].map((code): [string, string] => [code, languageName(code)]).sort((left, right) => left[1].localeCompare(right[1]));
 }
+
+const levelName = (level: string) => level === "none" ? "Off" : effortName(level);
 
 export type ThinkingChoices = { value: string; choices: [string, string][]; note: string | null };
 
@@ -30,11 +32,12 @@ export function thinkingChoices(model: Model): ThinkingChoices | null {
   const levels = effortLevels(model);
   const known = levels.length > 0 || typeof thinking.request_control === "string";
   if (!known && !saved) return null;
+  const tested = thinking.recipe ? levelName(thinking.recipe.level) : null;
   const listed = [...(known ? ["none"] : []), ...levels];
   if (saved && !listed.includes(saved)) listed.push(saved);
   return {
     value: saved ?? "",
-    choices: [["", thinking.default === "off" ? "Model default (off)" : "Model default"], ...listed.map((level): [string, string] => [level, level === "none" ? "Off" : effortName(level)])],
+    choices: [["", tested ? `Tested default (${tested})` : thinking.default === "off" ? "Model default (off)" : "Model default"], ...listed.map((level): [string, string] => [level, levelName(level)])],
     note: model.loaded ? null : "Load the model to see all its levels.",
   };
 }
@@ -48,14 +51,14 @@ export function readyLine(model: Model): string | null {
   switch (type) {
     case "chat": {
       const setup = [context ? `${tokenCount(context)} context per request` : null, plural(model.max_inflight, "request") + " at once"].filter(Boolean).join(", ");
-      const level = model.thinking?.default_level;
+      const level = model.thinking?.default_level ?? model.thinking?.recipe?.level;
       const thinking = level === "none" || (!level && model.thinking?.supported === true && model.thinking.default === "off") ? " Thinking is off by default." : level ? ` Thinks at ${effortName(level)} by default.` : model.thinking?.supported === true ? " Thinks before it answers." : "";
       return `Chat${model.vision ? " with images" : ""}. ${setup}.${thinking}`;
     }
     case "embeddings": return `Turns text into vectors${model.embedding_dimensions ? ` of ${model.embedding_dimensions.toLocaleString()} numbers` : ""}.${context ? ` Reads up to ${tokenCount(context)} tokens per text.` : ""}`;
     case "rerank": return `Sorts documents by how well they answer a query.${context ? ` Reads up to ${tokenCount(context)} tokens per query and document.` : ""}`;
     case "classify": return "Scores a text against the model's labels.";
-    case "transcription": return `Speech to text.${model.default_language ? ` Expects ${languageName(model.default_language)} unless a request names another language.` : ""}`;
+    case "transcription": return `Speech to text${model.speech ? ` in ${plural(model.speech.languages.length, "language")}. Clips can be up to ${model.speech.max_seconds} seconds long.` : "."}${model.default_language ? ` Expects ${languageName(model.default_language)} unless a request names another language.` : ""}`;
     case "speech": return "Text to speech.";
     case "images": return "Makes images from a prompt.";
     case "audio": return "Makes music or sound from a prompt.";

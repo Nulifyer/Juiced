@@ -1,4 +1,6 @@
+import { effortName } from "./api";
 import type { RequestRecord } from "./domain";
+import { samplerText } from "./modelDefaults";
 
 export type Timing = { queue: number; prompt: number; generate: number; other: number; total: number };
 export type ModelPerformance = {
@@ -132,6 +134,13 @@ export function contextSummary(context: ResponseContext | null | undefined): str
 export function recordContext(record: RequestRecord): string | null {
   const used = record.input_tokens != null ? record.input_tokens + (record.output_tokens ?? 0) : null;
   return contextFill(used, record.context_tokens);
+}
+
+/** What Juiced added to a request that left it out. */
+export function filledNote(record: RequestRecord): string | null {
+  const { thinking, sampling } = record.filled ?? {};
+  const parts = [thinking ? thinking === "none" ? "turned thinking off" : `set thinking to ${effortName(thinking)}` : null, sampling ? `added ${samplerText(sampling)}` : null].filter(Boolean);
+  return parts.length ? `Juiced ${parts.join(" and ")}` : null;
 }
 
 const protocolNames: Record<string, string> = { openai: "OpenAI", ollama: "Ollama", anthropic: "Anthropic", automatic1111: "AUTOMATIC1111", mcp: "MCP", realtime: "Realtime", wyoming: "Wyoming", console: "Console", internal: "Juiced", native: "Juiced API" };

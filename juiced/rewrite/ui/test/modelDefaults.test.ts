@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appliedKey, changedSince, parseModelDefaults } from "../src/modelDefaults";
+import { appliedKey, changedSince, elsewhereNote, entryLabel, evidenceNote, noThinkingTemperature, parseModelDefaults, samplerText } from "../src/modelDefaults";
 import { fallback } from "../src/modelSettings";
 
 const view = {
@@ -55,4 +55,24 @@ test("a tune view reads running progress and a finished result", () => {
   const rejected = parseTune({ state: "done", result: { measurements: { candidates: [{ label: "flash attention on", speed: {}, wrong: ["code rewrite", 3] }] } } });
   expect(rejected.candidates[0]!.wrong).toEqual(["code rewrite"]);
   expect(parseTune({ state: "weird" }).state).toBe("idle");
+});
+
+test("a recipe says what it rests on and which build it was measured on", () => {
+  const measured = { kind: "measured", host: "Radeon 890M", build: "b13032" } as const;
+  expect(entryLabel({ source: "recipe", evidence: { kind: "publisher" } })).toBe("Model card");
+  expect(entryLabel({ source: "recipe", evidence: measured })).toBe("Tested recipe");
+  expect(entryLabel({ source: "family", evidence: null })).toBe("Model family");
+  expect(evidenceNote(measured, "b13800")).toBe("Measured on a Radeon 890M, engine build b13032. This machine runs engine build b13800, so results may differ.");
+  expect(evidenceNote(measured, "b13032")).toBe("Measured on a Radeon 890M, engine build b13032.");
+});
+
+test("request sampler values and speed settings measured elsewhere are explained", () => {
+  const defaults = parseModelDefaults({ ...view, speed_measured_on: ["rocm"], request_sampling: { state: "applied", reason: "Why.", evidence: { kind: "publisher" }, no_thinking: { temperature: 0.7, presence_penalty: 1.5, odd: "x" } } })!;
+  expect(defaults.requestSampling?.thinking).toBeNull();
+  expect(samplerText(defaults.requestSampling!.no_thinking!)).toBe("temperature 0.7, presence penalty 1.5");
+  expect(elsewhereNote(defaults)).toContain("llama.cpp with ROCm");
+  expect(noThinkingTemperature(defaults)).toBe("With thinking off, requests use 0.7, from the model card.");
+  expect(noThinkingTemperature({ ...defaults, requestSampling: { ...defaults.requestSampling!, state: "overridden" } })).toBeNull();
+  expect(elsewhereNote({ ...defaults, enabled: false })).toBeNull();
+  expect(elsewhereNote(parseModelDefaults(view)!)).toBeNull();
 });

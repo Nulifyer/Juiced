@@ -8,6 +8,7 @@ mod llm_engine_tests;
 mod media_engine_tests;
 pub mod memory;
 pub mod models;
+pub mod recipes;
 #[cfg(test)]
 mod rocm_runtime_tests;
 #[cfg(test)]

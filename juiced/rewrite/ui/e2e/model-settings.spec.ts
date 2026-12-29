@@ -290,6 +290,43 @@ test("a saved thinking level is offered where the model has levels", async ({ pa
   }
 });
 
+test("a recipe names its evidence, its request values and settings measured elsewhere", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.recipe-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", options: { context_tokens: 1024 }, command: fixture.command, args: [...fixture.args, "--ctx-size", "1024"] });
+  await page.route("**/v1/juiced/catalog", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "reasoning_effort", default: null, effort_levels: ["low", "xhigh"], default_level: null, recipe: { level: "low", reason: "Low finished sooner." } };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route(`**/v1/models/${encodeURIComponent(id)}/options`, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.model_defaults = { available: true, enabled: true, tuned_stale: false, tuned_trial: false, sampler: {}, engine_build: "b13800", speed_measured_on: ["rocm"],
+      entries: [{ flag: "--load-mode", value: "mmap", source: "recipe", reason: "Loads sooner.", state: "applied", evidence: { kind: "measured", host: "Radeon 890M", build: "b13032" } }],
+      request_sampling: { state: "applied", reason: "Qwen advises it.", evidence: { kind: "publisher" }, no_thinking: { temperature: 0.7, presence_penalty: 1.5 } } };
+    await route.fulfill({ response, json });
+  });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    await expect(inspector.getByLabel("Thinking", { exact: true }).locator("option:checked")).toHaveText("Tested default (Low)");
+    await expect(inspector.locator(".juiced-defaults")).toContainText("llama.cpp with ROCm");
+    await expect(inspector.locator("#profile-temperature-note")).toContainText("With thinking off, requests use 0.7, from the model card.");
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
+    const list = inspector.locator(".defaults-list");
+    await expect(list).toContainText("Without thinking: temperature 0.7, presence penalty 1.5");
+    await expect(list).toContainText("Model card");
+    await noHorizontalOverflow(page, "Recipe settings");
+  } finally {
+    await service.remove(id);
+  }
+});
+
 test("Image input is one switch among the chat settings and saves by itself", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();

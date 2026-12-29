@@ -40,3 +40,17 @@ test("saved settings that only Advanced shows are named", () => {
   const draft = { context: "", threads: "8", gpu: "0", slots: "" };
   expect(hiddenSettings({ ...tunedDraft({}, []), temperature: "0.5", top_k: "20", cache_type_k: "q8_0", cache_type_v: "q8_0" }, draft, true)).toEqual(["CPU only", "threads", "Top K", "KV cache"]);
 });
+
+test("a tested thinking level is the default until the model has its own", () => {
+  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "xhigh"], recipe: { level: "low", reason: "Faster." } };
+  const tested = model({ thinking: thinking as unknown as Model["thinking"] });
+  expect(thinkingChoices(tested)?.choices[0]).toEqual(["", "Tested default (Low)"]);
+  expect(readyLine(tested)).toContain("Thinks at Low by default.");
+  expect(readyLine(model({ thinking: { ...thinking, default_level: "xhigh" } as unknown as Model["thinking"] }))).not.toContain("at Low");
+});
+
+test("a speech model says its longest clip and offers only its languages", () => {
+  const speech = model({ operations: ["audio/transcriptions"], speech: { max_seconds: 35, languages: ["en", "de"] } });
+  expect(readyLine(speech)).toBe("Speech to text in 2 languages. Clips can be up to 35 seconds long.");
+  expect(languageChoices(null, speech.speech!.languages).map(([code]) => code)).toEqual(["en", "de"]);
+});

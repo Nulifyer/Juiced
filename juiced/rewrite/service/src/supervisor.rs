@@ -57,7 +57,7 @@ pub use model_removal::{ModelRemoval, RemovalPreview, RemovalRequest};
 pub use storage::Reclaim;
 mod fit;
 pub use fit::FitQuery;
-pub(crate) use fit::runs_on_gpu;
+pub(crate) use fit::{recipe_backend, runs_on_gpu};
 mod flm;
 mod launch;
 pub use flm::{FlmModelAdd, FlmPull};
@@ -1546,6 +1546,23 @@ pub struct RequestRecord {
     pub usage: crate::engine_usage::Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_cache: Option<SessionRecord>,
+    /// What Juiced added because the request left it out.
+    #[serde(skip_serializing_if = "Filled::is_empty")]
+    pub filled: Filled,
+}
+
+#[derive(Clone, Default, Serialize)]
+pub struct Filled {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sampling: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl Filled {
+    fn is_empty(&self) -> bool {
+        self.thinking.is_none() && self.sampling.is_none()
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1717,6 +1734,11 @@ impl RequestLease {
         if let Some(record) = self.record.as_mut() {
             record.outcome = outcome;
             record.status = status;
+        }
+    }
+    pub fn observe_filled(&mut self, filled: Filled) {
+        if let Some(record) = self.record.as_mut() {
+            record.filled = filled;
         }
     }
     pub fn observe_usage(&mut self, usage: crate::engine_usage::Observation) {
@@ -5110,6 +5132,7 @@ impl Manager {
                     key_name: origin.and_then(|origin| origin.key),
                     usage: Default::default(),
                     session_cache: None,
+                    filled: Filled::default(),
                 }),
             },
         ))

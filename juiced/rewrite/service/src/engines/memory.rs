@@ -1,6 +1,7 @@
 //! llama.cpp memory accounting that mirrors the layout the pinned builds allocate, so
 //! reservations and the fit preview agree with `llama-fit-params`.
 
+use super::recipes;
 use crate::profiles::ModelShape;
 use serde::Serialize;
 
@@ -862,24 +863,6 @@ pub fn parse_fit_placement(output: &str) -> Option<FitPlacement> {
     (context && layers).then_some(placement)
 }
 
-/// Sampler and template defaults native Juiced applies per GGUF architecture
-/// (`architecture_defaults.json` `llamacpp_args`).
-pub fn architecture_arguments(architecture: Option<&str>) -> Vec<String> {
-    static DEFAULTS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    let defaults = DEFAULTS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../resources/architecture_defaults.json"))
-            .unwrap_or_default()
-    });
-    let Some(text) = architecture
-        .and_then(|name| defaults.get(name))
-        .and_then(|entry| entry.get("llamacpp_args"))
-        .and_then(serde_json::Value::as_str)
-    else {
-        return Vec::new();
-    };
-    split_arguments(text)
-}
-
 fn split_arguments(text: &str) -> Vec<String> {
     let mut arguments = Vec::new();
     let mut current = String::new();
@@ -966,6 +949,10 @@ const SAMPLER_FLAGS: &[&str] = &[
     "--frequency-penalty",
 ];
 
+pub fn sets_sampler(arguments: &[String]) -> bool {
+    SAMPLER_FLAGS.iter().any(|flag| has_flag(arguments, flag))
+}
+
 /// One family default can cover differently tuned checkpoints (`qwen3next` is Instruct,
 /// Thinking and Coder-Next), so the publisher's own sampler wins over all of it.
 fn without_samplers(arguments: Vec<String>) -> Vec<String> {
@@ -1003,7 +990,7 @@ pub enum DefaultSource {
     ModelFile,
     /// A companion file chosen from the model's repository, such as a drafter.
     Repo,
-    /// A curated, measured recipe for this model.
+    /// A curated recipe for this model.
     Recipe,
     /// What Tune measured as faster for this model on this host.
     Tuned,
@@ -1016,32 +1003,30 @@ pub struct DefaultEntry {
     pub value: Option<String>,
     pub source: DefaultSource,
     pub reason: String,
+    /// What a recipe's value rests on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<&'static recipes::Evidence>,
 }
 
-#[derive(serde::Deserialize)]
-struct RecipeFile {
-    schema_version: u32,
-    recipes: Vec<RecipeEntry>,
-}
-
-#[derive(Clone, serde::Deserialize)]
-struct RecipeEntry {
-    basename: Option<String>,
-    /// For models whose publishers name their files differently or not at all.
-    architecture: Option<String>,
-    arguments: Vec<String>,
-    reason: String,
-}
-
-fn recipes() -> &'static [RecipeEntry] {
-    static RECIPES: std::sync::OnceLock<Vec<RecipeEntry>> = std::sync::OnceLock::new();
-    RECIPES.get_or_init(|| {
-        serde_json::from_str::<RecipeFile>(include_str!("../model_recipes.json"))
-            .ok()
-            .filter(|file| file.schema_version == 1)
-            .map(|file| file.recipes)
-            .unwrap_or_default()
-    })
+impl DefaultEntry {
+    /// The reason, with what a recipe's value was measured on.
+    pub fn explanation(&self) -> String {
+        let measured = self
+            .evidence
+            .filter(|evidence| evidence.kind == recipes::EvidenceKind::Measured)
+            .map(|evidence| {
+                [&evidence.host, &evidence.build, &evidence.quant]
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
+        match measured {
+            Some(measured) => format!("{} Measured on {measured}.", self.reason),
+            None => self.reason.clone(),
+        }
+    }
 }
 
 /// Splits a flat argument list into flag/value pairs; a value is the next token unless it is
@@ -1061,6 +1046,33 @@ fn pairs(arguments: &[String]) -> Vec<(String, Option<String>)> {
     found
 }
 
+pub fn recipe_names<'a>(
+    shape: &'a ModelShape,
+    architecture: Option<&'a str>,
+) -> recipes::Names<'a> {
+    recipes::Names {
+        basename: shape.basename.as_deref(),
+        architecture,
+    }
+}
+
+fn recipe_entries(
+    launch: &[String],
+    reason: &str,
+    evidence: &'static recipes::Evidence,
+) -> Vec<DefaultEntry> {
+    pairs(launch)
+        .into_iter()
+        .map(|(flag, value)| DefaultEntry {
+            flag,
+            value,
+            source: DefaultSource::Recipe,
+            reason: reason.to_owned(),
+            evidence: Some(evidence),
+        })
+        .collect()
+}
+
 /// Measured on a Radeon 890M with 5 busy slots: prompts read 11% faster than at llama.cpp's 512,
 /// and other requests paused no longer, because the logical batch (2048) bounds each step.
 pub(crate) const GPU_UBATCH: u32 = 2048;
@@ -1072,54 +1084,49 @@ pub struct LlamaDefaults {
     /// The kind of the attached drafter Juiced binds; it sets `--spec-type` over a recipe's.
     pub drafter: Option<crate::library::quant::DraftKind>,
     pub architecture: Vec<String>,
-    pub recipe: Vec<String>,
-    recipe_reason: String,
+    pub recipe: Vec<DefaultEntry>,
     pub tuned: Vec<String>,
     pub gpu: bool,
 }
 
 impl LlamaDefaults {
-    pub fn for_model(shape: &ModelShape, architecture: Option<&str>) -> Self {
-        if shape.pooled().is_some() {
-            return Self {
-                mtp: false,
-                drafter: None,
-                architecture: Vec::new(),
-                recipe: Vec::new(),
-                recipe_reason: String::new(),
-                tuned: Vec::new(),
-                gpu: false,
-            };
-        }
-        let mut family = architecture_arguments(architecture);
-        if shape.publisher_sampling {
-            family = without_samplers(family);
-        }
-        let matching = |wanted: Option<&str>, key: fn(&RecipeEntry) -> Option<&str>| {
-            let wanted = wanted?.trim();
-            recipes()
-                .iter()
-                .find(|recipe| key(recipe).is_some_and(|key| key.eq_ignore_ascii_case(wanted)))
-        };
-        let recipe = matching(shape.basename.as_deref(), |recipe| {
-            recipe.basename.as_deref()
-        })
-        .or_else(|| matching(architecture, |recipe| recipe.architecture.as_deref()));
-        let speculative_recipe =
-            recipe.is_some_and(|recipe| has_flag(&recipe.arguments, "--spec-type"));
-        Self {
-            mtp: has_mtp_head(shape) && !speculative_recipe,
+    /// `backend` is the llama.cpp backend the model runs on; measured speed settings apply only
+    /// on the one they were measured on.
+    pub fn for_model(
+        shape: &ModelShape,
+        architecture: Option<&str>,
+        backend: Option<&str>,
+    ) -> Self {
+        let mut defaults = Self {
+            mtp: false,
             drafter: None,
-            architecture: family,
-            recipe: recipe
-                .map(|recipe| recipe.arguments.clone())
-                .unwrap_or_default(),
-            recipe_reason: recipe
-                .map(|recipe| recipe.reason.clone())
-                .unwrap_or_default(),
+            architecture: Vec::new(),
+            recipe: Vec::new(),
             tuned: Vec::new(),
             gpu: false,
+        };
+        if shape.pooled().is_some() {
+            return defaults;
         }
+        defaults.architecture = recipes::family(architecture).to_vec();
+        if shape.publisher_sampling {
+            defaults.architecture = without_samplers(defaults.architecture);
+        }
+        let names = recipe_names(shape, architecture);
+        if let Some(speed) = recipes::speed(names, backend) {
+            defaults.recipe = recipe_entries(&speed.launch, &speed.reason, &speed.evidence);
+        }
+        defaults.mtp = has_mtp_head(shape)
+            && !defaults
+                .recipe
+                .iter()
+                .any(|entry| entry.flag == "--spec-type");
+        if let Some(load) = recipes::load(names) {
+            defaults
+                .recipe
+                .extend(recipe_entries(&load.launch, &load.reason, &load.evidence));
+        }
+        defaults
     }
 
     /// Whether the engine build runs on a GPU, where a larger prompt batch pays off.
@@ -1145,16 +1152,12 @@ impl LlamaDefaults {
         };
         self.mtp = false;
         self.drafter = Some(kind);
-        let recipe_kind = pairs(&self.recipe)
-            .into_iter()
-            .find(|(flag, _)| flag == "--spec-type")
-            .and_then(|(_, value)| value);
-        if recipe_kind.is_some_and(|value| value != kind.spec_type()) {
-            self.recipe = pairs(&self.recipe)
-                .into_iter()
-                .filter(|(flag, _)| !flag.starts_with("--spec-"))
-                .flat_map(|(flag, value)| std::iter::once(flag).chain(value))
-                .collect();
+        let other_kind = self.recipe.iter().any(|entry| {
+            entry.flag == "--spec-type" && entry.value.as_deref() != Some(kind.spec_type())
+        });
+        if other_kind {
+            self.recipe
+                .retain(|entry| !entry.flag.starts_with("--spec-"));
         }
         self
     }
@@ -1169,6 +1172,7 @@ impl LlamaDefaults {
                 value,
                 source: DefaultSource::Tuned,
                 reason: "Tune measured this as faster for this model on this machine.".into(),
+                evidence: None,
             })
             .collect();
         if let Some(kind) = self.drafter {
@@ -1177,18 +1181,10 @@ impl LlamaDefaults {
                 value: Some(kind.spec_type().into()),
                 source: DefaultSource::Repo,
                 reason: "The attached drafter drafts tokens the model then checks, which speeds up decoding.".into(),
+                evidence: None,
             });
         }
-        entries.extend(
-            pairs(&self.recipe)
-                .into_iter()
-                .map(|(flag, value)| DefaultEntry {
-                    flag,
-                    value,
-                    source: DefaultSource::Recipe,
-                    reason: self.recipe_reason.clone(),
-                }),
-        );
+        entries.extend(self.recipe.iter().cloned());
         if self.mtp {
             entries.push(DefaultEntry {
                 flag: "--spec-type".into(),
@@ -1196,6 +1192,7 @@ impl LlamaDefaults {
                 source: DefaultSource::ModelFile,
                 reason: "The model file has an MTP head; drafting with it speeds up decoding."
                     .into(),
+                evidence: None,
             });
         }
         entries.push(DefaultEntry {
@@ -1203,6 +1200,7 @@ impl LlamaDefaults {
             value: None,
             source: DefaultSource::Juiced,
             reason: "Reports engine counters such as speculative-decoding acceptance.".into(),
+            evidence: None,
         });
         if self.gpu {
             entries.push(DefaultEntry {
@@ -1210,6 +1208,7 @@ impl LlamaDefaults {
                 value: Some(GPU_UBATCH.to_string()),
                 source: DefaultSource::Juiced,
                 reason: "Reads the prompt in larger steps, which is faster on a GPU, without longer pauses for other requests.".into(),
+                evidence: None,
             });
         }
         entries.extend(
@@ -1220,6 +1219,7 @@ impl LlamaDefaults {
                     value,
                     source: DefaultSource::Family,
                     reason: "Native Juiced's default for this model family.".into(),
+                    evidence: None,
                 }),
         );
         entries

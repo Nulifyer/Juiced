@@ -21,6 +21,7 @@ const FILE_CACHE_ENTRIES: usize = 512;
 #[derive(Clone, Debug, Default)]
 struct FileFacts {
     architecture: Option<String>,
+    basename: Option<String>,
     size_label: Option<String>,
     trained: Option<u64>,
     embedding: Option<u64>,
@@ -41,6 +42,57 @@ fn engine_cache() -> &'static Mutex<HashMap<String, EngineEntry>> {
     CACHE.get_or_init(Mutex::default)
 }
 
+fn cached_file_facts(path: &Path) -> Option<Arc<FileFacts>> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let key = (path.to_owned(), metadata.len(), metadata.modified().ok());
+    file_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        .cloned()
+}
+
+/// The parts of a recipe that apply per request, without those the operator chose at launch.
+#[derive(Default)]
+pub(crate) struct RequestRecipe {
+    pub thinking: Option<&'static crate::engines::recipes::Thinking>,
+    pub sampling: Option<&'static crate::engines::recipes::Sampling>,
+    /// The thinking switch in the saved launch arguments.
+    pub launched: Option<&'static str>,
+}
+
+impl RequestRecipe {
+    fn read(spec: &crate::config::ModelSpec, file: &FileFacts) -> Self {
+        use crate::engines::recipes;
+        let profile = &spec.execution_profile;
+        if !spec.juiced_defaults
+            || profile.native_model_id().is_some()
+            || !spec.operations.contains(&Operation::Chat)
+        {
+            return Self::default();
+        }
+        let Ok((template, _)) = profile.resolved_arguments() else {
+            return Self::default();
+        };
+        let saved = template.arguments();
+        let names = recipes::Names {
+            basename: file.basename.as_deref(),
+            architecture: file.architecture.as_deref(),
+        };
+        let launched = LaunchFacts::read(saved).thinking;
+        let levelled = launched.is_some()
+            || saved
+                .iter()
+                .any(|argument| argument.contains("reasoning_effort"));
+        Self {
+            thinking: recipes::thinking(names).filter(|_| !levelled),
+            sampling: recipes::sampling(names)
+                .filter(|_| !crate::engines::memory::sets_sampler(saved)),
+            launched,
+        }
+    }
+}
+
 fn read_file_facts(path: &Path) -> Option<Arc<FileFacts>> {
     let metadata = std::fs::metadata(path).ok()?;
     let key = (path.to_owned(), metadata.len(), metadata.modified().ok());
@@ -55,6 +107,7 @@ fn read_file_facts(path: &Path) -> Option<Arc<FileFacts>> {
     let summary = crate::profiles::read_gguf_summary(&mut file).ok()?;
     let facts = Arc::new(FileFacts {
         architecture: summary.architecture,
+        basename: summary.basename,
         size_label: summary.size_label,
         trained: summary.training_context_tokens,
         embedding: summary.embedding_length,
@@ -288,6 +341,25 @@ impl Manager {
             .await
     }
 
+    /// What the model's recipe adds to one of this lease's chat requests.
+    pub(crate) async fn lease_recipe(&self, lease: &super::RequestLease) -> RequestRecipe {
+        let spec = &lease.worker.spec;
+        if !spec.execution_profile.adapter.llama_server() {
+            return RequestRecipe::default();
+        }
+        let path = spec.model_file.clone();
+        let file = match cached_file_facts(&path) {
+            Some(facts) => Some(facts),
+            None => tokio::task::spawn_blocking(move || read_file_facts(&path))
+                .await
+                .ok()
+                .flatten(),
+        };
+        file.map_or_else(RequestRecipe::default, |file| {
+            RequestRecipe::read(spec, &file)
+        })
+    }
+
     fn running_facts(worker: &Worker) -> Option<RunningFacts> {
         let state = worker.state.try_lock().ok()?;
         let run = state.running.as_ref()?;
@@ -424,17 +496,7 @@ impl Manager {
         let running = view.loaded.then(|| Self::running_facts(worker)).flatten();
         let file = if llama && view.downloaded {
             let path = worker.spec.model_file.clone();
-            let cached = {
-                let metadata = std::fs::metadata(&path).ok();
-                metadata.and_then(|metadata| {
-                    file_cache()
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .get(&(path.clone(), metadata.len(), metadata.modified().ok()))
-                        .cloned()
-                })
-            };
-            match cached {
+            match cached_file_facts(&path) {
                 Some(facts) => Some(facts),
                 None if probe => tokio::task::spawn_blocking(move || read_file_facts(&path))
                     .await
@@ -524,9 +586,27 @@ impl Manager {
         let defaults = self.request_defaults(&view.id);
         if llama && chat {
             thinking["default_level"] = json!(defaults.thinking);
+            if let Some(recipe) = file
+                .as_ref()
+                .and_then(|file| RequestRecipe::read(&worker.spec, file).thinking)
+            {
+                thinking["recipe"] = json!(recipe);
+            }
         }
         if let Some(language) = defaults.language {
             fields.insert("default_language".into(), json!(language));
+        }
+        if let Some(speech) = file
+            .as_ref()
+            .filter(|_| view.operations.contains(&Operation::Transcription))
+            .and_then(|file| {
+                crate::engines::recipes::speech(crate::engines::recipes::Names {
+                    basename: file.basename.as_deref(),
+                    architecture: file.architecture.as_deref(),
+                })
+            })
+        {
+            fields.insert("speech".into(), json!(speech));
         }
         let mut labels = Vec::new();
         for (operation, label) in [

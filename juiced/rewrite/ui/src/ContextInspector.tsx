@@ -5,7 +5,7 @@ import type { Mutate } from "./Models";
 import { launchDraft, editedLaunchOptions, parseModelContext, parseModelOptions, sameDraft, servingContext, type LaunchDraft, type ModelOptions } from "./profiles";
 import { asrFields, chosenDevices, draftToggle, parseDevices, engineDraft, enginePatch, fallback, imageFields, resolve, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type BackendDevice, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
 import { parseEngineSettings, settingsDraft, type EngineSettings as EngineSettingsView } from "./engineSettingsData";
-import { appliedKey, argument, changedSince, parseModelDefaults, parseTune, sourceLabels, type ModelDefaults, type TuneView } from "./modelDefaults";
+import { appliedKey, argument, changedSince, elsewhereNote, entryLabel, evidenceLabels, evidenceNote, noThinkingTemperature, parseModelDefaults, parseTune, samplerText, type ModelDefaults, type TuneView } from "./modelDefaults";
 import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
 import { useResource } from "./useResource";
@@ -173,6 +173,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const alsoSet = hidden.length > 0 && <p className="field-help hidden-settings">Also set for this model: {hidden.join(", ")}. <button type="button" className="link-button" onClick={onAdvanced}>Show advanced</button></p>;
   const chosenBy = (key: string, edited: boolean) => edited ? "Not saved yet." : !fields?.[key] ? null : fields[key].set_by_operator ? "Set for this model." : "Chosen by Juiced.";
   const temperatureFrom = speed?.origin("temperature");
+  const recipeTemperature = noThinkingTemperature(juiced);
   const restart = fields ? Object.values(fields).some((field) => field.restart_needed) : false;
   const contextFacts = view ? [trained ? `Max ${tokens(trained)}` : null, fitsUpTo && (!trained || fitsUpTo < trained) ? `fits up to ${tokens(fitsUpTo)}` : null, running ? `running ${tokens(running)}` : null, unified && slotCount > 1 ? `${slotCount} slots share it` : null].filter(Boolean).join(" · ") : "";
   return <section className="inspector-section launch-settings" aria-label="Context and launch profile">
@@ -206,9 +207,9 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       <ThinkingRow model={model} disabled={busy || !online} mutate={mutate} />
       <LanguageRow model={model} disabled={busy || !online} mutate={mutate} />
       {!imported && (everyday || advanced) && speed && <CommonRow id="profile-temperature" label="Temperature"
-        tip="Used when a request doesn't set its own. Empty keeps the model's or Juiced's default."
+        tip={`Used when a request doesn't set its own. Empty keeps the model's or Juiced's default.${recipeTemperature ? " If you save a temperature, Juiced stops adding the recipe's values." : ""}`}
         control={<input id="profile-temperature" aria-describedby="profile-temperature-note" className="slots-input" inputMode="decimal" value={tuned.temperature} disabled={blocked} placeholder={inheritedTemperature(view, juiced) ?? "Default"} onChange={(event) => setTuned({ ...tuned, temperature: event.target.value })} />}
-        origin={tuned.temperature !== tunedSaved.temperature ? "Not saved yet." : tuned.temperature.trim() ? "Set for this model." : temperatureFrom ? `${temperatureFrom}.` : "Engine default."}
+        origin={tuned.temperature !== tunedSaved.temperature ? "Not saved yet." : tuned.temperature.trim() ? "Set for this model." : [temperatureFrom ? `${temperatureFrom}.` : "Engine default.", recipeTemperature].filter(Boolean).join(" ")}
         effect="Lower repeats itself more exactly. Higher varies more." />}
       {llama && !imported && draft.gpu.trim() !== "0" && ((listed.data?.length ?? 0) > 1 || tuned.devices.trim() !== "") && <DevicePicker devices={listed.data ?? []} value={tuned.devices} disabled={blocked} onChange={(devices) => setTuned({ ...tuned, devices })} />}
       {!everyday && !imported && !advanced && !takesLanguage(model) && <NothingToSet type={type} />}
@@ -220,7 +221,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {advanced && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
         <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
       {advanced && speed && <SpeedGroup draft={tuned} onChange={setTuned} speed={speed} acceptance={mtp ? extras.data?.mtp?.acceptance_rate ?? null : null} disabled={blocked} />}
-      {advanced && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => field.section === "generation" && field.key !== "temperature")} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
+      {advanced && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => field.section === "generation" && field.key !== "temperature")} note={juiced?.requestSampling?.state === "applied" ? "A recipe adds the sampler values listed under Juiced defaults to requests that set none. Saving any sampler value turns that off." : undefined} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
       {advanced && !imported && <div className="setting-group"><div className="group-title"><span>Runtime</span><HelpTip label="Runtime">CPU threads, offload and batching. Changes apply when the engine next starts.</HelpTip></div><div className="profile-option-grid"><div><label htmlFor="profile-threads">Threads</label><input id="profile-threads" inputMode="numeric" value={draft.threads} disabled={blocked} placeholder="Engine default" onChange={(event) => setDraft({ ...draft, threads: event.target.value })} /></div><div><label htmlFor="profile-gpu">GPU layers</label><input id="profile-gpu" inputMode="numeric" value={draft.gpu} disabled={blocked} placeholder="All" onChange={(event) => setDraft({ ...draft, gpu: event.target.value })} /></div>
         {tunedFields.filter((field) => field.section === "runtime").map((field) => <TunedInput key={field.key} field={field} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />)}</div></div>}
       {advanced && !imported && llama && <div className="setting-group"><div className="field-head"><label htmlFor="profile-extra">Extra arguments</label><HelpTip label="Extra arguments">Passed to llama-server after Juiced's own arguments, for example --no-mmap. Quote values that contain spaces. Settings above have their own fields; the host, port, model and cache paths stay with Juiced.</HelpTip></div>
@@ -317,8 +318,9 @@ function SpeedGroup({ draft, onChange, speed, acceptance, disabled }: { draft: T
   </div>;
 }
 
-function TunedGrid({ title, help, fields, draft, onChange, view, juiced, disabled }: { title: string; help: string; fields: SettingField[]; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean }) {
+function TunedGrid({ title, help, note, fields, draft, onChange, view, juiced, disabled }: { title: string; help: string; note?: string; fields: SettingField[]; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean }) {
   return <div className="setting-group"><div className="group-title"><span>{title}</span><HelpTip label={title}><p>{help}</p>{fields.map((field) => <p key={field.key}><strong>{field.label}.</strong> {field.help}</p>)}</HelpTip></div>
+    {note && <p className="field-help">{note}</p>}
     <div className="profile-option-grid">{fields.map((field) => <TunedInput key={field.key} field={field} draft={draft} onChange={onChange} view={view} juiced={juiced} disabled={disabled} tip={false} />)}</div></div>;
 }
 
@@ -355,17 +357,23 @@ function JuicedDefaults({ model, client, defaults, revision, disabled, advanced,
   const tuned = defaults.tunedStale || defaults.tunedTrial || defaults.entries.some((entry) => entry.source === "tuned");
   const clearTuned = () => void mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision, clear_tuned: true, ...(model.loaded ? { apply: "reload" } : {}) }, `Cleared the tuned settings for ${model.id}.`);
   const shown = defaults.entries.filter((entry) => entry.source !== "juiced" && entry.state !== "shadowed");
+  const sampling = defaults.requestSampling;
+  const samplerSets = sampling ? ([["When it thinks", sampling.thinking], ["Without thinking", sampling.no_thinking]] as const).filter(([, values]) => values !== null) : [];
+  const elsewhere = elsewhereNote(defaults);
+  const stateNote = (state: string) => state === "overridden" ? " · your setting wins" : state === "off" ? " · off" : "";
   const changed = changedSince(defaults, seen);
   const acknowledge = () => { const current = appliedKey(defaults); writeSeen(key, current); setSeen(current); };
   const toggle = (enabled: boolean) => void mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision, juiced_defaults: enabled, ...(model.loaded ? { apply: "reload" } : {}) }, enabled ? `Juiced defaults are on for ${model.id}.` : `Juiced defaults are off for ${model.id}.`).then((saved) => { if (saved) acknowledge(); });
   if (!advanced && !defaults.enabled) return null;
   return <div className="setting-group juiced-defaults">
     {!advanced && <div className="group-title"><span>Speed</span></div>}
-    {advanced && <div className="group-title"><span>Juiced defaults</span><HelpTip label="Juiced defaults">Arguments Juiced adds when the model starts: tested recipes for this model, what its file declares (such as an MTP head), and native Juiced's defaults for its family. Your own settings and extra arguments always win. {model.loaded ? "Turning this on or off restarts the model." : "Changes apply when the model next loads."}</HelpTip>
+    {advanced && <div className="group-title"><span>Juiced defaults</span><HelpTip label="Juiced defaults">Arguments Juiced adds when the model starts: recipes for this model, what its file declares (such as an MTP head), and native Juiced's defaults for its family. Your own settings and extra arguments always win. {model.loaded ? "Turning this on or off restarts the model." : "Changes apply when the model next loads."}</HelpTip>
       <Switch checked={defaults.enabled} label="Use Juiced defaults" disabled={disabled} onChange={toggle} /></div>}
     {changed.length > 0 && <div className="inline-note" role="status"><span>Juiced now also adds <code>{changed.join(" · ")}</code> at launch.</span><span className="action-row"><Button variant="ghost" onClick={acknowledge}>OK</Button><Button variant="ghost" disabled={disabled} onClick={() => toggle(false)}>Turn off</Button></span></div>}
-    {advanced && (shown.length === 0 ? <p className="field-help">None for this model.</p>
-      : <ul className="defaults-list">{shown.map((entry) => <li key={`${entry.source}${entry.flag}`} className={entry.state === "applied" ? undefined : "muted"}><code>{argument(entry)}</code><span className="muted">{sourceLabels[entry.source]}{entry.state === "overridden" ? " · your setting wins" : entry.state === "off" ? " · off" : ""}</span><HelpTip label={argument(entry)}>{entry.reason}</HelpTip></li>)}</ul>)}
+    {advanced && (shown.length + samplerSets.length === 0 ? <p className="field-help">None for this model.</p>
+      : <ul className="defaults-list">{shown.map((entry) => <li key={`${entry.source}${entry.flag}`} className={entry.state === "applied" ? undefined : "muted"}><code>{argument(entry)}</code><span className="muted">{entryLabel(entry)}{stateNote(entry.state)}</span><HelpTip label={argument(entry)}>{entry.reason} {evidenceNote(entry.evidence, defaults.engineBuild)}</HelpTip></li>)}
+        {sampling && samplerSets.map(([when, values]) => <li key={when} className={sampling.state === "applied" ? undefined : "muted"}><span>{when}: {samplerText(values!)}</span><span className="muted">{evidenceLabels[sampling.evidence.kind]}{stateNote(sampling.state)}</span><HelpTip label={`${when}: sampler values`}>{sampling.reason} Juiced adds these to a request that sets no sampler value of its own. {evidenceNote(sampling.evidence, defaults.engineBuild)}</HelpTip></li>)}</ul>)}
+    {elsewhere && tune.state !== "running" && <p className="field-help">{elsewhere}</p>}
     {defaults.tunedTrial && tune.state !== "running" && <p className="field-help">A Tune trial is still applied. Clear tuned removes it; otherwise Juiced restores the earlier result at the next service start.</p>}
     {defaults.tunedStale && tune.state !== "running" && <p className="field-help">Tune results are from another engine version and aren't used. Tune again.</p>}
     {tune.state === "running" && <p className="field-help" role="status">Tuning: {tune.step ?? "starting"}…</p>}

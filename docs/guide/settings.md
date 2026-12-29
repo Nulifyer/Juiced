@@ -51,7 +51,9 @@ one GPU doesn't show the choice.
 loaded. A request that sends a level or its own thinking switch keeps it, so
 clients can still choose. Only llama.cpp and ik_llama.cpp models have it.
 
-**Temperature** applies when a request doesn't send one.
+**Temperature** applies when a request doesn't send one. Where a
+[recipe](#recipes) has sampler values for the model, saving a temperature turns
+them off.
 
 If the context you type doesn't fit but would with an 8-bit KV cache, Settings
 offers **Use 8-bit**.
@@ -133,7 +135,7 @@ demand model first.
 ## Juiced defaults
 
 **Juiced defaults** in Settings lists what Juiced adds when the model starts and
-where each argument comes from: a tested recipe for that model, something its file
+where each argument comes from: a recipe for that model, something its file
 declares (such as an MTP head for faster decoding), or native Juiced's default for
 its model family. Juiced works these out at every start, so a newer release
 improves existing models on their next load. When a later release adds an
@@ -141,6 +143,40 @@ argument this browser has not seen for the model, Settings says so once, with
 **OK** and **Turn off**. The first time you open the model nothing is shown. Your own settings and
 extra arguments always win. Turn the switch off to start the model with only your
 settings; a loaded model restarts.
+
+### Recipes
+
+A recipe holds what is known about one model. Select (i) beside a value for the
+reason and where it comes from:
+
+| Label | Meaning |
+|---|---|
+| **Tested recipe** | Measured by the Juiced project. The note names the hardware, engine build and quant, and says when this machine runs another build |
+| **Model card** | The publisher's own advice |
+| **Community setup, not tested** | Someone else's setup that Juiced hasn't measured |
+
+Speed settings apply only on the engine and GPU backend they were measured on,
+such as llama.cpp with ROCm. On another setup, Settings says so and **Tune for this machine** finds the
+best values instead.
+
+Some recipes also fill in values per request, without a restart:
+
+- **Sampler values.** Qwen, for example, publishes one set for when the model
+  thinks and another for when it answers right away. Juiced adds the matching set
+  to a request that sets no sampler value at all. A request that sets even one,
+  such as the temperature, is left alone. So is a model with a sampler value
+  saved in its settings.
+- **Thinking level.** Where tests showed a lower level finishes the same work
+  sooner, **Thinking** offers it as the default, for example
+  **Tested default (Low)**. Choose any other level to replace it.
+
+**Diagnostics → Requests** shows what Juiced added to each request. Turn
+**Juiced defaults** off to stop all of it.
+
+An image model downloaded from a repository Juiced knows starts with that
+model's steps, CFG scale and size. They are ordinary settings you can change.
+
+### Tune
 
 **Tune for this machine** tries a larger prompt batch, flash attention and
 speculative decoding, measuring prompt, chat and code-rewrite speed, and keeps a
@@ -259,7 +295,7 @@ would use. Each argument names where it came from; select (i) beside it for why:
 | **Your setting** | A launch setting, engine setting or extra argument you saved |
 | **Model file** | Something the model's file declares, such as its trained context |
 | **Model repository** | A companion file Juiced chose from the repository, such as a projector or drafter |
-| **Tested recipe** | A recipe measured for this model |
+| **Tested recipe** | A [recipe](#recipes) measured for this model |
 | **Model family** | Native Juiced's default for the model's family |
 | **Measured here** | A Tune result for this machine |
 | **This machine** | A placement Juiced worked out for the memory free now |

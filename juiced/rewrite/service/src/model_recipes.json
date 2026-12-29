@@ -1,26 +1,126 @@
 {
-  "_comment": "Curated llama.cpp arguments for specific models, matched by the GGUF general.basename, or general.name when the file has no basename (case-insensitive), and otherwise by general.architecture. Juiced adds them at launch unless the model's saved arguments set the same flag or the operator turns Juiced defaults off. Add a recipe only with a measurement behind it.",
-  "schema_version": 1,
+  "_comment": "What Juiced knows about specific models. A recipe matches by exact repository (and file), then GGUF general.basename (or general.name), then general.architecture; each kind of content comes from the most specific recipe that has it. `load` and `sampling` apply wherever the model runs. `speed` applies only on the backends it was measured on. Add `speed` or `thinking` only with a measurement behind it. `families` are llama.cpp arguments per architecture that anything more specific replaces.",
+  "schema_version": 2,
+  "families": {
+    "gemma4": ["--temp", "1.0", "--top-p", "0.95", "--top-k", "64"],
+    "nemotron_h_moe": ["--temp", "0.6", "--top-p", "0.95"],
+    "qwen3": ["--temp", "0.6", "--top-p", "0.85", "--top-k", "20", "--min-p", "0.0", "--repeat-penalty", "1.0"],
+    "qwen3next": ["--temp", "0.6", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0", "--presence-penalty", "1.0"],
+    "qwen35": ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.00", "--repeat-penalty", "1.0", "--chat-template-kwargs", "{\"preserve_thinking\":true}"],
+    "qwen35moe": ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.00", "--repeat-penalty", "1.0", "--chat-template-kwargs", "{\"preserve_thinking\":true}"]
+  },
   "recipes": [
     {
-      "basename": "Qwen3-Coder-Next",
-      "arguments": ["--spec-type", "ngram-simple"],
-      "reason": "N-gram drafting doubles decode speed when the model repeats code it has seen (file rewrites: 22.8 to 48.9 tok/s on a Radeon 890M) and leaves chat speed unchanged."
+      "id": "qwen3-coder-next",
+      "match": { "basename": ["Qwen3-Coder-Next"] },
+      "speed": [
+        {
+          "backends": ["rocm"],
+          "launch": ["--spec-type", "ngram-simple"],
+          "reason": "N-gram drafting doubles writing speed when the model repeats code it has seen (file rewrites: 22.8 to 48.9 tok/s) and leaves chat speed unchanged.",
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "source": ".agents/archive/drop-in-replacement.md" }
+        }
+      ]
     },
     {
-      "basename": "Inkling-2-Mini",
-      "arguments": ["--spec-type", "ngram-mod", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--ubatch-size", "1024"],
-      "reason": "Measured on a Radeon 890M (ROCm, b12870): n-gram drafting lifts file rewrites from 14.5 to 19.1 tok/s and leaves fresh code unchanged (its DSpark drafter gained nothing there); a q8_0 KV cache lifts decode at 32K context from 9.6 to 11.8 tok/s; a 1024-token ubatch lifts prefill from 210 to 222 tok/s."
+      "id": "inkling-2-mini",
+      "match": { "basename": ["Inkling-2-Mini"] },
+      "speed": [
+        {
+          "backends": ["rocm"],
+          "launch": ["--spec-type", "ngram-mod", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--ubatch-size", "1024"],
+          "reason": "N-gram drafting lifts file rewrites from 14.5 to 19.1 tok/s and leaves fresh code unchanged (its DSpark drafter gained nothing there); a q8_0 KV cache lifts writing at 32K context from 9.6 to 11.8 tok/s; a 1024-token prompt batch lifts reading from 210 to 222 tok/s.",
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b12870" }
+        },
+        {
+          "backends": ["vulkan"],
+          "launch": ["--spec-draft-n-max", "2", "--ubatch-size", "2048"],
+          "reason": "With its DSpark drafter at draft depth 2 and a 2048-token prompt batch it reads 260 and writes 15.9 tok/s at 32K context, against 232 and 12.5 without the drafter at 512.",
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13741", "quant": "UD-Q4_K_XL", "source": ".agents/work/inkling-2-mini.md" }
+        }
+      ]
     },
     {
-      "basename": "Qwen4-35B-A3B",
-      "arguments": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU"],
-      "reason": "Measured on a Radeon 890M (ROCm, b13032, UD-IQ4_XS): MTP at draft depth 2 writes fresh code at 27.4 tok/s and rewrites files at 32.1 tok/s, against 23.5 and 28.8 at llama.cpp's default depth and 22.4 and 22.2 without drafting; reading the Engram table from the mapped file on the CPU halves load time (5.5 s against 11.5 s) at the same speed. A q8_0 KV cache, a 1024-token ubatch and Vulkan were slower."
+      "id": "qwen4-35b-a3b",
+      "match": { "basename": ["Qwen4-35B-A3B"] },
+      "load": {
+        "launch": ["--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU"],
+        "reason": "Reading the Engram table from the mapped file on the CPU halves load time (5.5 s against 11.5 s) at the same speed.",
+        "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13032", "quant": "UD-IQ4_XS" }
+      },
+      "speed": [
+        {
+          "backends": ["rocm"],
+          "launch": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"],
+          "reason": "MTP at draft depth 2 writes fresh code at 27.4 tok/s and rewrites files at 32.1 tok/s, against 23.5 and 28.8 at llama.cpp's default depth and 22.4 and 22.2 without drafting. A q8_0 KV cache, a 1024-token prompt batch and Vulkan were slower.",
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13032", "quant": "UD-IQ4_XS" }
+        }
+      ]
     },
     {
-      "architecture": "muse-glimmer",
-      "arguments": ["--spec-draft-n-max", "7", "--ubatch-size", "512"],
-      "reason": "Measured on a Radeon 890M (ROCm, b13741, Muse Glimmer 1.5 30B UD-Q4_K_XL with its DFlash drafter): draft depth 7, the publisher's value, writes code at 13.8 tok/s, prose at 10.5 and rewrites files at 25.3, against 12.6, 9.0 and 20.4 at depth 5; a 512-token ubatch reads prompts at 164 tok/s against 132 at 2048."
+      "id": "muse-glimmer",
+      "match": { "architecture": ["muse-glimmer"] },
+      "speed": [
+        {
+          "backends": ["rocm"],
+          "launch": ["--spec-draft-n-max", "7", "--ubatch-size", "512"],
+          "reason": "With its DFlash drafter, draft depth 7, the publisher's value, writes code at 13.8 tok/s, prose at 10.5 and rewrites files at 25.3, against 12.6, 9.0 and 20.4 at depth 5; a 512-token prompt batch reads at 164 tok/s against 132 at 2048.",
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13741", "quant": "UD-Q4_K_XL", "source": ".agents/work/muse-glimmer.md" }
+        }
+      ],
+      "thinking": {
+        "level": "low",
+        "reason": "On five coding tasks, Low finished in about 9 and 15 minutes over two runs. Medium took 17 minutes and the model's own default, Extra high, took 42. Every task that finished was answered correctly at each level.",
+        "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13741", "quant": "UD-Q4_K_XL", "source": ".agents/work/muse-glimmer.md" }
+      }
+    },
+    {
+      "id": "qwen-thinking-switch",
+      "match": { "architecture": ["qwen35", "qwen35moe", "qwen4exp"] },
+      "sampling": {
+        "no_thinking": { "temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repeat_penalty": 1.0 },
+        "reason": "Qwen advises other sampler values when the model answers without thinking. The model file holds only one set, the one for thinking.",
+        "evidence": { "kind": "publisher", "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B" }
+      }
+    },
+    {
+      "id": "cohere-transcribe-2",
+      "match": { "architecture": ["cohere_asr_v2"] },
+      "speech": {
+        "max_seconds": 35,
+        "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
+        "evidence": { "kind": "publisher", "source": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" }
+      }
+    },
+    {
+      "id": "sd-turbo",
+      "match": { "repo": ["stabilityai/sd-turbo", "stabilityai/sdxl-turbo", "Green-Sky/SD-Turbo-GGUF"] },
+      "image": { "steps": 4, "cfg_scale": 1.0, "width": 512, "height": 512 }
+    },
+    {
+      "id": "sd-1.5",
+      "match": { "repo": ["stable-diffusion-v1-5/stable-diffusion-v1-5"] },
+      "image": { "steps": 20, "cfg_scale": 7.5, "width": 512, "height": 512 }
+    },
+    {
+      "id": "sdxl-base",
+      "match": { "repo": ["stabilityai/stable-diffusion-xl-base-1.0"] },
+      "image": { "steps": 20, "cfg_scale": 7.5, "width": 1024, "height": 1024 }
+    },
+    {
+      "id": "flux-2-klein",
+      "match": { "repo": ["black-forest-labs/FLUX.2-klein-4B", "unsloth/FLUX.2-klein-4B-GGUF", "unsloth/FLUX.2-klein-9B", "unsloth/FLUX.2-klein-9B-GGUF"] },
+      "image": { "steps": 4, "cfg_scale": 1.0, "width": 1024, "height": 1024 }
+    },
+    {
+      "id": "qwen-image",
+      "match": { "repo": ["unsloth/Qwen-Image-GGUF", "unsloth/Qwen-Image-2512-GGUF"] },
+      "image": { "steps": 20, "cfg_scale": 2.5, "width": 512, "height": 512, "sampling_method": "euler", "flow_shift": 3.0 }
+    },
+    {
+      "id": "z-image-turbo",
+      "match": { "repo": ["Comfy-Org/z_image_turbo", "unsloth/Z-Image-Turbo-GGUF", "leejet/Z-Image-Turbo-GGUF"] },
+      "image": { "steps": 9, "cfg_scale": 1.0, "width": 1024, "height": 1024 }
     }
   ]
 }

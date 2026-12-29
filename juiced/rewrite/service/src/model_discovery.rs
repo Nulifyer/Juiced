@@ -459,7 +459,81 @@ const THINKING_BUDGETS: [&str; 3] = [
     "/reasoning_budget_tokens",
 ];
 
-/// Adds the model's saved thinking level to a request that says nothing about thinking.
+/// The sampler values a recipe can set, by the names llama-server reads.
+pub const SAMPLER_FIELDS: [&str; 6] = [
+    "temperature",
+    "top_p",
+    "top_k",
+    "min_p",
+    "presence_penalty",
+    "repeat_penalty",
+];
+
+/// Whether this request's reply starts with reasoning, or `None` when nothing says so.
+/// `launched` is the thinking switch in the launch arguments.
+fn thinks(body: &Value, facts: &EngineFacts, launched: Option<&str>) -> Option<bool> {
+    if let Some(on) = body
+        .pointer("/chat_template_kwargs/enable_thinking")
+        .and_then(Value::as_bool)
+    {
+        return Some(on);
+    }
+    if let Some(level) = EFFORT_PLACES
+        .iter()
+        .find_map(|place| body.pointer(place)?.as_str())
+    {
+        return Some(!thinking_off(level));
+    }
+    if let Some(budget) = THINKING_BUDGETS
+        .iter()
+        .find_map(|place| body.pointer(place)?.as_i64())
+    {
+        return Some(budget != 0);
+    }
+    let template = facts.template.as_ref()?;
+    if !template.thinking {
+        return Some(false);
+    }
+    match launched {
+        Some(launched) => Some(launched == "on"),
+        None => (template.opens_reasoning
+            || template.thinking_control == Some("chat_template_kwargs.enable_thinking"))
+        .then_some(true),
+    }
+}
+
+/// Adds the recipe's sampler for this request's thinking state. A request that sets any sampler
+/// value keeps its own: published sets are meant to be used whole. Returns the values added.
+pub fn fill_sampling(
+    body: &[u8],
+    facts: &EngineFacts,
+    launched: Option<&str>,
+    sampling: &crate::engines::recipes::Sampling,
+) -> Option<(Vec<u8>, serde_json::Map<String, Value>)> {
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    let chosen = SAMPLER_FIELDS
+        .iter()
+        .chain(&[
+            "repetition_penalty",
+            "frequency_penalty",
+            "typical_p",
+            "samplers",
+            "mirostat",
+        ])
+        .any(|field| value.get(field).is_some_and(|value| !value.is_null()));
+    if chosen {
+        return None;
+    }
+    let set = if thinks(&value, facts, launched)? {
+        sampling.thinking.as_ref()
+    } else {
+        sampling.no_thinking.as_ref()
+    }?;
+    value.as_object_mut()?.extend(set.clone());
+    Some((serde_json::to_vec(&value).ok()?, set.clone()))
+}
+
+/// Adds the model's default thinking level to a request that says nothing about thinking.
 /// `None` leaves the request alone, also when the loaded template cannot take the level.
 pub fn fill_effort(
     body: &[u8],
@@ -598,6 +672,47 @@ mod tests {
         assert!(automatic.automatic);
         assert_eq!(automatic.per_request, Some(2048));
         assert_eq!(plan(&["--parallel", "2"], None), None);
+    }
+
+    #[test]
+    fn a_recipe_sampler_follows_the_thinking_state_and_yields_to_any_client_sampler() {
+        let sampling: crate::engines::recipes::Sampling = serde_json::from_value(json!({
+            "thinking": {"temperature": 1.0}, "no_thinking": {"temperature": 0.7, "top_p": 0.8},
+            "reason": "", "evidence": {"kind": "publisher"}
+        }))
+        .unwrap();
+        let facts = |template: &str| engine_facts(&json!({ "chat_template": template }));
+        let switch = facts("{% if enable_thinking %}<think>{% endif %}");
+        let filled = |facts: &EngineFacts, body: Value, launched: Option<&str>| {
+            fill_sampling(body.to_string().as_bytes(), facts, launched, &sampling)
+                .map(|(_, values)| Value::from(values))
+        };
+        let on = Some(json!({"temperature": 1.0}));
+        let off = Some(json!({"temperature": 0.7, "top_p": 0.8}));
+        for (body, launched, expected) in [
+            (json!({}), None, &on),
+            (json!({}), Some("off"), &off),
+            (json!({"reasoning_effort": "none"}), None, &off),
+            (json!({"reasoning_effort": "low"}), Some("off"), &on),
+            (json!({"reasoning": {"effort": "none"}}), None, &off),
+            (json!({"thinking_budget_tokens": 0}), None, &off),
+            (
+                json!({"chat_template_kwargs": {"enable_thinking": false}}),
+                None,
+                &off,
+            ),
+            (json!({"temperature": null}), None, &on),
+            (json!({"temperature": 0}), None, &None),
+            (json!({"frequency_penalty": 0.5}), None, &None),
+        ] {
+            assert_eq!(&filled(&switch, body.clone(), launched), expected, "{body}");
+        }
+        assert_eq!(filled(&facts("plain"), json!({}), None), off);
+        assert_eq!(
+            filled(&facts("{{ reasoning_effort }}"), json!({}), None),
+            None
+        );
+        assert_eq!(filled(&EngineFacts::default(), json!({}), None), None);
     }
 
     #[test]

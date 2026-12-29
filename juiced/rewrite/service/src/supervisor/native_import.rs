@@ -623,6 +623,7 @@ impl Manager {
                                 let defaults = crate::engines::memory::LlamaDefaults::for_model(
                                     shape,
                                     declared.architecture.as_deref(),
+                                    (engine == Engine::LlamaCpp).then_some(choice.backend.as_str()),
                                 )
                                 .on_gpu(choice.gpu);
                                 let mut planned: Vec<String> =

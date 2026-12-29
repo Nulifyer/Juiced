@@ -110,7 +110,7 @@ impl Provenance {
             entry.flag.clone(),
             entry.value.clone(),
             entry.source.into(),
-            entry.reason.clone(),
+            entry.explanation(),
         );
     }
 
