@@ -11,7 +11,7 @@ v0.11.55 is the latest release; it adds Cohere Transcribe 2 on llama.cpp and run
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Ask the user whether Home Assistant moves to Transcribe 2 Nano, and whether to release the Glimmer recipe and set Glimmer up on kdesk.
+Ask the user whether Home Assistant moves to Transcribe 2 Nano; the Glimmer recipe goes out with the next release.
 
 ## Blockers
 - None known.

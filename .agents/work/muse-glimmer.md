@@ -24,16 +24,16 @@ Out: making our own quants; uncensored or fine-tuned variants; the 1.0 model.
 
 ## Current state
 Phase: measured on both hosts; the launch settings are fixed on `main` (781acecf) and not released.
-Plan: release the recipe; pull Glimmer on kdesk through Juiced and confirm drafter, projector and settings; settle the Meta INT4 check or drop it.
+Plan: release the recipe with the next version; settle the Meta INT4 check or drop it. The test models and scratch files are deleted from both machines.
 Dependencies: none
-Integration: recipe on `main`, not released; mage keeps Qwen4 hot.
-Next action: ask the user whether to release the recipe and set Glimmer up on kdesk.
+Integration: recipe on `main`, not released; mage, the only Juiced host, keeps Qwen4 hot.
+Next action: include the recipe in the next release.
 
 ## Decisions
 | Decision | Reason | Evidence |
 | --- | --- | --- |
 | Compare by GPU bytes, not file size | llama.cpp keeps the token embedding in RAM, and publishers store it from Q2_K to BF16, so it hides up to 2.7 GB | GGUF headers, 2026-12-28 |
-| Keep Qwen4 on mage; recommend Glimmer ISTA IQ3_XXS with DFlash at low effort on kdesk | Prompt-to-done times below | proposed; the user has not confirmed |
+| mage keeps Qwen4; Glimmer is not deployed. kdesk is a development machine and does not run Juiced, so its results are reference only | Prompt-to-done times below | user, 2026-12-28 |
 
 ## Findings
 | Finding | Evidence | Status |
