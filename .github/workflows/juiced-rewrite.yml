@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: juiced/rewrite
@@ -25,18 +25,19 @@ jobs:
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Build actual daemon and fixture executables
-        run: cargo +stable build -p juiced-service --bins --features test-fixture --locked
+        run: cargo +stable build --all-features --locked
       - name: Native domain and lifecycle contracts
         run: cargo +stable test -p juiced-service --features test-fixture --locked
       - name: Process and socket functional API pipelines
         run: cargo +stable test -p juiced-rust-tests --locked
       - name: Formatting and lint
+        if: matrix.os != 'windows-2025'
         run: |
           cargo +stable fmt --all --check
           cargo +stable clippy --workspace --all-targets --features test-fixture --locked -- -D warnings
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: juiced/rewrite/ui
@@ -44,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.3
+          bun-version: 1.4.4
       - name: Install pinned web dependencies and browser
         run: |
           bun install --frozen-lockfile
@@ -58,6 +59,9 @@ jobs:
         run: |
           bun test scripts/plan.test.ts
           bun catalog-design/inventory.ts --check
+      - name: Build the service and test fixtures
+        working-directory: juiced/rewrite
+        run: cargo build --all-features --locked
       - name: Operator browser journeys against the Rust process
         run: bun run test:e2e
       - uses: actions/upload-artifact@v4

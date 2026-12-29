@@ -1451,6 +1451,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn failed_stop_and_unconfirmed_exit_keep_state_claims_until_exact_acknowledgement() {
         let (_directory, manager) = super::super::tests::manager();

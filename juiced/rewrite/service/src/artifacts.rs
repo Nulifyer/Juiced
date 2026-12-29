@@ -2825,7 +2825,6 @@ mod tests {
         .unwrap();
     }
 
-    #[cfg(unix)]
     async fn until(mut condition: impl FnMut() -> bool) {
         tokio::time::timeout(Duration::from_secs(3), async {
             while !condition() {
