@@ -74,13 +74,13 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(
         (rocm.repository, rocm.tag, rocm.gpu_target),
-        (catalog::ENGINE_BUILDS, "llama.cpp-b13729", Some("gfx1150"))
+        (catalog::ENGINE_BUILDS, "llama.cpp-b13800", Some("gfx1150"))
     );
-    assert_eq!(rocm.asset, "llama-b13729-linux-rocm-gfx1150.tar.gz");
-    assert_eq!(rocm.archive_bytes, 185203284);
+    assert_eq!(rocm.asset, "llama-b13800-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(rocm.archive_bytes, 185204512);
     assert_eq!(
         rocm.sha256,
-        Some("16b355438f69ea3084a503c3649f59191a90b919ef9833cfb7d88374c33b70ca")
+        Some("3c9f5c9a22d810785ecb515879104ca20436f8ab702dd36927ca3e5f12b630c7")
     );
     assert!(rocm.runtime.is_none());
 
@@ -88,18 +88,18 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
         let build = resolve(Engine::LlamaCpp, backend, &host).unwrap();
         assert_eq!(
             (build.repository, build.tag),
-            (catalog::ENGINE_BUILDS, "llama.cpp-b13729")
+            (catalog::ENGINE_BUILDS, "llama.cpp-b13800")
         );
         assert!(build.runtime.is_none());
     }
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().sha256,
-        Some("5d42555c3cb8ca9094cde56b158dd30bad2e4f192a163d0b479c6bb621465817")
+        Some("2833d67e7b3ab068c9188d0713b8882784367c6ac7e8c2a515598755a0abdc35")
     );
 
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
-    assert_eq!(sd.asset, "sd-master-1221-9e2415c-linux-rocm-gfx1150.tar.gz");
-    assert_eq!(sd.tag, "stable-diffusion.cpp-master-1221-9e2415c");
+    assert_eq!(sd.asset, "sd-master-1352-400a530-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(sd.tag, "stable-diffusion.cpp-master-1352-400a530");
     assert_eq!(sd.format, ArchiveFormat::TarGz);
     assert!(sd.runtime.is_none());
     let runtime = resolve(Engine::Trellis, "rocm", &host)
@@ -120,7 +120,7 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
         resolve(Engine::StableDiffusionCpp, "vulkan", &host)
             .unwrap()
             .asset,
-        "sd-master-1221-9e2415c-linux-vulkan-x86_64.tar.gz"
+        "sd-master-1352-400a530-linux-vulkan-x86_64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::WhisperCpp, "vulkan", &host).unwrap().asset,
@@ -152,10 +152,10 @@ fn other_rocm_targets_resolve_their_own_build_without_a_separate_runtime() {
     );
     let host = report(&tree);
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
-    assert_eq!(rocm.asset, "llama-b13729-linux-rocm-gfx1151.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13800-linux-rocm-gfx1151.tar.gz");
     assert!(rocm.runtime.is_none());
     let sd = resolve(Engine::StableDiffusionCpp, "rocm", &host).unwrap();
-    assert_eq!(sd.asset, "sd-master-1221-9e2415c-linux-rocm-gfx1151.tar.gz");
+    assert_eq!(sd.asset, "sd-master-1352-400a530-linux-rocm-gfx1151.tar.gz");
     assert!(sd.runtime.is_none());
     for build in catalog::builds().filter(|build| {
         build

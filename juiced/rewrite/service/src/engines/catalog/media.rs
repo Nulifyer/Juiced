@@ -4,7 +4,7 @@ use crate::config::Provider;
 const WHISPER: &str = super::ENGINE_BUILDS;
 const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
 const SD: &str = super::ENGINE_BUILDS;
-const SD_TAG: &str = "stable-diffusion.cpp-master-1221-9e2415c";
+const SD_TAG: &str = "stable-diffusion.cpp-master-1352-400a530";
 const KOKOROS: &str = super::ENGINE_BUILDS;
 const KOKOROS_TAG: &str = "kokoros-b21";
 const PARAKEET: &str = super::ENGINE_BUILDS;
@@ -17,7 +17,7 @@ const ACESTEP: (&str, &str) = (super::ENGINE_BUILDS, "acestep.cpp-v0.1.2");
 const THINKSOUND: (&str, &str) = (super::ENGINE_BUILDS, "thinksound.cpp-v0.1.2");
 const TRELLIS: (&str, &str) = (super::ENGINE_BUILDS, "trellis.cpp-v0.8.1");
 const OPENMOSS: (&str, &str) = (super::ENGINE_BUILDS, "openmoss-v0.3.0");
-const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.20.0-rocm10.3.0");
+const THENOISE: (&str, &str) = (super::ENGINE_BUILDS, "thenoise-thenoise-0.21.1-rocm10.3.0");
 
 macro_rules! whisper_rocm {
     ($target:literal, $bytes:literal, $sha:literal) => {
@@ -44,7 +44,7 @@ macro_rules! sd_cuda {
             Some($sm),
             (SD, SD_TAG),
             (
-                concat!("sd-master-1221-9e2415c-linux-cuda-", $sm, ".tar.gz"),
+                concat!("sd-master-1352-400a530-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -61,7 +61,7 @@ macro_rules! sd_rocm {
             Some($target),
             (SD, SD_TAG),
             (
-                concat!("sd-master-1221-9e2415c-linux-rocm-", $target, ".tar.gz"),
+                concat!("sd-master-1352-400a530-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -337,46 +337,46 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-1221-9e2415c-linux-cpu-x86_64.tar.gz",
-            28774766,
-            "1f142a1550884d9a9a08c71c4e2a24452b7ee75b590c773df2a73c890a163c51",
+            "sd-master-1352-400a530-linux-cpu-x86_64.tar.gz",
+            29821568,
+            "f70c5a450eca98166909ed1db712bc6f7c779905ecff514c4d2e9086e33023f7",
         ),
         ArchiveFormat::TarGz,
     ),
     sd_rocm!(
         "gfx103X",
-        342981680,
-        "8ea49ecf4fd4cb6d9fd977cd03df51c7cf41e19103e5dab245ccd40ae0350bed"
+        350856513,
+        "cf2e953bc91e0348380a8a9b6708b778c869f049754e9453e8c9509bf82f7ab8"
     ),
     sd_rocm!(
         "gfx110X",
-        312773349,
-        "7f796a49f3a77743c1d96026825ec24442bf16e88014c74d00da8c606981b5ab"
+        323266454,
+        "fd543e659f294a554480ed071302ce7bcba1faee77f0c12bae73d3db5e4cd676"
     ),
     sd_rocm!(
         "gfx1150",
-        185647056,
-        "e57813983292a82730dc56e6a12e7dbb8856cf565b9f9d9f10b5e6c2c0aa12d7"
+        190003272,
+        "90b978e03e33de2388c7b50b922a2ab94353c41095ec2b9389339717f520797a"
     ),
     sd_rocm!(
         "gfx1151",
-        189299728,
-        "f4a1e5e6e1562f0506213063f0f4259ecad0ab6793c203ba78bca45a49175c80"
+        193710605,
+        "7cfc213fe96ca4d0cae601aad0ec67a3112a67693f8010ddc7e5ddbb6a3ec087"
     ),
     sd_rocm!(
         "gfx120X",
-        613905807,
-        "5cd8db7a74bda35248bf912ddcbc504697ea76d5b70dbf0b336b4d71fca7a8d5"
+        621166522,
+        "e42fe5143fb56d9e33da25e8baa55362c3e50fd7d2c97d15d31554e54fee90ac"
     ),
     sd_rocm!(
         "gfx908",
-        189028655,
-        "8269a2baf2ecefafb54abc0ed1c949fdb9a06841ea2b93afb165d6421f115bf6"
+        191505458,
+        "1515da06c62498742c3465233aa40b24275328655f56f735e043777dbe8c4cd3"
     ),
     sd_rocm!(
         "gfx90a",
-        304364195,
-        "b54c7ca93ce1e253823528851a3a07574ba8acbcf9b25b429b3a30af026eacef"
+        306928408,
+        "0c0c8b107e9cfcef1fa97f40139164fe300b53d00ca8add1be5de10ab846e1b6"
     ),
     linux(
         Engine::StableDiffusionCpp,
@@ -384,51 +384,51 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (SD, SD_TAG),
         (
-            "sd-master-1221-9e2415c-linux-vulkan-x86_64.tar.gz",
-            39393333,
-            "9cc79954675385d40624015430dbe4bee997bc050df76f133d333179f0c00cf9",
+            "sd-master-1352-400a530-linux-vulkan-x86_64.tar.gz",
+            34723723,
+            "b2d302a049ad5bd18b56fdeaefbe51016d20194aa0edaf1fb2b6a25003fa1963",
         ),
         ArchiveFormat::TarGz,
     ),
     sd_cuda!(
         "sm_75",
-        455721358,
-        "1f4489c89e094acc03e3baf318a81553d9ee4a2c91aeebcda8419ca83730a1e0"
+        457330679,
+        "f66dfd059a94e4be9bc3f51cac821b85ef95545d4e091cb0f753911b75efc3e0"
     ),
     sd_cuda!(
         "sm_80",
-        455664926,
-        "4fe14de406252a8852b0911189e50e72e715f4d7cef7ee8ab540032760538bbe"
+        457387565,
+        "f3bc4f8f70e26e423b6e84034ae15a6b723dab26bf1cf98d1e57cd11d5569d20"
     ),
     sd_cuda!(
         "sm_86",
-        454455614,
-        "e47608d49768407a9137acc71aca6ab4817b984d0d38d8f91483b0faeb0090c7"
+        456061793,
+        "2cc67388e48d8ec92a7b3e6d370955e7f2ba1f90e8f7d732404bb2d0bfe0b635"
     ),
     sd_cuda!(
         "sm_89",
-        454803918,
-        "b60552905f10a2f77713ded79e36b7235214e3ad1d66e954f1174958f4f682e0"
+        456477705,
+        "aa453f25b70791bdf702863161431f7f7c1a23465905ee63bd9fa4ff81e54c3a"
     ),
     sd_cuda!(
         "sm_90",
-        456262491,
-        "c09e72b58b7a04ad0253bbe011571e9aec66fa99f46eb85ab2341ddedeea0b69"
+        458304324,
+        "01b4fdc3c86844ea301caa3371c557fcd5a1b9de04f42d0cebcaa0b7613bf5a2"
     ),
     sd_cuda!(
         "sm_100",
-        458926907,
-        "7900bf64bb48e08776e57f65c3c99b43e57d0691edcad8782aaefb723604c98d"
+        460716633,
+        "60a7a5b668cb342b9ee1dab3952db5e1e9e780fd3073aff86b2dd60209faf7a6"
     ),
     sd_cuda!(
         "sm_120",
-        458569944,
-        "bce9cce90a5aaccab43785fac89a7434f91a327cdf831f92fa4b62376abb8782"
+        460454960,
+        "e86ba62dcdaaa4ca1a72e1f09d0c82e17e45dd96aa4d1ab13358001172b97c7c"
     ),
     sd_cuda!(
         "sm_121",
-        458534683,
-        "454f3979746919fde76d77cba1f9d558db460f2e5ffea44d5be4afc32140a896"
+        460584763,
+        "f7755b99c3b045697b6371dd777bc0f029e988677df1e43463235a7d159385a2"
     ),
     linux(
         Engine::Kokoros,
@@ -604,9 +604,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1150"),
         THENOISE,
         (
-            "thenoise-0.20.0-rocm10.3.0-gfx1150-x64.tar.gz",
-            1761356558,
-            "75bd0a39f3146829963ef63eaf678b62b42a2c5356ef01d0782f47abc304ec0e",
+            "thenoise-0.21.1-rocm10.3.0-gfx1150-x64.tar.gz",
+            1716189259,
+            "0e329f7602c809b657813cf24e176ade45e544a67a6dd19907f93e5865730606",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -616,9 +616,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1151"),
         THENOISE,
         (
-            "thenoise-0.20.0-rocm10.3.0-gfx1151-x64.tar.gz",
-            1784044413,
-            "3492e7342d2e97723a76296ff23072865b347657caf14e12e3440130df66ed48",
+            "thenoise-0.21.1-rocm10.3.0-gfx1151-x64.tar.gz",
+            1738893778,
+            "351ec342483cb0deb23cd49747a7671eaf3d1664b176845dfbfc55d6028a776d",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -628,9 +628,9 @@ pub(super) const BUILDS: &[Build] = &[
         Some("gfx1152"),
         THENOISE,
         (
-            "thenoise-0.20.0-rocm10.3.0-gfx1152-x64.tar.gz",
-            1759127119,
-            "04284e41b93f58646675ed4a42c509d35f92e74599c899661bd06529e9869eb5",
+            "thenoise-0.21.1-rocm10.3.0-gfx1152-x64.tar.gz",
+            1713989051,
+            "82e356aa9c90cba54a0ff9c76f3507a4df2c0489cc0cbe3e251abe0a42521074",
         ),
         ArchiveFormat::TarGz,
     ),

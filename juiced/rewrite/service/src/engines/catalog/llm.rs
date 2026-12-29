@@ -6,9 +6,9 @@ use super::{
 use crate::config::Provider;
 
 const LLAMA: &str = super::ENGINE_BUILDS;
-const LLAMA_TAG: &str = "llama.cpp-b13729";
+const LLAMA_TAG: &str = "llama.cpp-b13800";
 const FLM: &str = super::ENGINE_BUILDS;
-const FLM_TAG: &str = "fastflowlm-v1.0.15";
+const FLM_TAG: &str = "fastflowlm-v1.0.17";
 const HYBRID: &str = "Nulifyer/llama-xdna-hybrid";
 const HYBRID_TAG: &str = "rocm-v0.3.2";
 const HRX: &str = super::ENGINE_BUILDS;
@@ -54,12 +54,12 @@ static STRATA_CONTROL: Runtime = Runtime {
 };
 const IK_LLAMA: &str = "ikawrakow/ik_llama.cpp";
 const IK_CPU: (&str, &str) = (
-    "cpu-server-5325",
-    "9b349eccbf9b81c1628d3b54d4712912d03e41cf476eb6d1378a7440b07c4883",
+    "cpu-server-5562",
+    "4c463e0bf341d95050fd3981c82e47ce27acf3a6aa615358b3e98b1588d14ab4",
 );
 const IK_CUDA: (&str, &str) = (
-    "cu13-server-5325",
-    "4d688c366ea86ee20ee16aa9b2943533886d1ed4a02595a7967ce139de876e85",
+    "cu13-server-5562",
+    "72fe2a677837ab5c744da15544705ebb6a748ea44f18d6c60f1d33aa6f9be0fb",
 );
 /// The CPU image's library and `llama-server` layers.
 const IK_CPU_IMAGE: Image = Image {
@@ -69,14 +69,14 @@ const IK_CPU_IMAGE: Image = Image {
     layers: &[
         Layer {
             position: 3,
-            sha256: "cfafbd885ef26062e2b3de83670e8cd59bbe0f7fe675a37c61cd9e9d5d1ce3f8",
-            bytes: 11119985,
+            sha256: "47cc75caa0ae907c739d1164f276606b1764587592e2ed7a80ba75deeaa940fe",
+            bytes: 10679602,
             members: &["app/"],
         },
         Layer {
             position: 4,
-            sha256: "2ebe86bc74aed85af80045c64a734c048d66cc4b2604d57b3355d59474bfb3c9",
-            bytes: 7189947,
+            sha256: "a1feec05e26be7e8bc2cde6729a4028295eabd1eba3d4bc416cba7ba75f290b2",
+            bytes: 7232590,
             members: &["app/"],
         },
     ],
@@ -101,14 +101,14 @@ const IK_CUDA_IMAGE: Image = Image {
         },
         Layer {
             position: 12,
-            sha256: "0fac14a23bd68e6b03585920c85a789467949e4d7e550027d631728f2e6a3130",
-            bytes: 634091547,
+            sha256: "04cf7a94fd58e7cfc509e411540a28844521f3dbd76c5ee6eda298ddc21f9467",
+            bytes: 874543683,
             members: &["app/"],
         },
         Layer {
             position: 13,
-            sha256: "c456ae2127e837619ca7f6c8d96418d9f9ccc8b8ee4f13d9e41bbe877c5fa45c",
-            bytes: 7169644,
+            sha256: "533a448bd20130c6aa8528bf7110a1ca5dcf1ad70bb9f308f0b3a69928489e64",
+            bytes: 7210771,
             members: &["app/"],
         },
     ],
@@ -270,7 +270,7 @@ macro_rules! cuda {
             Some($sm),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13729-linux-cuda-", $sm, ".tar.gz"),
+                concat!("llama-b13800-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -318,7 +318,7 @@ macro_rules! rocm {
             Some($target),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13729-linux-rocm-", $target, ".tar.gz"),
+                concat!("llama-b13800-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -591,9 +591,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13729-bin-ubuntu-x64.tar.gz",
-            24831894,
-            "13beb4f4e63e957da0488131eaf19358097f2870ecb690e42eac845575c65d9e",
+            "llama-b13800-bin-ubuntu-x64.tar.gz",
+            24876252,
+            "7c3d012802bdb004a4b0a07fdd750e6aff465504d827337c91697bec0888aa08",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -603,86 +603,86 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13729-bin-ubuntu-vulkan-x64.tar.gz",
-            29531390,
-            "5d42555c3cb8ca9094cde56b158dd30bad2e4f192a163d0b479c6bb621465817",
+            "llama-b13800-bin-ubuntu-vulkan-x64.tar.gz",
+            33063504,
+            "2833d67e7b3ab068c9188d0713b8882784367c6ac7e8c2a515598755a0abdc35",
         ),
         ArchiveFormat::TarGz,
     ),
     cuda!(
         "sm_75",
-        447839561,
-        "2f1c2fbdcf6e519032d52ff6f7c2e00fd8ad7be0afffb2e33172fac020628d6e"
+        448040451,
+        "be4ececb9081dce763213fc0fd44503b03fca54d3a40d1f007d4c5383a244750"
     ),
     cuda!(
         "sm_80",
-        447454341,
-        "053361cfebc09ee5dbed6bb7649dddc176ab9fbafa31e019559ce59c98e76fba"
+        447656199,
+        "1d4236e430b463e40c87c6df408f349d2ed417d23ceef87fbe8fcc39124d4348"
     ),
     cuda!(
         "sm_86",
-        446258164,
-        "ae2899b70a0050d3df9171f5e6a5ab1892cdf2247c6fbd1325794a2316d36886"
+        446464306,
+        "5d8fd1950e17e92c8b9850cb635288dd2088dae3b047ccefc138e50abd35e87d"
     ),
     cuda!(
         "sm_89",
-        446454200,
-        "236995db1d698ff7b701c5f0194d83ee0207f69bbb4439f07ebb15ef3b3084e5"
+        446625241,
+        "62b927631161b67355c7a9765224d0501e3ea127190d0740c3aa65d3dfa04022"
     ),
     cuda!(
         "sm_90",
-        448203017,
-        "798a565994a14b8cfc322ff4f6aac66c27e0472ca618cd64b72f90bbc71cd94b"
+        448400486,
+        "3969a3059cd940d15698894aabebcd9b2c58af87270db1effaa050de4d408119"
     ),
     cuda!(
         "sm_100",
-        449952713,
-        "1ce6eaf25d49a1ad5ce1f3ec64ed2a39e93e604a9d2ab8fd7df945a0cca2385b"
+        450167450,
+        "794221d1858c9e5cc23dc29532f29d3ecdf36388ab416f6053166d8a57cdcc69"
     ),
     cuda!(
         "sm_120",
-        449892994,
-        "00c1a6fbec260e91ed5ec48715ac60c4a2c3f43cb71bba9c03033bff10fce590"
+        450284081,
+        "7f464e5ab82df1479f38e3043d32b25ea00b3072c86b3550ff73545e07cd809d"
     ),
     cuda!(
         "sm_121",
-        449976936,
-        "baa5c31b7663a9b87984df37cd45eeb94785303feecb4cf0b0d53b757bfe9a8d"
+        450431930,
+        "8de80a068a612525c3be8ccd1f9e6b10bf0f641bc412d324f4cd5101d0bcd29b"
     ),
     rocm!(
         "gfx103X",
-        360164503,
-        "8e678f3c5bc7b04b5f5ead0133970a4232d5d9b5e98e35b53c501d15a24882d1"
+        360099019,
+        "9c43ec3d00f20330be13fabd3dc7ef4cf7e50ac553960a5d27e18e7ebbf3a525"
     ),
     rocm!(
         "gfx110X",
-        326681600,
-        "4c1cb97f76cc85b349759c944290c20680eca71e4a0fe66019d1692d80b41967"
+        326652238,
+        "72ec5883538fbfdc376bddebd94b6ac85a447676112516f425c35e78319ff997"
     ),
     rocm!(
         "gfx1150",
-        185203284,
-        "16b355438f69ea3084a503c3649f59191a90b919ef9833cfb7d88374c33b70ca"
+        185204512,
+        "3c9f5c9a22d810785ecb515879104ca20436f8ab702dd36927ca3e5f12b630c7"
     ),
     rocm!(
         "gfx1151",
-        188816624,
-        "85068bff54923e45acfc0eaf1a455891f2895b00ff37e53fbd12209e46cdff41"
+        188826182,
+        "7c24e23b734574c7516b32b53265e3dfa646fa1df2d763e8c4857baca39dcd3f"
     ),
     rocm!(
         "gfx120X",
-        622843294,
-        "b5ccc232de99eeadb00fd7cbe536979d70b8336f237b8ccc2547c6ae7679229f"
+        622823069,
+        "89c181d85a86902f2a6dc287127aff87b3d465991eba7735a0bc55083b8d6c00"
     ),
     rocm!(
         "gfx908",
-        185765896,
-        "1f164ee88074f22f23eab9ebea8fac0aaf64e8f850b3941eab09fb61f310b606"
+        185719463,
+        "36a57ff4f337132d155bf1649a9128d0cc810fbeee86b5116bb93c8ba2870c97"
     ),
     rocm!(
         "gfx90a",
-        301138164,
-        "f31b6623eee436609bc957e52e617f41e255102ce8e12d78fbed8c1a672e392a"
+        301099879,
+        "bedf932073fc545322dbf36462745ffeff5a7881a59bbbeb2e5a889908533549"
     ),
     linux(
         Engine::FastFlowLm,
@@ -690,9 +690,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (FLM, FLM_TAG),
         (
-            "fastflowlm_1.0.15_linux.tar.gz",
-            56884274,
-            "681d44c17b9f82ce086e5c85fab00bb6f0c8bc6bcd0dec29e8b040db92bcf6bb",
+            "fastflowlm_1.0.17_linux.tar.gz",
+            79314981,
+            "476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1c013b27045",
         ),
         ArchiveFormat::TarGz,
     ),
