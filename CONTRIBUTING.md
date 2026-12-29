@@ -74,8 +74,9 @@ the container and smoke-tests the exact image before publishing it.
 
 `Nulifyer/engine-builds` rebuilds every upstream engine release daily. Twice a
 day `.github/workflows/juiced-engines.yml` moves the engine catalog to the
-newest builds with `scripts/engine-pins.ts`, runs the release gates on that
-commit, and tests the changed engines in the finished image with
+newest builds with `scripts/engine-pins.ts`, which also follows ik_llama.cpp's
+images, FUTO transcribe, the llama.cpp hybrid build and the Python engines. It
+runs the release gates on that commit, and tests the changed engines in the finished image with
 `container/engine-test.sh`. When everything passes it pushes the commit to
 `main`, tags it, and publishes the image and the release notes. A failed test
 publishes nothing. If a step fails after the tag exists, use **Re-run failed
@@ -90,8 +91,12 @@ jobs**; a full re-run finds nothing to do and leaves the tag without an image.
   engines alone.
 - Run the workflow by hand without `publish` to test without releasing.
 
-It does not cover vLLM, SGLang, ExLlamaV3, ik_llama.cpp, Strata, FUTO transcribe
-or the llama.cpp hybrid build, whose pins live outside engine-builds.
+Installed copies of Juiced get newer engines only from these releases, so an engine
+the workflow leaves out stays old for everyone. It does not cover Strata or vLLM's
+ROCm environment; move those pins by hand. An engine it cannot move, such as a
+Python release whose packages do not resolve, keeps its pin and is listed under
+"Not updated" in the notes. `catalog/locks/environments.json` holds what each Python
+engine locks.
 
 ## Build the container
 

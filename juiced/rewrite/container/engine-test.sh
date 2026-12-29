@@ -40,8 +40,8 @@ missing() {
 
 archive() {
     dir="$work/$1"; mkdir "$dir"
-    IFS=$'\t' read -r from to old new digest < <(jq -r --argjson i "$1" '[.changes[] | . as $c | .assets[] | [$c.from, $c.to, .old.name, .new.name, .new.digest]][$i] | @tsv' "$plan")
-    url=https://github.com/Nulifyer/engine-builds/releases/download
+    IFS=$'\t' read -r repository from to old new digest < <(jq -r --argjson i "$1" '[.changes[] | . as $c | .assets[] | [$c.repository, $c.from, $c.to, .old.name, .new.name, .new.digest]][$i] | @tsv' "$plan")
+    url=https://github.com/$repository/releases/download
     curl -fsSL --retry 3 -o "$dir/archive" "$url/$from/$old"
     missing "$dir/archive" >"$dir/before"
     curl -fsSL --retry 3 -o "$dir/archive" "$url/$to/$new"
@@ -61,7 +61,7 @@ seq 0 $((count - 1)) | xargs -P "${ENGINE_TEST_JOBS:-3}" -I{} bash -euo pipefail
 step "start $image"
 "$engine" volume create "$name" >/dev/null
 "$engine" run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$name:/data" -e LEMONADE_ADMIN_API_KEY="$key" \
-    -e JUICED_ENGINE_UPDATE_CHECKS=manual "$image" >/dev/null
+    -e JUICED_ENGINE_UPDATES=manual "$image" >/dev/null
 for i in $(seq 60); do api -o /dev/null "$base/health" 2>/dev/null && break; [ "$i" -lt 60 ] || fail "health did not respond"; sleep 1; done
 
 pull() { wait=900 api -X POST "$base/pull" -d "{\"model_name\":\"user.$1\",\"checkpoint\":\"$2\",\"recipe\":\"$3\"}" | jq -e '.status == "success"' >/dev/null || fail "$1 did not download"; }
@@ -72,7 +72,7 @@ while IFS=$'\t' read -r build backend tag; do
     [ -n "$build" ] || continue
     step "install $build $backend $tag"
     generation=$(api "$base/juiced/engines" | jq .generation)
-    job=$(api -X POST "$base/juiced/engines/install" -d "{\"engine\":\"$build\",\"backend\":\"$backend\",\"tag\":\"$tag\",\"expected_generation\":$generation}" | jq -r .job.id)
+    job=$(api -X POST "$base/juiced/engines/install" -d "{\"engine\":\"$build\",\"backend\":\"$backend\",\"expected_generation\":$generation}" | jq -r .job.id)
     for i in $(seq 300); do
         state=$(api "$base/juiced/engines" | jq -c --arg id "$job" '.jobs[] | select(.id == $id) | {state, error, tag}')
         case "$state" in *'"complete"'*) break ;; *'"failed"'*) fail "$state" ;; esac
@@ -88,6 +88,7 @@ while read -r mirror build; do
     fi
 done <<'ENGINES'
 llama.cpp llama.cpp
+ik_llama.cpp ik_llama.cpp
 whisper.cpp whisper.cpp
 stable-diffusion.cpp sd.cpp
 mistral.rs mistralrs
@@ -98,13 +99,23 @@ moonshine-server moonshine
 ENGINES
 
 answered=""
+ask() {
+    reply=$(wait=300 api "$base/chat/completions" -d "{\"model\":\"$1\",\"temperature\":0,\"max_tokens\":32,\"messages\":[{\"role\":\"user\",\"content\":\"What is the capital of France?\"}]}" | jq -r '.choices[0].message.content')
+    echo "$reply"; grep -qi paris <<<"$reply" || fail "wrong answer"
+}
+chat_model=bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
 for build in $installed; do
     case "$build" in
     llama.cpp)
         step "chat with llama.cpp"
-        pull chat bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M llamacpp
-        reply=$(wait=300 api "$base/chat/completions" -d '{"model":"chat","temperature":0,"max_tokens":32,"messages":[{"role":"user","content":"What is the capital of France?"}]}' | jq -r '.choices[0].message.content')
-        echo "$reply"; grep -qi paris <<<"$reply" || fail "wrong answer" ;;
+        pull chat "$chat_model" llamacpp
+        ask chat ;;
+    ik_llama.cpp)
+        step "chat with ik_llama.cpp"
+        [[ "$answered" == *" llama.cpp"* ]] || pull chat "$chat_model" llamacpp
+        artifact=$(api "$base/juiced/artifacts" | jq -r '[.jobs[] | select(.state == "complete" and (.source_url | endswith(".gguf")))][0].artifact')
+        api -X POST "$base/juiced/models/add" -o /dev/null -d "{\"artifact\":\"$artifact\",\"id\":\"chat-ik\",\"engine\":\"ik_llama.cpp\"}" || fail "ik_llama.cpp did not take the model"
+        ask chat-ik ;;
     whisper.cpp)
         step "transcribe with whisper.cpp"
         pull speech ggerganov/whisper.cpp:ggml-tiny.bin whispercpp

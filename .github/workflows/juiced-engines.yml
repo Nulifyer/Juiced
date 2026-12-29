@@ -1,8 +1,8 @@
 name: Juiced engine release
-# Nulifyer/engine-builds rebuilds every upstream engine release daily. This moves the catalog to
-# the newest builds, tests them and releases Juiced: a patch, or a minor when an engine's own
-# major or minor version changed. Repository variables: ENGINE_RELEASES=off stops it, and
-# ENGINE_HOLD lists engines to leave alone.
+# Juiced's engines update only through its own releases. This moves the catalog to the newest
+# builds of Nulifyer/engine-builds and the other projects it pins, tests them and releases
+# Juiced: a patch, or a minor when an engine's own major or minor version changed. Repository
+# variables: ENGINE_RELEASES=off stops it, and ENGINE_HOLD lists engines to leave alone.
 on:
   schedule:
     - cron: '40 16,22 * * *'
@@ -38,6 +38,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.13.13
+          enable-cache: false
       - name: Move the catalog to the newest engine builds
         id: plan
         shell: bash
@@ -60,7 +64,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           title=$(jq -r '[.changes[] | .to] | join(", ")' "$RUNNER_TEMP/engine-plan.json")
-          git commit --quiet --all -m "build(engines): $title" -m "$(jq -r .notes "$RUNNER_TEMP/engine-plan.json")"
+          git add --all juiced/rewrite
+          git commit --quiet -m "build(engines): $title" -m "$(jq -r .notes "$RUNNER_TEMP/engine-plan.json")"
           branch="engine-release/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git push --quiet origin "HEAD:refs/heads/$branch"
           echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

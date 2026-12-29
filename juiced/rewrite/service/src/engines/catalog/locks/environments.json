@@ -1,0 +1,137 @@
+[
+  {
+    "engine": "vllm",
+    "name": "vllm-{version}-cu130",
+    "package": "vllm",
+    "torch_backend": "cu130",
+    "requirements": [
+      "vllm=={version}",
+      "ziglang==0.17.1"
+    ]
+  },
+  {
+    "engine": "sglang",
+    "name": "sglang-{version}-cu130",
+    "package": "sglang",
+    "torch_backend": "cu130",
+    "requirements": [
+      "sglang=={version}",
+      "nvidia-cuda-nvcc==13.0.*",
+      "nvidia-cuda-crt==13.0.*",
+      "nvidia-nvvm==13.0.*",
+      "nvidia-cuda-cccl==13.0.*",
+      "ziglang==0.17.1"
+    ],
+    "platform": "x86_64-manylinux_2_34"
+  },
+  {
+    "engine": "exllamav3",
+    "name": "exllamav3-{version}-cu130",
+    "wheel": "turboderp-org/exllamav3/exllamav3-{version}+cu132.torch2.11.0-cp312-cp312-linux_x86_64.whl",
+    "torch_backend": "cu130",
+    "requirements": [
+      "torch==2.11.0",
+      "triton",
+      "exllamav3 @ {wheel}",
+      "flash-linear-attention>=0.5.0",
+      "fastapi-slim>=0.115",
+      "pydantic>=2.11,<3",
+      "ruamel.yaml",
+      "rich",
+      "uvicorn>=0.28.1",
+      "jinja2>=3.1.0",
+      "loguru",
+      "sse-starlette>=2.2.0",
+      "packaging",
+      "tokenizers>=0.21.0",
+      "numpy",
+      "aiofiles",
+      "aiohttp",
+      "async_lru",
+      "huggingface_hub",
+      "psutil",
+      "httptools>=0.5.0",
+      "pillow",
+      "requests",
+      "uvloop",
+      "setuptools",
+      "ziglang==0.17.1"
+    ]
+  },
+  {
+    "engine": "exllamav3",
+    "name": "exllamav3-{version}-rocm10.0-gfx1150",
+    "wheel": "turboderp-org/exllamav3/exllamav3-{version}+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
+    "indexes": [
+      "https://stable.repo.amd.com/rocm/pytorch/whl-next/",
+      "https://stable.repo.amd.com/rocm/core/whl-next/",
+      "https://pypi.org/simple"
+    ],
+    "requirements": [
+      "torch==2.13.0+rocm10.0.0",
+      "amd-torch-device-gfx1150==2.13.0+rocm10.0.0",
+      "exllamav3 @ {wheel}",
+      "flash-linear-attention>=0.5.0",
+      "fastapi-slim>=0.115",
+      "pydantic>=2.11,<3",
+      "ruamel.yaml",
+      "rich",
+      "uvicorn>=0.28.1",
+      "jinja2>=3.1.0",
+      "loguru",
+      "sse-starlette>=2.2.0",
+      "packaging",
+      "tokenizers>=0.21.0",
+      "numpy",
+      "aiofiles",
+      "aiohttp",
+      "async_lru",
+      "huggingface_hub",
+      "psutil",
+      "httptools>=0.5.0",
+      "pillow",
+      "requests",
+      "uvloop",
+      "setuptools",
+      "ziglang==0.17.1"
+    ]
+  },
+  {
+    "engine": "exllamav3",
+    "name": "exllamav3-{version}-rocm10.0-gfx1151",
+    "wheel": "turboderp-org/exllamav3/exllamav3-{version}+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl",
+    "indexes": [
+      "https://stable.repo.amd.com/rocm/pytorch/whl-next/",
+      "https://stable.repo.amd.com/rocm/core/whl-next/",
+      "https://pypi.org/simple"
+    ],
+    "requirements": [
+      "torch==2.13.0+rocm10.0.0",
+      "amd-torch-device-gfx1151==2.13.0+rocm10.0.0",
+      "exllamav3 @ {wheel}",
+      "flash-linear-attention>=0.5.0",
+      "fastapi-slim>=0.115",
+      "pydantic>=2.11,<3",
+      "ruamel.yaml",
+      "rich",
+      "uvicorn>=0.28.1",
+      "jinja2>=3.1.0",
+      "loguru",
+      "sse-starlette>=2.2.0",
+      "packaging",
+      "tokenizers>=0.21.0",
+      "numpy",
+      "aiofiles",
+      "aiohttp",
+      "async_lru",
+      "huggingface_hub",
+      "psutil",
+      "httptools>=0.5.0",
+      "pillow",
+      "requests",
+      "uvloop",
+      "setuptools",
+      "ziglang==0.17.1"
+    ]
+  }
+]
