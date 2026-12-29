@@ -57,7 +57,7 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_the_cpu_and_vulkan_builds() {
 }
 
 #[test]
-fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request() {
+fn strix_point_resolves_gfx1150_rocm_builds_and_selects_the_npu_only_for_fastflowlm() {
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.repository, "Nulifyer/engine-builds");
@@ -70,18 +70,6 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
     assert_eq!(
         resolve(Engine::LlamaCpp, "cuda", &host).unwrap_err(),
         Unresolved::NoMatchingGpu
-    );
-    let hybrid = resolve(Engine::LlamaCpp, "hybrid-rocm", &host).unwrap();
-    assert_eq!(hybrid.repository, "Nulifyer/llama-xdna-hybrid");
-    assert_eq!(hybrid.tag, "rocm-v0.3.2");
-    assert_eq!(
-        hybrid.asset,
-        "llama-xdna-hybrid-linux-rocm-gfx1150-x86_64.tar.gz"
-    );
-    assert_eq!(hybrid.gpu_target, Some("gfx1150"));
-    assert_eq!(
-        hybrid.sha256,
-        Some("f9d2825c59a2c7a755c36a6482a20525ebf16521441e1b3b4860c709c1016a1b")
     );
     let flm = resolve(Engine::FastFlowLm, "npu", &host).unwrap();
     assert_eq!(flm.repository, "Nulifyer/engine-builds");
@@ -103,26 +91,6 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_hybrid_only_on_request()
             Engine::LlamaCpp,
             &inventory,
             &host,
-            &[],
-            Some("hybrid-rocm")
-        ),
-        Err(ChoiceError::NotInstalled {
-            backend: "hybrid-rocm".into(),
-            gpu_target: Some("gfx1150".into()),
-            installable: true,
-        })
-    );
-    let mut no_npu = host.clone();
-    no_npu.devices.npus.clear();
-    assert_eq!(
-        resolve(Engine::LlamaCpp, "hybrid-rocm", &no_npu).unwrap_err(),
-        Unresolved::NoMatchingNpu
-    );
-    assert_eq!(
-        choose(
-            Engine::LlamaCpp,
-            &super::tests::inventory(&no_npu),
-            &no_npu,
             &[],
             Some("hybrid-rocm")
         ),
@@ -1578,10 +1546,6 @@ fn unpublished_recommendations_fall_to_the_best_published_backend() {
     };
     assert!(row("vulkan").recommended);
     assert!(!row("rocm").recommended);
-    assert_eq!(
-        row("hybrid-rocm").unresolved,
-        Some(Unresolved::NoMatchingGpu)
-    );
     let strix = report(&strix_host(true));
     let strix_inventory = super::tests::inventory(&strix);
     let recommendation = recommended(Engine::LlamaCpp, &strix_inventory, &strix).unwrap();
@@ -1653,20 +1617,15 @@ fn library_aliases_in_other_directories_keep_one_copy_there() {
     );
 }
 
-/// Extracts and describes the published FLM and hybrid archives exactly as installation
-/// does. Set JUICED_TEST_REAL_FLM_ARCHIVE and/or JUICED_TEST_REAL_HYBRID_ARCHIVE to the
-/// downloaded release assets; the digests are checked against the pinned catalog rows.
+/// Extracts and describes the published FLM archive exactly as installation does. Set
+/// JUICED_TEST_REAL_FLM_ARCHIVE to the downloaded release asset; its digest is checked against
+/// the pinned catalog row.
 #[test]
 #[ignore = "needs downloaded release archives"]
-fn published_npu_archives_extract_and_describe_within_bundle_limits() {
-    let mut checked = 0;
-    for (variable, backend) in [
-        ("JUICED_TEST_REAL_FLM_ARCHIVE", "npu"),
-        ("JUICED_TEST_REAL_HYBRID_ARCHIVE", "hybrid-rocm"),
-    ] {
-        let Some(path) = std::env::var_os(variable) else {
-            continue;
-        };
+fn published_npu_archive_extracts_and_describes_within_bundle_limits() {
+    {
+        let (variable, backend) = ("JUICED_TEST_REAL_FLM_ARCHIVE", "npu");
+        let path = std::env::var_os(variable).expect("set JUICED_TEST_REAL_FLM_ARCHIVE");
         let build = catalog::builds()
             .find(|build| build.backend == backend)
             .unwrap();
@@ -1694,39 +1653,18 @@ fn published_npu_archives_extract_and_describe_within_bundle_limits() {
             .verify(std::time::Instant::now() + std::time::Duration::from_secs(600))
             .unwrap();
         let mirrored = |relative: &str| root.join(relative).is_file();
-        match backend {
-            "npu" => {
-                for library in [
-                    "libxrt_core.so.2",
-                    "libxrt_coreutil.so.2",
-                    "libxrt_driver_xdna.so.2",
-                ] {
-                    assert!(mirrored(&format!("lib/{library}")), "{library}");
-                    assert!(
-                        mirrored(&format!("lib/x86_64-linux-gnu/{library}")),
-                        "{library}"
-                    );
-                }
-                assert!(mirrored("flm") && mirrored("xclbins/Gemma3-4B-NPU2/attn.xclbin"));
-            }
-            _ => {
-                for library in [
-                    "libxrt_core.so.2",
-                    "libxrt_coreutil.so.2",
-                    "libxrt_driver_xdna.so.2",
-                ] {
-                    assert!(
-                        mirrored(&format!("xrt/lib/x86_64-linux-gnu/{library}")),
-                        "{library}"
-                    );
-                }
-                assert!(
-                    mirrored("hybrid-server")
-                        && mirrored("libggml-xdna.so")
-                        && mirrored("bfp16_gemm.xclbin")
-                );
-            }
+        for library in [
+            "libxrt_core.so.2",
+            "libxrt_coreutil.so.2",
+            "libxrt_driver_xdna.so.2",
+        ] {
+            assert!(mirrored(&format!("lib/{library}")), "{library}");
+            assert!(
+                mirrored(&format!("lib/x86_64-linux-gnu/{library}")),
+                "{library}"
+            );
         }
+        assert!(mirrored("flm") && mirrored("xclbins/Gemma3-4B-NPU2/attn.xclbin"));
         eprintln!(
             "{variable}: files={} bytes={} aliases_materialized={} aliases_dropped={} bundle_files={} library_directories={} entrypoint={} digest={}",
             extracted.files,
@@ -1738,7 +1676,5 @@ fn published_npu_archives_extract_and_describe_within_bundle_limits() {
             described.bundle.entrypoint.display(),
             verified.digest,
         );
-        checked += 1;
     }
-    assert!(checked > 0, "set a JUICED_TEST_REAL_*_ARCHIVE variable");
 }

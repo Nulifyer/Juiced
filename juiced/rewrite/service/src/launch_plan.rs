@@ -806,11 +806,9 @@ impl LaunchPlan {
                 })?,
             );
         }
-        let hybrid_root = crate::hybrid::root(profile.adapter, bindings.bundle.as_deref());
         let mut adapter_arguments = template.arguments().to_vec();
-        let hybrid = crate::hybrid::apply(hybrid_root, &mut adapter_arguments)
-            .map_err(|error| Error::new(error.code, error.message))?;
-        let mut adapter_environment = hybrid.environment;
+        crate::runtime_arguments::drop_retired(&mut adapter_arguments);
+        let mut adapter_environment = Vec::new();
         if crate::hrx::bundle(profile.adapter, bindings.bundle.as_deref()) {
             adapter_environment.push(crate::hrx::environment());
         }
@@ -849,10 +847,6 @@ impl LaunchPlan {
             digest.update(key.as_bytes());
             digest.update(b"=");
             digest.update(value.as_bytes());
-        }
-        for argument in &hybrid.prefix {
-            digest.update(b"\0juiced-launch-adapter-prefix-v1\0");
-            digest.update(argument.as_bytes());
         }
         let fingerprint = Arc::from(format!("{:x}", digest.finalize()));
         let model = bindings.model.path().as_os_str().to_str().ok_or_else(|| {
@@ -1031,11 +1025,7 @@ impl LaunchPlan {
         if profile.adapter == Provider::LlamaCpp {
             crate::launch_provenance::merge_overrides(&mut args);
         }
-        crate::hybrid::apply(hybrid_root, &mut args)
-            .map_err(|error| Error::new(error.code, error.message))?;
-        if !hybrid.prefix.is_empty() {
-            args.splice(0..0, hybrid.prefix.iter().cloned());
-        }
+        crate::runtime_arguments::drop_retired(&mut args);
         if profile.adapter == Provider::WhisperCpp {
             let workspace = bindings.workspace.as_ref().ok_or_else(|| {
                 Error::new(

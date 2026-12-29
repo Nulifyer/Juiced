@@ -17,9 +17,6 @@ use tokio::{
 const FLM_REPOSITORY: &str = "Nulifyer/engine-builds";
 const FLM_TAG: &str = "fastflowlm-v1.0.17";
 const FLM_ASSET: &str = "fastflowlm_1.0.17_linux.tar.gz";
-const HYBRID_REPOSITORY: &str = "Nulifyer/llama-xdna-hybrid";
-const HYBRID_TAG: &str = "rocm-v0.3.2";
-const HYBRID_ASSET: &str = "llama-xdna-hybrid-linux-rocm-gfx1150-x86_64.tar.gz";
 
 type Releases = BTreeMap<(String, String), Vec<u8>>;
 
@@ -184,8 +181,6 @@ struct NpuServer {
     server: Server,
     _hardware: tempfile::TempDir,
     _github: tokio::task::JoinHandle<()>,
-    github: String,
-    weights: Vec<u8>,
     record: std::path::PathBuf,
 }
 
@@ -241,34 +236,8 @@ async fn npu_server(memlock: &str) -> NpuServer {
         ),
         Entry::File("fastflowlm/LICENSE_BINARY.txt", 0o644, b"fixture".to_vec()),
     ]);
-    let hybrid = archive(vec![
-        Entry::File(
-            "llama-xdna-hybrid/hybrid-server",
-            0o755,
-            b"#!/usr/bin/env bash\nexec llama-server \"$@\"\n".to_vec(),
-        ),
-        Entry::File("llama-xdna-hybrid/llama-server", 0o755, worker),
-        Entry::File(
-            "llama-xdna-hybrid/libggml-xdna.so",
-            0o755,
-            b"plugin".to_vec(),
-        ),
-        Entry::Link(
-            "llama-xdna-hybrid/rocm/lib/rocm_sysdeps/include/netlink",
-            "libnl3/netlink",
-        ),
-        Entry::File(
-            "llama-xdna-hybrid/rocm/lib/rocm_sysdeps/include/libnl3/netlink/netlink.h",
-            0o644,
-            b"/* header */".to_vec(),
-        ),
-    ]);
     let mut releases = BTreeMap::new();
     releases.insert((FLM_REPOSITORY.to_owned(), FLM_ASSET.to_owned()), flm);
-    releases.insert(
-        (HYBRID_REPOSITORY.to_owned(), HYBRID_ASSET.to_owned()),
-        hybrid,
-    );
     let weights = metadata_gguf(2048);
     let (github, task) = fake_github(releases, weights.clone()).await;
     let mut server = Server::prepare(true, |config| {
@@ -285,8 +254,6 @@ async fn npu_server(memlock: &str) -> NpuServer {
         server,
         _hardware: hardware,
         _github: task,
-        github,
-        weights,
         record,
     }
 }
@@ -622,174 +589,8 @@ async fn limited_memlock_keeps_npu_engines_unrecommended_with_a_reason() {
             .contains("--ulimit memlock=-1:-1")
     );
     assert_eq!(info["recommendations"]["flm"], Value::Null);
-    let hybrid = variant(&info, "llamacpp", "hybrid-rocm");
-    assert_eq!(hybrid["state"], "unknown");
     assert_eq!(
         engines(&server).await["recommendations"]["flm"],
         Value::Null
     );
-}
-
-#[tokio::test]
-async fn hybrid_rocm_installs_registers_on_request_and_launches_with_native_environment() {
-    let server = npu_server("unlimited\n").await;
-    let document = engines(&server).await;
-    assert_eq!(document["recommendations"]["llamacpp"], "rocm");
-    let hybrid_row = row(&document, "llama.cpp", "hybrid-rocm");
-    assert_eq!(hybrid_row["availability"], "available");
-    assert_eq!(hybrid_row["recommended"], false);
-    assert_eq!(hybrid_row["build"]["gpu_target"], "gfx1150");
-    assert_eq!(hybrid_row["build"]["repository"], HYBRID_REPOSITORY);
-    assert_eq!(hybrid_row["build"]["tag"], HYBRID_TAG);
-    assert_eq!(hybrid_row["build"]["asset"], HYBRID_ASSET);
-    let package = install(&server, "llama.cpp", "hybrid-rocm").await;
-    let installed = engines(&server).await;
-    assert_eq!(
-        installed["installed"][0]["release"]["backend"],
-        "hybrid-rocm"
-    );
-    assert_eq!(
-        installed["installed"][0]["release"]["gpu_target"],
-        "gfx1150"
-    );
-
-    let generation = server.get("juiced/artifacts").await["generation"].clone();
-    let (code, job) = server
-        .post(
-            "juiced/artifacts/pull",
-            json!({"expected_generation":generation,"download":{
-                "source_url":format!("{}/weights/fixture-model.gguf", server.github),
-                "expected_sha256":digest(&server.weights),"expected_bytes":server.weights.len(),
-                "maximum_bytes":server.weights.len()}}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{job}");
-    let job_id = job["id"].as_str().unwrap().to_owned();
-    let mut artifact = String::new();
-    for _ in 0..200 {
-        let job = server.get(&format!("juiced/artifacts/jobs/{job_id}")).await;
-        if job["state"] == "complete" {
-            artifact = job["artifact"].as_str().unwrap().to_owned();
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(!artifact.is_empty());
-
-    let (code, automatic) = server
-        .post(
-            "juiced/models/add",
-            json!({"artifact":artifact,"id":"automatic"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::CONFLICT, "{automatic}");
-    assert_eq!(automatic["install"]["backend"], "rocm");
-    let (code, added) = server
-        .post(
-            "juiced/models/add",
-            json!({"artifact":artifact,"id":"hybrid","backend":"hybrid-rocm","policy":"on-demand"}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{added}");
-    assert_eq!(added["backend"], "hybrid-rocm");
-    assert_eq!(added["package"], package);
-    assert!(added["reason"].as_str().unwrap().contains("was requested"));
-
-    let (code, loaded) = server.post("load", json!({"model":"hybrid"})).await;
-    assert_eq!(code, StatusCode::OK, "{loaded}");
-    let (code, reply) = server
-        .json(
-            Method::POST,
-            "/v1/chat/completions",
-            Some(json!({"model":"hybrid","messages":[{"role":"user","content":"hybrid"}]})),
-            Some(CLIENT_KEY),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{reply}");
-    let record = launches(&server.record);
-    let payload = server
-        .directory
-        .path()
-        .join("runtime-packages")
-        .join(&package)
-        .join("payload")
-        .display()
-        .to_string();
-    for expected in [
-        "HYBRID_GPU_DEVICE=ROCm0".to_owned(),
-        "HYBRID_REQUIRE_NPU=1".into(),
-        "GGML_XDNA_GPU_DEVICE=ROCm0".into(),
-        "GGML_XDNA_MAX_COPY_GB=2.000000".into(),
-        "GGML_XDNA_MIN_BATCH=1024".into(),
-        "GGML_XDNA_FAIL_CLOSED=1".into(),
-        "GGML_XDNA_EXPLICIT_PHASE=1".into(),
-        format!("GGML_BACKEND_PATH={payload}/libggml-xdna.so"),
-        format!("XILINX_XRT={payload}/xrt"),
-    ] {
-        assert!(
-            record.lines().any(|line| line == expected),
-            "{expected}\n{record}"
-        );
-    }
-    assert!(
-        record.contains(&format!(
-            "LD_LIBRARY_PATH={payload}/rocm/lib:{payload}/xrt/lib/x86_64-linux-gnu:{payload}/xrt/lib:{payload}/:"
-        )),
-        "{record}"
-    );
-    let argv = record
-        .lines()
-        .find(|line| line.starts_with("argv:"))
-        .unwrap();
-    assert!(
-        argv.starts_with("argv:--device XDNA0,ROCm0 --tensor-split 0,1 --n-gpu-layers 99 --mmproj-device ROCm0 --batch-size 2048 --ubatch-size 2048 "),
-        "{argv}"
-    );
-    assert!(argv.contains("--alias hybrid"), "{argv}");
-    assert!(!argv.contains("--hybrid-"), "{argv}");
-    assert!(!record.contains("LEMONADE_"), "{record}");
-    let (code, _) = server.post("unload", json!({"model":"hybrid"})).await;
-    assert_eq!(code, StatusCode::OK);
-
-    let mut profile = added["execution_profile"].clone();
-    profile["args"].as_array_mut().unwrap().extend(
-        ["--hybrid-memory-mib", "3072", "--hybrid-min-prompt", "4096"].map(|value| json!(value)),
-    );
-    let registration = json!({
-        "id": "hybrid-tuned",
-        "artifact": artifact,
-        "model_file": "model.gguf",
-        "execution_profile": profile,
-        "resident_bytes": added["model"]["resident_bytes"],
-        "max_inflight": 1,
-        "operations": ["chat/completions", "completions"],
-    });
-    let (code, registered) = server.post("models/register", registration).await;
-    assert_eq!(code, StatusCode::OK, "{registered}");
-    let (code, enabled) = server
-        .post(
-            "juiced/policy",
-            json!({"model":"hybrid-tuned","policy":"on-demand","expected_revision":registered["revision"]}),
-        )
-        .await;
-    assert_eq!(code, StatusCode::OK, "{enabled}");
-    std::fs::write(&server.record, "").unwrap();
-    let (code, loaded) = server.post("load", json!({"model":"hybrid-tuned"})).await;
-    assert_eq!(code, StatusCode::OK, "{loaded}");
-    let record = launches(&server.record);
-    assert!(
-        record
-            .lines()
-            .any(|line| line == "GGML_XDNA_MAX_COPY_GB=3.000000"),
-        "{record}"
-    );
-    assert!(
-        record
-            .lines()
-            .any(|line| line == "GGML_XDNA_MIN_BATCH=4096"),
-        "{record}"
-    );
-    assert!(!record.contains("--hybrid-"), "{record}");
-    let (code, _) = server.post("unload", json!({"model":"hybrid-tuned"})).await;
-    assert_eq!(code, StatusCode::OK);
 }

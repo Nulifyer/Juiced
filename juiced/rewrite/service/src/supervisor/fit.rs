@@ -434,16 +434,9 @@ fn fit_key(bundle: &BundleSpec, model: &Path, args: &[String]) -> String {
 }
 
 /// The bundle's `llama-fit-params` beside its `llama-server`, when the bundle records it as an
-/// executable and is not the hybrid NPU engine.
+/// executable.
 fn fit_executable(bundle: &BundleSpec) -> Option<(PathBuf, String)> {
     let directory = bundle.entrypoint.parent().unwrap_or(Path::new(""));
-    if bundle
-        .files
-        .iter()
-        .any(|file| file.path == directory.join(crate::hybrid::PLUGIN))
-    {
-        return None;
-    }
     let relative = directory.join(FIT_EXECUTABLE);
     bundle
         .files

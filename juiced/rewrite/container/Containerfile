@@ -34,7 +34,7 @@ COPY juiced/rewrite/container/backports.sources /etc/apt/sources.list.d/backport
 # juiced-update-userspace repeats this at runtime. The NVIDIA Vulkan ICD that the
 # container toolkit injects (libGLX_nvidia) fails to create an instance without glvnd
 # libEGL and libXext. Lavapipe is removed so a CPU-only host never reports Vulkan.
-# FastFlowLM and the XDNA hybrid bundle ship XRT, which links libuuid and libprotobuf from
+# FastFlowLM ships XRT, which links libuuid and libprotobuf from
 # the system. The llama.cpp release builds link libssl for their model downloader; the
 # ROCm packages bring TheRock's own libdrm, libnuma and libelf. vLLM's Triton compiles a
 # C launcher on the first request: the CUDA build calls the system cc, the ROCm build its

@@ -150,10 +150,10 @@ struct Detected {
 }
 
 /// Native recipes the rewrite runs with another engine name: the retired `hybrid` recipe is
-/// llama.cpp on the hybrid-rocm backend.
+/// llama.cpp on ROCm.
 fn recipe_engine(recipe: Option<&str>) -> Option<(Engine, &'static str, Option<&'static str>)> {
     match recipe? {
-        "hybrid" => Some((Engine::LlamaCpp, "llamacpp", Some("hybrid-rocm"))),
+        "hybrid" => Some((Engine::LlamaCpp, "llamacpp", Some("rocm"))),
         recipe => {
             let engine = Engine::parse(recipe)?;
             Some((engine, engine.recipe(), None))
@@ -596,16 +596,9 @@ impl Manager {
                             .is_some_and(|native| native != choice.backend)
                         {
                             let before = mapped.arguments.len();
-                            mapped.arguments.retain(|group| {
-                                !matches!(
-                                    group[0].as_str(),
-                                    "--device"
-                                        | "-dev"
-                                        | crate::hybrid::DEVICE_FLAG
-                                        | crate::hybrid::MEMORY_FLAG
-                                        | crate::hybrid::MIN_PROMPT_FLAG
-                                )
-                            });
+                            mapped
+                                .arguments
+                                .retain(|group| !matches!(group[0].as_str(), "--device" | "-dev"));
                             if mapped.arguments.len() != before {
                                 settings.push(crate::native_import::SettingRow {
                                     scope: "saved",

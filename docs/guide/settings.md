@@ -33,8 +33,7 @@ shows **Devices** under **Run on**. Clear a device to keep the model off it,
 for example to leave a second GPU for another model; llama.cpp splits the model
 across the devices left, by their free memory. Each device shows its free
 memory, and the memory estimate lists what each device holds. A machine with
-one GPU doesn't show the choice. Hybrid NPU builds pick their own devices and
-refuse a choice here.
+one GPU doesn't show the choice.
 
 **Speed and memory** holds the settings that change speed and memory most,
 for llama.cpp models:

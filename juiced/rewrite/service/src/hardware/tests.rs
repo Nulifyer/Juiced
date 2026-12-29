@@ -182,7 +182,7 @@ fn assert_recommendations_are_core(inventory: &Inventory) {
                 variant.recipe, variant.backend
             );
             assert_eq!(variant.state, Availability::Available);
-            assert!(!variant.backend.starts_with("hybrid") && variant.backend != "system");
+            assert!(variant.backend != "system");
         }
         assert_eq!(variant.installed, None);
     }
@@ -253,7 +253,7 @@ fn nvidia_host_reports_cuda_device_and_recommends_cuda() {
     );
 
     let inventory = inventory(&report);
-    assert_eq!(inventory.backends.len(), 49);
+    assert_eq!(inventory.backends.len(), 48);
     assert_eq!(inventory.recommendations.len(), 23);
     let ik = variant(&inventory, "ik-llamacpp", "cuda");
     assert_eq!(ik.state, Availability::Available);
@@ -303,10 +303,6 @@ fn nvidia_host_reports_cuda_device_and_recommends_cuda() {
         codes(variant(&inventory, "ryzenai-llm", "npu")),
         [ReasonCode::OsUnsupported]
     );
-    assert_eq!(
-        codes(variant(&inventory, "llamacpp", "hybrid-rocm")),
-        [ReasonCode::NoAmdGpu, ReasonCode::NoAmdNpu]
-    );
     let system = variant(&inventory, "llamacpp", "system");
     assert_eq!(system.state, Availability::Unknown);
     assert_eq!(
@@ -321,10 +317,6 @@ fn nvidia_host_reports_cuda_device_and_recommends_cuda() {
     assert_eq!(
         variant(&inventory, "sd-cpp", "vulkan").devices,
         ["cpu", "nvidia_gpu"]
-    );
-    assert_eq!(
-        variant(&inventory, "llamacpp", "hybrid-rocm").implementation_id,
-        "llama-xdna-hybrid"
     );
     let moonshine = variant(&inventory, "moonshine", "cpu");
     assert_eq!(moonshine.os, ["windows", "linux", "macos"]);
@@ -367,7 +359,7 @@ fn absent_nvidia_tools_and_vulkan_fall_back_to_cpu() {
 }
 
 #[test]
-fn strix_point_igpu_npu_and_kfd_select_rocm_without_recommending_hybrid() {
+fn strix_point_igpu_npu_and_kfd_select_rocm_and_fastflowlm() {
     let tree = strix_host(true);
     let report = report(&tree);
     let cpu = report.devices.cpu.as_ref().unwrap();
@@ -416,10 +408,12 @@ fn strix_point_igpu_npu_and_kfd_select_rocm_without_recommending_hybrid() {
     assert_eq!(recommended(&inventory, "sd-cpp"), Some("vulkan"));
     assert_eq!(recommended(&inventory, "flm"), Some("npu"));
     assert_eq!(variant(&inventory, "flm", "npu").devices, ["amd_npu"]);
-    let hybrid = variant(&inventory, "llamacpp", "hybrid-rocm");
-    assert_eq!(hybrid.state, Availability::Available);
-    assert_eq!(hybrid.devices, ["amd_gpu", "amd_npu"]);
-    assert!(!hybrid.recommended);
+    assert!(
+        !inventory
+            .backends
+            .iter()
+            .any(|variant| variant.backend == "hybrid-rocm")
+    );
     let vllm = variant(&inventory, "vllm", "rocm");
     assert_eq!(vllm.state, Availability::Available);
     assert_eq!(recommended(&inventory, "vllm"), None);
@@ -470,11 +464,7 @@ fn amd_without_kfd_access_keeps_target_but_refuses_rocm() {
             Some("gfx1150")
         );
         let inventory = inventory(&report);
-        for (recipe, backend) in [
-            ("llamacpp", "rocm"),
-            ("whispercpp", "rocm"),
-            ("llamacpp", "hybrid-rocm"),
-        ] {
+        for (recipe, backend) in [("llamacpp", "rocm"), ("whispercpp", "rocm")] {
             let variant = variant(&inventory, recipe, backend);
             assert_eq!(
                 variant.state,
@@ -883,12 +873,17 @@ fn every_native_support_row_is_projected_once_per_backend() {
     let expected: usize = catalog
         .native_recipe_migrations()
         .iter()
-        .map(|migration| migration.native_backend_labels.len())
-        .sum::<usize>()
+        .flat_map(|migration| &migration.native_backend_labels)
+        .filter(|label| *label != "hybrid-rocm")
+        .count()
         + crate::engines::catalog::SUPPLEMENTAL_SUPPORT_ROWS.len();
     assert_eq!(inventory.backends.len(), expected);
     for migration in catalog.native_recipe_migrations() {
-        for label in &migration.native_backend_labels {
+        for label in migration
+            .native_backend_labels
+            .iter()
+            .filter(|label| *label != "hybrid-rocm")
+        {
             let variant = variant(&inventory, &migration.legacy_recipe, label);
             assert_ne!(variant.tier, "unknown");
             assert!(!variant.device_declaration.is_empty());
@@ -1012,7 +1007,7 @@ async fn detector_caches_within_ttl_and_refreshes_after_it() {
     assert_eq!(document["cache_ttl_ms"], 60000);
     assert_eq!(document["devices"]["gpus"][0]["family"], "sm_120");
     assert_eq!(document["recommendations"]["llamacpp"], "cuda");
-    assert_eq!(document["backends"].as_array().unwrap().len(), 49);
+    assert_eq!(document["backends"].as_array().unwrap().len(), 48);
     assert!(document["backends"][0]["installed"].is_null());
 }
 
@@ -1060,12 +1055,10 @@ fn xdna_versions_and_memlock_limit_gate_npu_engines() {
     assert_eq!(limited.devices.limits.memlock, "limited");
     assert_eq!(limited.devices.limits.memlock_bytes, Some(8388608));
     let inventory = inventory(&limited);
-    for (recipe, backend) in [("flm", "npu"), ("llamacpp", "hybrid-rocm")] {
-        let gated = variant(&inventory, recipe, backend);
-        assert_eq!(gated.state, Availability::Unknown, "{recipe}:{backend}");
-        assert_eq!(codes(gated), [ReasonCode::MemlockLimited]);
-        assert!(gated.reasons[0].message.contains("8388608 bytes"));
-    }
+    let gated = variant(&inventory, "flm", "npu");
+    assert_eq!(gated.state, Availability::Unknown);
+    assert_eq!(codes(gated), [ReasonCode::MemlockLimited]);
+    assert!(gated.reasons[0].message.contains("8388608 bytes"));
     assert_eq!(recommended(&inventory, "flm"), None);
     assert_eq!(recommended(&inventory, "llamacpp"), Some("rocm"));
     assert_eq!(
@@ -1076,29 +1069,6 @@ fn xdna_versions_and_memlock_limit_gate_npu_engines() {
         variant(&inventory, "ryzenai-llm", "npu").reasons[0].message,
         "Requires Windows."
     );
-}
-
-#[test]
-fn strix_halo_reports_why_the_gfx1150_hybrid_bundle_is_unavailable() {
-    let tree = strix_host(true);
-    tree.file(
-        "sys/class/kfd/kfd/topology/nodes/1/properties",
-        "simd_count 40\ngfx_target_version 110501\nvendor_id 4098\ndevice_id 5510\ndrm_render_minor 128\n",
-    );
-    let report = report(&tree);
-    assert_eq!(
-        report.devices.gpus[0].gfx_target.as_deref(),
-        Some("gfx1151")
-    );
-    let inventory = inventory(&report);
-    let hybrid = variant(&inventory, "llamacpp", "hybrid-rocm");
-    assert_eq!(hybrid.state, Availability::Unavailable);
-    assert_eq!(codes(hybrid), [ReasonCode::AmdGpuTargetUnsupported]);
-    assert_eq!(
-        hybrid.reasons[0].message,
-        "Detected gfx1151; requires one of gfx1150."
-    );
-    assert_eq!(recommended(&inventory, "flm"), Some("npu"));
 }
 
 const GIB: u64 = 1024 * 1024 * 1024;

@@ -37,7 +37,7 @@ export function parseSystemInfo(value: unknown): SystemInfo {
   };
 }
 
-export const backendNames: Record<string, string> = { cpu: "CPU", vulkan: "Vulkan", cuda: "CUDA", rocm: "ROCm", "rocm-stable": "ROCm", metal: "Metal", npu: "NPU", "hybrid-rocm": "NPU + ROCm", system: "System install", hrx: "HRX" };
+export const backendNames: Record<string, string> = { cpu: "CPU", vulkan: "Vulkan", cuda: "CUDA", rocm: "ROCm", "rocm-stable": "ROCm", metal: "Metal", npu: "NPU", system: "System install", hrx: "HRX" };
 
 /** Memory the GPU can hold weights in: an integrated GPU also maps shared system memory (GTT). */
 export function gpuMemory(gpu: Pick<Gpu, "vram_total_bytes" | "gtt_total_bytes" | "integrated">): number | null {

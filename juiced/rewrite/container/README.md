@@ -189,16 +189,13 @@ The image ships Mesa's RADV (AMD) and ANV (Intel) drivers. It removes lavapipe, 
 
 ### AMD NPUs (Ryzen AI, XDNA 2)
 
-Two engines use the XDNA 2 NPU in Ryzen AI 300-series and Strix Halo processors:
+FastFlowLM (`fastflowlm`, backend `npu`) uses the XDNA 2 NPU in Ryzen AI 300-series and Strix Halo processors. It runs chat models on the NPU alone. The `ROCm/FastFlowLM` release is pinned by digest.
 
-- **FastFlowLM** (`fastflowlm`, backend `npu`) runs chat models on the NPU alone. The `ROCm/FastFlowLM` release is pinned by digest.
-- **llama.cpp hybrid** (`llama.cpp`, backend `hybrid-rocm`) runs llama.cpp on a gfx1150 GPU (Radeon 880M/890M) and moves eligible prefill matrices to the NPU. Release `Nulifyer/llama-xdna-hybrid` rocm-v0.3.2 is pinned by digest. It is experimental, so Juiced never selects it automatically. Name it with `"backend":"hybrid-rocm"` in `POST /juiced/models/add`.
-
-The host needs the in-kernel `amdxdna` driver and its NPU firmware. Both engines bring their own XRT userspace. The hybrid engine also brings its own ROCm runtime, so the archive is about 1.1 GB and unpacks to 3.9 GB. Pass the NPU node, raise the locked-memory limit, and add the GPU nodes for the hybrid engine:
+The host needs the in-kernel `amdxdna` driver and its NPU firmware. The engine brings its own XRT userspace. Pass the NPU node and raise the locked-memory limit:
 
 ```bash
 podman run -d --name juiced -p 8080:8080 -v juiced-data:/data \
-  --device /dev/accel/accel0 --device /dev/kfd --device /dev/dri \
+  --device /dev/accel/accel0 \
   --ulimit memlock=-1:-1 --group-add keep-groups \
   localhost/juiced-rewrite:dev
 ```
@@ -210,7 +207,7 @@ At startup, the entrypoint logs a warning when a passed-through device is not re
 - `devices.npus[]`: the `amdxdna` device, its `family` (`XDNA2`), `access`, and `firmware_version` and `driver_version` when sysfs exposes them.
 - `devices.gpus[].gfx_target`: the GPU target read from KFD topology.
 - `devices.limits.memlock`: `unlimited`, `limited` (with `memlock_bytes`) or `unknown`.
-- `backends[]`: `flm`/`npu` and `llamacpp`/`hybrid-rocm` with their state and reasons, for example `memlock_limited`, `npu_inaccessible`, `no_amd_npu`, or `amd_gpu_target_unsupported` for a GPU that is not gfx1150.
+- `backends[]`: `flm`/`npu` with its state and reasons, for example `memlock_limited`, `npu_inaccessible` or `no_amd_npu`.
 
 FastFlowLM keeps its own model store at `/data/flm`. Install the engine, then pull and register a checkpoint:
 

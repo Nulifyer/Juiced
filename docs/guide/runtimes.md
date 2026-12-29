@@ -122,7 +122,6 @@ supported architectures.
 |--------|----------|------|-------|
 | llama.cpp | CPU, Vulkan, CUDA, ROCm | GGUF | The matching GPU and driver |
 | llama.cpp HRX | HRX | GGUF | Radeon gfx1100 or gfx1151 (Linux) |
-| llama.cpp hybrid | XDNA2 + ROCm | GGUF | gfx1150 iGPU and XDNA2 NPU |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
 | SGLang | CUDA | Transformers checkpoint folders, chosen in place of vLLM | NVIDIA sm_80 or newer |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
@@ -378,27 +377,5 @@ request arrives if their policy is On demand, and loading can take a minute.
 If your v0.9.2 volume had a Disabled Parakeet model, adoption waits for its
 engine. Install the Parakeet CPU build in **Engines & hardware**. Juiced then
 registers the model, still Disabled. Enable it in **Loading policy**.
-
-## Try experimental XDNA2 + ROCm
-
-This build requires Linux, a gfx1150 Radeon GPU, an XDNA2 NPU, and a matched
-llama.cpp/GGML/XDNA runtime bundle. Both accelerators must be accessible.
-Map `/dev/dri`, `/dev/kfd`, and `/dev/accel/accel0` into the container, with the
-required host groups and sufficient memlock. Host drivers and firmware remain
-host-managed.
-
-1. Unload any other model that uses the NPU.
-2. Install the llama.cpp hybrid build under **Engines & hardware**. It can be
-   installed only when Juiced detects both devices.
-3. Unload the model and switch it to the hybrid build under
-   **Settings → Engine**, as in [switch a model's engine](#switch-a-models-engine).
-4. Load the model and run a representative prompt.
-5. Check NPU use in the footer.
-6. Compare latency with the previous build before you keep the change.
-
-Eligible prefill matrices can run on the NPU. Attention, recurrent state, routed
-experts, and decode remain on ROCm. This partial acceleration does not promise
-a speed gain. A selected build alone does not prove that the NPU did work.
-Do not mix the plugin with libraries from another llama.cpp build.
 
 For tuning a model's launch settings, see [model settings](settings.md).

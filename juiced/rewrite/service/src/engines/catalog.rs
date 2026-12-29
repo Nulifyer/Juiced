@@ -1,4 +1,4 @@
-use crate::hardware::{GpuVendor, HostReport, NpuVendor};
+use crate::hardware::{GpuVendor, HostReport};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod llm;
@@ -575,7 +575,6 @@ pub const THEROCK_GFX1150: Runtime = Runtime {
 /// Declared package licenses: the engine's own plus the vendor runtime its backend bundles.
 pub fn licenses(build: &Build) -> Vec<String> {
     let vendor: &[&str] = match build.backend {
-        "hybrid-rocm" => &["LicenseRef-AMD-ROCm", "LicenseRef-AMD-XRT"],
         "cuda" => &["LicenseRef-NVIDIA-CUDA-Redistributable"],
         "rocm" | "hrx" => &["LicenseRef-AMD-ROCm"],
         _ => &[],
@@ -630,7 +629,6 @@ pub enum Unresolved {
     BackendUnknown,
     NoMatchingGpu,
     NotPublished,
-    NoMatchingNpu,
     CpuUnsupported,
 }
 
@@ -722,26 +720,6 @@ fn pinned(engine: Engine, backend: &str, host: &HostReport) -> Result<Build, Unr
                     candidates
                         .iter()
                         .find(|build| build.gpu_target == Some(asset))
-                        .map(|build| **build)
-                })
-                .ok_or(Unresolved::NoMatchingGpu)
-        }
-        "hybrid-rocm" => {
-            if !host
-                .devices
-                .npus
-                .iter()
-                .any(|npu| npu.vendor == NpuVendor::Amd && npu.family == Some("XDNA2"))
-            {
-                return Err(Unresolved::NoMatchingNpu);
-            }
-            gpus.iter()
-                .filter(|gpu| gpu.vendor == GpuVendor::Amd)
-                .filter_map(|gpu| gpu.family.as_deref())
-                .find_map(|family| {
-                    candidates
-                        .iter()
-                        .find(|build| build.gpu_target == Some(family))
                         .map(|build| **build)
                 })
                 .ok_or(Unresolved::NoMatchingGpu)

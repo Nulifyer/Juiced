@@ -120,7 +120,7 @@ device_checks() {
     if ls /dev/accel/accel* >/dev/null 2>&1; then
         # shellcheck disable=SC3045 # dash, the image's /bin/sh, implements ulimit -l.
         memlock=$(ulimit -l 2>/dev/null || echo unknown)
-        [ "$memlock" = unlimited ] || log "the locked-memory limit is $memlock KiB; AMD NPU engines (FastFlowLM, XDNA hybrid) need --ulimit memlock=-1:-1"
+        [ "$memlock" = unlimited ] || log "the locked-memory limit is $memlock KiB; FastFlowLM needs --ulimit memlock=-1:-1"
     fi
 }
 

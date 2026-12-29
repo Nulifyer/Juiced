@@ -32,7 +32,6 @@ pub mod hardware;
 pub mod host_memory;
 pub mod hrx;
 pub mod http;
-pub mod hybrid;
 pub mod identity;
 pub mod ik_llama;
 pub mod launch_provenance;

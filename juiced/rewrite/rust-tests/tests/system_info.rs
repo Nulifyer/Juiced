@@ -136,10 +136,6 @@ async fn system_info_reports_fixture_hardware_under_every_prefix_with_read_autho
         assert_eq!(document["recommendations"]["llamacpp"], "rocm");
         assert_eq!(document["recommendations"]["flm"], "npu");
         assert_eq!(document["recommendations"]["vllm"], Value::Null);
-        let hybrid = variant(&document, "llamacpp", "hybrid-rocm");
-        assert_eq!(hybrid["state"], "available");
-        assert_eq!(hybrid["recommended"], false);
-        assert_eq!(hybrid["implementation_id"], "llama-xdna-hybrid");
         assert_eq!(
             variant(&document, "llamacpp", "cuda")["state"],
             "unavailable"

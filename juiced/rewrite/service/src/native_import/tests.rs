@@ -622,7 +622,7 @@ fn image_defaults_layer_under_recipe_options_and_operator_arguments() {
 }
 
 #[test]
-fn speech_hybrid_and_mtp_options_map_to_engine_arguments() {
+fn speech_retired_hybrid_and_mtp_options_map_to_engine_arguments() {
     let global = Document::parse_bytes(Role::Config, Some(b"{}")).unwrap();
     let speech = [
         ("asr4all_threads", raw(r#""4""#)),
@@ -660,24 +660,17 @@ fn speech_hybrid_and_mtp_options_map_to_engine_arguments() {
         &[one_layer("saved", &hybrid)],
         &labels,
     );
-    assert_eq!(mapped.backend.as_deref(), Some("hybrid-rocm"));
+    assert_eq!(mapped.backend.as_deref(), Some("rocm"));
     assert!(mapped.automatic_context);
     assert_eq!(mapped.options.parallel_slots, Some(2));
     assert_eq!(mapped.options.gpu_layers, Some(99));
     let flat = mapped.arguments.concat();
-    assert!(
-        flat.windows(2)
-            .any(|pair| pair == [crate::hybrid::DEVICE_FLAG, "ROCm0"])
-    );
-    assert!(
-        flat.windows(2)
-            .any(|pair| pair == [crate::hybrid::MEMORY_FLAG, "2048"])
-    );
+    assert!(flat.windows(2).any(|pair| pair == ["--device", "ROCm0"]));
     assert!(
         flat.windows(2)
             .any(|pair| pair == ["--spec-type", "draft-mtp"])
     );
-    assert!(!flat.iter().any(|argument| argument == "--device"));
+    assert!(!flat.iter().any(|argument| argument.contains("hybrid")));
     assert!(
         mapped
             .rows

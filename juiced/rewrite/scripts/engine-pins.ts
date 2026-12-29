@@ -21,7 +21,6 @@ const REPOSITORY = "Nulifyer/engine-builds";
 /** Repositories whose own releases the catalog pins, by the start of the tags it follows. */
 const PROJECTS = [
   { engine: "futo-transcribe", repository: "Nulifyer/futo-transcribe", tag: "" },
-  { engine: "llama-xdna-hybrid", repository: "Nulifyer/llama-xdna-hybrid", tag: "rocm-" },
 ];
 const IMAGES = { engine: "ik_llama.cpp", repository: "ikawrakow/ik-llama-cpp", url: "https://github.com/ikawrakow/ik_llama.cpp/pkgs/container/ik-llama-cpp", series: ["cpu-server", "cu13-server"] };
 const LOCKS = "service/src/engines/catalog/locks";

@@ -1229,8 +1229,29 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
     }
 }
 
+/// Settings of the dropped NPU and ROCm build. Saved models may still carry them, so they are
+/// read and left out of the launch instead of making the configuration invalid.
+const RETIRED_FLAGS: [&str; 3] = [
+    "--hybrid-memory-mib",
+    "--hybrid-min-prompt",
+    "--hybrid-gpu-device",
+];
+
+pub(crate) fn drop_retired(arguments: &mut Vec<String>) {
+    let mut value_follows = false;
+    arguments.retain(|argument| {
+        if std::mem::take(&mut value_follows) {
+            return false;
+        }
+        let name = argument.split('=').next().unwrap_or_default();
+        let retired = RETIRED_FLAGS.contains(&name);
+        value_follows = retired && !argument.contains('=');
+        !retired
+    });
+}
+
 pub(crate) fn llama_arity(flag: &str) -> Option<u8> {
-    if crate::hybrid::flag(flag) {
+    if RETIRED_FLAGS.contains(&flag) {
         return Some(1);
     }
     const SWITCHES: &[&str] = &[
@@ -1722,6 +1743,29 @@ mod tests {
 
     fn base() -> Vec<String> {
         args(&["--model", "{model}", "--port", "{port}"])
+    }
+
+    #[test]
+    fn retired_flags_are_read_but_left_out_of_a_launch() {
+        let mut arguments: Vec<String> = [
+            "--hybrid-memory-mib",
+            "2048",
+            "--threads",
+            "4",
+            "--hybrid-min-prompt=4096",
+            "--hybrid-gpu-device",
+            "ROCm0",
+            "--jinja",
+        ]
+        .map(str::to_owned)
+        .into();
+        assert!(
+            RETIRED_FLAGS
+                .iter()
+                .all(|flag| llama_arity(flag) == Some(1))
+        );
+        drop_retired(&mut arguments);
+        assert_eq!(arguments, ["--threads", "4", "--jinja"]);
     }
 
     #[test]

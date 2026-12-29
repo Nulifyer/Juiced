@@ -47,7 +47,6 @@ fn gfx1150_with_xdna2_recommends_rocm_chat_and_vulkan_media_like_native() {
         (Engine::LlamaCpp, "rocm"),
         (Engine::LlamaCpp, "vulkan"),
         (Engine::LlamaCpp, "cpu"),
-        (Engine::LlamaCpp, "hybrid-rocm"),
         (Engine::StableDiffusionCpp, "rocm"),
         (Engine::StableDiffusionCpp, "vulkan"),
         (Engine::StableDiffusionCpp, "cpu"),
@@ -136,10 +135,6 @@ fn gfx1150_resolves_self_contained_rocm_builds_and_trellis_keeps_the_therock_run
     assert_eq!(
         resolve(Engine::Kokoros, "cpu", &host).unwrap().tag,
         "kokoros-b21"
-    );
-    assert_eq!(
-        resolve(Engine::LlamaCpp, "hybrid-rocm", &host).unwrap().tag,
-        "rocm-v0.3.2"
     );
 }
 

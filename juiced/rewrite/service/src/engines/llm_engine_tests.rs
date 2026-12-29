@@ -171,7 +171,7 @@ fn rtx_host_offers_vllm_cuda_and_onnxruntime_and_refuses_amd_only_engines() {
 }
 
 #[test]
-fn strix_point_offers_vllm_rocm_and_hybrid_but_not_gfx1151_only_engines() {
+fn strix_point_offers_vllm_rocm_but_not_gfx1151_only_engines() {
     let host = report(&strix_host(true));
     let inventory = inventory(&host);
     let vllm = resolve(Engine::Vllm, "rocm", &host).unwrap();
@@ -202,10 +202,6 @@ fn strix_point_offers_vllm_rocm_and_hybrid_but_not_gfx1151_only_engines() {
     assert_eq!(
         variant(&inventory, "llamacpp-hrx", "hrx").state,
         Availability::Unavailable
-    );
-    assert_eq!(
-        resolve(Engine::LlamaCpp, "hybrid-rocm", &host).unwrap().tag,
-        "rocm-v0.3.2"
     );
     assert!(matches!(
         choose(Engine::Vllm, &inventory, &host, &[], None),

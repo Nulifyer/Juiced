@@ -384,10 +384,6 @@ pub fn map_options_for(
             mapped.args_backend = Some(name);
         }
     }
-    let hybrid = effective
-        .get("__backend")
-        .and_then(|(_, value)| backend_text(value))
-        .is_some_and(|backend| backend == "hybrid-rocm");
     let mut image_arguments = Vec::new();
     let mut seen_args = None;
     let mut merge_args = true;
@@ -437,20 +433,6 @@ pub fn map_options_for(
                         && device.len() <= 32
                         && device.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 }) {
-                Some(device) if hybrid => {
-                    mapped.arguments.push(vec![
-                        crate::hybrid::DEVICE_FLAG.to_owned(),
-                        device.clone(),
-                    ]);
-                    mapped.rows.push(row(
-                        scope,
-                        "llamacpp_device",
-                        "mapped",
-                        Some(Value::String(device)),
-                        Some("hybrid_gpu_device"),
-                        "Passed as the hybrid GPU device.",
-                    ));
-                }
                 Some(device) => {
                     mapped.arguments.push(vec!["--device".to_owned(), device.clone()]);
                     mapped.rows.push(row(
@@ -471,44 +453,16 @@ pub fn map_options_for(
                     "No device was selected; the engine default applies.",
                 )),
             },
-            "llamacpp_hybrid_memory_mib" | "llamacpp_hybrid_min_prompt"
-                if engine == Some(Engine::LlamaCpp) =>
-            {
-                let flag = if *key == "llamacpp_hybrid_memory_mib" {
-                    crate::hybrid::MEMORY_FLAG
-                } else {
-                    crate::hybrid::MIN_PROMPT_FLAG
-                };
-                match whole(value).filter(|_| hybrid) {
-                    Some(number) => {
-                        mapped
-                            .arguments.push(vec![flag.to_owned(), number.to_string()]);
-                        mapped.rows.push(row(
-                            scope,
-                            display_key(key),
-                            "mapped",
-                            Some(Value::from(number)),
-                            Some("arguments"),
-                            "Passed to the hybrid engine.",
-                        ));
-                    }
-                    None => mapped.rows.push(row(
-                        scope,
-                        display_key(key),
-                        "ignored",
-                        scalar(value),
-                        None,
-                        "Hybrid NPU settings apply only with the hybrid-rocm backend.",
-                    )),
-                }
-            }
-            "hybrid_copy_gib" | "hybrid_min_output_width" => mapped.rows.push(row(
+            "llamacpp_hybrid_memory_mib"
+            | "llamacpp_hybrid_min_prompt"
+            | "hybrid_copy_gib"
+            | "hybrid_min_output_width" => mapped.rows.push(row(
                 scope,
                 display_key(key),
                 "unsupported",
                 scalar(value),
                 None,
-                "Settings of the retired hybrid recipe have no equivalent; the hybrid-rocm llama.cpp engine uses llamacpp_hybrid_memory_mib.",
+                "Juiced dropped the NPU and ROCm build; the model runs on ROCm.",
             )),
             "asr4all_threads" | "asr4all_commit" | "asr4all_right" | "parakeet_threads"
                 if engine.is_some_and(|engine| {
@@ -703,7 +657,11 @@ pub fn map_options_for(
                     Some("backend"),
                     "Preferred when this host offers the backend; otherwise the hardware recommendation applies.",
                 ));
-                mapped.backend = Some(backend);
+                mapped.backend = Some(if backend == "hybrid-rocm" {
+                    "rocm".to_owned()
+                } else {
+                    backend
+                });
             }
             None => mapped.rows.push(row(
                 scope,

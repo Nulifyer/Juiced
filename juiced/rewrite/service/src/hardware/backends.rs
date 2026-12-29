@@ -296,7 +296,7 @@ impl Evaluation {
     }
 }
 
-fn devices(declaration: &str, all_required: bool, host: &HostReport) -> Evaluation {
+fn devices(declaration: &str, host: &HostReport) -> Evaluation {
     let Some(requirements) = parse_declaration(declaration) else {
         return Evaluation::single(
             Availability::Unknown,
@@ -320,15 +320,7 @@ fn devices(declaration: &str, all_required: bool, host: &HostReport) -> Evaluati
             Outcome::Unknown(reason) => unknowns.push(reason),
         }
     }
-    let state = if all_required {
-        if !misses.is_empty() {
-            Availability::Unavailable
-        } else if !unknowns.is_empty() {
-            Availability::Unknown
-        } else {
-            Availability::Available
-        }
-    } else if !matched.is_empty() {
+    let state = if !matched.is_empty() {
         Availability::Available
     } else if !unknowns.is_empty() {
         Availability::Unknown
@@ -357,7 +349,7 @@ fn devices(declaration: &str, all_required: bool, host: &HostReport) -> Evaluati
 
 fn gate(backend: &str, host: &HostReport, evaluation: &mut Evaluation) {
     let devices = &host.devices;
-    let amd = backend == "rocm" || backend == "hrx" || backend.starts_with("hybrid");
+    let amd = backend == "rocm" || backend == "hrx";
     if backend == "cuda" && devices.cuda.nvidia_smi != "ok" {
         evaluation.limit(
             Availability::Unknown,
@@ -409,7 +401,7 @@ fn gate(backend: &str, host: &HostReport, evaluation: &mut Evaluation) {
             );
         }
     }
-    if backend == "npu" || backend.starts_with("hybrid") {
+    if backend == "npu" {
         let npus: Vec<_> = devices
             .npus
             .iter()
@@ -505,7 +497,7 @@ fn evaluate(backend: &str, row: &NativeSupportRow, host: &HostReport) -> Evaluat
             ),
         );
     }
-    let mut evaluation = devices(&row.device_declaration, backend.starts_with("hybrid"), host);
+    let mut evaluation = devices(&row.device_declaration, host);
     if evaluation.state != Availability::Unavailable {
         gate(backend, host, &mut evaluation);
     }
@@ -528,7 +520,6 @@ pub fn preference(variant: &BackendVariant) -> Option<u8> {
     if variant.state != Availability::Available
         || variant.tier != "core"
         || variant.backend == "system"
-        || variant.backend.starts_with("hybrid")
     {
         return None;
     }
@@ -587,6 +578,9 @@ fn juiced_recipes(
         .collect()
 }
 
+/// The native catalog still names the NPU and ROCm llama.cpp build that Juiced dropped.
+const RETIRED_BACKEND: &str = "hybrid-rocm";
+
 pub fn project(catalog: &Catalog, host: &HostReport) -> Inventory {
     let mut backends = Vec::new();
     let mut recommendations = BTreeMap::new();
@@ -607,6 +601,7 @@ pub fn project(catalog: &Catalog, host: &HostReport) -> Inventory {
                 })
                 .collect();
         let mut labels = migration.native_backend_labels.clone();
+        labels.retain(|label| label != RETIRED_BACKEND);
         labels.extend(
             supplemental
                 .iter()

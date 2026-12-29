@@ -1345,7 +1345,7 @@ fn chatter(id: &str, bytes: usize) {
     let _ = stdout.flush();
 }
 
-const RECORDED_ENVIRONMENT: [&str; 13] = [
+const RECORDED_ENVIRONMENT: [&str; 11] = [
     "FLM_MODEL_PATH",
     "XILINX_XRT",
     "LD_LIBRARY_PATH",
@@ -1355,8 +1355,6 @@ const RECORDED_ENVIRONMENT: [&str; 13] = [
     "GGML_XDNA_GPU_DEVICE",
     "GGML_XDNA_MAX_COPY_GB",
     "GGML_XDNA_MIN_BATCH",
-    "HYBRID_GPU_DEVICE",
-    "HYBRID_REQUIRE_NPU",
     "LEMONADE_API_KEY",
     "LEMONADE_ADMIN_API_KEY",
 ];

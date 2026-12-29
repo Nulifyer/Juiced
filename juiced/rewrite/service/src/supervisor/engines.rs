@@ -398,7 +398,6 @@ impl Manager {
                     catalog::Unresolved::HostUnsupported => "No build of this engine backend is published for this operating system and CPU architecture.",
                     catalog::Unresolved::NoMatchingGpu => "No build of this engine backend matches a detected GPU target.",
                     catalog::Unresolved::BackendUnknown | catalog::Unresolved::NotPublished => "This engine has no installable build for that backend.",
-                    catalog::Unresolved::NoMatchingNpu => "This engine backend needs an AMD XDNA 2 NPU, and none was detected.",
                     catalog::Unresolved::CpuUnsupported => "This engine build needs CPU instructions (AVX-512) this processor lacks. Install its Vulkan build instead.",
                 },
             )
@@ -1318,7 +1317,7 @@ impl Manager {
             ChoiceError::NotSelectable(_) => AddModelError::Api(ApiError::new(
                 StatusCode::CONFLICT,
                 "backend_not_selectable",
-                "Automatic registration accepts only available core backends; experimental, hybrid and system backends require an explicit registration.",
+                "Automatic registration accepts only available core backends; experimental and system backends require an explicit registration.",
             )),
             ChoiceError::NotInstalled {
                 backend,

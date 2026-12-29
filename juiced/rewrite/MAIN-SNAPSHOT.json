@@ -56,9 +56,9 @@
     },
     {
       "path": "juiced/RUNTIME-PROFILES.md",
-      "sha256": "4d20aea04f8db2b7671f1a7ec33cbc215c4bb6e8c88f316494e6105b27cff681",
+      "sha256": "fe7babfdbe31364f2f7400423754c8e3e063100f87177584b18942e5d01ef8eb",
       "source_state": "committed",
-      "updated_in_rewrite": false
+      "updated_in_rewrite": true
     },
     {
       "path": "juiced/CAPABILITIES.md",

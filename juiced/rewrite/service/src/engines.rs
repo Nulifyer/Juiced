@@ -142,14 +142,14 @@ pub struct Choice {
     pub reason: String,
 }
 
-/// Hybrid and HRX backends are experimental and never recommended, but an operator may name
+/// The HRX backend is experimental and never recommended, but an operator may name
 /// one once detection confirms every device it needs.
 fn selectable(inventory: &Inventory, engine: Engine, backend: &str) -> bool {
     inventory.backends.iter().any(|variant| {
         variant.recipe == catalog::recipe_of(engine, backend)
             && variant.backend == backend
             && variant.backend != "system"
-            && if variant.backend.starts_with("hybrid") || variant.backend == crate::hrx::BACKEND {
+            && if variant.backend == crate::hrx::BACKEND {
                 variant.state == Availability::Available
             } else {
                 (variant.tier == "core"

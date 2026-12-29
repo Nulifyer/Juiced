@@ -9,8 +9,6 @@ const LLAMA: &str = super::ENGINE_BUILDS;
 const LLAMA_TAG: &str = "llama.cpp-b13800";
 const FLM: &str = super::ENGINE_BUILDS;
 const FLM_TAG: &str = "fastflowlm-v1.0.17";
-const HYBRID: &str = "Nulifyer/llama-xdna-hybrid";
-const HYBRID_TAG: &str = "rocm-v0.3.2";
 const HRX: &str = super::ENGINE_BUILDS;
 const HRX_TAG: &str = "llama-hrx-hrx-b148";
 const DS4: &str = super::ENGINE_BUILDS;
@@ -693,18 +691,6 @@ pub(super) const BUILDS: &[Build] = &[
             "fastflowlm_1.0.17_linux.tar.gz",
             79314981,
             "476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1c013b27045",
-        ),
-        ArchiveFormat::TarGz,
-    ),
-    linux(
-        Engine::LlamaCpp,
-        "hybrid-rocm",
-        Some("gfx1150"),
-        (HYBRID, HYBRID_TAG),
-        (
-            "llama-xdna-hybrid-linux-rocm-gfx1150-x86_64.tar.gz",
-            1069727615,
-            "f9d2825c59a2c7a755c36a6482a20525ebf16521441e1b3b4860c709c1016a1b",
         ),
         ArchiveFormat::TarGz,
     ),

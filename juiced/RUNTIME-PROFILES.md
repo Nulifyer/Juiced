@@ -61,41 +61,12 @@ requested runtime. File inspection is still required. The current GGUF acquisiti
 picker does not claim to import arbitrary runtime packages. The complete unified
 Library suitability/acquisition flow remains P1 work.
 
-## XDNA2 + ROCm
-
-The experimental llama.cpp hybrid variant uses a matched llama.cpp/GGML/XDNA
-plugin bundle. It requires Linux, a gfx1150 Radeon GPU and an XDNA2 NPU together.
-The provider descriptor declares this conjunction; having either device alone
-is insufficient. The worker verifies actual NPU startup and selected GPU access.
-The default native profile never automatically selects an experimental backend.
-
-The same GGUF stays loaded in the shared GPU graph. Eligible prefill matrices can
-run on the NPU with reduced-precision arithmetic. Routed experts, attention,
-recurrent state and decode remain on ROCm. This is partial prefill acceleration,
-not whole-model NPU inference or request routing. It does not promise a speed gain.
-
-The Runtime panel exposes additional NPU-copy budget (default2048 MiB) and minimum
-prefill rows (default1024). These bound copied weights, not all XRT working
-memory. Keep headroom for the GPU model, context and other Hot models. A pinned
-or busy NPU worker blocks a hybrid trial until the operator releases it.
-**Current worker** shows actual NPU matmuls, prefill plans and weight-copy use.
-Refresh it after a request; selecting the profile alone is not evidence of NPU
-work. The vision projector stays on the selected GPU, and MTP prompt batches
-remain eligible for prefill while verification/decode stay on the GPU.
-
-The bundle's userspace libraries are private. Host kernel drivers and firmware
-remain host-owned. Device passthrough is `/dev/dri`, `/dev/kfd` and
-`/dev/accel/accel0`, with the host render/video groups and sufficient memlock.
-GGML headers, plugin and runtime libraries must come from the same build. Never
-attach the plugin to an arbitrary installed llama.cpp executable.
-
 ## Adding a runtime
 
 Use the existing BackendDescriptor/BackendOps/WrappedServer registration.
 `BackendOps::execution_compatibility` owns artifact/architecture/feature import
 rules for each variant. The manager combines that result with hardware/package
 inventory and persists profiles; the UI does not invent support from filenames.
-`BackendSupport::requires_all_devices` declares hybrid device conjunctions.
 Variant-specific `effective_device` and `effective_slot_policy` participate in
 router admission before loading. Native backend installation owns pinned assets,
 checksums and process startup. The native model registry remains the sole

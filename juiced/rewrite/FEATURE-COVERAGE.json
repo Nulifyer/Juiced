@@ -525,7 +525,7 @@
       "owner": "platform delivery",
       "rewrite_status": "partial",
       "acceptance": "Native OS/architecture package CI and restore tests; separate real-device support receipts and actual HA/Pi client smoke tests.",
-      "implementation_boundary": "The llama.cpp hybrid-rocm build (gfx1150 GPU plus XDNA2 NPU) installs, launches with the native environment and is selectable when detection finds both devices. Tested on fake hardware only."
+      "implementation_boundary": "Dropped 2026-12-29. Imported settings of the llama.cpp hybrid-rocm build run on ROCm."
     },
     {
       "id": "F047",
@@ -559,7 +559,7 @@
       "owner": "admission and operator workflows",
       "rewrite_status": "partial",
       "acceptance": "Shared-pool and actual-slot tests; five active requests and more idle threads than slots with unchanged context; fair bounded queues, explicit caps, cancellation and unified Library journey.",
-      "implementation_boundary": "Hybrid backends require a detected gfx1150 GPU and an XDNA2 NPU, and a finite memlock limit marks NPU backends unknown. Tested on fake hardware only."
+      "implementation_boundary": "A finite memlock limit marks NPU backends unknown. Tested on fake hardware only."
     },
     {
       "id": "F050",
