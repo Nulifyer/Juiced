@@ -86,6 +86,8 @@ jobs**; a full re-run finds nothing to do and leaves the tag without an image.
   a patch otherwise. Build counters such as llama.cpp's `b13800` count as patches.
 - It releases whatever is on `main`, so keep `main` releasable. The notes list
   those commits.
+- `scripts/release-version.ts VERSION` moves the version that the README, install guides and
+  Compose file pin. The workflow runs it; run it yourself before tagging by hand.
 - Set the repository variable `ENGINE_RELEASES` to `off` to stop scheduled
   releases, or `ENGINE_HOLD` to a list such as `llama.cpp whisper.cpp` to leave
   engines alone.

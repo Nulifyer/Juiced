@@ -59,7 +59,9 @@ jobs:
             exit 0
           fi
           bun juiced/rewrite/scripts/engine-pins.ts --write --out "$RUNNER_TEMP/engine-plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "version=$(jq -r '.version // empty' "$RUNNER_TEMP/engine-plan.json")" >> "$GITHUB_OUTPUT"
+          version=$(jq -r '.version // empty' "$RUNNER_TEMP/engine-plan.json")
+          [ -z "$version" ] || bun juiced/rewrite/scripts/release-version.ts "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Commit to a temporary branch
         id: commit
         if: steps.plan.outputs.version
@@ -69,7 +71,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           title=$(jq -r '[.changes[] | .to] | join(", ")' "$RUNNER_TEMP/engine-plan.json")
-          git add --all juiced/rewrite
+          git add --all juiced/rewrite README.md deploy docs
           git commit --quiet -m "build(engines): $title" -m "$(jq -r .notes "$RUNNER_TEMP/engine-plan.json")"
           branch="engine-release/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git push --quiet origin "HEAD:refs/heads/$branch"
