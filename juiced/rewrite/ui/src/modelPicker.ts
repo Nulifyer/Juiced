@@ -1,7 +1,7 @@
 import { policyNames, type Model } from "./domain";
 import { wordsMatch } from "./search";
 
-export type ModelType = "chat" | "embeddings" | "transcription" | "speech" | "images" | "audio" | "3d";
+export type ModelType = "chat" | "embeddings" | "rerank" | "transcription" | "speech" | "images" | "audio" | "3d";
 export type ModelState = "loaded" | "enabled" | "disabled";
 export type PickerGroup = { state: ModelState; label: string; models: Model[] };
 export type PickerView = {
@@ -18,6 +18,7 @@ export type PickerView = {
 const types: [ModelType, string, string, string][] = [
   ["chat", "Chat", "chat/completions", "llm text"],
   ["embeddings", "Embeddings", "embeddings", "embed embedding"],
+  ["rerank", "Rerank", "rerank", "reranker reranking"],
   ["transcription", "Speech to text", "audio/transcriptions", "stt transcription transcribe asr"],
   ["speech", "Text to speech", "audio/speech", "tts voice"],
   ["images", "Images", "images/generations", "image picture"],

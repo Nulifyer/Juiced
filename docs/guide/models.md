@@ -24,7 +24,7 @@ with the loading policy you want.
 
    Hugging Face applies the search text, size and order. Juiced applies the type
    and hardware filters to each page Hugging Face returns and reads up to three
-   pages to fill one. Without search text, **Embeddings** and **Images** ask
+   pages to fill one. Without search text, **Embeddings**, **Rerank** and **Images** ask
    Hugging Face for GGUF repositories tagged for that task; search by name to
    find one published without the tag. Hugging Face sizes some repositories by
    an adapter or one file, so **Any size** also drops a row whose name or files
@@ -96,9 +96,11 @@ with the loading policy you want.
    takes audio input only when the repository has a llama.cpp audio projector,
    which downloads with it. Some Nemotron Transcribe repositories ship a
    nemo-speech encoder instead, which llama.cpp can't load: Juiced doesn't list
-   that encoder, and their builds chat in text only. A reranker GGUF, such as
-   bge-reranker-v2-m3, is never offered as chat; Discover can't add it as a
-   model.
+   that encoder, and their builds chat in text only. An embedding or reranker GGUF, such
+   as bge-m3 or bge-reranker-v2-m3, serves only `/v1/embeddings` or
+   `/v1/rerank`. Some conversions of a reranker leave out the part that ranks;
+   Discover marks those as not runnable when the repository is tagged for
+   ranking, and lists them as chat models otherwise.
 
    Opening a GGUF quant reads its tensor table from Hugging Face. **Weights**
    then shows its bits per weight, its main type and its output type, for

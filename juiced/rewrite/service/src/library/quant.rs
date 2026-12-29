@@ -52,6 +52,7 @@ pub struct ModelHeader {
     pub architecture: String,
     pub language: bool,
     pub encoder: bool,
+    pub pooling: Option<u64>,
 }
 
 /// How llama.cpp drafts with a separate drafter file: the `--spec-type` it needs.

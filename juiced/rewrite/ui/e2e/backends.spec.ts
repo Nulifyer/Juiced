@@ -19,7 +19,7 @@ test("one screen shows this machine and the engines it can run, with Show all fo
   await page.keyboard.press("Escape");
 
   const llama = row(page, "llama.cpp");
-  await expect(llama).toContainText("Chat and embeddings");
+  await expect(llama).toContainText("Chat, embeddings and rerank");
   await expect(chip(llama, /CPU/).getByLabel("Recommended", { exact: true })).toHaveCount(1);
   await expect(llama.getByLabel("Recommended", { exact: true })).toHaveCount(1);
   await expect(row(page, "whisper.cpp").getByRole("button", { name: /^Install whisper\.cpp CPU, 7\.9 MiB, recommended$/ })).toBeVisible();
@@ -91,7 +91,7 @@ test("an engine's detail panel lists its builds and the models on them, and link
   await navigate(page, "Engines & hardware");
   await row(page, "llama.cpp").getByRole("button", { name: "llama.cpp", exact: true }).click();
   const detail = page.getByRole("complementary", { name: "llama.cpp engine" });
-  await expect(detail).toContainText("Chat and embeddings");
+  await expect(detail).toContainText("Chat, embeddings and rerank");
   const installed = detail.getByRole("region", { name: "Installed builds" });
   const used = installed.getByRole("listitem").filter({ hasText: "Used by" }).first();
   await expect(used.getByRole("button", { name: "Remove" })).toBeDisabled();

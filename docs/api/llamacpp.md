@@ -6,7 +6,9 @@ operation. Standard chat and embedding requests use the
 
 ## Rerank documents
 
-Download and enable a compatible reranking model. Replace the example ID with
+In Discover, choose the type **Rerank** to find a reranking model, then add and
+enable it. A reranker added before v0.12.2 may be set up as a chat model: remove
+it and add it again. Replace the example ID with
 its exact public model ID:
 
 ```bash

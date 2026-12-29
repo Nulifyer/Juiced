@@ -1218,6 +1218,14 @@ pub struct ModelShape {
     /// `general.name` when the file has no basename, as Unsloth's Qwen4 GGUFs do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basename: Option<String>,
+    /// `{arch}.pooling_type`, absent for a model that writes text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pooling_type: Option<u64>,
+    /// `{arch}.attention.causal`, which converters write only for encoders, as false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub causal: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub classifier_head: bool,
     /// The file declares a per-layer embedding table (`<arch>.ple.*`), which llama.cpp keeps
     /// in system memory only when told to.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1271,8 +1279,41 @@ const SHAPE_KEYS: [&str; 19] = [
 ];
 const SHORTCONV_KEY: &str = "shortconv.l_cache";
 const LOOP_KEYS: [&str; 3] = ["loop.start", "loop.end", "loop.count"];
+const POOLING_KEYS: [&str; 2] = ["pooling_type", "attention.causal"];
+/// `enum llama_pooling_type`.
+const POOLING_LAST: u64 = 3;
+const POOLING_RANK: u64 = 4;
+
+/// What a text GGUF answers with instead of text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pooled {
+    Embeddings,
+    Rerank,
+}
+
+/// Embedding models declare how they pool. Cross-encoders such as bge-reranker-v2-m3 declare no
+/// pooling: only non-causal attention and a classifier head tell them apart.
+pub fn pooled(pooling: Option<u64>, causal: Option<bool>, classifier: bool) -> Option<Pooled> {
+    match pooling {
+        Some(POOLING_RANK) => Some(Pooled::Rerank),
+        Some(1..=POOLING_LAST) => Some(Pooled::Embeddings),
+        _ if causal != Some(false) => None,
+        _ if classifier => Some(Pooled::Rerank),
+        _ => Some(Pooled::Embeddings),
+    }
+}
 
 impl ModelShape {
+    pub fn pooled(&self) -> Option<Pooled> {
+        pooled(self.pooling_type, self.causal, self.classifier_head)
+    }
+    pub fn declares_pooling(&self) -> bool {
+        self.pooling_type.is_some_and(|pooling| pooling > 0)
+    }
+    /// llama.cpp can split an input over several steps only when it pools the last token.
+    pub fn whole_input_per_step(&self) -> bool {
+        self.pooled().is_some() && self.pooling_type != Some(POOLING_LAST)
+    }
     /// The layers llama.cpp builds and `--gpu-layers` counts, before the output layer.
     pub fn engine_layers(&self) -> Option<u64> {
         self.block_count
@@ -1438,6 +1479,8 @@ pub struct GgufEvidence {
     /// `<architecture>.attention.causal`, which converters write only for encoders, as false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub causal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pooling_type: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_layer_table: bool,
     /// Every metadata entry was read, so a key it lacks is absent from the file.
@@ -1560,7 +1603,12 @@ fn gguf_evidence<R: Read + Seek>(
                 if rest.starts_with("ple.") && !table_prefixes.iter().any(|known| known == prefix) {
                     table_prefixes.push(prefix.to_owned());
                 }
-                if integer && matches!(rest, "context_length" | "nextn_predict_layers") {
+                if integer
+                    && matches!(
+                        rest,
+                        "context_length" | "nextn_predict_layers" | "pooling_type"
+                    )
+                {
                     scoped.push((prefix.to_owned(), rest.to_owned(), input.integer(kind)?));
                 } else if kind == 7 && rest == "attention.causal" {
                     let causal = input.bytes::<1>()?[0] != 0;
@@ -1625,6 +1673,7 @@ fn gguf_evidence<R: Read + Seek>(
             match name.as_str() {
                 "context_length" => evidence.context_length = value,
                 "attention.causal" => evidence.causal = value.map(|value| value != 0),
+                "pooling_type" => evidence.pooling_type = value,
                 _ => evidence.nextn_predict_layers = value,
             }
         }
@@ -1811,6 +1860,7 @@ pub fn read_gguf_shape<R: Read + Seek>(
             && architecture_suffix(&key, &SHAPE_KEYS)
                 .or_else(|| architecture_suffix(&key, &[SHORTCONV_KEY]))
                 .or_else(|| architecture_suffix(&key, &LOOP_KEYS))
+                .or_else(|| architecture_suffix(&key, &POOLING_KEYS))
                 .is_some()
         {
             let kind = if kind == 7 { 0 } else { kind };
@@ -1872,6 +1922,14 @@ pub fn read_gguf_shape<R: Read + Seek>(
             .find(|(key, _)| *key == target)
             .map(|(_, values)| values.clone())
     };
+    // The reader reports a zero as no value, so a declared `false` is a key without one.
+    let causal = architecture.as_deref().and_then(|architecture| {
+        let target = format!("{architecture}.{}", POOLING_KEYS[1]);
+        shape_values
+            .iter()
+            .find(|(key, _)| *key == target)
+            .map(|(_, value)| value.is_some())
+    });
     let head_count_kv_layers = shape_array(SHAPE_KEYS[3]);
     let sizes = tensor_sizes(&mut input, tensors, alignment.unwrap_or(32)).unwrap_or_default();
     let shape = ModelShape {
@@ -1914,6 +1972,9 @@ pub fn read_gguf_shape<R: Read + Seek>(
         publisher_sampling,
         sampling,
         basename: basename.or(general_name),
+        pooling_type: shape_value(POOLING_KEYS[0]),
+        causal,
+        classifier_head: sizes.classifier_head,
         per_layer_table: architecture
             .as_deref()
             .is_some_and(|architecture| table_prefixes.iter().any(|prefix| prefix == architecture)),
@@ -1935,6 +1996,7 @@ struct TensorSizes {
     /// head, and GPU builds hold a second copy of it on the device.
     tied_embedding: Option<u64>,
     per_layer_table: Option<u64>,
+    classifier_head: bool,
 }
 
 /// Sizes read from the tensor table, each tensor running to the next tensor's offset or the
@@ -1948,6 +2010,7 @@ fn tensor_sizes<R: Read + Seek>(
     let mut embedding = None;
     let mut tables = Vec::new();
     let mut output = false;
+    let mut classifier_head = false;
     for _ in 0..tensors {
         let name = input.string(1024).ok()?;
         let dimensions = input.u32().ok()?;
@@ -1959,6 +2022,7 @@ fn tensor_sizes<R: Read + Seek>(
         match name.as_str() {
             "token_embd.weight" => embedding = Some(offset),
             "output.weight" => output = true,
+            "cls.weight" | "cls.output.weight" => classifier_head = true,
             table if table.starts_with(crate::engines::split::TABLE_TENSOR) => tables.push(offset),
             _ => {}
         }
@@ -1984,6 +2048,7 @@ fn tensor_sizes<R: Read + Seek>(
     Some(TensorSizes {
         tied_embedding: embedding.filter(|_| !output).and_then(size),
         per_layer_table,
+        classifier_head,
     })
 }
 

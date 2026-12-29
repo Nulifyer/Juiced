@@ -173,6 +173,9 @@ pub enum ModelFormat {
 /// `/v1/audio/transcriptions`. Their audio encoder is the projector file.
 pub const TRANSCRIBER_ARCHITECTURES: &[&str] = &["cohere_asr_v2"];
 
+/// Longest input a pooled model takes in one step; the compute buffer grows with it.
+const MAX_POOLED_BATCH: u64 = 8192;
+
 /// The GGUF architecture of Qwen3.6-35B-A3B and its fine-tunes, the one Strata's engine runs.
 pub const STRATA_ARCHITECTURE: &str = "qwen35moe";
 
@@ -183,11 +186,38 @@ impl ModelFormat {
             .as_deref()
             .is_some_and(|architecture| TRANSCRIBER_ARCHITECTURES.contains(&architecture)))
     }
+    pub fn pooled(&self) -> Option<crate::profiles::Pooled> {
+        match self {
+            Self::Gguf { shape, .. } if !self.transcriber() => shape.pooled(),
+            _ => None,
+        }
+    }
+    /// The longest context worth reserving: the trained size, or one step for a model that
+    /// takes each input in one.
+    pub fn trained_context(&self) -> Option<u64> {
+        let Self::Gguf { declared, .. } = self else {
+            return None;
+        };
+        let trained = declared.training_context_tokens?;
+        Some(self.pooled_batch(trained).unwrap_or(trained))
+    }
+    /// The prompt batch a pooled model needs: llama.cpp refuses an input longer than one step
+    /// unless the model pools the last token.
+    pub fn pooled_batch(&self, context: u64) -> Option<u64> {
+        match self {
+            Self::Gguf { shape, .. } if self.pooled().is_some() && shape.whole_input_per_step() => {
+                Some(context.min(MAX_POOLED_BATCH))
+            }
+            _ => None,
+        }
+    }
     /// Engines that can serve this format; the first is the automatic choice. Strata's engine
     /// runs only Qwen3.6-35B-A3B's GGUF architecture.
     pub fn engines(&self) -> Vec<Engine> {
         match self {
-            Self::Gguf { .. } if self.transcriber() => vec![Engine::LlamaCpp],
+            Self::Gguf { .. } if self.transcriber() || self.pooled().is_some() => {
+                vec![Engine::LlamaCpp]
+            }
             Self::Gguf { declared, .. } => {
                 let mut engines = vec![
                     Engine::LlamaCpp,
@@ -815,9 +845,9 @@ pub fn kv_bytes(shape: &ModelShape, context: u64) -> Option<u64> {
 
 pub fn context_tokens(format: &ModelFormat) -> Option<u64> {
     match format {
-        ModelFormat::Gguf { declared, .. } => Some(
-            declared
-                .training_context_tokens
+        ModelFormat::Gguf { .. } => Some(
+            format
+                .trained_context()
                 .map_or(UNKNOWN_CONTEXT_TOKENS, |tokens| {
                     tokens.min(DEFAULT_CONTEXT_TOKENS)
                 }),
@@ -1046,7 +1076,7 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
         .filter(|threads| (1..=65536).contains(threads));
     let (args, options, operations) = match inputs.format {
         ModelFormat::Gguf { shape, .. } => {
-            let options = if inputs.gpu {
+            let mut options = if inputs.gpu {
                 json!({
                     "context_tokens": inputs.estimate.context_tokens,
                     "gpu_layers": shape.engine_layers().map_or(999, |layers| layers.saturating_add(1).min(999)),
@@ -1076,15 +1106,33 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
             .map(str::to_owned)
             .into();
             args.extend(inputs.companion_arguments.iter().cloned());
-            (
-                json!(args),
-                options,
-                if inputs.format.transcriber() {
-                    json!(["audio/transcriptions"])
-                } else {
-                    json!(["chat/completions", "completions", "responses"])
-                },
-            )
+            if let Some(batch) = inputs
+                .estimate
+                .context_tokens
+                .and_then(|context| inputs.format.pooled_batch(context))
+            {
+                options["batch_size"] = json!(batch);
+                options["ubatch_size"] = json!(batch);
+            }
+            if inputs.format.pooled().is_some() {
+                args.extend(["--cache-ram".into(), "0".into()]);
+            }
+            let operations = match inputs.format.pooled() {
+                Some(crate::profiles::Pooled::Rerank) => {
+                    args.push("--reranking".into());
+                    json!(["rerank"])
+                }
+                Some(crate::profiles::Pooled::Embeddings) => {
+                    args.push("--embeddings".into());
+                    if !shape.declares_pooling() {
+                        args.extend(["--pooling".into(), "mean".into()]);
+                    }
+                    json!(["embeddings"])
+                }
+                None if inputs.format.transcriber() => json!(["audio/transcriptions"]),
+                None => json!(["chat/completions", "completions", "responses"]),
+            };
+            (json!(args), options, operations)
         }
         ModelFormat::WhisperGgml { .. } => (
             json!([

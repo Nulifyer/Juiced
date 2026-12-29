@@ -644,6 +644,7 @@ pub fn variants(files: &[FileMeta], headers: &Headers, settled: bool) -> Vec<Var
                 architecture,
                 language,
                 encoder: header.causal == Some(false),
+                pooling: header.pooling_type,
             })
         });
         variant.label = label(&variant.primary);

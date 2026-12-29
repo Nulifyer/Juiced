@@ -16,7 +16,7 @@ pub(super) const TOOLS: &[Tool] = &[
         input: || {
             json!({"type":"object","properties":{
                 "query":{"type":"string","maxLength":200,"description":"Words to match. Omit to list what is trending on Hugging Face."},
-                "task":{"type":"string","enum":["chat","embeddings","transcription","tts","image","audio_generation","3d","classify"]},
+                "task":{"type":"string","enum":["chat","embeddings","rerank","transcription","tts","image","audio_generation","3d","classify"]},
                 "engine":{"type":"string","minLength":1,"maxLength":64,"description":"Only what one engine runs: vllm, onnxruntime or thenoise list original checkpoints; llama.cpp lists GGUF quants."},
                 "max_bytes":{"type":"integer","minimum":1,"description":"Hide quants larger than this."},
                 "limit":{"type":"integer","minimum":1,"maximum":10,"default":5},

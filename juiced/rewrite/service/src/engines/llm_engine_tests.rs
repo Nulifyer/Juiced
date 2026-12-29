@@ -516,3 +516,114 @@ fn mistralrs_runs_on_cuda_where_published_and_on_cpu_everywhere_else() {
     assert_eq!(choice.backend, "cpu");
     assert!(!choice.gpu);
 }
+
+#[test]
+fn embedding_and_rerank_ggufs_register_for_their_own_endpoints() {
+    use crate::config::Operation;
+    use crate::library::test_gguf::Gguf;
+    use serde_json::json;
+    let directory = tempfile::tempdir().unwrap();
+    let package = format!("package-{}", "a".repeat(64));
+    let register = |header: Gguf| {
+        let path = directory.path().join("model.gguf");
+        std::fs::write(&path, header.with_data()).unwrap();
+        let (format, bytes) = models::detect(&path).unwrap();
+        let estimate = models::estimate(&format, bytes, Some(32_768));
+        let registration = models::registration(&models::ProfileInputs {
+            id: "pooled",
+            model_file: &path,
+            artifact: None,
+            artifact_set: None,
+            package: &package,
+            backend: "cpu",
+            gpu: false,
+            cpu_threads: None,
+            format: &format,
+            estimate: &estimate,
+            companion_arguments: &[],
+        });
+        let options = registration["execution_profile"]["options"].clone();
+        let crate::config::Registration(spec) = serde_json::from_value(registration).unwrap();
+        (format.engines(), spec, options)
+    };
+    let model = |architecture: &str, pooling: Option<u32>, encoder: bool, tensors: &[&str]| {
+        let mut header = Gguf::model(architecture, None, tensors.len() as u64);
+        if encoder {
+            header = header.bool(&format!("{architecture}.attention.causal"), false);
+        }
+        if let Some(pooling) = pooling {
+            header = header.u32(&format!("{architecture}.pooling_type"), pooling);
+        }
+        let tensors: Vec<(&str, u32, &[u64])> =
+            tensors.iter().map(|name| (*name, 0, &[4u64][..])).collect();
+        header.typed_tensors(&tensors)
+    };
+    let body = ["token_embd.weight"];
+    let ranked = ["token_embd.weight", "cls.weight", "cls.output.weight"];
+    for (header, operation, present, absent, batch) in [
+        (
+            model("bert", Some(2), true, &body),
+            Operation::Embeddings,
+            "--embeddings",
+            "--pooling",
+            json!(8192),
+        ),
+        (
+            model("qwen3", Some(3), false, &body),
+            Operation::Embeddings,
+            "--embeddings",
+            "--pooling",
+            json!(null),
+        ),
+        (
+            model("bert", None, true, &body),
+            Operation::Embeddings,
+            "--pooling",
+            "--reranking",
+            json!(8192),
+        ),
+        (
+            model("bert", None, true, &ranked),
+            Operation::Rerank,
+            "--reranking",
+            "--embeddings",
+            json!(8192),
+        ),
+        (
+            model("qwen3", Some(4), false, &body),
+            Operation::Rerank,
+            "--reranking",
+            "--embeddings",
+            json!(8192),
+        ),
+    ] {
+        let (engines, spec, options) = register(header);
+        assert_eq!(engines, [Engine::LlamaCpp]);
+        assert_eq!(spec.operations, [operation]);
+        let args = &spec.execution_profile.args;
+        assert!(args.iter().any(|arg| arg == present), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == absent), "{args:?}");
+        assert_eq!(
+            options.get("ubatch_size").cloned().unwrap_or_default(),
+            batch
+        );
+        assert_eq!(
+            options.get("batch_size").cloned().unwrap_or_default(),
+            batch
+        );
+    }
+    let trained = |header: Gguf| {
+        let path = directory.path().join("trained.gguf");
+        std::fs::write(&path, header.with_data()).unwrap();
+        models::detect(&path).unwrap().0.trained_context()
+    };
+    assert_eq!(trained(model("qwen3", Some(4), false, &body)), Some(8192));
+    assert_eq!(
+        trained(model("qwen3", Some(3), false, &body)),
+        Some(262_144)
+    );
+    assert_eq!(trained(model("qwen3", None, false, &body)), Some(262_144));
+    let (engines, spec, _) = register(model("qwen3", None, false, &body));
+    assert!(engines.len() > 1);
+    assert!(spec.operations.contains(&Operation::Chat));
+}

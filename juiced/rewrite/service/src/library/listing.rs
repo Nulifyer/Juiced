@@ -245,6 +245,10 @@ pub fn classify_files<'a>(
         if task == Task::Chat && checkpoint && summary.chat_format == Some(false) {
             return None;
         }
+        // Cross-encoders such as bge-reranker-v2-m3 are published as text classifiers.
+        if task == Task::Classify && !checkpoint && summary.causal == Some(false) {
+            return Some(Task::Rerank);
+        }
         return Some(task);
     }
     if summary.pipeline_tag.is_none() && summarises_projector(summary, files) {

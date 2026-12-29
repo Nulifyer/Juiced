@@ -545,7 +545,7 @@ async fn engine_install_auto_registration_load_and_chat_use_the_installed_packag
             .unwrap();
         assert_eq!(llama["display"], "llama.cpp");
         assert_eq!(llama["kind"], "binary");
-        assert_eq!(llama["tasks"], json!(["chat", "embeddings"]));
+        assert_eq!(llama["tasks"], json!(["chat", "embeddings", "rerank"]));
         assert_eq!(document["recommendations"]["llamacpp"], "cpu");
         let cpu = row(&document, "llama.cpp", "cpu");
         assert_eq!(cpu["availability"], "available");

@@ -117,6 +117,7 @@ impl CachePresence {
 pub enum Task {
     Chat,
     Embeddings,
+    Rerank,
     Transcription,
     Tts,
     Image,
@@ -130,7 +131,7 @@ pub enum Task {
 impl Task {
     fn pipeline_filter(self) -> Option<&'static str> {
         match self {
-            Self::Chat | Self::Embeddings => None,
+            Self::Chat | Self::Embeddings | Self::Rerank => None,
             Self::Transcription => Some("automatic-speech-recognition"),
             Self::Tts => Some("text-to-speech"),
             Self::Image => Some("text-to-image"),
@@ -143,6 +144,7 @@ impl Task {
         match tag {
             "text-generation" | "image-text-to-text" | "text2text-generation" => Some(Self::Chat),
             "feature-extraction" | "sentence-similarity" => Some(Self::Embeddings),
+            "text-ranking" => Some(Self::Rerank),
             "automatic-speech-recognition" => Some(Self::Transcription),
             "text-to-speech" => Some(Self::Tts),
             "text-to-audio" => Some(Self::AudioGeneration),
@@ -157,6 +159,7 @@ impl Task {
         let names: &[&str] = match self {
             Self::Chat => &["chat"],
             Self::Embeddings => &["embeddings"],
+            Self::Rerank => &["rerank"],
             Self::Transcription => &["transcription"],
             Self::Tts => &["speech"],
             Self::Image => &["images"],
@@ -171,6 +174,7 @@ impl Task {
         let mut tasks = [
             Self::Chat,
             Self::Embeddings,
+            Self::Rerank,
             Self::Transcription,
             Self::Tts,
             Self::Image,
@@ -199,7 +203,7 @@ fn runs_on(
         .map(checkpoint::Kind::engine)
         .or(catalog_engine)
         .or(match task {
-            None | Some(Task::Chat | Task::Embeddings) => Some(Engine::LlamaCpp),
+            None | Some(Task::Chat | Task::Embeddings | Task::Rerank) => Some(Engine::LlamaCpp),
             Some(Task::Image) => Some(Engine::StableDiffusionCpp),
             Some(_) => None,
         });
@@ -682,7 +686,8 @@ fn model_summary<'a>(
 /// language model, which llama.cpp runs whatever the repository is tagged, chatting for a
 /// task whose answer is text (a speech-recognition model takes audio input beside its
 /// projector); a task whose answer is media it can't serve alone. An encoder (attention not
-/// causal, such as a reranker with a classifier head) writes no text, so it never chats. A complete header without
+/// causal, such as a reranker with a classifier head) writes no text, so it never chats, and a
+/// reranker converted without its ranking head can't rank. A complete header without
 /// one is a diffusion image model or a companion, such as an audio encoder, that llama.cpp
 /// can't load. Until the header is read, the hub's summary of a model file stands in for it,
 /// then the task.
@@ -715,13 +720,20 @@ fn gguf_engines(
                 summary.causal == Some(false),
             ))
         });
+    let ranking = variant.header.as_ref().is_some_and(|header| {
+        crate::profiles::pooled(header.pooling, None, false)
+            == Some(crate::profiles::Pooled::Rerank)
+    });
     match header.or(stated) {
         Some((architecture, _, _)) if models::TRANSCRIBER_ARCHITECTURES.contains(&architecture) => {
             vec![Engine::LlamaCpp]
         }
         Some((architecture, true, _)) if listing::encoder_architecture(architecture) => Vec::new(),
         Some((architecture, true, encoder)) => {
+            let ranks = encoder || ranking;
             let task = match task {
+                Some(Task::Rerank) if variant.header.is_some() && !ranks => return Vec::new(),
+                Some(Task::Classify) if ranks => Some(Task::Rerank),
                 Some(Task::Transcription | Task::Classify) if !encoder => Some(Task::Chat),
                 task => task,
             };
@@ -2380,6 +2392,10 @@ impl Library {
             (hub::Stream::Gguf, Some(Task::Embeddings)) if text.is_empty() => vec![
                 hub::Stream::GgufPipeline("feature-extraction"),
                 hub::Stream::GgufPipeline("sentence-similarity"),
+            ],
+            (hub::Stream::Gguf, Some(Task::Rerank)) if text.is_empty() => vec![
+                hub::Stream::GgufPipeline("text-ranking"),
+                hub::Stream::GgufPipeline("text-classification"),
             ],
             (hub::Stream::Gguf, Some(Task::Image)) if text.is_empty() => {
                 vec![hub::Stream::GgufPipeline("text-to-image")]

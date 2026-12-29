@@ -363,10 +363,12 @@ only as speech to text, so it serves `/v1/audio/transcriptions` and never chats.
 It needs its audio projector; adding it without one returns 409
 `audio_projector_required`. A language model whose attention isn't causal
 (`<architecture>.attention.causal` false, or `causal: false` in the Hugging
-Face summary) writes no text, so it never chats: a cross-encoder reranker
-tagged `text-classification`, such as `gpustack/bge-reranker-v2-m3-GGUF`, is
-`unsupported: "no_engine"`. Run one by hand as described in the
-[llama.cpp API](llamacpp.md). A text-to-speech, audio generation or 3D
+Face summary) writes no text, so it never chats: a cross-encoder reranker tagged
+`text-classification`, such as `gpustack/bge-reranker-v2-m3-GGUF`, has the task
+`rerank`. When Juiced adds a GGUF, its header sets the endpoint. A
+`<architecture>.pooling_type` of 4, or a classifier head on an encoder, serves
+`/v1/rerank`; any other pooling serves `/v1/embeddings`. A build of a
+`text-ranking` repository with neither is `unsupported: "no_engine"`. A text-to-speech, audio generation or 3D
 repository's language model can't serve its task alone. A GGUF whose whole
 header names an architecture but no context length, beside language models,
 is their companion, such as a speech encoder: llama.cpp loads no model without
@@ -557,7 +559,7 @@ A GGUF quant may also have:
 - `unsupported: "needs_joining"` for byte splits (`.gguf.partNofM`), which
   can't be pulled; a pull returns 422 `library_needs_joining`.
 - `unsupported: "no_engine"` for a file no Juiced engine runs, such as a
-  text-to-speech GGUF outside a known layout or a reranker; a pull returns 422
+  text-to-speech GGUF outside a known layout; a pull returns 422
   `library_no_engine`.
 
 An opened repository also lists `adapters`, GGUF files whose header says

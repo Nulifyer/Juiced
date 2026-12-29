@@ -1336,7 +1336,7 @@ impl Manager {
             })),
         })?;
         let estimate = match &format {
-            models::ModelFormat::Gguf { declared, shape }
+            gguf @ models::ModelFormat::Gguf { declared, shape }
                 if crate::engines::memory::llama(
                     shape,
                     declared.architecture.as_deref(),
@@ -1355,11 +1355,17 @@ impl Manager {
                 let plan = |context| {
                     let mut plan = crate::engines::memory::Plan::new(context, 1, choice.gpu);
                     plan.mtp = defaults.mtp;
+                    if gguf.pooled().is_some() {
+                        plan.cache_ram_mib = Some(0);
+                    }
+                    if let Some(batch) = gguf.pooled_batch(context) {
+                        plan.ubatch = batch;
+                    }
                     plan
                 };
                 let share = self.auto_fit_share(&id);
                 let context = crate::engines::memory::default_context(
-                    declared.training_context_tokens,
+                    gguf.trained_context(),
                     share,
                     |context| {
                         models::estimate_with(

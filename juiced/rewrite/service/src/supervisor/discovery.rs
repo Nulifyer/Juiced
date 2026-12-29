@@ -187,6 +187,8 @@ pub(crate) fn model_type(operations: &[Operation]) -> &'static str {
         "llm"
     } else if operations.contains(&Operation::Embeddings) {
         "embedding"
+    } else if operations.contains(&Operation::Rerank) {
+        "reranking"
     } else if operations.contains(&Operation::Transcription) {
         "transcription"
     } else if operations.contains(&Operation::Speech) {
@@ -513,6 +515,7 @@ impl Manager {
         for (operation, label) in [
             (Operation::Chat, "chat"),
             (Operation::Embeddings, "embeddings"),
+            (Operation::Rerank, "reranking"),
             (Operation::Transcription, "transcription"),
             (Operation::Speech, "tts"),
             (Operation::ImageGeneration, "image"),

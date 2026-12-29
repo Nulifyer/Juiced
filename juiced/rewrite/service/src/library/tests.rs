@@ -3100,7 +3100,7 @@ async fn an_opened_repository_reads_one_header_per_name_series_before_choosing_i
 }
 
 #[tokio::test]
-async fn a_reranker_tagged_text_classification_is_never_chat() {
+async fn a_reranker_tagged_text_classification_is_listed_for_rerank() {
     let fixture = fixture().await;
     *fixture.fake.listing.lock().unwrap() = Some(vec![
         json!({"id": RERANKER_REPO, "pipeline_tag": "text-classification", "tags": ["gguf"],
@@ -3119,6 +3119,17 @@ async fn a_reranker_tagged_text_classification_is_never_chat() {
         .await
         .unwrap();
     assert!(!ids(&listed).contains(&RERANKER_REPO), "{listed}");
+    let listed = library
+        .search(
+            None,
+            SearchQuery {
+                task: Some(Task::Rerank),
+                ..query("")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(ids(&listed).contains(&RERANKER_REPO), "{listed}");
     let opened = library
         .search(
             None,
@@ -3130,10 +3141,35 @@ async fn a_reranker_tagged_text_classification_is_never_chat() {
         .await
         .unwrap();
     let row = entry(&opened, RERANKER_REPO);
-    assert_eq!(row["task"], "classify");
+    assert_eq!(row["task"], "rerank");
     let build = quant(row, "bge-reranker-v2-m3-Q8_0.gguf");
-    assert_eq!(build["unsupported"], "no_engine", "{row}");
-    assert_eq!(build["engines"], json!([]));
+    assert_eq!(build["unsupported"], Value::Null, "{row}");
+    assert_eq!(build["engines"], json!(["llama.cpp"]));
+}
+
+#[test]
+fn a_ranking_repository_runs_only_builds_that_kept_their_ranking_head() {
+    let engines = |task, pooling| {
+        let mut header = test_gguf::Gguf::model("qwen3", Some("Ranker"), 3);
+        if let Some(pooling) = pooling {
+            header = header.u32("qwen3.pooling_type", pooling);
+        }
+        let evidence = header.tokens(4).evidence(false);
+        let variant = super::quant::Variant {
+            primary: "Ranker-Q8_0.gguf".into(),
+            header: Some(super::quant::ModelHeader {
+                architecture: evidence.architecture.unwrap(),
+                language: evidence.context_length.is_some(),
+                encoder: evidence.causal == Some(false),
+                pooling: evidence.pooling_type,
+            }),
+            ..Default::default()
+        };
+        super::gguf_engines("fixture/Ranker-GGUF", Some(task), None, &variant)
+    };
+    assert_eq!(engines(Task::Rerank, Some(4)), [Engine::LlamaCpp]);
+    assert_eq!(engines(Task::Classify, Some(4)), [Engine::LlamaCpp]);
+    assert!(engines(Task::Rerank, None).is_empty());
 }
 
 #[tokio::test]

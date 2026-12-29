@@ -9,11 +9,11 @@ v0.12.1 is the latest release: engines update only with Juiced, which releases i
 - [Inkling 2 Mini](work/inkling-2-mini.md), nulifyer, active
 - [Cohere Transcribe 2 Nano](work/cohere-transcribe-nano.md), nulifyer, active
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
-- [Model setup by type](work/model-setup.md), nulifyer, blocked
+- [Model setup by type](work/model-setup.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-User decides on the Inkling 2 Mini recommendation (keep Qwen4 on mage) and on the open questions in the model setup design.
+User decides on the Inkling 2 Mini recommendation (keep Qwen4 on mage).
 
 ## Blockers
 - None known.

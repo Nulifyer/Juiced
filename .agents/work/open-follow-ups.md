@@ -32,7 +32,7 @@ Next action: recheck an item against the code before starting it.
 | --- | --- | --- |
 | ISTA GSQ-RCO Qwen3.8-27B and Qwen4-35B-A3B were never launched on real hardware | archive/model-variants-discover.md | open |
 | Discover: untyped text encoders listed as sd.cpp builds; split F32 Wan GGUFs shown as chat; a typed `owner/name` row can repeat on the next page; empty last page on audio generation; task order depends on `limit` | archive/model-variants-discover.md | open |
-| Library: GGUF rerankers not registered for reranking; no drafter attach after install; split update misses a change in part 2 only; `discard_started` snapshot race | archive/model-variants-discover.md | open |
+| Library: no drafter attach after install; split update misses a change in part 2 only; `discard_started` snapshot race | archive/model-variants-discover.md | open |
 | llama.cpp config folder check marks models stale when anything in `/etc` or `~/.config` changes | archive/drop-in-replacement.md | open |
 | No copy-mode import of split models; FastFlowLM weights in `/data/flm` cannot be deleted from Storage; `api-keys.json` is not in settings backups | archive/drop-in-replacement.md | open |
 | Barista can invent console paths in how-to answers | archive/drop-in-replacement.md | open |

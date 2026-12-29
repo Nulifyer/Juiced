@@ -442,7 +442,14 @@ pub fn llama(
     let vocabulary = u128::from(shape.vocab_size.unwrap_or(UNKNOWN_VOCABULARY));
     let embedding = u128::from(shape.embedding_length.unwrap_or(UNKNOWN_EMBEDDING));
     let mask = attention * ubatch * 2;
-    let mut compute = ubatch * 4 * (vocabulary + 6 * embedding) + mask + u128::from(COMPUTE_SLACK);
+    // A pooled model has no logit rows. bge-reranker-v2-m3 and Qwen3-Reranker 0.6B took about
+    // 0.55 GiB beside weights and KV at an 8192 batch (b13800, CPU).
+    let row = if shape.pooled().is_some() {
+        12 * embedding
+    } else {
+        vocabulary + 6 * embedding
+    };
+    let mut compute = ubatch * 4 * row + mask + u128::from(COMPUTE_SLACK);
     if plan.flash_attention == Some(false) {
         compute += attention * ubatch * u128::from(shape.head_count.unwrap_or(32)) * 8;
     }
@@ -1073,6 +1080,17 @@ pub struct LlamaDefaults {
 
 impl LlamaDefaults {
     pub fn for_model(shape: &ModelShape, architecture: Option<&str>) -> Self {
+        if shape.pooled().is_some() {
+            return Self {
+                mtp: false,
+                drafter: None,
+                architecture: Vec::new(),
+                recipe: Vec::new(),
+                recipe_reason: String::new(),
+                tuned: Vec::new(),
+                gpu: false,
+            };
+        }
         let mut family = architecture_arguments(architecture);
         if shape.publisher_sampling {
             family = without_samplers(family);
