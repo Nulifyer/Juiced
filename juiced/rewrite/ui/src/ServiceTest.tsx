@@ -8,15 +8,17 @@ import { AssistantBody, Composer, UserBody, thinkingClock, useAttachments } from
 import { withImages } from "./chatImages";
 import { contextSummary, type ResponseContext } from "./performance";
 import { TranscriptionTest } from "./TranscriptionTest";
-import { CompareTest, EmbeddingsTest } from "./TestPanels";
+import { ClassifyTest, CompareTest, EmbeddingsTest, RerankTest } from "./TestPanels";
 import { ImagesTest, SpeakTest } from "./MediaTests";
 import { AudioGenerationTest, Model3dTest } from "./GenerationTests";
 
 export type TestMode = "try" | "compare";
-type Kind = "chat" | "embeddings" | "transcription" | "speech" | "images" | "audio" | "3d";
+type Kind = "chat" | "embeddings" | "rerank" | "classify" | "transcription" | "speech" | "images" | "audio" | "3d";
 const kinds: [Kind, string, (model: Model) => boolean][] = [
   ["chat", "Chat", (model) => eligible(model)],
   ["embeddings", "Embeddings", (model) => operationEligible(model, "embeddings")],
+  ["rerank", "Rerank", (model) => operationEligible(model, "rerank")],
+  ["classify", "Classify", (model) => operationEligible(model, "classify")],
   ["transcription", "Speech to text", (model) => speechModels([model]).length > 0],
   ["speech", "Text to speech", (model) => operationEligible(model, "audio/speech")],
   ["images", "Images", (model) => operationEligible(model, "images/generations")],
@@ -59,6 +61,8 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
     </div>
     {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(ceiling ?? Infinity, Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model, thinking)))} thinking={thinking ? undefined : false} effort={level || undefined} />
       : current.kind === "embeddings" ? <EmbeddingsTest {...props} />
+      : current.kind === "rerank" ? <RerankTest key={current.model.id} {...props} />
+      : current.kind === "classify" ? <ClassifyTest key={current.model.id} {...props} />
       : current.kind === "transcription" ? <TranscriptionTest {...props} />
       : current.kind === "speech" ? <SpeakTest {...props} />
       : current.kind === "audio" ? <AudioGenerationTest {...props} />

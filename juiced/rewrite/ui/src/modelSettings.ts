@@ -165,12 +165,12 @@ export function joinArgs(tokens: readonly string[]): string {
   return tokens.map((token) => /^[A-Za-z0-9_./:=,+@%-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`).join(" ");
 }
 
-export type EngineField = { key: string; label: string; help: string; kind: "count" | "signed" | "decimal" | "name"; min: number; max: number; step?: number };
+export type EngineField = { key: string; label: string; help: string; kind: "count" | "signed" | "decimal" | "name"; min: number; max: number; step?: number; common?: boolean };
 export const imageFields: EngineField[] = [
-  { key: "steps", label: "Steps", help: "Denoising steps per image. Turbo models need few.", kind: "count", min: 1, max: 150 },
+  { key: "width", label: "Width", help: "Pixels, a multiple of 8 from 64 to 2048.", kind: "count", min: 64, max: 2048, common: true },
+  { key: "height", label: "Height", help: "Pixels, a multiple of 8 from 64 to 2048.", kind: "count", min: 64, max: 2048, common: true },
+  { key: "steps", label: "Steps", help: "Denoising steps per image. Turbo models need few.", kind: "count", min: 1, max: 150, common: true },
   { key: "cfg_scale", label: "CFG scale", help: "How closely images follow the prompt.", kind: "decimal", min: 0, max: 50, step: 0.5 },
-  { key: "width", label: "Width", help: "Pixels, a multiple of 8 from 64 to 2048.", kind: "count", min: 64, max: 2048 },
-  { key: "height", label: "Height", help: "Pixels, a multiple of 8 from 64 to 2048.", kind: "count", min: 64, max: 2048 },
   { key: "sampling_method", label: "Sampler", help: "Sampler name, such as euler or dpm++2m.", kind: "name", min: 0, max: 0 },
   { key: "scheduler", label: "Scheduler", help: "Noise schedule, such as karras or simple.", kind: "name", min: 0, max: 0 },
   { key: "flow_shift", label: "Flow shift", help: "Timestep shift for flow models.", kind: "decimal", min: 0, max: 100, step: 0.5 },

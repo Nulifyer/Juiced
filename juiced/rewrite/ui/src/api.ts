@@ -33,6 +33,7 @@ export function chatTestTokenLimit(model: Pick<Model, "request_limits">, thinkin
 
 export class Client {
   constructor(readonly base: string, private readonly key: string) {}
+  get keyed(): boolean { return this.key !== ""; }
 
   async request<T>(path: string, body?: unknown, signal?: AbortSignal, session?: string): Promise<T> {
     return this.exchange(path, body === undefined ? undefined : JSON.stringify(body), body === undefined ? undefined : "application/json", signal, session);

@@ -9,6 +9,8 @@ import { QuantSync } from "./QuantSync";
 import { ArtifactRevisionInspector } from "./ArtifactRevisionInspector";
 import { RuntimeInspector } from "./RuntimeInspector";
 import { ModelCheck } from "./ModelCheck";
+import { ModelConnect } from "./ModelConnect";
+import { readyLine } from "./modelPage";
 import { LaunchCommand } from "./LaunchCommand";
 import { ModelUpdate } from "./ModelUpdate";
 import { ModelIdle, residencyNote } from "./Residency";
@@ -312,7 +314,9 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
   const cleanupRetry = model.state === "cleanup-pending" && model.cleanup_retry_available === true;
   const [tab, setTab] = useState<InspectorTab>("overview");
   const repo = primaryRepo(model, inventory);
+  const ready = readyLine(model);
   const [advanced, setAdvanced] = useState(() => readLocal("juiced.rewrite.inspectorAdvanced") === "1");
+  const changeAdvanced = (next: boolean) => { setAdvanced(next); writeLocal("juiced.rewrite.inspectorAdvanced", next ? "1" : ""); };
   const fit = hotFit(model, models, resources);
   const tabs = [["overview", "Overview", false], ["settings", "Settings", dirty], ["manage", "Manage", false]] as const;
   const pick = (index: number) => { const next = tabs[(index + tabs.length) % tabs.length]![0]; setTab(next); document.getElementById(`tab-${next}`)?.focus(); };
@@ -325,6 +329,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
     <div className="inspector-body">
       <div className="inspector-title"><h2 ref={heading} tabIndex={-1}><ModelName name={model.id} /></h2><Badge tone={!model.downloaded ? "bad" : workerTone(model)}>{stateLabel(model)}</Badge></div>
       {repo && <a className="model-card-link" href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer noopener">{repo} <span aria-hidden="true">↗</span><span className="sr-only">: model card and README on Hugging Face</span></a>}
+      {ready && <p className="ready-line">{ready}</p>}
       <ModelUpdate client={client} model={model} online={online && !dirty} />
       <div className="tab-row"><div className="tabs" role="tablist" aria-label="Model sections" onKeyDown={(event) => {
         const index = tabs.findIndex(([id]) => id === tab);
@@ -333,7 +338,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
         if (event.key === "Home") { event.preventDefault(); pick(0); }
         if (event.key === "End") { event.preventDefault(); pick(tabs.length - 1); }
       }}>{tabs.map(([id, label, changed]) => <button key={id} role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{label}{changed && <span className="tab-dot" aria-label="unsaved" />}</button>)}</div>
-        <Switch checked={advanced} label="Show advanced settings" onChange={(next) => { setAdvanced(next); writeLocal("juiced.rewrite.inspectorAdvanced", next ? "1" : ""); }}>Advanced</Switch></div>
+        <Switch checked={advanced} label="Show advanced settings" onChange={changeAdvanced}>Advanced</Switch></div>
       {model.engine_support && !model.loaded ? <EngineSupportNotice model={model} support={model.engine_support} client={client} online={online} busy={busy || dirty} mutate={mutate} onChanged={onChanged} onOpenEngine={onOpenEngine} />
         : model.error === "resident_budget" ? <MemoryRefusal model={model} online={online} busy={busy || dirty} mutate={mutate} message={workerFailure(model.error)} />
         : model.error && <p className={["request_termination_unconfirmed", "state_termination_unconfirmed"].includes(model.error) ? "inline-warning" : "inline-error"} role="alert">{workerFailure(model.error)}</p>}
@@ -361,10 +366,11 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
         {dirty && <p className="field-help">Save or cancel your changes first.</p>}
       </section>
       <ModelCheck model={model} client={client} online={online} disabled={busy || dirty} />
+      <ModelConnect model={model} client={client} />
       {onOpenModel && onDiscover && <ModelQuants model={model} models={models} inventory={inventory} client={client} online={online} onOpenModel={onOpenModel} onDiscover={onDiscover} onRemoved={onRemoved} onChanged={onChanged} />}
       </div>
       <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden={tab !== "settings"}>
-      <ContextInspector model={model} client={client} online={online} busy={busy} policyDirty={artifactDirty || runtimeDirty} onDirty={setProfileDirty} mutate={mutate} advanced={advanced} />
+      <ContextInspector model={model} client={client} online={online} busy={busy} policyDirty={artifactDirty || runtimeDirty} onDirty={setProfileDirty} mutate={mutate} advanced={advanced} onAdvanced={() => changeAdvanced(true)} />
       <QuantSync model={model} client={client} online={online} busy={busy} blocked={dirty} />
       {tab === "settings" && <LaunchCommand model={model} client={client} />}
       {(advanced || artifactDirty) && model.artifact_set && <ArtifactRevisionInspector model={model} local={inventory} client={client} busy={busy} online={online} otherDirty={profileDirty || runtimeDirty} onDirty={setArtifactDirty} mutate={mutate} />}

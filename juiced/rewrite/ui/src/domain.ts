@@ -27,7 +27,13 @@ export type Model = {
   /** The worker binds a vision projector, so chat messages may include images. */
   vision?: boolean;
   /** `effort_levels` are the reasoning levels the loaded engine's template has. */
-  thinking?: { effort_levels?: string[] | null } | null;
+  thinking?: { effort_levels?: string[] | null; supported?: boolean | null; request_control?: string | null; default?: string | null; default_level?: string | null } | null;
+  engine?: string | null;
+  context?: { per_request_tokens?: number | null } | null;
+  /** Numbers in one vector of an embedding model. */
+  embedding_dimensions?: number;
+  /** The language a transcription runs with when the request names none. */
+  default_language?: string;
   /** While loading, when the service started the engine process. */
   loading_started_unix_ms?: number;
   /** How long the last successful load on this engine took. */

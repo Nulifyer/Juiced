@@ -14,7 +14,7 @@ function Input({ field, value, disabled, onChange }: { field: SettingField; valu
 }
 
 /** Launch settings for any engine that declares them: context, KV cache, prompt caching, batching and sampling. */
-export function EngineSettings({ view, model, online, busy, blockedByOther, advanced, onDirty, mutate }: { view: ModelOptions; model: Model; online: boolean; busy: boolean; blockedByOther: boolean; advanced: boolean; onDirty: (dirty: boolean) => void; mutate: Mutate }) {
+export function EngineSettings({ view, model, online, busy, blockedByOther, advanced, without, onDirty, mutate }: { view: ModelOptions; model: Model; online: boolean; busy: boolean; blockedByOther: boolean; advanced: boolean; without?: string; onDirty: (dirty: boolean) => void; mutate: Mutate }) {
   const settings = useMemo(() => parseEngineSettings(view.engine_settings), [view.engine_settings]);
   const saved = useMemo(() => settings ? settingsDraft(settings) : {}, [settings]);
   const [draft, setDraft] = useState<SettingsDraft>(saved);
@@ -34,7 +34,8 @@ export function EngineSettings({ view, model, online, busy, blockedByOther, adva
       if (await mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: view.revision, engine_settings: patch, ...(reload ? { apply: "reload" } : {}) }, reload ? `Saved launch settings and restarted ${model.id}.` : `Saved launch settings for ${model.id}.`)) base.current = { revision: -1, saved: draft };
     } catch (failure) { setError((failure as Error).message); }
   }
-  const shown = settings.fields.filter((field) => advanced || !field.advanced || (draft[field.key] ?? "") !== "");
+  const shown = settings.fields.filter((field) => field.key !== without && (advanced || !field.advanced || (draft[field.key] ?? "") !== (base.current.saved[field.key] ?? "")));
+  if (shown.length === 0) return null;
   return <form className="engine-defaults engine-settings" aria-label="Engine launch settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     {model.active_requests > 0 && view.provider !== "llama-cpp" && <p className="inline-warning">Requests are running. Settings unlock when they finish.</p>}
     {settings.groups.map((group) => {

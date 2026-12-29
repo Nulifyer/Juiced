@@ -43,6 +43,65 @@ export function EmbeddingsTest({ model: selected, client, online }: { model: Mod
   </section>;
 }
 
+type Panel = { model: Model; client: Client; online: boolean };
+const failure = (error: unknown) => error instanceof Error ? error.message : "The request failed.";
+
+export function RerankTest({ model, client, online }: Panel) {
+  const [query, setQuery] = useState("");
+  const [text, setText] = useState("");
+  const [ranked, setRanked] = useState<{ text: string; score: number }[] | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const documents = text.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 32);
+  async function run() {
+    setBusy(true); setError(""); setRanked(null);
+    const started = performance.now();
+    try {
+      const response = await client.request<{ results?: { index?: unknown; relevance_score?: unknown }[] }>("rerank", { model: model.id, query: query.trim(), documents });
+      const results = (response.results ?? []).flatMap((item) => typeof item.index === "number" && typeof item.relevance_score === "number" && documents[item.index] !== undefined ? [{ text: documents[item.index]!, score: item.relevance_score }] : []);
+      if (results.length !== documents.length) throw new Error("The model returned an unexpected rerank response.");
+      setRanked(results.sort((left, right) => right.score - left.score)); setElapsed(performance.now() - started);
+    } catch (caught) { setError(failure(caught)); }
+    finally { setBusy(false); }
+  }
+  return <section className="test-panel" aria-label="Rerank test">
+    <label htmlFor="rerank-query">Query</label>
+    <input id="rerank-query" value={query} placeholder="How do cats sleep?" onChange={(event) => setQuery(event.target.value)} />
+    <label htmlFor="rerank-documents">Documents, one per line</label>
+    <textarea id="rerank-documents" rows={5} value={text} placeholder={"Cats nap through most of the day\nStock prices fell today\nA kitten rests on a rug"} onChange={(event) => setText(event.target.value)} />
+    <div className="action-row"><Button variant="primary" disabled={!query.trim() || documents.length === 0 || busy || !online} onClick={() => void run()}>{busy ? "Ranking…" : "Rank"}</Button>{ranked && <span className="muted">{ranked.length} documents · {Math.round(elapsed)} ms</span>}</div>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {ranked && <ol className="score-list" aria-label="Ranked documents">{ranked.map((item, index) => <li key={index}><span>{item.text}</span><code>{item.score.toFixed(3)}</code></li>)}</ol>}
+  </section>;
+}
+
+export function ClassifyTest({ model, client, online }: Panel) {
+  const [text, setText] = useState("");
+  const [labels, setLabels] = useState<[string, number][] | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    setBusy(true); setError(""); setLabels(null);
+    const started = performance.now();
+    try {
+      const response = await client.request<{ labels?: Record<string, unknown> }>("classify", { model: model.id, input: text.trim() });
+      const scores = Object.entries(response.labels ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number");
+      if (scores.length === 0) throw new Error("The model returned no label scores.");
+      setLabels(scores.sort((left, right) => right[1] - left[1]).slice(0, 20)); setElapsed(performance.now() - started);
+    } catch (caught) { setError(failure(caught)); }
+    finally { setBusy(false); }
+  }
+  return <section className="test-panel" aria-label="Classify test">
+    <label htmlFor="classify-input">Text</label>
+    <textarea id="classify-input" rows={4} value={text} placeholder="Your parcel is waiting, confirm your card" onChange={(event) => setText(event.target.value)} />
+    <div className="action-row"><Button variant="primary" disabled={!text.trim() || busy || !online} onClick={() => void run()}>{busy ? "Classifying…" : "Classify"}</Button>{labels && <span className="muted">{Math.round(elapsed)} ms</span>}</div>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {labels && <ol className="score-list" aria-label="Label scores">{labels.map(([label, score]) => <li key={label}><span>{label}</span><code>{score.toFixed(3)}</code></li>)}</ol>}
+  </section>;
+}
+
 type Column = { model: string; content: string; reasoning: string; since?: number; thoughtMs?: number; tokens: number | null; rate: number | null; context?: ResponseContext | null; firstToken: number | null; total: number | null; error: string; note?: string | null; streaming: boolean };
 
 export function CompareTest({ models, client, online }: { models: Model[]; client: Client; online: boolean }) {
@@ -80,7 +139,7 @@ export function CompareTest({ models, client, online }: { models: Model[]; clien
     <Composer label="Prompt" placeholder={vision ? "Ask all selected models, or add images" : "Ask all selected models the same thing"} value={prompt} onChange={setPrompt} onSubmit={() => void run()} busy={busy} onStop={() => controllers.current.forEach((controller) => controller.abort())} canSend={(!!prompt.trim() || attachments.list.length > 0) && online && new Set(picked.filter(Boolean)).size >= 2} attachments={attachments} vision={vision} submitLabel="Compare" />
     {columns.length > 0 && <div className="compare-grid" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>{columns.map((column) => <article className="panel compare-column" key={column.model} aria-label={column.model}>
       <header className="panel-head"><h3 className="break-word">{column.model}</h3></header>
-      <dl className="compare-stats"><div><dt>First token</dt><dd>{column.firstToken === null ? "—" : `${Math.round(column.firstToken)} ms`}</dd></div><div><dt>Total</dt><dd>{column.total === null ? "—" : `${(column.total / 1000).toFixed(1)} s`}</dd></div><div><dt>Speed</dt><dd>{column.rate ? `${Math.round(column.rate)} tok/s` : "—"}</dd></div></dl>
+      <dl className="compare-stats"><div><dt>Total</dt><dd>{column.total === null ? "—" : `${(column.total / 1000).toFixed(1)} s`}</dd></div><div><dt>First token</dt><dd>{column.firstToken === null ? "—" : `${Math.round(column.firstToken)} ms`}</dd></div><div><dt>Speed</dt><dd>{column.rate ? `${Math.round(column.rate)} tok/s` : "—"}</dd></div></dl>
       {column.context && <p className="compare-context">{contextSummary(column.context)}</p>}
       {column.note && <p className="inline-warning">{column.note}</p>}
       {column.error && <p className="inline-error" role="alert">{column.error}</p>}

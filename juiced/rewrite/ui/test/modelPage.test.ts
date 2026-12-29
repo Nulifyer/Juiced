@@ -1,0 +1,42 @@
+import { expect, test } from "bun:test";
+import type { Model } from "../src/domain";
+import { languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
+import { hiddenSettings } from "../src/ContextInspector";
+import { tunedDraft } from "../src/modelSettings";
+
+const model = (values: Partial<Model>) => ({ id: "m", operations: ["chat/completions"], max_inflight: 1, loaded: true, ...values }) as Model;
+
+test("the ready line says what a chat model does as it is set up", () => {
+  expect(readyLine(model({ max_inflight: 2, vision: true, context: { per_request_tokens: 32768 } as Model["context"], thinking: { supported: true, default: "on", default_level: "low" } as Model["thinking"] }))).toBe("Chat with images. 32K context per request, 2 requests at once. Thinks at Low by default.");
+  expect(readyLine(model({ thinking: { supported: true, default: "on", default_level: "none" } as Model["thinking"] }))).toBe("Chat. 1 request at once. Thinking is off by default.");
+  expect(readyLine(model({ operations: ["embeddings"], embedding_dimensions: 1024 }))).toBe("Turns text into vectors of 1,024 numbers.");
+  expect(tokenCount(4000)).toBe("4,000");
+});
+
+test("Thinking is offered only when the model has something to choose", () => {
+  const thinking = (values: object) => model({ thinking: { supported: true, request_control: null, default: "on", default_level: null, effort_levels: [], ...values } as unknown as Model["thinking"] });
+  expect(thinkingChoices(model({}))).toBeNull();
+  expect(thinkingChoices(thinking({}))).toBeNull();
+  expect(thinkingChoices(thinking({ supported: false, effort_levels: ["low"] }))).toBeNull();
+  expect(thinkingChoices(thinking({ effort_levels: ["low", "high"] }))?.choices.map(([value]) => value)).toEqual(["", "none", "low", "high"]);
+  expect(thinkingChoices(thinking({ default_level: "medium", effort_levels: ["low"] }))).toMatchObject({ value: "medium" });
+});
+
+test("example requests quote the model ID and mention a key only when one is needed", () => {
+  const open = modelExample(model({ id: "it's" }), "http://host:1", false)!;
+  expect(open.text).toContain(`"model":"it'\\''s"`);
+  expect(open.text).not.toContain("Authorization");
+  const keyed = modelExample(model({ operations: ["audio/transcriptions"] }), "http://host:1", true)!;
+  expect(keyed.endpoint).toBe("http://host:1/v1/audio/transcriptions");
+  expect(keyed.text).toContain("Bearer YOUR_API_KEY");
+});
+
+test("a saved language the list lacks is still offered", () => {
+  expect(languageChoices("gsw").some(([code]) => code === "gsw")).toBe(true);
+  expect(languageChoices(null).find(([code]) => code === "de")).toEqual(["de", "German"]);
+});
+
+test("saved settings that only Advanced shows are named", () => {
+  const draft = { context: "", threads: "8", gpu: "0", slots: "" };
+  expect(hiddenSettings({ ...tunedDraft({}, []), temperature: "0.5", top_k: "20", cache_type_k: "q8_0", cache_type_v: "q8_0" }, draft, true)).toEqual(["CPU only", "threads", "Top K", "KV cache"]);
+});

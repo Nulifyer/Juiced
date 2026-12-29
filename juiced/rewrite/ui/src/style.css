@@ -1001,3 +1001,29 @@ html, body { height: 100%; overflow: hidden; }
 .adapter-form select { max-width: 100%; min-height: 32px; padding-block: 3px; font-size: .78rem; }
 .adapter-form .scale-input { flex: none; height: 32px; }
 .adapter-form .action-row { margin: 0; }
+
+/* Model page: the ready line, everyday settings and the connect snippet. */
+.ready-line { margin: 0 0 8px; }
+.common-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 10px 0; border-top: 1px solid var(--divider); }
+.common-row > .field-help { grid-column: 1 / -1; margin: 4px 0 0; }
+.common-label { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.common-label label { margin: 0; }
+.common-control { min-width: 0; }
+.common-control select { max-width: 100%; }
+.common-row:has(.context-row) { grid-template-columns: minmax(0, 1fr); }
+.common-row:has(.context-row) .common-control { margin-top: 4px; }
+.common-origin { color: var(--foreground); }
+.context-facts { display: block; }
+.context-row > .muted { align-self: center; }
+.hidden-settings .link-button { min-height: 24px; }
+@media (pointer: coarse) { .hidden-settings .link-button { min-height: 44px; } }
+.tab-row .tabs button { position: relative; }
+.tab-row .tab-dot { position: absolute; top: 50%; right: 0; margin: -3px 0 0; }
+.connect-facts { display: grid; gap: 6px; margin: 8px 0; }
+.connect-facts dt { color: var(--muted); font-size: .75rem; }
+.connect-facts dd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
+.connect-facts code { min-width: 0; overflow-wrap: anywhere; }
+.model-connect .code-block { margin: 0 0 8px; padding: 12px; font-size: .75rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.score-list { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; }
+.score-list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--divider); }
+.score-list li > span { min-width: 0; overflow-wrap: anywhere; }

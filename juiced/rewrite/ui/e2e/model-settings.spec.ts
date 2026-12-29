@@ -1,4 +1,4 @@
-import { api, expect, hotModel, navigate, open, openModel, showAllModels, sourceOrigin, speechModel, tab, test, toasts, tryModel } from "./support";
+import { api, expect, hotModel, navigate, noHorizontalOverflow, open, openModel, showAllModels, sourceOrigin, speechModel, tab, test, toasts, tryModel } from "./support";
 
 const project = () => test.info().project.name;
 
@@ -15,14 +15,16 @@ test("typed generation, runtime and extra arguments save to the model profile", 
     await tab(page, "Model sections", "Settings").click();
     const panel = inspector.getByRole("region", { name: "Context and launch profile" });
     const temperature = panel.getByLabel("Temperature", { exact: true });
-    await expect(temperature).toHaveAttribute("placeholder", "0.9 (profile)");
-    await expect(panel.getByLabel("Top K", { exact: true })).toHaveAttribute("placeholder", "40 (engine default)");
-    await expect(panel.getByLabel("Extra arguments", { exact: true })).toHaveCount(0);
-    await expect(panel.getByRole("form", { name: "Engine launch settings" }).getByRole("group", { name: "Prompt caching" })).toContainText("Prompt cache memory");
+    await expect(temperature).toHaveAttribute("placeholder", "0.9");
+    await expect(panel.locator(".common-row").filter({ has: page.getByLabel("Temperature", { exact: true }) })).toContainText("From this model's launch arguments.");
+    for (const hidden of ["Top K", "Reasoning budget", "Extra arguments", "Prompt cache memory"]) await expect(panel.getByLabel(hidden, { exact: true }), hidden).toHaveCount(0);
+    await expect(panel.getByRole("radiogroup", { name: "Run on" })).toHaveCount(0);
     await temperature.fill("0.6");
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
+    await expect(panel.getByLabel("Top K", { exact: true })).toHaveAttribute("placeholder", "40 (engine default)");
+    await expect(panel.getByRole("form", { name: "Engine launch settings" }).getByRole("group", { name: "Prompt caching" })).toContainText("Prompt cache memory");
     await panel.getByLabel("Top K", { exact: true }).fill("20");
     await panel.getByLabel("Reasoning budget", { exact: true }).fill("0");
-    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
     const extra = panel.getByLabel("Extra arguments", { exact: true });
     await expect(extra).toHaveValue("--jinja");
     const flash = panel.getByRole("radiogroup", { name: "Flash attention" });
@@ -60,6 +62,13 @@ test("typed generation, runtime and extra arguments save to the model profile", 
     await panel.getByLabel("Top P", { exact: true }).fill("2");
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await expect(panel.getByRole("alert")).toContainText("Top P must be a number from 0 to 1");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
+    const hidden = panel.locator(".hidden-settings");
+    for (const name of ["Top K", "Reasoning budget", "KV cache", "extra arguments"]) await expect(hidden).toContainText(name);
+    await expect(panel.getByLabel("Top K", { exact: true })).toHaveCount(0);
+    await hidden.getByRole("button", { name: "Show advanced" }).click();
+    await expect(panel.getByLabel("Top K", { exact: true })).toHaveValue("20");
   } finally {
     await service.remove(id);
   }
@@ -89,6 +98,7 @@ test("a model with several devices can be kept on one of them", async ({ page, r
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await expect(toasts(page).getByRole("status")).toContainText(`Saved launch settings for ${id}.`);
     expect((await service.json<{ saved: Record<string, unknown> }>(path)).saved.devices).toBe("CUDA0");
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
     await panel.getByRole("radiogroup", { name: "Run on" }).getByRole("radio", { name: "CPU only" }).click();
     await expect(picker).toHaveCount(0);
   } finally {
@@ -137,6 +147,8 @@ test("image models edit their engine defaults", async ({ page, request }) => {
     await expect(form.getByLabel("Steps", { exact: true })).toHaveValue("8");
     await form.getByLabel("Steps", { exact: true }).fill("4");
     await form.getByLabel("Width", { exact: true }).fill("");
+    await expect(form.getByLabel("Sampler", { exact: true })).toHaveCount(0);
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
     await form.getByLabel("Sampler", { exact: true }).fill("euler");
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(toasts(page).getByRole("status")).toContainText(`Saved image defaults for ${id}.`);
@@ -153,7 +165,7 @@ test("image models edit their engine defaults", async ({ page, request }) => {
 test("Settings opens for engines the console has no special form for", async ({ page, request }) => {
   const service = api(request);
   const fixture = await service.source();
-  const models = [["acestep", "audio/generations"], ["trellis", "3d/generations"]].map(([provider, operation]) => ({ id: `browser.${provider}-${project()}`, provider, operation }));
+  const models = [["acestep", "audio/generations", "Length, seed and quality"], ["trellis", "3d/generations", "Resolution and seed"]].map(([provider, operation, chosen]) => ({ chosen, id: `browser.${provider}-${project()}`, provider, operation }));
   for (const model of models) {
     await service.remove(model.id);
     await service.register({ id: model.id, model_file: fixture.model_file, provider: model.provider, command: fixture.command, args: ["--models", "{model}", "--port", "{port}"], operations: [model.operation] });
@@ -163,7 +175,7 @@ test("Settings opens for engines the console has no special form for", async ({ 
     for (const model of models) {
       const inspector = await openModel(page, model.id);
       await tab(page, "Model sections", "Settings").click();
-      await expect(inspector.getByText("This engine has no adjustable launch settings.")).toBeVisible();
+      await expect(inspector.getByText(`Nothing to set up. ${model.chosen} are chosen with each request.`)).toBeVisible();
       await expect(inspector.getByText(/launch settings are invalid/)).toHaveCount(0);
     }
   } finally {
@@ -186,6 +198,8 @@ test("vLLM models edit context, KV cache, prefix caching and sampling from the e
     await expect(form.getByRole("group", { name: "KV cache" })).toBeVisible();
     await expect(form.getByLabel("Context", { exact: true })).toHaveValue("4096");
     await expect(form.getByLabel("KV cache size", { exact: true })).toHaveValue("1");
+    await expect(form.getByLabel("KV cache precision", { exact: true })).toHaveCount(0);
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
     await form.getByLabel("KV cache precision", { exact: true }).selectOption("fp8");
     await form.getByRole("radiogroup", { name: "Prefix caching" }).getByRole("radio", { name: "On" }).click();
     await form.getByLabel("Temperature", { exact: true }).fill("0.6");
@@ -203,13 +217,139 @@ test("vLLM models edit context, KV cache, prefix caching and sampling from the e
   }
 });
 
-test("speech models show their engine's threads and decoding settings", async ({ page }) => {
+test("speech models set a language without a reload and keep threads and decoding in Advanced", async ({ page, request }) => {
+  const service = api(request);
+  const saved = async () => (await service.json<{ request_defaults: { language: string | null } }>(`/v1/models/${encodeURIComponent(speechModel)}/options`)).request_defaults.language ?? null;
+  try {
+    await open(page);
+    const inspector = await openModel(page, speechModel);
+    await tab(page, "Model sections", "Settings").click();
+    const language = inspector.getByLabel("Language", { exact: true });
+    await expect(language.locator("option:checked")).toHaveText("Detect");
+    await expect(inspector.getByRole("form", { name: "Engine launch settings" })).toHaveCount(0);
+    await language.selectOption("de");
+    await expect(toasts(page).getByRole("status")).toContainText("expects German");
+    await expect.poll(saved).toBe("de");
+    await expect(inspector.locator(".ready-line")).toContainText("Expects German");
+    await language.selectOption("");
+    await expect.poll(saved).toBeNull();
+    await noHorizontalOverflow(page, "Speech settings");
+    await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
+    const form = inspector.getByRole("form", { name: "Engine launch settings" });
+    await expect(form.getByRole("group", { name: "Execution" }).getByLabel("Threads", { exact: true })).toHaveValue("");
+    await expect(form.getByRole("group", { name: "Decoding" }).getByLabel("Beam size", { exact: true })).toBeVisible();
+  } finally {
+    await service.post(`/v1/models/${encodeURIComponent(speechModel)}/request-defaults`, { language: null });
+  }
+});
+
+test("the model page says what is running and gives a request that names the model", async ({ page }) => {
   await open(page);
-  const inspector = await openModel(page, "fixture.speech-tiny");
-  await tab(page, "Model sections", "Settings").click();
-  const form = inspector.getByRole("form", { name: "Engine launch settings" });
-  await expect(form.getByRole("group", { name: "Execution" }).getByLabel("Threads", { exact: true })).toHaveValue("");
-  await expect(form.getByRole("group", { name: "Decoding" }).getByLabel("Beam size", { exact: true })).toBeVisible();
+  const inspector = await openModel(page, hotModel);
+  await expect(inspector.locator(".ready-line")).toContainText(/^Chat.*at once\./);
+  const connect = inspector.getByRole("region", { name: "Connect" });
+  await expect(connect.getByLabel("Example request", { exact: true })).toContainText(`"model":"${hotModel}"`);
+  await expect(connect).toContainText("/v1/chat/completions");
+  await expect(connect.getByRole("button", { name: "Copy example request" })).toBeVisible();
+  await noHorizontalOverflow(page, "Model overview");
+});
+
+test("a saved thinking level is offered where the model has levels", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.thinking-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", options: { context_tokens: 1024 }, command: fixture.command, args: [...fixture.args, "--ctx-size", "1024"] });
+  let saved: string | null = null;
+  await page.route("**/v1/juiced/catalog", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], default_level: saved };
+    await route.fulfill({ response, json: body });
+  });
+  const sent: unknown[] = [];
+  await page.route("**/request-defaults", async (route) => {
+    const body = route.request().postDataJSON() as { thinking: string | null };
+    sent.push(body); saved = body.thinking;
+    await route.fulfill({ json: { thinking: saved, language: null } });
+  });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const thinking = inspector.getByLabel("Thinking", { exact: true });
+    await expect(thinking.locator("option")).toHaveText(["Model default", "Off", "Low", "High"]);
+    await thinking.selectOption("low");
+    await expect(thinking).toHaveValue("low");
+    await expect(inspector.locator(".ready-line")).toContainText("Thinks at Low by default.");
+    await thinking.selectOption("");
+    await expect(thinking).toHaveValue("");
+    expect(sent).toEqual([{ thinking: "low" }, { thinking: null }]);
+  } finally {
+    await service.remove(id);
+  }
+});
+
+test("Image input is one switch among the chat settings and saves by itself", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.image-input-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", options: { context_tokens: 1024 }, command: fixture.command, args: [...fixture.args, "--ctx-size", "1024"] });
+  const sent: unknown[] = [];
+  let vision: boolean | null = null;
+  await page.route(`**/v1/models/${encodeURIComponent(id)}/options`, async (route) => {
+    if (route.request().method() === "POST") { const body = route.request().postDataJSON(); sent.push(body.engine_settings); vision = body.engine_settings.vision; return route.fulfill({ json: {} }); }
+    const response = await route.fetch();
+    const json = await response.json();
+    json.engine_settings.schema.groups.unshift({ id: "input", label: "Input" });
+    json.engine_settings.schema.fields.unshift({ key: "vision", group: "input", label: "Image input", help: "Reads images.", kind: "switch", advanced: false });
+    json.engine_settings.values.vision = vision;
+    json.engine_settings.values.cache_ram_mib = 2048;
+    await route.fulfill({ response, json });
+  });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const images = inspector.getByRole("switch", { name: "Image input" });
+    await expect(images).toBeChecked();
+    await expect(inspector.getByRole("form", { name: "Engine launch settings" })).toHaveCount(0);
+    await expect(inspector.locator(".hidden-settings")).toContainText("Prompt cache memory");
+    await noHorizontalOverflow(page, "Chat settings");
+    await images.click();
+    await expect.poll(() => sent).toEqual([{ vision: false }]);
+  } finally {
+    await service.remove(id);
+  }
+});
+
+test("a context that doesn't fit offers an 8-bit KV cache when that makes it fit", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.smaller-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "llama-cpp", options: { context_tokens: 1024 }, command: fixture.command, args: [...fixture.args, "--ctx-size", "1024"] });
+  await page.route(`**/models/${encodeURIComponent(id)}/fit*`, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: { source: "estimate", total_bytes: 8 * 2 ** 30, budget_bytes: 6 * 2 ** 30, available_bytes: 6 * 2 ** 30, plan: { slots: 1 }, fits: query.get("context_tokens") !== "900000" || query.get("kv_cache_type") === "q8_0" } });
+  });
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const panel = inspector.getByRole("region", { name: "Context and launch profile" });
+    const smaller = panel.getByRole("button", { name: "Use 8-bit" });
+    await expect(panel.getByLabel("Context per request", { exact: true })).toHaveValue("1024");
+    await expect(smaller).toHaveCount(0);
+    await panel.getByLabel("Context per request", { exact: true }).fill("900000");
+    await smaller.click();
+    await expect(smaller).toHaveCount(0);
+    await expect(panel.locator(".hidden-settings")).toContainText("KV cache");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  } finally {
+    await service.remove(id);
+  }
 });
 
 test("selected models change policy together and the list sorts", async ({ page, request }) => {

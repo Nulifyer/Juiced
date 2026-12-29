@@ -77,6 +77,18 @@ Check [image API limits](../api/automatic1111.md) before configuring another cli
 2. Enter a few texts, one per line.
 3. Select **Embed** and compare the cosine similarity of each pair.
 
+## Test rerank
+
+1. Choose a rerank model under **Try a model**.
+2. Enter a **Query** and a few documents, one per line.
+3. Select **Rank**. The documents show best first, each with its score.
+
+## Test classification
+
+1. Choose a classification model under **Try a model**.
+2. Enter a text and select **Classify**. Each label shows with its score,
+   highest first.
+
 ## Test audio and 3D generation
 
 Audio models take a prompt, optional lyrics, a length and a seed, then select
@@ -91,7 +103,8 @@ the model.
 2. Choose two models, and an optional third.
 3. Enter a shared prompt and select **Compare**. Images are offered when every
    selected model accepts them.
-4. Read each reply with its **First token**, **Total** and **Speed** figures.
+4. Read each reply with its **Total**, **First token** and **Speed** figures.
+   Total is the time from sending the prompt to the finished reply.
 
 Keep the prompt, settings and host load the same when you compare. A single test
 does not establish general model quality or performance.

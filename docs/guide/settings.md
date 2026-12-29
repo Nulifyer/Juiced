@@ -1,17 +1,28 @@
 # Change model settings
 
-Use a model's details to change execution and generation settings, then inspect
-the values Juiced actually applies.
+Every model works without setup. Its page starts with one line on what it does
+as it is set up now, for example **Chat with images. 32K context per request,
+2 requests at once.** **Settings** shows what people often change, and
+**Advanced** the rest.
 
 ## Edit a model
 
 1. Open the model and select **Settings**.
-2. Change **Context**, **Slots**, **Run on**, **Speed and memory** and the
-   **Generation defaults**. Turn on **Advanced** for threads, GPU layers, prompt
-   threads, the batch limit, separate K and V cache precision, the speculative
-   type and **Extra arguments**. The (i) next to a field or group explains it.
+2. Change what you need. The line under each setting says what it does and
+   whether you, Juiced or the model chose its value. The (i) says more.
 3. Select **Save**. A loaded model shows **Save and reload** and restarts with
    the new settings.
+
+| Model | Settings | With **Advanced** on |
+|---|---|---|
+| Chat on llama.cpp | Context per request, slots, thinking, temperature, image input | Run on, speed and memory, other generation defaults, runtime, extra arguments |
+| Speech to text on whisper.cpp or llama.cpp | Language | Threads, beam size and the engine's other options |
+| Images | Width, height, steps | CFG scale, sampler, scheduler, flow shift, seed |
+| Chat on another engine | Context, parallel requests, KV cache size, temperature | The rest of that engine's settings |
+| Embeddings, rerank, text to speech, audio, 3D | Nothing to set up | The engine's settings, if it has any |
+
+When a setting that only Advanced shows was saved for the model, Settings names
+it under **Also set for this model**. **Show advanced** opens it.
 
 **Context per request** is the most tokens one request can use. New models
 start at 32K, or the trained size when that is smaller. **Auto** fills in the
@@ -29,14 +40,37 @@ to 5 minutes for one to free up. With `--kv-unified` in **Extra arguments**, the
 slots share one context instead.
 
 When the model's engine sees more than one device, such as two GPUs, Settings
-shows **Devices** under **Run on**. Clear a device to keep the model off it,
+shows **Devices**. Clear a device to keep the model off it,
 for example to leave a second GPU for another model; llama.cpp splits the model
 across the devices left, by their free memory. Each device shows its free
 memory, and the memory estimate lists what each device holds. A machine with
 one GPU doesn't show the choice.
 
-**Speed and memory** holds the settings that change speed and memory most,
-for llama.cpp models:
+**Thinking** is the level a chat model uses when a request doesn't choose one.
+**Off** makes it answer directly. A model lists its own levels once it is
+loaded. A request that sends a level or its own thinking switch keeps it, so
+clients can still choose. Only llama.cpp and ik_llama.cpp models have it.
+
+**Temperature** applies when a request doesn't send one.
+
+If the context you type doesn't fit but would with an 8-bit KV cache, Settings
+offers **Use 8-bit**.
+
+**Language** is what a speech-to-text model expects when a request doesn't name
+one. **Detect** lets the model decide, which can go wrong on short clips.
+
+**Image input** lets a chat model with a vision projector read images. Turn it
+off to run it as text only and save the projector's memory. It saves as soon as
+you change it and restarts a loaded model.
+
+**Thinking** and **Language** save as soon as you choose them and apply from the
+next request, without a reload. The other settings wait for **Save**. A Juiced
+version without these two settings can't start with a configuration that has them
+saved, so set both back to their first choice before you go back to an older
+version.
+
+**Speed and memory**, with **Advanced** on, holds the settings that change speed
+and memory most, for llama.cpp models:
 
 - **KV cache**: **16-bit**, **8-bit** or **4-bit** for the memory that holds
   each request's context. 8-bit halves it and 4-bit quarters it, so more context
@@ -61,7 +95,7 @@ Each line says where its value comes from, such as **From engine default** or
 **From model file**. A value you set shows **Set for this model**; **Use
 default** goes back to what Juiced or the engine picks.
 
-An empty field shows what applies instead: `0.9 (profile)` is a value the
+An empty field shows what applies instead. Under **Advanced**, `0.9 (profile)` is a value the
 profile already passes to the engine, and `Default 0.8` is llama.cpp's default.
 Clients read the tokens one request can use from `context.per_request_tokens` in the model catalog, see
 [Juiced management](../api/juiced.md#discover-models-for-a-client).
@@ -130,6 +164,17 @@ for a model whose file names its publisher's temperature.
 
 ### From a script
 
+Thinking and language have their own route, which needs the admin key when
+access keys are on. It changes only the keys you send, and `null` clears one:
+
+```bash
+curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defaults \
+  -H 'Content-Type: application/json' \
+  -d '{"thinking":"low"}'
+```
+
+The other settings:
+
 ```bash
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/options
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/options \
@@ -155,13 +200,13 @@ Settings of models adopted into a native settings store edit only the context.
 
 ### Prompt caching
 
-llama.cpp models also show **Prompt caching** below the launch settings, saved
-with their own **Save** button:
+With **Advanced** on, llama.cpp models show **Prompt caching** below the launch
+settings, saved with its own **Save** button:
 
 - **Prompt cache memory** (MiB) keeps recent prompts' KV cache in memory, so a
   returning conversation doesn't re-read its start. `0` turns it off. Empty uses
   Juiced's default of 1024 MiB.
-- With **Advanced** on, **Cache reuse chunk** reuses cached pieces of at least
+- **Cache reuse chunk** reuses cached pieces of at least
   that many tokens after earlier text changed, and **Context checkpoints** sets
   how many snapshots sliding-window and hybrid models keep per request.
 
@@ -278,8 +323,9 @@ suggestions in a quant's detail panel.
 
 ## Set image defaults
 
-An image model's **Settings** tab has **Image defaults**: steps, CFG scale,
-width, height, sampler, scheduler, flow shift and seed. They apply to every image
+An image model's **Settings** tab has **Image defaults**: width, height and
+steps, and with **Advanced** on CFG scale, sampler, scheduler, flow shift and
+seed. They apply to every image
 request that leaves the field unset, from any client. They are the image worker's
 launch settings, so they take effect on the next load. A loaded model shows
 **Save and reload**.
@@ -300,16 +346,23 @@ recipe options here.
 
 ## Set speech options
 
-asr4all (FUTO) models have **Threads**, **Commit** and **Right context** in
-**Settings**. From a script, send `asr_options` the same way as `image_defaults`:
+**Language** is described under [Edit a model](#edit-a-model). The rest needs
+**Advanced** on.
+
+asr4all (FUTO) models have **Threads**, **Commit** and **Right context**. From a script, send `asr_options` the same way as `image_defaults`:
 `{"expected_revision":7,"asr_options":{"threads":4,"commit":null}}`.
 
 whisper.cpp models show **Threads**, **Flash attention**, **Beam size** and
 **Best of**. Parakeet models show **Parallel requests** and **Threads**. Scripts
 send these as `engine_settings`, like the vLLM settings below.
 
-ds4 models show **Context**, **Threads** and, with **Advanced** on, **Prefill
-chunk**.
+ds4 models show **Context** and, with **Advanced** on, **Threads** and
+**Prefill chunk**.
+
+## Set launch settings for other engines
+
+The sections below list every setting an engine has. Without **Advanced**,
+Settings shows its context, parallel requests, KV cache size and temperature.
 
 ## Set ik_llama.cpp launch settings
 
@@ -317,9 +370,9 @@ ik_llama.cpp models show llama.cpp's settings without **Cache reuse chunk**, and
 
 - **Repack weights at load:** rearranges weights for faster CPU math. The model
   then loads into RAM instead of being mapped from disk.
-- **MLA mode** (with **Advanced** on): `1` to `3` for DeepSeek models, trading KV
+- **MLA mode**: `1` to `3` for DeepSeek models, trading KV
   cache size against speed. Other models ignore it.
-- **Attention batch limit** (with **Advanced** on): MiB the attention step may
+- **Attention batch limit**: MiB the attention step may
   use at once, which caps its buffer on long contexts.
 
 Scripts send `engine_settings` such as `{"run_time_repack":true,"mla":3}`.
@@ -335,7 +388,7 @@ mistral.rs models show:
   the CPU build.
 - **Prompt caching:** **Cached prefixes**, the number of earlier prompts whose
   KV cache is kept for reuse. `0` turns prefix caching off.
-- **Batching** (with **Advanced** on): **Batch tokens** and **Prefill chunk**.
+- **Batching**: **Batch tokens** and **Prefill chunk**.
 
 On CUDA, Juiced sets the KV cache size to its memory estimate when the model is
 added, so the engine does not claim the rest of the GPU. Changing **KV cache
@@ -351,7 +404,7 @@ ExLlamaV3 models show:
 - **KV cache:** **KV cache size** in tokens and **KV cache precision**. The size
   must be a multiple of 256 and at least the context. `Q8` halves cache memory;
   `Q6` and `Q4` save more.
-- **Batching** (with **Advanced** on): **Prefill chunk**.
+- **Batching**: **Prefill chunk**.
 
 Juiced sizes the cache to one full context when the model is added. Changing the
 cache size or precision moves the model's memory reservation with it. Scripts
@@ -369,7 +422,7 @@ SGLang models show:
   KV cache for reuse; turn it off to free that memory for running requests.
   **Host memory cache** moves prefixes evicted from GPU memory to host memory;
   with **Advanced** on, **Host memory cache size** sets its GiB.
-- **Batching** and **Execution** (with **Advanced** on): prefill chunk, mixing
+- **Batching** and **Execution**: prefill chunk, mixing
   prefill with decoding, eager mode and torch compile.
 - **Sampling defaults:** temperature, top P, top K (`-1` for no limit), min P
   and repetition penalty, for requests that don't set their own.
@@ -391,7 +444,7 @@ Strata models show:
   118 MB of RAM each that save re-reading a follow-up turn (`0` turns them off).
   With **Advanced** on, **Parked conversations** sets the MiB of RAM that keep
   conversations another request displaced.
-- **Decoding** (with **Advanced** on): **MTP drafts**, the tokens the MTP layer
+- **Decoding**: **MTP drafts**, the tokens the MTP layer
   drafts per step. Empty starts without the MTP layer.
 
 Scripts send `engine_settings` such as
@@ -407,7 +460,7 @@ vLLM models show their launch settings in groups:
   halves its memory).
 - **Prompt caching:** **Prefix caching** reuses the cache of a shared prompt
   start such as a system prompt.
-- **Batching** and **Execution** (with **Advanced** on): batch tokens, chunked
+- **Batching** and **Execution**: batch tokens, chunked
   prefill and eager mode.
 - **Sampling defaults:** temperature, top P, top K, min P and repetition
   penalty, for requests that don't set their own.

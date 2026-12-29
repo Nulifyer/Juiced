@@ -28,8 +28,8 @@ test("Compare streams one prompt to two models with timings and Stop cancels bot
   for (const column of columns) {
     await expect(column).toContainText("199", { timeout: 20000 });
     const values = column.getByRole("definition");
-    await expect(values.nth(0)).toHaveText(/^\d+ ms$/);
-    await expect(values.nth(1)).toHaveText(/^\d+\.\d s$/);
+    await expect(values.nth(0)).toHaveText(/^\d+\.\d s$/);
+    await expect(values.nth(1)).toHaveText(/^\d+ ms$/);
     await expect(values.nth(2)).toHaveText("67 tok/s");
     await expect(column.locator(".compare-context")).toHaveText("7 prompt · 200 generated");
     await expect(column.getByRole("alert")).toHaveCount(0);
@@ -50,7 +50,7 @@ test("Compare streams one prompt to two models with timings and Stop cancels bot
   for (const column of columns) {
     await expect(column.getByRole("alert")).toHaveText("Stopped.");
     await expect(column).not.toContainText("199");
-    await expect(column.getByRole("definition").nth(1)).toHaveText("—");
+    await expect(column.getByRole("definition").nth(0)).toHaveText("—");
   }
   await expect(compare).toBeDisabled();
   page.off("request", listener);
@@ -121,5 +121,39 @@ test("Embeddings embeds each line and shows dimensions, a cosine grid and vector
     expect(await storedText(page)).not.toContain("kitten");
   } finally {
     await service.unload(embedModel);
+  }
+});
+
+test("Rerank and Classify show their scores in order", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const project = test.info().project.name;
+  const rerank = `browser.rerank-${project}`, classify = `browser.classify-${project}`;
+  for (const [id, operation] of [[rerank, "rerank"], [classify, "classify"]] as const) {
+    await service.remove(id);
+    await service.register({ id, model_file: fixture.model_file, command: fixture.command, args: fixture.args, operations: [operation] });
+    await service.policy(id, "on-demand");
+  }
+  await page.route("**/v1/rerank", (route) => route.fulfill({ json: { results: [{ index: 0, relevance_score: 0.1 }, { index: 1, relevance_score: 0.9 }] } }));
+  await page.route("**/v1/classify", (route) => route.fulfill({ json: { labels: { safe: 0.2, phishing: 0.8 } } }));
+  try {
+    await open(page);
+    await navigate(page, "Test services");
+    await tryModel(page, rerank);
+    const ranking = page.getByRole("region", { name: "Rerank test" });
+    await ranking.getByLabel("Query").fill("How do cats sleep?");
+    await ranking.getByLabel("Documents, one per line").fill("Stock prices fell today\nCats nap through the day");
+    const sent = page.waitForRequest("**/v1/rerank");
+    await ranking.getByRole("button", { name: "Rank" }).click();
+    expect((await sent).postDataJSON()).toEqual({ model: rerank, query: "How do cats sleep?", documents: ["Stock prices fell today", "Cats nap through the day"] });
+    await expect(ranking.getByRole("list", { name: "Ranked documents" }).getByRole("listitem")).toHaveText(["Cats nap through the day0.900", "Stock prices fell today0.100"]);
+    await tryModel(page, classify);
+    const labels = page.getByRole("region", { name: "Classify test" });
+    await labels.getByLabel("Text", { exact: true }).fill("Confirm your card");
+    await labels.getByRole("button", { name: "Classify" }).click();
+    await expect(labels.getByRole("list", { name: "Label scores" }).getByRole("listitem")).toHaveText(["phishing0.800", "safe0.200"]);
+    await noHorizontalOverflow(page, "Classify results");
+  } finally {
+    for (const id of [rerank, classify]) await service.remove(id);
   }
 });

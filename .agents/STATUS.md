@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.12.2 is the latest release: engines update only with Juiced, which releases itself when they change, and embedding and reranker models work from Discover. mage runs v0.12.1. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.12.2 is the latest release: engines update only with Juiced, which releases itself when they change, and embedding and reranker models work from Discover. mage runs v0.12.2. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Muse Glimmer 1.5](work/muse-glimmer.md), nulifyer, active

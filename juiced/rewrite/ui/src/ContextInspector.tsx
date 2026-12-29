@@ -3,7 +3,8 @@ import type { Client } from "./api";
 import { bytes, bytesPair, type Model } from "./domain";
 import type { Mutate } from "./Models";
 import { launchDraft, editedLaunchOptions, parseModelContext, parseModelOptions, sameDraft, servingContext, type LaunchDraft, type ModelOptions } from "./profiles";
-import { asrFields, chosenDevices, draftToggle, parseDevices, engineDraft, enginePatch, fallback, imageFields, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type BackendDevice, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
+import { asrFields, chosenDevices, draftToggle, parseDevices, engineDraft, enginePatch, fallback, imageFields, resolve, kvChoices, sameTuned, speedState, splitArgs, tunedDraft, tunedFields, tunedOptions, unsaved, type EngineField, type Field as SettingField, type BackendDevice, type Speed, type TunedDraft, type TunedKey } from "./modelSettings";
+import { parseEngineSettings, settingsDraft, type EngineSettings as EngineSettingsView } from "./engineSettingsData";
 import { appliedKey, argument, changedSince, parseModelDefaults, parseTune, sourceLabels, type ModelDefaults, type TuneView } from "./modelDefaults";
 import { notify } from "./toast";
 import { Button, HelpTip, Switch } from "./ui";
@@ -11,6 +12,8 @@ import { useResource } from "./useResource";
 import { EngineSettings } from "./EngineSettings";
 import { parseCompanions, type Companions } from "./companionsData";
 import { CompanionList } from "./ModelCompanions";
+import { CommonRow, LanguageRow, ThinkingRow, takesLanguage } from "./RequestDefaults";
+import { pageType } from "./modelPage";
 
 const emptyDraft: LaunchDraft = { context: "", threads: "", gpu: "", slots: "" };
 const emptyTuned = tunedDraft({}, []);
@@ -19,7 +22,7 @@ const tokens = (value: number | null | undefined) => value == null ? "—" : val
 type DeviceFit = { device: string; bytes: number };
 type Breakdown = { weights_bytes: number; context_bytes: number; compute_bytes: number; projector_bytes: number; draft_bytes: number; other_bytes: number };
 export type Fit = { source: string; total_bytes: number; budget_bytes: number; available_bytes: number; fits: boolean; loaded: boolean; largest_context_that_fits: number | null; largest_slots_that_fit: number | null; streams: number; trained_context: number | null; breakdown: Breakdown; devices: DeviceFit[]; warnings: string[] };
-type Field = { saved: unknown; launched: unknown; effective: unknown; source: string; restart_needed: boolean };
+type Field = { saved: unknown; launched: unknown; effective: unknown; source: string; restart_needed: boolean; set_by_operator: boolean };
 type Extras = { fields: Record<string, Field> | null; mtp: { acceptance_rate: number | null; accepted_per_draft: number | null } | null; defaults: ModelDefaults | null; companions: Companions | null };
 
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -40,7 +43,7 @@ function parseOptionsView(value: unknown) { return { view: parseModelOptions(val
 function parseExtras(value: unknown): Extras {
   const body = record(value), fields = record(body.fields), metrics = record(body.mtp_metrics);
   return {
-    fields: body.fields ? Object.fromEntries(Object.entries(fields).map(([key, item]) => { const field = record(item); return [key, { saved: field.saved, launched: field.launched, effective: field.effective, source: typeof field.source === "string" ? field.source : "", restart_needed: field.restart_needed === true }]; })) : null,
+    fields: body.fields ? Object.fromEntries(Object.entries(fields).map(([key, item]) => { const field = record(item); return [key, { saved: field.saved, launched: field.launched, effective: field.effective, source: typeof field.source === "string" ? field.source : "", restart_needed: field.restart_needed === true, set_by_operator: field.set_by_operator === true }]; })) : null,
     mtp: body.mtp_metrics ? { acceptance_rate: number(metrics.acceptance_rate), accepted_per_draft: number(metrics.accepted_per_draft) } : null,
     defaults: parseModelDefaults(body.model_defaults),
     companions: parseCompanions(body.companions),
@@ -64,7 +67,7 @@ export function MemoryBar({ fit }: { fit: Fit }) {
   </div>;
 }
 
-export function ContextInspector({ model, client, online, busy, policyDirty, onDirty, mutate, advanced }: { model: Model; client: Client; online: boolean; busy: boolean; policyDirty: boolean; onDirty: (dirty: boolean) => void; mutate: Mutate; advanced: boolean }) {
+export function ContextInspector({ model, client, online, busy, policyDirty, onDirty, mutate, advanced, onAdvanced }: { model: Model; client: Client; online: boolean; busy: boolean; policyDirty: boolean; onDirty: (dirty: boolean) => void; mutate: Mutate; advanced: boolean; onAdvanced: () => void }) {
   const loaded = useResource(client, `models/${encodeURIComponent(model.id)}/options`, parseOptionsView, model.loaded ? 10000 : 0);
   const options = { ...loaded, data: loaded.data?.view ?? null, reload: async () => (await loaded.reload())?.view ?? null };
   const extras = { data: loaded.data?.extras ?? null, reload: loaded.reload };
@@ -72,6 +75,7 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const [draft, setDraft] = useState(emptyDraft); const [saved, setSaved] = useState(emptyDraft);
   const [tuned, setTuned] = useState(emptyTuned); const [tunedSaved, setTunedSaved] = useState(emptyTuned);
   const [fit, setFit] = useState<Fit | null>(null);
+  const [smallerCache, setSmallerCache] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [validationError, setValidationError] = useState("");
   const [pendingSave, setPendingSave] = useState<number | null>(null);
@@ -96,6 +100,9 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     else if (last.current.state !== model.state) { void context.reload(); void extras.reload(); if (llama && !imported) void listed.reload(); }
     last.current = { revision: model.revision, state: model.state };
   }, [model.revision, model.state, options.reload, extras.reload, context.reload, listed.reload, llama, imported]);
+  const juiced = extras.data?.defaults;
+  const speed = view && llama && !imported ? speedState(tuned, view.effective_launch, view.saved, view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : []) : null;
+  const fullCache = !!speed && speed.flash !== "off" && [speed.k, speed.v].every((kind) => ["f16", "bf16", "f32"].includes(kind));
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams();
@@ -105,10 +112,20 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     if (tuned.cache_type_k && tuned.cache_type_k === tuned.cache_type_v) query.set("kv_cache_type", tuned.cache_type_k);
     if (tuned.devices !== tunedSaved.devices && draft.gpu.trim() !== "0") query.set("devices", tuned.devices.trim());
     const timer = setTimeout(() => {
-      client.request(`models/${encodeURIComponent(model.id)}/fit${query.size ? `?${query}` : ""}`, undefined, controller.signal).then((value) => setFit(parseFit(value))).catch(() => { if (!controller.signal.aborted) setFit(null); });
+      const ask = async (values: URLSearchParams) => parseFit(await client.request(`models/${encodeURIComponent(model.id)}/fit${values.size ? `?${values}` : ""}`, undefined, controller.signal));
+      void (async () => {
+        try {
+          const found = await ask(query);
+          setFit(found); setSmallerCache(false);
+          if (found.fits || !fullCache) return;
+          query.set("kv_cache_type", "q8_0");
+          const smaller = await ask(query).catch(() => null);
+          if (!controller.signal.aborted) setSmallerCache(smaller?.fits === true);
+        } catch { if (!controller.signal.aborted) { setFit(null); setSmallerCache(false); } }
+      })();
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, model.id, model.revision, model.loaded, draft.context, draft.gpu, draft.slots, tuned.cache_type_k, tuned.cache_type_v, tuned.devices, tunedSaved.devices]);
+  }, [client, model.id, model.revision, model.loaded, draft.context, draft.gpu, draft.slots, tuned.cache_type_k, tuned.cache_type_v, tuned.devices, tunedSaved.devices, fullCache]);
   async function save() {
     if (!view || revision.current === null) return;
     setValidationError("");
@@ -138,38 +155,72 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
   const fields = extras.data?.fields ?? null;
   const mtp = fields?.mtp?.effective === true;
   const gpuAll = draft.gpu.trim() === "" || Number(draft.gpu) >= 99;
-  const juiced = extras.data?.defaults;
-  const speed = view && llama && !imported ? speedState(tuned, view.effective_launch, view.saved, view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : []) : null;
+  const type = pageType(model);
+  const everyday = type === "chat";
+  const settable = (llama && !imported) || !!view && view.engine_settings !== undefined;
+  const engineFields = parseEngineSettings(view?.engine_settings);
+  const visionSetting = llama && everyday ? engineFields?.fields.find((field) => field.key === "vision") : undefined;
+  const asrSaved: Record<string, string> = view?.provider === "asr4all" ? engineDraft(asrFields, view.asr_options) : {};
+  const imageSaved: Record<string, string> = view?.provider === "stable-diffusion-cpp" ? engineDraft(imageFields, view.image_defaults) : {};
+  const hidden = advanced || !view || imported ? [] : [
+    ...(llama ? hiddenSettings(tuned, draft, everyday) : []),
+    ...(llama && !everyday ? [["context", "context"], ["slots", "slots"]].flatMap(([key, label]) => fields?.[key!]?.set_by_operator ? [label!] : []) : []),
+    ...(engineFields ? advancedSettings(engineFields) : []),
+    ...asrFields.filter((field) => asrSaved[field.key]).map((field) => field.label),
+    ...imageFields.filter((field) => !field.common && imageSaved[field.key]).map((field) => field.label),
+    ...(llama && extras.data?.defaults?.available && !extras.data.defaults.enabled ? ["Juiced defaults off"] : []),
+  ];
+  const alsoSet = hidden.length > 0 && <p className="field-help hidden-settings">Also set for this model: {hidden.join(", ")}. <button type="button" className="link-button" onClick={onAdvanced}>Show advanced</button></p>;
+  const chosenBy = (key: string, edited: boolean) => edited ? "Not saved yet." : !fields?.[key] ? null : fields[key].set_by_operator ? "Set for this model." : "Chosen by Juiced.";
+  const temperatureFrom = speed?.origin("temperature");
   const restart = fields ? Object.values(fields).some((field) => field.restart_needed) : false;
   const contextFacts = view ? [trained ? `Max ${tokens(trained)}` : null, fitsUpTo && (!trained || fitsUpTo < trained) ? `fits up to ${tokens(fitsUpTo)}` : null, running ? `running ${tokens(running)}` : null, unified && slotCount > 1 ? `${slotCount} slots share it` : null].filter(Boolean).join(" · ") : "";
   return <section className="inspector-section launch-settings" aria-label="Context and launch profile">
-    <div className="section-heading"><div className="page-title"><h3>Launch settings</h3><HelpTip label="Launch settings">Context is the most tokens one request can use. Each slot holds its own, so memory grows with both. New models start at 32K or less. Auto picks the largest context that fits the memory budget at this slot count; Max uses the size the model was trained for. A loaded model restarts when you save.</HelpTip></div></div>
+    <div className="section-heading"><div className="page-title"><h3>Settings</h3><HelpTip label="Settings">Every setting has a working default. Settings that change how the engine starts restart a loaded model when you save. Turn on Advanced for the rest.</HelpTip></div></div>
     {options.error && <p role="alert" className="inline-error">{options.error}</p>}
     {llama && (model.active_requests > 0 || model.state === "loading" ? <p className="inline-warning">{model.state === "loading" ? "Loading. Settings unlock when it is ready." : "Requests are running. Settings unlock when they finish."}</p>
       : model.loaded && imported ? <p className="inline-warning">Unload the model to edit these.</p> : null)}
     {!view && !options.error && <p className="muted">Reading settings…</p>}
     {fit && <MemoryBar fit={fit} />}
     {llama && fit?.warnings.map((warning) => <p className="field-help" key={warning}>{warning}</p>)}
-    {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
-    {view && !llama && view.engine_settings === undefined && view.provider !== "stable-diffusion-cpp" && view.provider !== "asr4all" && <p className="field-help">{model.operations.includes("audio/transcriptions") ? "Speech models use one slot. Text context settings don't apply." : "This engine has no adjustable launch settings."}</p>}
+    {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults advanced={advanced} view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
+    {view && !llama && <LanguageRow model={model} disabled={busy || !online} mutate={mutate} />}
+    {view && !llama && view.provider !== "stable-diffusion-cpp" && (view.provider !== "asr4all" || !advanced) && !takesLanguage(model) && !hasCommonSettings(view.engine_settings) && (!advanced || !settable) && <NothingToSet type={type} />}
     {view && llama && <form aria-label="Launch profile" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <label htmlFor="profile-context">{imported ? "Context" : "Context per request"}</label>
-      <div className="context-row">
-        <input id="profile-context" inputMode="numeric" value={contextInput} disabled={blocked} placeholder={imported ? "Registered setting" : fitsUpTo ? `Auto · ${tokens(fitsUpTo)}` : "Engine default"} onChange={(event) => { const value = event.target.value; setDraft({ ...draft, context: whole(value) ? String(Number(value) * streams(draft.slots)) : value }); }} />
-        <span className="muted">tokens</span>
-        {fitsUpTo && <Button disabled={blocked} title="Largest context that fits the memory budget" onClick={() => setDraft({ ...draft, context: String(fitsUpTo * streams(draft.slots)) })}>Auto</Button>}
-        {trained && <Button disabled={blocked} title="The context the model was trained for" onClick={() => setDraft({ ...draft, context: String(trained * streams(draft.slots)) })}>Max</Button>}
-      </div>
-      {contextFacts && <p className="field-help">{contextFacts}</p>}
-      {!imported && <div className="setting-line slots-line"><label className="field-label" htmlFor="profile-slots">Slots</label><input id="profile-slots" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value, context: resized(event.target.value) })} />{slotRoom !== null && <span className="field-help">{slotRoom === 0 ? "None fit at this context" : `Up to ${slotRoom} fit at this context`}</span>}<HelpTip label="Slots">Requests the model serves at once, each with its own context. More requests wait up to 5 minutes for a free slot.</HelpTip></div>}
-      {llama && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
-        <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
+      {(everyday || imported || advanced) && <CommonRow id="profile-context" label={imported ? "Context" : "Context per request"}
+        tip="Auto picks the largest context that fits the memory budget at this slot count; Max uses the size the model was trained for. New models start at 32K or less."
+        control={<div className="context-row">
+          <input id="profile-context" aria-describedby="profile-context-note" inputMode="numeric" value={contextInput} disabled={blocked} placeholder={imported ? "Registered setting" : fitsUpTo ? `Auto · ${tokens(fitsUpTo)}` : "Engine default"} onChange={(event) => { const value = event.target.value; setDraft({ ...draft, context: whole(value) ? String(Number(value) * streams(draft.slots)) : value }); }} />
+          <span className="muted">tokens</span>
+          {fitsUpTo && <Button disabled={blocked} title="Largest context that fits the memory budget" onClick={() => setDraft({ ...draft, context: String(fitsUpTo * streams(draft.slots)) })}>Auto</Button>}
+          {trained && <Button disabled={blocked} title="The context the model was trained for" onClick={() => setDraft({ ...draft, context: String(trained * streams(draft.slots)) })}>Max</Button>}
+        </div>}
+        origin={chosenBy("context", draft.context !== saved.context)}
+        effect={<>How much conversation and files one request can hold. More reserves more memory.{contextFacts && <span className="context-facts">{contextFacts}</span>}</>} />}
+      {smallerCache && !imported && <p className="inline-note" role="status"><span>This context fits with an 8-bit KV cache. It halves the cache's memory and can be a little slower.</span><Button disabled={blocked} onClick={() => setTuned({ ...tuned, cache_type_k: "q8_0", cache_type_v: "q8_0" })}>Use 8-bit</Button></p>}
+      {!imported && (everyday || advanced) && <CommonRow id="profile-slots" label="Slots"
+        tip="Each slot holds its own context, so memory grows with both. More requests wait up to 5 minutes for a free slot."
+        control={<input id="profile-slots" aria-describedby="profile-slots-note" className="slots-input" inputMode="numeric" value={draft.slots ?? ""} disabled={blocked} placeholder={String(view.physical_slots)} onChange={(event) => setDraft({ ...draft, slots: event.target.value, context: resized(event.target.value) })} />}
+        origin={chosenBy("slots", draft.slots !== saved.slots)}
+        effect={<>Requests served at once. Two agents working together need two.{slotRoom !== null && ` ${slotRoom === 0 ? "None fit at this context." : `Up to ${slotRoom} fit at this context.`}`}</>} />}
+      <ThinkingRow model={model} disabled={busy || !online} mutate={mutate} />
+      <LanguageRow model={model} disabled={busy || !online} mutate={mutate} />
+      {!imported && (everyday || advanced) && speed && <CommonRow id="profile-temperature" label="Temperature"
+        tip="Used when a request doesn't set its own. Empty keeps the model's or Juiced's default."
+        control={<input id="profile-temperature" aria-describedby="profile-temperature-note" className="slots-input" inputMode="decimal" value={tuned.temperature} disabled={blocked} placeholder={inheritedTemperature(view, juiced) ?? "Default"} onChange={(event) => setTuned({ ...tuned, temperature: event.target.value })} />}
+        origin={tuned.temperature !== tunedSaved.temperature ? "Not saved yet." : tuned.temperature.trim() ? "Set for this model." : temperatureFrom ? `${temperatureFrom}.` : "Engine default."}
+        effect="Lower repeats itself more exactly. Higher varies more." />}
       {llama && !imported && draft.gpu.trim() !== "0" && ((listed.data?.length ?? 0) > 1 || tuned.devices.trim() !== "") && <DevicePicker devices={listed.data ?? []} value={tuned.devices} disabled={blocked} onChange={(devices) => setTuned({ ...tuned, devices })} />}
-      {speed && <SpeedGroup draft={tuned} onChange={setTuned} speed={speed} acceptance={mtp ? extras.data?.mtp?.acceptance_rate ?? null : null} disabled={blocked} />}
+      {!everyday && !imported && !advanced && !takesLanguage(model) && <NothingToSet type={type} />}
+      {visionSetting && <ImageInputRow model={model} on={engineFields?.values.vision !== false} help={visionSetting.help} revision={revision.current ?? model.revision} disabled={blocked || dirty} mutate={mutate} />}
+      {alsoSet}
+      {speed?.refused && !advanced && <p role="alert" className="inline-error">{speed.refused}</p>}
       {imported && mtp && <p className="setting-status"><strong>Multi-token prediction</strong> on{extras.data?.mtp?.acceptance_rate != null ? ` · ${Math.round(extras.data.mtp.acceptance_rate * 100)}% of drafts accepted` : ""}</p>}
-      {!advanced && fields?.thinking && fields.thinking.effective !== null && fields.thinking.effective !== undefined && fields.thinking.effective !== "auto" && <p className="setting-status"><strong>Thinking</strong> {show(fields.thinking.effective)}</p>}
-      {llama && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => field.section === "generation")} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
-      {llama && !imported && extras.data?.defaults?.available && <JuicedDefaults model={model} client={client} defaults={extras.data.defaults} revision={revision.current ?? model.revision} disabled={blocked || dirty} mutate={mutate} />}
+      {llama && !imported && (everyday || advanced) && extras.data?.defaults?.available && <JuicedDefaults model={model} client={client} defaults={extras.data.defaults} revision={revision.current ?? model.revision} disabled={blocked || dirty} advanced={advanced} mutate={mutate} />}
+      {advanced && !imported && <div className="setting-line"><span className="field-label" id="gpu-label">Run on</span>
+        <div className="segmented" role="radiogroup" aria-labelledby="gpu-label">{([["gpu", "GPU"], ["cpu", "CPU only"]] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={value === "gpu" ? gpuAll || (Number(draft.gpu) > 0 && Number(draft.gpu) < 99) : draft.gpu.trim() === "0"} disabled={blocked} onClick={() => setDraft({ ...draft, gpu: value === "gpu" ? "" : "0" })}>{label}</button>)}</div></div>}
+      {advanced && speed && <SpeedGroup draft={tuned} onChange={setTuned} speed={speed} acceptance={mtp ? extras.data?.mtp?.acceptance_rate ?? null : null} disabled={blocked} />}
+      {advanced && !imported && <TunedGrid title="Generation defaults" help="Used when a request doesn't set its own value. Empty keeps the profile's argument, Juiced's or the model file's default, or llama.cpp's default." fields={tunedFields.filter((field) => field.section === "generation" && field.key !== "temperature")} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />}
       {advanced && !imported && <div className="setting-group"><div className="group-title"><span>Runtime</span><HelpTip label="Runtime">CPU threads, offload and batching. Changes apply when the engine next starts.</HelpTip></div><div className="profile-option-grid"><div><label htmlFor="profile-threads">Threads</label><input id="profile-threads" inputMode="numeric" value={draft.threads} disabled={blocked} placeholder="Engine default" onChange={(event) => setDraft({ ...draft, threads: event.target.value })} /></div><div><label htmlFor="profile-gpu">GPU layers</label><input id="profile-gpu" inputMode="numeric" value={draft.gpu} disabled={blocked} placeholder="All" onChange={(event) => setDraft({ ...draft, gpu: event.target.value })} /></div>
         {tunedFields.filter((field) => field.section === "runtime").map((field) => <TunedInput key={field.key} field={field} draft={tuned} onChange={setTuned} view={view} juiced={extras.data?.defaults} disabled={blocked} />)}</div></div>}
       {advanced && !imported && llama && <div className="setting-group"><div className="field-head"><label htmlFor="profile-extra">Extra arguments</label><HelpTip label="Extra arguments">Passed to llama-server after Juiced's own arguments, for example --no-mmap. Quote values that contain spaces. Settings above have their own fields; the host, port, model and cache paths stay with Juiced.</HelpTip></div>
@@ -181,7 +232,8 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
       {pendingSave !== null && <p className="field-help">Saved. Reading the new settings…</p>}
       {llama && dirty && <div className="action-row wrap"><Button disabled={busy || !online || options.loading} onClick={() => void cancel()}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked || (fit !== null && !fit.fits) || !!speed?.refused}>{reload ? "Save and reload" : "Save"}</Button></div>}
     </form>}
-    {view && view.engine_settings !== undefined && !imported && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty || dirty} advanced={advanced} onDirty={setSettingsDirty} mutate={mutate} />}
+    {view && view.engine_settings !== undefined && !imported && <EngineSettings view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty || dirty} advanced={advanced} without={visionSetting ? "vision" : undefined} onDirty={setSettingsDirty} mutate={mutate} />}
+    {!llama && alsoSet}
     {view && extras.data?.companions && <CompanionList client={client} model={model.id} companions={extras.data.companions} disabled={!online || busy || dirty || settingsDirty} onChanged={loaded.reload} />}
     {advanced && fields && <div className="data-table provenance" role="table" aria-label="Setting sources">
       <div className="data-head" role="row"><span role="columnheader">Setting</span><span role="columnheader">Saved</span><span role="columnheader">Running</span><span role="columnheader">From</span></div>
@@ -189,6 +241,37 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     </div>}
     {advanced && observation?.observed && <div className="slot-lines">{observation.observed.slots.map((slot) => <span key={slot.id} className="muted">Slot {slot.id}: {tokens(slot.context_tokens)} · {slot.is_processing ? "busy" : "idle"}</span>)}{servingContext(observation) && <span className="muted">Per request {tokens(servingContext(observation))}</span>}</div>}
   </section>;
+}
+
+/** Settings saved for this model that only Advanced shows, by name. */
+export function hiddenSettings(tuned: TunedDraft, draft: LaunchDraft, everyday: boolean): string[] {
+  const names = new Set<string>();
+  if (draft.gpu.trim() === "0") names.add("CPU only");
+  else if (draft.gpu.trim() && Number(draft.gpu) < 99) names.add("GPU layers");
+  if (draft.threads.trim()) names.add("threads");
+  for (const field of tunedFields) if (tuned[field.key].trim() && field.section !== "placement" && !(everyday && field.key === "temperature")) names.add(field.key.startsWith("cache_type") ? "KV cache" : field.label);
+  if (tuned.extra.trim()) names.add("extra arguments");
+  return [...names];
+}
+
+/** Engine settings with a value that only Advanced shows, by name. */
+export function advancedSettings(settings: EngineSettingsView): string[] {
+  const saved = settingsDraft(settings);
+  return settings.fields.filter((field) => field.advanced && saved[field.key]).map((field) => field.label);
+}
+
+function ImageInputRow({ model, on, help, revision, disabled, mutate }: { model: Model; on: boolean; help: string; revision: number; disabled: boolean; mutate: Mutate }) {
+  const save = (next: boolean) => void mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision, engine_settings: { vision: next ? null : false }, ...(model.loaded ? { apply: "reload" } : {}) }, next ? `${model.id} reads images.` : `${model.id} runs as text only.`);
+  return <CommonRow label="Image input" tip={help} control={<Switch checked={on} label="Image input" disabled={disabled} onChange={save} />}
+    origin={on ? "Chosen by Juiced." : "Set for this model."}
+    effect={`Lets it read images. Turn it off to save memory. Saves as you choose${model.loaded ? " and restarts the model" : ""}.`} />;
+}
+
+const hasCommonSettings = (value: unknown) => parseEngineSettings(value)?.fields.some((field) => !field.advanced) === true;
+const inheritedTemperature = (view: ModelOptions, juiced: ModelDefaults | null | undefined) => resolve("temperature", unsaved(view.effective_launch, view.saved), view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : [])?.value;
+
+function NothingToSet({ type }: { type: ReturnType<typeof pageType> }) {
+  return <p className="field-help">Nothing to set up. {type === "transcription" ? "This engine takes no language setting." : type === "speech" ? "Clients choose the voice with each request." : type === "audio" ? "Length, seed and quality are chosen with each request." : type === "3d" ? "Resolution and seed are chosen with each request." : ""}</p>;
 }
 
 function TunedInput({ field, draft, onChange, view, juiced, disabled, tip = true }: { field: SettingField; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean; tip?: boolean }) {
@@ -243,7 +326,7 @@ function readSeen(key: string) { try { return localStorage.getItem(key); } catch
 function writeSeen(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* Storage can be unavailable in private sessions. */ } }
 
 /** What Juiced adds to this model's launch, with a per-client note when a release changes it. */
-function JuicedDefaults({ model, client, defaults, revision, disabled, mutate }: { model: Model; client: Client; defaults: ModelDefaults; revision: number; disabled: boolean; mutate: Mutate }) {
+function JuicedDefaults({ model, client, defaults, revision, disabled, advanced, mutate }: { model: Model; client: Client; defaults: ModelDefaults; revision: number; disabled: boolean; advanced: boolean; mutate: Mutate }) {
   const key = `juiced.defaultsSeen.${model.id}`;
   const [seen, setSeen] = useState(() => readSeen(key));
   useEffect(() => {
@@ -275,12 +358,14 @@ function JuicedDefaults({ model, client, defaults, revision, disabled, mutate }:
   const changed = changedSince(defaults, seen);
   const acknowledge = () => { const current = appliedKey(defaults); writeSeen(key, current); setSeen(current); };
   const toggle = (enabled: boolean) => void mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: revision, juiced_defaults: enabled, ...(model.loaded ? { apply: "reload" } : {}) }, enabled ? `Juiced defaults are on for ${model.id}.` : `Juiced defaults are off for ${model.id}.`).then((saved) => { if (saved) acknowledge(); });
+  if (!advanced && !defaults.enabled) return null;
   return <div className="setting-group juiced-defaults">
-    <div className="group-title"><span>Juiced defaults</span><HelpTip label="Juiced defaults">Arguments Juiced adds when the model starts: tested recipes for this model, what its file declares (such as an MTP head), and native Juiced's defaults for its family. Your own settings and extra arguments always win. {model.loaded ? "Turning this on or off restarts the model." : "Changes apply when the model next loads."}</HelpTip>
-      <Switch checked={defaults.enabled} label="Use Juiced defaults" disabled={disabled} onChange={toggle} /></div>
+    {!advanced && <div className="group-title"><span>Speed</span></div>}
+    {advanced && <div className="group-title"><span>Juiced defaults</span><HelpTip label="Juiced defaults">Arguments Juiced adds when the model starts: tested recipes for this model, what its file declares (such as an MTP head), and native Juiced's defaults for its family. Your own settings and extra arguments always win. {model.loaded ? "Turning this on or off restarts the model." : "Changes apply when the model next loads."}</HelpTip>
+      <Switch checked={defaults.enabled} label="Use Juiced defaults" disabled={disabled} onChange={toggle} /></div>}
     {changed.length > 0 && <div className="inline-note" role="status"><span>Juiced now also adds <code>{changed.join(" · ")}</code> at launch.</span><span className="action-row"><Button variant="ghost" onClick={acknowledge}>OK</Button><Button variant="ghost" disabled={disabled} onClick={() => toggle(false)}>Turn off</Button></span></div>}
-    {shown.length === 0 ? <p className="field-help">None for this model.</p>
-      : <ul className="defaults-list">{shown.map((entry) => <li key={`${entry.source}${entry.flag}`} className={entry.state === "applied" ? undefined : "muted"}><code>{argument(entry)}</code><span className="muted">{sourceLabels[entry.source]}{entry.state === "overridden" ? " · your setting wins" : entry.state === "off" ? " · off" : ""}</span><HelpTip label={argument(entry)}>{entry.reason}</HelpTip></li>)}</ul>}
+    {advanced && (shown.length === 0 ? <p className="field-help">None for this model.</p>
+      : <ul className="defaults-list">{shown.map((entry) => <li key={`${entry.source}${entry.flag}`} className={entry.state === "applied" ? undefined : "muted"}><code>{argument(entry)}</code><span className="muted">{sourceLabels[entry.source]}{entry.state === "overridden" ? " · your setting wins" : entry.state === "off" ? " · off" : ""}</span><HelpTip label={argument(entry)}>{entry.reason}</HelpTip></li>)}</ul>)}
     {defaults.tunedTrial && tune.state !== "running" && <p className="field-help">A Tune trial is still applied. Clear tuned removes it; otherwise Juiced restores the earlier result at the next service start.</p>}
     {defaults.tunedStale && tune.state !== "running" && <p className="field-help">Tune results are from another engine version and aren't used. Tune again.</p>}
     {tune.state === "running" && <p className="field-help" role="status">Tuning: {tune.step ?? "starting"}…</p>}
@@ -291,7 +376,7 @@ function JuicedDefaults({ model, client, defaults, revision, disabled, mutate }:
   </div>;
 }
 
-function EngineDefaults({ view, model, online, busy, blockedByOther, onDirty, mutate }: { view: ModelOptions; model: Model; online: boolean; busy: boolean; blockedByOther: boolean; onDirty: (dirty: boolean) => void; mutate: Mutate }) {
+function EngineDefaults({ advanced, view, model, online, busy, blockedByOther, onDirty, mutate }: { advanced: boolean; view: ModelOptions; model: Model; online: boolean; busy: boolean; blockedByOther: boolean; onDirty: (dirty: boolean) => void; mutate: Mutate }) {
   const image = view.provider === "stable-diffusion-cpp";
   const fields: EngineField[] = image ? imageFields : asrFields;
   const values = image ? view.image_defaults : view.asr_options;
@@ -306,6 +391,7 @@ function EngineDefaults({ view, model, online, busy, blockedByOther, onDirty, mu
   const reload = model.loaded;
   const blocked = !online || busy || blockedByOther || model.state === "loading" || model.active_requests > 0;
   const title = image ? "Image defaults" : "Speech options";
+  const shown = fields.filter((field) => advanced || field.common || (draft[field.key] ?? "") !== (base.current.saved[field.key] ?? ""));
   async function save() {
     setError("");
     try {
@@ -313,12 +399,14 @@ function EngineDefaults({ view, model, online, busy, blockedByOther, onDirty, mu
       if (await mutate(`models/${encodeURIComponent(model.id)}/options`, { expected_revision: view.revision, [image ? "image_defaults" : "asr_options"]: patch, ...(reload ? { apply: "reload" } : {}) }, reload ? `Saved ${title.toLowerCase()} and restarted ${model.id}.` : `Saved ${title.toLowerCase()} for ${model.id}.`)) base.current = { revision: -1, saved: draft };
     } catch (failure) { setError((failure as Error).message); }
   }
+  if (shown.length === 0) return null;
   return <form className="engine-defaults" aria-label={title} onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <div className="group-title"><span>{title}</span><HelpTip label={title}>{image ? "The engine starts with these and uses them for every image request that doesn't set its own. Empty uses the engine default." : "Passed to the transcription engine when it starts. Empty uses the engine default."}</HelpTip></div>
-    <div className="profile-option-grid">{fields.map((field) => <div key={field.key}>
+    <div className="profile-option-grid">{shown.map((field) => <div key={field.key}>
       <div className="field-head"><label htmlFor={`engine-${field.key}`}>{field.label}</label><HelpTip label={field.label}>{field.help}</HelpTip></div>
       <input id={`engine-${field.key}`} inputMode={field.kind === "name" ? "text" : field.kind === "decimal" ? "decimal" : "numeric"} value={draft[field.key] ?? ""} disabled={blocked} placeholder="Engine default" onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })} />
     </div>)}</div>
+    {image && !advanced && <p className="field-help">Larger images take longer and more memory. More steps are slower; turbo models need few.</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
     {dirty && <div className="action-row wrap"><Button disabled={busy} onClick={() => { setDraft(base.current.saved); setError(""); }}>Cancel</Button><Button type="submit" variant="primary" disabled={blocked}>{reload ? "Save and reload" : "Save"}</Button></div>}
   </form>;

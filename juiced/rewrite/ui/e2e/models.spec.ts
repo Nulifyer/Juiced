@@ -104,7 +104,7 @@ test("the inspector groups Overview, Settings and Manage tabs and loads from Ove
   await expect(inspector.getByRole("region", { name: "Model runtime selection" })).toHaveCount(0);
   await inspector.getByRole("switch", { name: "Show advanced settings" }).click();
   await expect(inspector.getByRole("region", { name: "Model runtime selection" })).toBeVisible();
-  await expect(inspector.getByRole("region", { name: "Context and launch profile" })).toContainText("This engine has no adjustable launch settings.");
+  await expect(inspector.getByRole("region", { name: "Context and launch profile" })).toContainText("Nothing to set up.");
   await sections.getByRole("tab", { name: "Manage" }).click();
   await expect(inspector.getByRole("button", { name: "Remove model", exact: true }), "an enabled model that is not loaded can be removed").toBeEnabled();
   await closeInspector(page);
