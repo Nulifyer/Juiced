@@ -47,6 +47,7 @@ Next action: user decides whether mage keeps Qwen4 (recommended) or tries Inklin
 | Qwen4 Q5 reads equally at 16K and 32K on both backends and writes faster on ROCm (26.6 against 23.4 tok/s at 32K) | same | confirmed |
 | Prompt to done, eight tasks behind a 12K-token prompt, low effort, three rounds: Qwen4 932, 1310, 1809 s, 22 of 24; Inkling 1640, 1400, 1206 s, 23 of 24 | [compare.sh](inkling-2-mini/compare.sh); round 1 at 64K context, later rounds at 128K | confirmed; pass counts are noisy |
 | Same, high effort, two rounds: Qwen4 1279 and 1202 s, 12 of 16; Inkling 3752 and 4648 s, 15 of 16. One Qwen4 failure ran out of the 64K context | same | confirmed; pass counts are noisy |
+| Inkling medium effort, same tasks, two rounds: 2143 and 2652 s, 16 of 16; Qwen4's template has no medium | [compare.sh](inkling-2-mini/compare.sh) with efforts `medium`, 2026-12-29; first rounds back to back on mage | confirmed; more accurate than either model at low effort within noise, and slower |
 | Tool suite at low effort: both 30 of 32 | same, one run | confirmed |
 | GPU memory at 128K context is about equal: 29.7 GiB for Inkling with its drafter, 30.5 for Qwen4. Vulkan fills the 16 GiB VRAM carve-out first, so GTT alone understates it | mem_info_vram_used plus mem_info_gtt_used, less the idle value | confirmed |
 | llama.cpp #35361 (merged 2026-12-28) reads Inkling prompts 24 to 27% faster on CUDA; no container image had it yet and AMD is untested | pull request | publisher's claim |

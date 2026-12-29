@@ -112,9 +112,11 @@ for build in $installed; do
         ask chat ;;
     ik_llama.cpp)
         step "chat with ik_llama.cpp"
-        [[ "$answered" == *" llama.cpp"* ]] || pull chat "$chat_model" llamacpp
-        artifact=$(api "$base/juiced/artifacts" | jq -r '[.jobs[] | select(.state == "complete" and (.source_url | endswith(".gguf")))][0].artifact')
-        api -X POST "$base/juiced/models/add" -o /dev/null -d "{\"artifact\":\"$artifact\",\"id\":\"chat-ik\",\"engine\":\"ik_llama.cpp\"}" || fail "ik_llama.cpp did not take the model"
+        # Without llama.cpp installed the pull only fetches the weights and reports an error.
+        api -X POST "$base/pull" -o /dev/null -d "{\"model_name\":\"user.chat\",\"checkpoint\":\"$chat_model\",\"recipe\":\"llamacpp\"}" || true
+        artifact=$(api "$base/juiced/artifacts" | jq -r '[.jobs[] | select(.state == "complete" and (.source_url | contains("SmolLM2-135M")))][0].artifact // empty')
+        [ -n "$artifact" ] || fail "the ik_llama.cpp test model did not download"
+        api -X POST "$base/juiced/models/add" -o /dev/null -d "{\"artifact\":\"$artifact\",\"id\":\"chat-ik\",\"engine\":\"ik_llama.cpp\",\"policy\":\"on-demand\"}" || fail "ik_llama.cpp did not take the model"
         ask chat-ik ;;
     whisper.cpp)
         step "transcribe with whisper.cpp"
@@ -136,7 +138,9 @@ done
 {
     echo "Tested before this release:"
     echo
-    echo "- All $count updated builds: digest, and no library or symbol version newly missing."
+    [ "$count" = 0 ] || echo "- $count updated archives: digest, and no library or symbol version newly missing."
+    locked=$(jq -r '[.changes[] | select(.repository == "") | .engine] | join(", ")' "$plan")
+    [ -z "$locked" ] || echo "- Python packages resolve and are pinned by hash, but were not installed: $locked."
     echo "- Installed through Juiced on a CPU:${installed:- none}."
     echo "- Answered a real request on a CPU:${answered:- none}."
     echo "- No GPU or NPU build ran on its device."

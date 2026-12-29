@@ -12,6 +12,10 @@ on:
         description: Release when every test passes
         type: boolean
         default: false
+      python:
+        description: Also move vLLM, SGLang and ExLlamaV3, which no automatic test runs
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -47,6 +51,7 @@ jobs:
         shell: bash
         env:
           ENGINE_HOLD: ${{ vars.ENGINE_HOLD }}
+          ENGINE_PYTHON: ${{ inputs.python || false }}
         run: |
           building=$(gh api 'repos/Nulifyer/engine-builds/actions/runs?per_page=20' --jq '[.workflow_runs[] | select(.status != "completed")] | length')
           if [ "$building" != 0 ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then

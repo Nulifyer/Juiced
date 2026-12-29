@@ -2,7 +2,7 @@ import { bytes } from "./domain";
 import { ApiError, type Client } from "./api";
 import { backendNames, type BackendRow } from "./hardware";
 
-export type EngineJob = { id: string; engine: string; backend: string; state: string; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null };
+export type EngineJob = { id: string; engine: string; backend: string; state: string; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null; tag?: string | null; moved?: string[]; stayed?: { model: string; message: string }[]; returned?: { model: string; message: string; restored: boolean }[] };
 export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null };
 export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[] };
 export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[]; alternativeTo: string | null; architectures: string[] };
@@ -14,7 +14,20 @@ const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): 
 const records = (value: unknown, limit = 128) => Array.isArray(value) ? value.slice(0, limit).filter((item): item is Record<string, any> => !!item && typeof item === "object") : [];
 
 export function parseJob(item: Record<string, any>): EngineJob {
-  return { id: text(item.id) ?? text(item.job) ?? "", engine: text(item.engine) ?? "", backend: text(item.backend) ?? "", state: text(item.state) ?? "queued", downloaded_bytes: number(item.downloaded_bytes) ?? 0, total_bytes: number(item.total_bytes) ?? number(item.expected_bytes), error: text(item.error) ?? text(item.error_code), package: text(item.package) };
+  return { id: text(item.id) ?? text(item.job) ?? "", engine: text(item.engine) ?? "", backend: text(item.backend) ?? "", state: text(item.state) ?? "queued", downloaded_bytes: number(item.downloaded_bytes) ?? 0, total_bytes: number(item.total_bytes) ?? number(item.expected_bytes), error: text(item.error) ?? text(item.error_code), package: text(item.package), tag: text(item.tag), moved: strings(item.moved_models),
+    stayed: records(item.skipped_models).filter((entry) => entry.code !== "worker_busy").map((entry) => ({ model: text(entry.model) ?? "", message: text(entry.message) ?? "" })),
+    returned: records(item.restart_failed_models).map((entry) => ({ model: text(entry.model) ?? "", message: text(entry.message) ?? "", restored: entry.restored === true })) };
+}
+
+/** What the last finished install of a build did to its models, or null when it touched none. */
+export function updateOutcome(job: EngineJob | undefined): { text: string; problem: boolean } | null {
+  if (job?.state !== "complete") return null;
+  const moved = job.moved?.length ? [`Moved ${job.moved.length} model${job.moved.length === 1 ? "" : "s"} to ${job.tag ?? "this build"}.`] : [];
+  const problems = [
+    ...(job.returned ?? []).map((entry) => `${entry.model} didn't start on it${entry.restored ? " and went back to its earlier build" : ""}: ${entry.message}`),
+    ...(job.stayed ?? []).map((entry) => `${entry.model} stayed on its earlier build: ${entry.message}`),
+  ];
+  return moved.length + problems.length ? { text: [...moved, ...problems].join(" "), problem: problems.length > 0 } : null;
 }
 
 function downloadBytes(build: unknown): number | null {

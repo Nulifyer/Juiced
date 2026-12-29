@@ -12,7 +12,7 @@
 - 2026-12-12-kld-for-quants: Compare post-training quants by KL divergence from a near-lossless reference, not by perplexity, which ranked Qwen4 quants wrongly. Evidence: mage benchmarks, 2026-12-12. Revisit when: a quant is trained (QAT or QAD), since KLD does not measure its task quality.
 - 2026-12-29-subprocess-engines: Engines stay subprocesses, not Docker-managed containers (rejected: mounting the Docker socket). Evidence: user, 2026-12-29; .agents/work/container-runtimes/exploration.md. Revisit when: a wanted engine ships only as an image.
 - 2026-12-29-automatic-engine-releases: GitHub releases Juiced when newer engine builds exist and the tests pass; minor when an engine's major or minor version changed, else patch. Evidence: user, 2026-12-29; .github/workflows/juiced-engines.yml.
-- 2026-12-29-engines-update-with-juiced: Installed engines update only by updating Juiced, which then installs its pinned builds and moves the models (rejected: fetching newer upstream engines inside Juiced). Evidence: user, 2026-12-29; service/src/supervisor/engine_updates.rs.
+- 2026-12-29-engines-update-with-juiced: Installed engines update only by updating Juiced, which then installs its pinned builds and moves the models (rejected: fetching newer upstream engines inside Juiced). Python engines wait for the operator, and their pins for a GPU test. Evidence: user, 2026-12-29; service/src/supervisor/engine_updates.rs.
 
 ## Open decisions
 - Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).

@@ -56,11 +56,11 @@ test("an engine build that refused a model offers its update and a try-anyway lo
 });
 
 test("with no newer build the notice names the other engines that read the files", async ({ page }) => {
-  await patchCatalog(page, { engine_support: { ...support, update: null, message: "This llama.cpp build (version b13046) can't run qwen9. This version of Juiced has no newer build. ik_llama.cpp can also run this model's files." } });
+  await patchCatalog(page, { engine_support: { ...support, update: null, message: "This llama.cpp build (version b13046) can't run qwen9. This version of Juiced has no newer build; a later one may. ik_llama.cpp can also run this model's files." } });
   await open(page);
   const inspector = await openModel(page, modelId);
   const notice = inspector.getByRole("alert").filter({ hasText: "can't run qwen9" });
-  await expect(notice).toContainText("This version of Juiced has no newer build.");
+  await expect(notice).toContainText("This version of Juiced has no newer build; a later one may.");
   await expect(notice).toContainText("To use it, install it under Engines, then add this model again with that engine.");
   await expect(notice.getByRole("button", { name: /^Update/ })).toHaveCount(0);
   await notice.getByRole("button", { name: "Open ik_llama.cpp" }).click();

@@ -28,7 +28,8 @@ pub(super) struct JobStatus {
     moved_models: Vec<String>,
     /// Models that stayed on their build, with the reason.
     skipped_models: Vec<Value>,
-    /// Moved models that did not start again on the new build, with the reason.
+    /// Models that did not start on the new build, with the reason and whether they went
+    /// back to the build before.
     restart_failed_models: Vec<Value>,
 }
 
@@ -1834,7 +1835,8 @@ impl Manager {
     }
 
     /// Moves every model that runs on `from_package` to `to_package`. A loaded or Hot model
-    /// restarts on the new build; one that fails to start is reported in `restart_failed`.
+    /// restarts on the new build; one that fails to start goes back to the build it left and
+    /// is reported in `restart_failed`.
     /// A model serving requests is retried until it is idle, then reported in `skipped`.
     pub async fn switch_engine_models(
         self: &Arc<Self>,
@@ -1858,6 +1860,18 @@ impl Manager {
             })
             .map(|model| model.id.clone())
             .collect();
+        let mut reply = self.move_engine_models(models, &request.to_package).await;
+        reply["from_package"] = json!(request.from_package);
+        Ok(reply)
+    }
+
+    /// Moves `models` to `to_package`. A model that does not start there goes back to the
+    /// build it ran on.
+    pub(super) async fn move_engine_models(
+        self: &Arc<Self>,
+        models: Vec<String>,
+        to_package: &str,
+    ) -> Value {
         let mut moved = Vec::new();
         let mut skipped = Vec::new();
         let mut restart_failed = Vec::new();
@@ -1870,7 +1884,7 @@ impl Manager {
                     Err(error) => break Err(error),
                 };
                 match self
-                    .move_runtime(id.clone(), revision, request.to_package.clone())
+                    .move_runtime(id.clone(), revision, to_package.to_owned())
                     .await
                 {
                     Err(error)
@@ -1892,7 +1906,26 @@ impl Manager {
             match result {
                 Ok(view) => {
                     if let Some(error) = view.get("restart_error") {
-                        restart_failed.push(json!({"model": id, "code": error["code"], "message": error["message"]}));
+                        let restored = self.return_runtime(&id).await;
+                        self.logs.service(
+                            crate::logs::Level::Warning,
+                            &format!(
+                                "{id} did not start on its new engine build ({}) and {}.",
+                                error["code"].as_str().unwrap_or("unknown"),
+                                if restored {
+                                    "went back to the one before"
+                                } else {
+                                    "could not go back to the one before"
+                                }
+                            ),
+                        );
+                        restart_failed.push(json!({
+                            "model": id, "code": error["code"], "message": error["message"],
+                            "restored": restored,
+                        }));
+                        if restored {
+                            continue;
+                        }
                     }
                     moved.push(id);
                 }
@@ -1901,10 +1934,10 @@ impl Manager {
                 }
             }
         }
-        Ok(json!({
-            "from_package": request.from_package, "to_package": request.to_package,
+        json!({
+            "to_package": to_package,
             "moved": moved, "skipped": skipped, "restart_failed": restart_failed,
-        }))
+        })
     }
 
     /// One engine installation job, for callers that wait on `install_engine`.

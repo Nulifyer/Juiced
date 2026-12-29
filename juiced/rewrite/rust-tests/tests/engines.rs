@@ -26,6 +26,8 @@ const LLAMA_CPU_TAG: &str = "llama.cpp-b13729";
 const LLAMA_CPU_ASSET: &str = "llama-b13729-bin-ubuntu-x64.tar.gz";
 const LLAMA_NEWER_TAG: &str = "llama.cpp-b99999";
 const LLAMA_NEWER_ASSET: &str = "llama-b99999-bin-ubuntu-x64.tar.gz";
+const LLAMA_BROKEN_TAG: &str = "llama.cpp-b99998";
+const LLAMA_BROKEN_ASSET: &str = "llama-b99998-bin-ubuntu-x64.tar.gz";
 const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
 const IK_CPU_TAG: &str = "cpu-server-5325";
 const IK_NEWER_TAG: &str = "cpu-server-99999";
@@ -361,7 +363,19 @@ async fn engine_server_from(
     let llama = release_archive_with("llama-b13729", &worker, extra);
     let whisper = release_archive("whisper-v1.9.6-linux-cpu-x86_64", b"not published");
     let newer = release_archive_with("llama-b99999", &worker, extra);
+    let broken = release_archive_with("llama-b99998", b"#!/bin/sh\nexit 1\n", extra);
     let mut releases = BTreeMap::new();
+    releases.insert(
+        (
+            LLAMA_CPU_REPOSITORY.to_owned(),
+            LLAMA_BROKEN_TAG.to_owned(),
+            LLAMA_BROKEN_ASSET.to_owned(),
+        ),
+        Release {
+            published_sha256: digest(&broken),
+            bytes: broken,
+        },
+    );
     releases.insert(
         (
             LLAMA_CPU_REPOSITORY.to_owned(),
@@ -2449,6 +2463,73 @@ async fn updating_juiced_installs_its_engine_build_and_moves_the_models() {
         ])
     );
     chat(&server, "user.fixture").await;
+
+    let fixture = server.get("models/user.fixture/runtime").await;
+    let (status, unloaded) = server.post("unload", json!({"model":"user.fixture"})).await;
+    assert_eq!(status, StatusCode::OK, "{unloaded}");
+    let (status, back) = server
+        .post(
+            "models/user.fixture/runtime",
+            json!({"expected_revision":fixture["revision"],"change":{"action":"rollback"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    server.server.restart().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let fixture = server.get("models/user.fixture/runtime").await;
+    assert_eq!(fixture["current"], old, "a rollback survives a restart");
+
+    // An update that stopped before it moved this model leaves no trace of the new build in it.
+    server.server.stop();
+    let path = server.directory.path().join("config.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for model in config["models"].as_array_mut().unwrap() {
+        if model["id"] == "user.fixture" {
+            model["execution_profile"]
+                .as_object_mut()
+                .unwrap()
+                .remove("previous_runtime_package")
+                .unwrap();
+        }
+    }
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    server.server.start().await;
+    for attempt in 0.. {
+        let fixture = server.get("models/user.fixture/runtime").await;
+        if fixture["current"] == newer {
+            break;
+        }
+        assert!(attempt < 200, "{fixture}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_does_not_start_on_the_updated_engine_returns_to_its_build() {
+    let mut server = engine_server().await;
+    install_llama(&server).await;
+    let old = row(&engines(&server, "/v1").await, "llama.cpp", "cpu")["installed_package"].clone();
+    let artifact = pull_weights(&server).await;
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.hot","policy":"hot"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+
+    restart_as(&mut server, LLAMA_CPU_TAG, LLAMA_BROKEN_TAG, "auto").await;
+    let job = wait_for_update(&server).await;
+    assert_eq!(job["state"], "complete", "{job}");
+    assert_eq!(job["moved_models"], json!([]), "{job}");
+    let failed = &job["restart_failed_models"][0];
+    assert_eq!(failed["model"], "user.hot", "{job}");
+    assert_eq!(failed["restored"], true, "{job}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let hot = server.get("models/user.hot/runtime").await;
+    assert_eq!(hot["current"], old);
+    assert_eq!(hot["worker_in_use"], true, "{hot}");
+    chat(&server, "user.hot").await;
 }
 
 #[tokio::test]

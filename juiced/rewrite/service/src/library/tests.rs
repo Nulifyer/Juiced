@@ -4421,9 +4421,17 @@ async fn a_removed_queued_pull_never_starts_and_a_removed_running_one_leaves_no_
         .await
         .unwrap();
     assert_eq!(running["files"][2]["state"], "queued", "{running}");
-    let mut tiny = tiny_pull();
-    tiny.expected_generation = store.generation();
-    let queued = library.pull(store.clone(), tiny).await.unwrap();
+    // The running pull still advances the generation, so a stale one is read again.
+    let queued = loop {
+        let mut tiny = tiny_pull();
+        tiny.expected_generation = store.generation();
+        match library.pull(store.clone(), tiny).await {
+            Err(error) if error.code == "artifact_revision_conflict" => {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            queued => break queued.unwrap(),
+        }
+    };
     assert_eq!(queued["files"][0]["state"], "queued", "{queued}");
     let queued = queued["pull"].as_str().unwrap().to_owned();
     let removed = library.remove_pull(store.clone(), &queued).await.unwrap();

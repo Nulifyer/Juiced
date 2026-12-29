@@ -14,6 +14,7 @@ test("dotted versions raise the matching part and build counters are patches", (
   expect(level("mistral.rs-v0.9.5", "mistral.rs-v0.10.0")).toBe("minor");
   expect(level("whisper.cpp-v1.9.6", "whisper.cpp-v2.0.0")).toBe("minor");
   expect(level("llama.cpp-b13729", "llama.cpp-b13800")).toBe("patch");
+  expect(level("2026.11.12-2763a3e277ce", "2026.12.02-0a1b2c3d4e5f")).toBe("patch");
   expect(level("stable-diffusion.cpp-master-1221-9e2415c", "stable-diffusion.cpp-master-1352-400a530")).toBe("patch");
 });
 

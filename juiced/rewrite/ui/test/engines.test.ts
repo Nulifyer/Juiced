@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault } from "../src/engines";
+import { downloadSize, engineChoices, engineGroups, installBusy, lastFailure, modelEngine, parseEngines, shownByDefault, parseJob, updateOutcome } from "../src/engines";
 import { engineBuilds, moveTarget } from "../src/EngineDetail";
 import { parseSystemInfo } from "../src/hardware";
 
@@ -123,6 +123,11 @@ describe("engine updates", () => {
   }), [])[0]!.chips.find((entry) => entry.key === "llama.cpp:vulkan")!;
   test("a build older than the one this Juiced comes with offers the update", () => {
     expect(vulkan(null)).toMatchObject({ state: "installable", version: "b13100", replaces: "b13035" });
+  });
+  test("an update names the models it moved and the ones that went back", () => {
+    const job = parseJob({ id: "1", engine: "llama.cpp", backend: "cpu", state: "complete", package: "new", tag: "b2", moved_models: ["a"], skipped_models: [{ model: "b", code: "worker_busy", message: "Busy." }], restart_failed_models: [{ model: "c", code: "startup", message: "It exited.", restored: true }] });
+    expect(updateOutcome(job)).toEqual({ text: "Moved 1 model to b2. c didn't start on it and went back to its earlier build: It exited.", problem: true });
+    expect(updateOutcome(parseJob({ id: "2", engine: "llama.cpp", backend: "cpu", state: "complete" }))).toBeNull();
   });
   test("a build the service calls current shows its own release", () => {
     expect(vulkan("package-old")).toMatchObject({ state: "installed", version: "b13035", replaces: null });

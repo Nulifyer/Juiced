@@ -34,19 +34,26 @@ their current build, Juiced:
 1. Downloads the new build of each engine you have installed and checks it against
    the digest pinned in the release.
 2. Moves the models to it. A loaded or Hot model restarts on the new build. A model
-   that is serving a request moves when it is idle.
+   that is serving a request moves when it is idle. A model that does not start on the
+   new build goes back to the one before.
 3. Removes older builds that no model uses. The build a model ran on before the
    update stays, so you can move back.
 
-**Engines & hardware** shows the download. If an update fails, Juiced tries it
-again twice, five minutes apart, and the build then shows **Update** so you can
-start it yourself. An engine you installed from a later release than the one Juiced
+**Engines & hardware** shows the download, and the engine's details then name any
+model that went back or stayed. If a download fails, Juiced tries it again twice, five
+minutes apart, and the build then shows **Update** so you can start it yourself. The next
+start finishes anything that was left. An engine you installed from a later release than the one Juiced
 names stays as it is.
 
 If a new build misbehaves, return a model to the build it ran on before with **Roll
 back to previous**, as under [Switch a model's engine](#switch-a-models-engine). Keep the new
 build installed: Juiced does not repeat an update it already has, so the model stays
 where you put it until the next Juiced update that brings a newer build.
+
+The Python engines (vLLM, SGLang and ExLlamaV3) do not update on their own, because their
+models cannot be moved between environments. Select **Update** to install the new
+environment, then remove the models that use the old one and add them again. Remove the
+old environment once nothing uses it.
 
 Set `JUICED_ENGINE_UPDATES=manual` to start every engine update yourself: builds
 then show **Update** and nothing downloads until you select it. The offline artifact
@@ -73,7 +80,8 @@ each new FUTO commit the same way. ik_llama.cpp comes from its project's
 container images. vLLM and SGLang come from PyPI and ExLlamaV3 from its project's
 release wheel, each with every package pinned by its hash.
 
-Strata and the vLLM ROCm environment are moved by hand, so they change less often.
+Strata and the Python engines change less often: a person moves them, because no
+automatic test runs them.
 
 ## When an engine build can't run a model
 

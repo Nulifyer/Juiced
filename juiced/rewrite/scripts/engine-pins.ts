@@ -1,7 +1,8 @@
 // Moves the engine catalog's pins to the newest published builds and works out the next Juiced
 // version. `bun scripts/engine-pins.ts [--write] [--out FILE]`; without --write it only reports.
 // ENGINE_HOLD names engines to leave alone, separated by spaces. Python engines are locked again
-// from catalog/locks/environments.json with uv, or $UV.
+// from catalog/locks/environments.json with uv, or $UV, when ENGINE_PYTHON=true: no automatic test
+// runs them, so a person decides.
 import { Glob } from "bun";
 import { resolve } from "node:path";
 
@@ -38,10 +39,11 @@ export function compare(left: string, right: string): number {
   return 0;
 }
 
-/** Dotted versions follow semantic versioning; build counters such as b13729 only ever count up, so they are patches. */
+/** Dotted versions follow semantic versioning; build counters such as b13729 and dates only ever count up, so they are patches. */
 export function level(from: string, to: string): Level {
   const [a, b] = [from, to].map((tag) => tag.match(/(\d+)\.(\d+)/));
-  return a && b && (a[1] !== b[1] || a[2] !== b[2]) ? "minor" : "patch";
+  const dated = a?.[1]?.length === 4;
+  return a && b && !dated && (a[1] !== b[1] || a[2] !== b[2]) ? "minor" : "patch";
 }
 
 export function latestVersion(tags: string[]): [number, number, number] {
@@ -216,7 +218,9 @@ async function lock(environment: Environment, version: string, release?: Release
     console.log(`uv could not lock ${environment.engine} ${version}: ${errors.replace(/\s+/g, " ").trim()}`);
     throw new Error("its Python packages can't be installed together yet");
   }
-  return text;
+  const sha = wheel.split("#sha256=")[1];
+  if (sha && !text.includes(`--hash=sha256:${sha}`)) throw new Error("its lock does not pin the published wheel");
+  return sha ? text.replace(`#sha256=${sha}`, "") : text;
 }
 
 async function main() {
@@ -261,13 +265,19 @@ async function main() {
       held.push({ engine, from, to, reason: (error as Error).message });
     }
   };
-  for (const { engine, repository, tag } of PROJECTS) {
+  /** One unreachable project must not stop the others from releasing. */
+  const source = async (engine: string, run: () => Promise<void>) => {
+    try { await run(); }
+    catch (error) { console.log(`${engine} could not be checked: ${(error as Error).message}`); }
+  };
+  for (const { engine, repository, tag } of PROJECTS) await source(engine, async () => {
     const listed = (await get(`https://api.github.com/repos/${repository}/releases?per_page=100`)) as Release[];
     const old = listed.find((release) => release.tag_name.startsWith(tag) && catalog.includes(`"${release.tag_name}"`));
     if (!old) console.log(`not pinned: ${engine}`);
     const next = old && newest(tag, old.tag_name, listed);
     if (old && next) await attempt(engine, old.tag_name, next.tag_name, next.html_url, repository, async () => move(files, tag, old, next));
-  }
+  });
+  await source(IMAGES.engine, async () => {
   const pinnedImage = catalog.match(new RegExp(`"${IMAGES.series[0]}-(\\d+)"`))?.[1];
   const registry = pinnedImage ? await manifests() : null;
   const image = pinnedImage && registry && newestImage(pinnedImage, registry.tags, IMAGES.series);
@@ -280,13 +290,15 @@ async function main() {
     }
     return { files: moved };
   });
+  });
   const environments = (await Bun.file(resolve(ROOT, LOCKS, "environments.json")).json()) as Environment[];
-  for (const engine of new Set(environments.map((environment) => environment.engine))) {
+  for (const engine of new Set(environments.map((environment) => environment.engine))) await source(engine, async () => {
     const builds = environments.filter((environment) => environment.engine === engine);
     const from = catalog.match(new RegExp(`locks/${builds[0]!.name.replace("{version}", "(\\d[\\w.]*)")}\\.txt`))?.[1];
     if (!from) throw new Error(`the catalog pins no ${engine} lock`);
     const { version, url, release } = await published(builds[0]!);
-    if (shape(version) !== shape(from) || compare(version, from) <= 0) continue;
+    if (shape(version) !== shape(from) || compare(version, from) <= 0) return;
+    if (process.env.ENGINE_PYTHON !== "true") return void held.push({ engine, from, to: version, reason: "waiting for a test on a GPU" });
     await attempt(engine, from, version, url, "", async () => {
       const file = (name: string, of: string) => `${name.replace("{version}", of)}.txt`;
       const made = await Promise.all(builds.map(async (build) => ({ from: file(build.name, from), to: file(build.name, version), text: await lock(build, version, release) })));
@@ -295,7 +307,7 @@ async function main() {
       for (const item of made) locks.set(item.from, item);
       return { files: new Map(files).set(CATALOG[0]!, text) };
     });
-  }
+  });
   const tags = (await Bun.$`git tag --list ${"v*"}`.cwd(ROOT).text()).split("\n");
   const commits = (await Bun.$`git log --format=%s ${`v${latestVersion(tags).join(".")}..HEAD`}`.cwd(ROOT).text()).split("\n");
   const plan = { version: changes.length ? nextVersion(tags, changes.map((change) => change.level)) : null, changes, held, notes: notes(changes, held, commits) };

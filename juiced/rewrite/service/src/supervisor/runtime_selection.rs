@@ -226,6 +226,17 @@ impl Manager {
         .await
     }
 
+    /// Returns a model to the build it ran on before its last move and starts it there.
+    pub(super) async fn return_runtime(self: &Arc<Self>, id: &str) -> bool {
+        let Ok(selection) = self.runtime_selection(id).await else {
+            return false;
+        };
+        let revision = selection["revision"].as_u64().unwrap_or_default();
+        self.publish_runtime_change(id.to_owned(), revision, RuntimeChange::Rollback, true)
+            .await
+            .is_ok()
+    }
+
     async fn publish_runtime_change(
         self: &Arc<Self>,
         id: String,

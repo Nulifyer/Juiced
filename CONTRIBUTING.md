@@ -92,11 +92,12 @@ jobs**; a full re-run finds nothing to do and leaves the tag without an image.
 - Run the workflow by hand without `publish` to test without releasing.
 
 Installed copies of Juiced get newer engines only from these releases, so an engine
-the workflow leaves out stays old for everyone. It does not cover Strata or vLLM's
-ROCm environment; move those pins by hand. An engine it cannot move, such as a
-Python release whose packages do not resolve, keeps its pin and is listed under
-"Not updated" in the notes. `catalog/locks/environments.json` holds what each Python
-engine locks.
+the workflow leaves out stays old for everyone. vLLM's CUDA build, SGLang and
+ExLlamaV3 move only when you run the workflow by hand with `python`, because no
+automatic test runs them: try the new versions on a GPU first. Move the pins of Strata
+and vLLM's ROCm environment by hand. An engine that cannot move, such as a Python
+release whose packages do not resolve, keeps its pin and is listed under "Not updated"
+in the notes. `catalog/locks/environments.json` holds what each Python engine locks.
 
 ## Build the container
 

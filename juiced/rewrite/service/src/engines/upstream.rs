@@ -229,13 +229,13 @@ mod tests {
 
     #[test]
     fn a_build_is_behind_an_older_or_differently_named_release_but_not_a_later_one() {
-        assert!(behind("llama.cpp-b13800", "llama.cpp-b13729"));
-        assert!(behind("llama.cpp-b13800", "b13729"));
-        assert!(!behind("llama.cpp-b13800", "llama.cpp-b13800"));
-        assert!(!behind("llama.cpp-b13800", "llama.cpp-b13900"));
+        assert!(behind("llama.cpp-b200", "llama.cpp-b100"));
+        assert!(behind("llama.cpp-b200", "b100"));
+        assert!(!behind("llama.cpp-b200", "llama.cpp-b200"));
+        assert!(!behind("llama.cpp-b200", "llama.cpp-b300"));
         assert!(behind(
-            "stable-diffusion.cpp-master-1352-400a530",
-            "stable-diffusion.cpp-master-1221-9e2415c"
+            "stable-diffusion.cpp-master-1300-400a530",
+            "stable-diffusion.cpp-master-1200-9e2415c"
         ));
         assert!(!behind("0.34.0", "0.35.1"));
     }

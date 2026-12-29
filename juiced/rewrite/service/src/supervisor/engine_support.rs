@@ -226,7 +226,7 @@ impl Manager {
         let mut message = failure.message(&display(&failure.engine));
         if current {
             message = failure.reason(&display(&failure.engine));
-            message.push_str(" This version of Juiced has no newer build.");
+            message.push_str(" This version of Juiced has no newer build; a later one may.");
             if let Some(other) = others.first() {
                 message.push_str(&format!(
                     " {} can also run this model's files.",

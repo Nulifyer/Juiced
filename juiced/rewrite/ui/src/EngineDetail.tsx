@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError, type Client } from "./api";
 import { backendNames } from "./hardware";
-import { downloadSize, installBusy, type BackendChip, type Engines } from "./engines";
+import { downloadSize, installBusy, latestJobs, updateOutcome, type BackendChip, type Engines } from "./engines";
 import { Button, Icon } from "./ui";
 
 type Build = { package: string; backend: string; tag: string | null; models: string[]; current: boolean };
@@ -58,9 +58,11 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
         <h4>Installed</h4>
         {builds.length === 0 ? <p className="muted">None yet.</p> : <ul className="engine-builds">{builds.map((build) => {
           const target = moveTarget(builds, build);
+          const outcome = updateOutcome(latestJobs(engines.jobs).find((job) => job.package === build.package));
           return <li key={build.package}>
             <div className="engine-build-head"><strong>{label(build.backend) || "Imported"}</strong>{build.tag && <span className="engine-version">{build.tag}</span>}{build.current ? <span className="muted">current</span> : <span className="inline-warning">older build</span>}</div>
             <p className="muted">{build.models.length ? <>Used by {build.models.map((id, index) => <span key={id}>{index ? ", " : ""}{onOpenModel ? <button type="button" className="link-button" onClick={() => onOpenModel(id)}>{id}</button> : id}</span>)}</> : "No models use it."}</p>
+            {outcome && <p className={outcome.problem ? "inline-warning" : "muted"}>{outcome.text}</p>}
             <div className="action-row">
               {target && <Button variant="primary" disabled={!online || !!busy} onClick={() => void move(build, target)}>{busy === `move:${build.package}` ? "Moving…" : `Move ${build.models.length} model${build.models.length === 1 ? "" : "s"} to ${target.tag ?? "current"}`}</Button>}
               <Button variant="danger" disabled={!online || !!busy || build.models.length > 0} title={build.models.length ? "Move or remove the models that use it first." : undefined} onClick={() => void remove(build)}>{busy === `remove:${build.package}` ? "Removing…" : "Remove"}</Button>
