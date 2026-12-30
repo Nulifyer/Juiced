@@ -28,10 +28,11 @@ const LLAMA_NEWER_TAG: &str = "llama.cpp-b99999";
 const LLAMA_NEWER_ASSET: &str = "llama-b99999-bin-ubuntu-x64.tar.gz";
 const LLAMA_BROKEN_TAG: &str = "llama.cpp-b99998";
 const LLAMA_BROKEN_ASSET: &str = "llama-b99998-bin-ubuntu-x64.tar.gz";
-const IK_IMAGE: &str = "ikawrakow/ik-llama-cpp";
-const IK_CPU_TAG: &str = "cpu-server-5562";
-const IK_NEWER_TAG: &str = "cpu-server-99999";
-const REGISTRY_TOKEN: &str = "fixture-registry-token";
+const IK_REPOSITORY: &str = "Nulifyer/engine-builds";
+const IK_TAG: &str = "ik_llama.cpp-b5591";
+const IK_ASSET: &str = "ik-llama-b5591-linux-cpu-avx2.tar.gz";
+const IK_NEWER_TAG: &str = "ik_llama.cpp-b99999";
+const IK_NEWER_ASSET: &str = "ik-llama-b99999-linux-cpu-avx2.tar.gz";
 const WHISPER_REPOSITORY: &str = "Nulifyer/engine-builds";
 const WHISPER_TAG: &str = "whisper.cpp-v1.9.6";
 const WHISPER_ASSET: &str = "whisper-v1.9.6-linux-cpu-x86_64.tar.gz";
@@ -64,79 +65,13 @@ fn response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// An image registry's documents and blobs, by path under `/registry/v2/{IK_IMAGE}/`.
-struct Registry {
-    /// Manifest or index documents by tag or `sha256:` reference.
-    manifests: BTreeMap<String, Vec<u8>>,
-    blobs: BTreeMap<String, Vec<u8>>,
-}
-
-fn layer(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut builder = tar::Builder::new(Vec::new());
-    for (path, data) in files {
-        let mut header = tar::Header::new_gnu();
-        header.set_size(data.len() as u64);
-        header.set_mode(0o755);
-        header.set_entry_type(tar::EntryType::Regular);
-        builder.append_data(&mut header, path, *data).unwrap();
-    }
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(&builder.into_inner().unwrap()).unwrap();
-    encoder.finish().unwrap()
-}
-
-/// ik_llama.cpp's CPU image layout: a base system in three layers, then its libraries and
-/// `llama-server`.
-fn registry(worker: &[u8]) -> Registry {
-    let mut registry = Registry {
-        manifests: BTreeMap::new(),
-        blobs: BTreeMap::new(),
-    };
-    for tag in [IK_CPU_TAG, IK_NEWER_TAG] {
-        let layers = [
-            layer(&[("etc/os-release", b"fixture base")]),
-            layer(&[("usr/lib/libgomp.so.1", b"system library")]),
-            layer(&[]),
-            layer(&[("app/lib/libggml.so", tag.as_bytes())]),
-            layer(&[("app/llama-server", worker)]),
-        ];
-        let entries: Vec<Value> = layers
-            .iter()
-            .map(|bytes| {
-                json!({"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-                    "digest": format!("sha256:{}", digest(bytes)), "size": bytes.len()})
-            })
-            .collect();
-        let manifest = json!({"schemaVersion": 2, "layers": entries})
-            .to_string()
-            .into_bytes();
-        let manifest_digest = format!("sha256:{}", digest(&manifest));
-        let index = json!({"manifests": [
-            {"digest": format!("sha256:{}", "0".repeat(64)), "platform": {"os": "unknown", "architecture": "unknown"}},
-            {"digest": manifest_digest, "platform": {"os": "linux", "architecture": "amd64"}},
-        ]});
-        registry
-            .manifests
-            .insert(tag.into(), index.to_string().into_bytes());
-        registry.manifests.insert(manifest_digest, manifest);
-        for bytes in layers {
-            registry
-                .blobs
-                .insert(format!("sha256:{}", digest(&bytes)), bytes);
-        }
-    }
-    registry
-}
-
 async fn fake_github(
     releases: BTreeMap<(String, String, String), Release>,
     weights: Vec<u8>,
-    registry: Registry,
 ) -> FakeGithub {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let releases = Arc::new(releases);
-    let registry = Arc::new(registry);
     let weights = Arc::new(weights);
     let downloads = Arc::new(AtomicUsize::new(0));
     let counter = downloads.clone();
@@ -147,7 +82,6 @@ async fn fake_github(
             let releases = releases.clone();
             let weights = weights.clone();
             let counter = counter.clone();
-            let registry = registry.clone();
             let stall = stall.clone();
             tokio::spawn(async move {
                 let mut request = Vec::new();
@@ -160,50 +94,7 @@ async fn fake_github(
                 }
                 let text = String::from_utf8_lossy(&request);
                 let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                let image = format!("/registry/v2/{IK_IMAGE}/");
-                let authorized = text
-                    .lines()
-                    .any(|line| line == format!("authorization: Bearer {REGISTRY_TOKEN}"));
-                // Only registry requests carry the registry's token.
-                assert_eq!(
-                    text.to_ascii_lowercase().contains("authorization:"),
-                    path.starts_with(&image) && authorized,
-                    "{path}"
-                );
-                let reply = if path.starts_with("/registry/token?") {
-                    response(
-                        "200 OK",
-                        "Content-Type: application/json\r\n",
-                        json!({"token": REGISTRY_TOKEN}).to_string().as_bytes(),
-                    )
-                } else if let Some(rest) = path.strip_prefix(&image) {
-                    let found = if let Some(reference) = rest.strip_prefix("manifests/") {
-                        registry.manifests.get(reference).cloned()
-                    } else if let Some(blob) = rest.strip_prefix("blobs/") {
-                        registry.blobs.contains_key(blob).then(Vec::new)
-                    } else {
-                        None
-                    };
-                    match (found, rest.strip_prefix("blobs/")) {
-                        (Some(_), Some(blob)) => response(
-                            "307 Temporary Redirect",
-                            &format!("Location: /layers/{blob}\r\n"),
-                            b"",
-                        ),
-                        (Some(body), None) => {
-                            response("200 OK", "Content-Type: application/json\r\n", &body)
-                        }
-                        (None, _) => response("404 Not Found", "", b""),
-                    }
-                } else if let Some(blob) = path.strip_prefix("/layers/") {
-                    match registry.blobs.get(blob) {
-                        Some(bytes) => {
-                            counter.fetch_add(1, Ordering::AcqRel);
-                            response("200 OK", "", bytes)
-                        }
-                        None => response("404 Not Found", "", b""),
-                    }
-                } else if path == "/weights/fixture-model.gguf" {
+                let reply = if path == "/weights/fixture-model.gguf" {
                     response("200 OK", "", &weights)
                 } else if let Some(rest) = path.strip_prefix("/api/repos/") {
                     let found = releases.iter().find(|((repository, tag, _), _)| {
@@ -374,6 +265,17 @@ async fn engine_server_from(
     let newer = release_archive_with("llama-b99999", &worker, extra);
     let broken = release_archive_with("llama-b99998", b"#!/bin/sh\nexit 1\n", extra);
     let mut releases = BTreeMap::new();
+    for (tag, asset) in [(IK_TAG, IK_ASSET), (IK_NEWER_TAG, IK_NEWER_ASSET)] {
+        let top = asset.strip_suffix(".tar.gz").unwrap();
+        let bytes = release_archive_with(top, &worker, &[("libllama.so", tag.as_bytes())]);
+        releases.insert(
+            (IK_REPOSITORY.to_owned(), tag.to_owned(), asset.to_owned()),
+            Release {
+                published_sha256: digest(&bytes),
+                bytes,
+            },
+        );
+    }
     releases.insert(
         (
             LLAMA_CPU_REPOSITORY.to_owned(),
@@ -418,7 +320,7 @@ async fn engine_server_from(
             bytes: whisper,
         },
     );
-    let github = fake_github(releases, weights.clone(), registry(&worker)).await;
+    let github = fake_github(releases, weights.clone()).await;
     let hardware = tempfile::tempdir().unwrap();
     cpu_only(hardware.path());
     let mut server = Server::prepare(true, |config| {
@@ -1118,13 +1020,13 @@ async fn upload_file(server: &Server, name: &str, bytes: &[u8]) -> (StatusCode, 
 }
 
 #[tokio::test]
-async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_updates_with_juiced() {
+async fn ik_llama_installs_runs_gguf_models_and_updates_with_juiced() {
     let mut server = engine_server().await;
     let before = engines(&server, "/v1").await;
     let cpu = row(&before, "ik_llama.cpp", "cpu");
     assert_eq!(cpu["availability"], "available", "{cpu}");
-    assert_eq!(cpu["build"]["tag"], IK_CPU_TAG);
-    assert_eq!(cpu["build"]["image"]["repository"], IK_IMAGE);
+    assert_eq!(cpu["build"]["tag"], IK_TAG);
+    assert_eq!(cpu["build"]["repository"], IK_REPOSITORY);
 
     let (status, installed) = server
         .post(
@@ -1143,9 +1045,11 @@ async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_updates_with_j
         .join("runtime-packages")
         .join(&package)
         .join("payload");
-    assert!(payload.join("layer-4/app/llama-server").is_file());
-    assert!(payload.join("layer-3/app/lib/libggml.so").is_file());
-    assert!(!payload.join("layer-0").exists() && !payload.join("layer-1").exists());
+    assert!(payload.join("llama-server").is_file());
+    assert_eq!(
+        std::fs::read(payload.join("libllama.so")).unwrap(),
+        IK_TAG.as_bytes()
+    );
     let document = engines(&server, "/v1").await;
     let entry = document["installed"]
         .as_array()
@@ -1154,11 +1058,8 @@ async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_updates_with_j
         .find(|entry| entry["package"] == package)
         .unwrap();
     assert_eq!(entry["engine"], "ik_llama.cpp");
-    assert_eq!(
-        entry["release"]["repository"],
-        format!("ghcr.io/{IK_IMAGE}")
-    );
-    assert_eq!(entry["release"]["tag"], IK_CPU_TAG);
+    assert_eq!(entry["release"]["repository"], IK_REPOSITORY);
+    assert_eq!(entry["release"]["tag"], IK_TAG);
 
     let artifact = pull_weights(&server).await;
     let (status, added) = server
@@ -1185,7 +1086,7 @@ async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_updates_with_j
     assert_eq!(reply.0, StatusCode::OK, "{}", reply.1);
     assert!(launched(&server, "--alias").is_some_and(|alias| alias == "user.ik"));
 
-    restart_as(&mut server, IK_CPU_TAG, IK_NEWER_TAG, "auto").await;
+    restart_as(&mut server, IK_TAG, IK_NEWER_TAG, "auto").await;
     let job = wait_for_update(&server).await;
     assert_eq!(job["state"], "complete", "{job}");
     assert_eq!(job["tag"], IK_NEWER_TAG);
@@ -1196,7 +1097,7 @@ async fn ik_llama_installs_from_image_layers_runs_gguf_models_and_updates_with_j
         .path()
         .join("runtime-packages")
         .join(newer)
-        .join("payload/layer-3/app/lib/libggml.so");
+        .join("payload/libllama.so");
     assert_eq!(std::fs::read(library).unwrap(), IK_NEWER_TAG.as_bytes());
 }
 
@@ -1448,7 +1349,47 @@ async fn linked_split_models_find_their_parts_and_projector_in_place() {
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
-    assert_eq!(refused["error"]["code"], "split_copy_unsupported");
+    assert_eq!(refused["error"]["code"], "split_part_required");
+    let (status, refused) = server
+        .post(
+            "juiced/library/import-path",
+            json!({"path": folder, "mode": "copy", "part": 3}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let mut copied = Vec::new();
+    for (index, bytes) in parts.iter().enumerate() {
+        let (status, reply) = server
+            .post(
+                "juiced/library/import-path",
+                json!({"path": folder, "mode": "copy", "part": index + 1}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(reply["bytes"], bytes.len());
+        assert_eq!(reply["suggested_id"], "Vision-Q8_0");
+        let path = format!(
+            "juiced/artifacts/jobs/{}",
+            reply["job"]["id"].as_str().unwrap()
+        );
+        let mut job = server.get(&path).await;
+        for _ in 0..100 {
+            if job["state"] == "complete" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            job = server.get(&path).await;
+        }
+        assert_eq!(job["artifact"], digest(bytes), "{job}");
+        copied.push(job["artifact"].clone());
+    }
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"parts": copied, "id": "user.copied", "policy": "disabled"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
 
     let first = folder.join("Vision-Q8_0-00001-of-00002.gguf");
     let second = folder.join("Vision-Q8_0-00002-of-00002.gguf");

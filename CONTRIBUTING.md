@@ -75,8 +75,8 @@ publishing it.
 
 `Nulifyer/engine-builds` rebuilds every upstream engine release daily. Twice a
 day `.github/workflows/juiced-engines.yml` moves the engine catalog to the
-newest builds with `scripts/engine-pins.ts`, which also follows ik_llama.cpp's
-images, FUTO transcribe and the Python engines. It
+newest builds with `scripts/engine-pins.ts`, which also follows FUTO transcribe
+and the Python engines, and leaves Strata for a person. It
 runs the release gates on that commit, and tests the changed engines in the finished image with
 `container/engine-test.sh`. When everything passes it pushes the commit to
 `main`, tags it, and publishes the image and the release notes. A failed test

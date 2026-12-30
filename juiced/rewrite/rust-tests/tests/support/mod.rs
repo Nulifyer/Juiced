@@ -92,7 +92,8 @@ pub const OPERATOR_READ_ROUTES: [&str; 34] = [
     "/juiced/protocols/health",
     "/juiced/barista",
 ];
-pub const WRITE_ROUTES: [&str; 51] = [
+pub const WRITE_ROUTES: [&str; 52] = [
+    "/juiced/engines/cancel",
     "/juiced/engines/install",
     "/juiced/engines/remove",
     "/juiced/engines/switch",
@@ -177,10 +178,12 @@ pub const MEDIA_INFERENCE_ROUTES: [&str; 5] = [
 ];
 pub const WEBSOCKET_INFERENCE_ROUTES: [&str; 1] = ["/realtime"];
 /// Quad-prefixed POST actions that take no body, with their authority.
-pub const ACTION_ROUTES: [(&str, &str, &str); 3] = [
+pub const ACTION_ROUTES: [(&str, &str, &str); 5] = [
     ("POST", "/models/check-updates", "operator"),
     ("POST", "/models/{model}/adapter", "operator"),
     ("DELETE", "/models/{model}/adapter", "operator"),
+    ("POST", "/models/{model}/drafter", "operator"),
+    ("DELETE", "/models/{model}/drafter", "operator"),
 ];
 pub const LLAMA_ROUTES: [(&str, &str, &str); 10] = [
     ("POST", "/classify", "inference"),

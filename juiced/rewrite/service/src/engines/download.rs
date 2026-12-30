@@ -56,32 +56,20 @@ impl From<ArtifactError> for DownloadError {
     }
 }
 
-/// A bearer token and the URL prefix it is sent to. It never follows a redirect elsewhere.
-#[derive(Clone, Copy)]
-pub struct Auth<'a> {
-    pub prefix: &'a str,
-    pub token: &'a str,
-}
-
-async fn open_with(
+async fn open(
     url: &str,
     policy: SourcePolicy,
     accept: &'static str,
-    auth: Option<Auth<'_>>,
-    query: bool,
 ) -> Result<reqwest::Response, DownloadError> {
-    let mut url = source_url(url, policy, query)?;
+    let mut url = source_url(url, policy, false)?;
     for _ in 0..=MAX_REDIRECTS {
         let client = policy_client(&url, policy).await?;
-        let mut request = client
+        let request = client
             .get(url.clone())
             .header(header::ACCEPT, accept)
             .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::USER_AGENT, USER_AGENT);
-        if let Some(auth) = auth.filter(|auth| url.as_str().starts_with(auth.prefix)) {
-            request = request.bearer_auth(auth.token);
-        }
-        let request = request.send();
+            .header(header::USER_AGENT, USER_AGENT)
+            .send();
         let response = tokio::time::timeout(IDLE_TIMEOUT, request)
             .await
             .map_err(|_| DownloadError::Network)?
@@ -118,10 +106,8 @@ async fn read_document(
     policy: SourcePolicy,
     accept: &'static str,
     limit: usize,
-    auth: Option<Auth<'_>>,
-    query: bool,
 ) -> Result<Vec<u8>, DownloadError> {
-    let mut response = open_with(url, policy, accept, auth, query).await?;
+    let mut response = open(url, policy, accept).await?;
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
@@ -142,73 +128,6 @@ async fn read_document(
     Ok(body)
 }
 
-const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
-
-/// An anonymous pull token for one repository of an OCI registry.
-pub async fn registry_token(
-    base: &str,
-    repository: &str,
-    policy: SourcePolicy,
-) -> Result<String, DownloadError> {
-    let url = format!(
-        "{}/token?scope=repository:{repository}:pull",
-        base.trim_end_matches('/')
-    );
-    let body = read_document(
-        &url,
-        policy,
-        "application/json",
-        RELEASE_DOCUMENT_BYTES,
-        None,
-        true,
-    )
-    .await?;
-    serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|document| document["token"].as_str().map(str::to_owned))
-        .ok_or(DownloadError::DigestUnavailable)
-}
-
-fn registry_auth<'a>(base: &'a str, token: &'a str) -> Auth<'a> {
-    Auth {
-        prefix: base.trim_end_matches('/'),
-        token,
-    }
-}
-
-/// The linux/amd64 manifest of an image tag: its digest and its layers' digests and sizes.
-pub async fn image_manifest(
-    base: &str,
-    repository: &str,
-    tag: &str,
-    policy: SourcePolicy,
-) -> Result<super::upstream::Manifest, DownloadError> {
-    let token = registry_token(base, repository, policy).await?;
-    let auth = Some(registry_auth(base, &token));
-    let base = base.trim_end_matches('/');
-    let mut reference = tag.to_owned();
-    for _ in 0..2 {
-        let url = format!("{base}/v2/{repository}/manifests/{reference}");
-        let body = read_document(
-            &url,
-            policy,
-            MANIFEST_TYPES,
-            RELEASE_DOCUMENT_BYTES,
-            auth,
-            false,
-        )
-        .await?;
-        match super::upstream::parse_manifest(&body).ok_or(DownloadError::DigestUnavailable)? {
-            super::upstream::Parsed::Index(digest) => reference = format!("sha256:{digest}"),
-            super::upstream::Parsed::Manifest(layers) => {
-                let digest = format!("{:x}", Sha256::digest(&body));
-                return Ok(super::upstream::Manifest { digest, layers });
-            }
-        }
-    }
-    Err(DownloadError::DigestUnavailable)
-}
-
 pub async fn published_digest(
     release_url: &str,
     asset: &str,
@@ -219,8 +138,6 @@ pub async fn published_digest(
         policy,
         "application/vnd.github+json",
         RELEASE_DOCUMENT_BYTES,
-        None,
-        false,
     )
     .await?;
     digest_from_release(&body, asset)
@@ -261,51 +178,8 @@ pub async fn fetch(
     progress: &AtomicU64,
     stopped: impl Fn() -> bool,
 ) -> Result<(), DownloadError> {
-    fetch_with(
-        url,
-        None,
-        policy,
-        (expected_sha256, expected_bytes),
-        target,
-        progress,
-        stopped,
-    )
-    .await
-}
-
-/// Fetches one image layer blob; `progress` counts this layer's bytes only.
-pub async fn fetch_layer(
-    (base, token): (&str, &str),
-    url: &str,
-    policy: SourcePolicy,
-    expected: (&str, u64),
-    target: &Path,
-    progress: &AtomicU64,
-    stopped: impl Fn() -> bool,
-) -> Result<(), DownloadError> {
-    fetch_with(
-        url,
-        Some(registry_auth(base, token)),
-        policy,
-        expected,
-        target,
-        progress,
-        stopped,
-    )
-    .await
-}
-
-async fn fetch_with(
-    url: &str,
-    auth: Option<Auth<'_>>,
-    policy: SourcePolicy,
-    (expected_sha256, expected_bytes): (&str, u64),
-    target: &Path,
-    progress: &AtomicU64,
-    stopped: impl Fn() -> bool,
-) -> Result<(), DownloadError> {
     let deadline = Instant::now() + TRANSFER_DEADLINE;
-    let mut response = open_with(url, policy, "application/octet-stream", auth, false).await?;
+    let mut response = open(url, policy, "application/octet-stream").await?;
     if response
         .content_length()
         .is_some_and(|length| length != expected_bytes)

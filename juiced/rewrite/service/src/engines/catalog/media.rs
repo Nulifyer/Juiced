@@ -72,7 +72,10 @@ macro_rules! sd_rocm {
 
 /// The OpenMOSS CUDA release bundles a CPU backend compiled for AVX-512 (it dies with SIGILL
 /// on AVX2-only CPUs such as Zen 2); its Vulkan build has no such requirement.
-const CPU_REQUIREMENTS: &[(Engine, &str, &[&str])] = &[(Engine::OpenMoss, "cuda", &["avx512f"])];
+const CPU_REQUIREMENTS: &[(Engine, &str, &[&str])] = &[
+    (Engine::OpenMoss, "cuda", &["avx512f"]),
+    (Engine::IkLlamaCpp, "cpu", &["avx2"]),
+];
 
 /// Hosts whose CPU report is missing are not refused; detection reports that separately.
 pub(super) fn cpu_supported(build: &Build, host: &crate::hardware::HostReport) -> bool {

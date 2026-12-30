@@ -625,16 +625,7 @@ impl Manager {
         job.update(|status| status.state = "resolving");
         let tested =
             catalog::builds().any(|pinned| pinned.tag == build.tag && pinned.asset == build.asset);
-        let image = build.image.zip(build.sha256).map(|(_, manifest)| {
-            let source = if tested {
-                "pinned"
-            } else {
-                "registry-manifest"
-            };
-            (manifest.to_owned(), build.archive_bytes, source)
-        });
         let (sha256, bytes, source) = match build.sha256.filter(|_| releases.pinned_digests) {
-            _ if image.is_some() => image.unwrap_or_default(),
             Some(sha256) if tested => (sha256.to_owned(), build.archive_bytes, "pinned"),
             Some(sha256) => (sha256.to_owned(), build.archive_bytes, "github-release-api"),
             None => {
@@ -742,18 +733,6 @@ impl Manager {
         expected_generation: u64,
     ) -> Result<String, &'static str> {
         let build = job.build;
-        if let Some(image) = build.image {
-            return self
-                .stage_image(
-                    job,
-                    policy,
-                    image,
-                    staging,
-                    (sha256, bytes, source),
-                    expected_generation,
-                )
-                .await;
-        }
         let archive_path = staging.join("archive");
         let stopped = job.stopped(self);
         download::fetch(
@@ -833,101 +812,6 @@ impl Manager {
         .map_err(|_| "engine_install_interrupted")??;
         self.import_described(job, described, release, &specification, expected_generation)
             .await
-    }
-
-    /// Downloads an image build's layers, each verified by its digest, and installs their
-    /// kept members as one package.
-    async fn stage_image(
-        self: &Arc<Self>,
-        job: &Arc<EngineJob>,
-        policy: crate::artifacts::SourcePolicy,
-        image: &'static catalog::Image,
-        staging: &std::path::Path,
-        (sha256, bytes, source): (&str, u64, &'static str),
-        expected_generation: u64,
-    ) -> Result<String, &'static str> {
-        let build = job.build;
-        let registry = self.engine_releases.registry.clone();
-        let token = download::registry_token(&registry, image.repository, policy)
-            .await
-            .map_err(DownloadError::code)?;
-        // Without pinned digests (test builds) the registry's manifest names the layers.
-        let (image, sha256, bytes) = if self.engine_releases.pinned_digests {
-            (image, sha256.to_owned(), bytes)
-        } else {
-            let manifest = download::image_manifest(&registry, image.repository, build.tag, policy)
-                .await
-                .map_err(DownloadError::code)?;
-            let listed = crate::engines::upstream::from_manifest(build, &manifest)
-                .ok_or("engine_digest_unavailable")?;
-            job.update(|status| {
-                status.total_bytes = Some(listed.archive_bytes);
-                status.archive_sha256 = Some(manifest.digest.clone());
-            });
-            (
-                listed.image.ok_or("engine_digest_unavailable")?,
-                manifest.digest,
-                listed.archive_bytes,
-            )
-        };
-        let mut layers = Vec::with_capacity(image.layers.len());
-        for layer in image.layers {
-            if layer.bytes > MAX_ARCHIVE_BYTES {
-                return Err("engine_size_limit");
-            }
-            let path = staging.join(format!("layer-{}.tar.gz", layer.position));
-            let stopped = job.stopped(self);
-            download::fetch_layer(
-                (&registry, &token),
-                &image.blob_url(&registry, layer.sha256),
-                policy,
-                (layer.sha256, layer.bytes),
-                &path,
-                &job.downloaded,
-                stopped,
-            )
-            .await
-            .map_err(DownloadError::code)?;
-            job.runtime_downloaded
-                .fetch_add(layer.bytes, Ordering::AcqRel);
-            job.downloaded.store(0, Ordering::Release);
-            layers.push((layer, path));
-        }
-        job.update(|status| status.state = "extracting");
-        let tree = staging.join("tree");
-        let release = crate::runtime_packages::ReleaseSource {
-            engine: build.engine.name().into(),
-            backend: build.backend.into(),
-            gpu_target: build.gpu_target.map(str::to_owned),
-            repository: format!("{}/{}", image.registry, image.repository),
-            tag: build.tag.into(),
-            asset: build.asset.into(),
-            archive_sha256: sha256,
-            archive_bytes: bytes,
-            digest_source: source.into(),
-            runtime: None,
-        };
-        let stopped = job.stopped(self);
-        let job_state = job.clone();
-        let described = tokio::task::spawn_blocking(move || {
-            if stopped() {
-                return Err("cancelled");
-            }
-            let described = archive::assemble_layers(&build, &layers, &tree, &job_state.cancelled)
-                .map_err(archive_failure);
-            job_state.update(|status| status.state = "verifying");
-            described
-        })
-        .await
-        .map_err(|_| "engine_install_interrupted")??;
-        self.import_described(
-            job,
-            described,
-            release,
-            &staging.join("import.json"),
-            expected_generation,
-        )
-        .await
     }
 
     /// Writes the import specification for an extracted engine and imports it.

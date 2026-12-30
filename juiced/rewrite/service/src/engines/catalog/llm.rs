@@ -1,7 +1,6 @@
 use super::{
-    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Image, Layer,
-    Runtime, RuntimeHost, SourceTree, SupportRow, arm64, image, linux, with_environment,
-    with_runtime,
+    ArchiveFormat, Build, Engine, EngineInfo, Environment, EnvironmentSource, Runtime, RuntimeHost,
+    SourceTree, SupportRow, arm64, linux, with_environment, with_runtime,
 };
 use crate::config::Provider;
 
@@ -17,21 +16,19 @@ const ORT: &str = super::ENGINE_BUILDS;
 const ORT_TAG: &str = "ort-server-0.4.0";
 const MISTRALRS: &str = super::ENGINE_BUILDS;
 const MISTRALRS_TAG: &str = "mistral.rs-v0.9.5";
-const STRATA: &str = "Niko1221/Strata";
-/// Strata publishes each component on the release that first built it, so the engine package
-/// and the Control bundle come from different releases.
-const STRATA_ENGINE_TAG: &str = "v0.2.25";
+const STRATA: &str = super::ENGINE_BUILDS;
+const STRATA_TAG: &str = "strata-v0.2.45";
 /// Strata's Control bundle: its own CPython, the HTTP server that drives the engine over
 /// stdin and stdout, and the tokenizer tool. Only what serving needs is kept.
 static STRATA_CONTROL: Runtime = Runtime {
     name: "strata-control",
     host: RuntimeHost::Github,
-    version: "0.1.75.2",
+    version: "0.1.97",
     gpu_target: "any",
-    path: "Niko1221/Strata/releases/download/v0.2.28",
-    asset: "strata-control-0.1.75.2-linux-x86_64.tar.gz",
-    archive_bytes: 96533474,
-    sha256: "f642c09664d6fc4fb8cfea597d933537c5cfc0626ac410881b36f1399ae4998b",
+    path: "Nulifyer/engine-builds/releases/download/strata-v0.2.45",
+    asset: "strata-control-0.1.97-linux-x86_64.tar.gz",
+    archive_bytes: 97380995,
+    sha256: "1d7a1268dcecb5e429fdf8ff60f84880e22624a0a5afdb222dee8a56fc4ad836",
     format: ArchiveFormat::TarGz,
     directory: "control",
     members: &[
@@ -50,67 +47,8 @@ static STRATA_CONTROL: Runtime = Runtime {
         "tools/",
     ],
 };
-const IK_LLAMA: &str = "ikawrakow/ik_llama.cpp";
-const IK_CPU: (&str, &str) = (
-    "cpu-server-5562",
-    "4c463e0bf341d95050fd3981c82e47ce27acf3a6aa615358b3e98b1588d14ab4",
-);
-const IK_CUDA: (&str, &str) = (
-    "cu13-server-5562",
-    "72fe2a677837ab5c744da15544705ebb6a748ea44f18d6c60f1d33aa6f9be0fb",
-);
-/// The CPU image's library and `llama-server` layers.
-const IK_CPU_IMAGE: Image = Image {
-    registry: "ghcr.io",
-    repository: "ikawrakow/ik-llama-cpp",
-    layer_count: 5,
-    layers: &[
-        Layer {
-            position: 3,
-            sha256: "47cc75caa0ae907c739d1164f276606b1764587592e2ed7a80ba75deeaa940fe",
-            bytes: 10679602,
-            members: &["app/"],
-        },
-        Layer {
-            position: 4,
-            sha256: "a1feec05e26be7e8bc2cde6729a4028295eabd1eba3d4bc416cba7ba75f290b2",
-            bytes: 7232590,
-            members: &["app/"],
-        },
-    ],
-};
-/// The CUDA 13 image also takes the CUDA runtime and cuBLAS from NVIDIA's base layers.
-const IK_CUDA_IMAGE: Image = Image {
-    registry: "ghcr.io",
-    repository: "ikawrakow/ik-llama-cpp",
-    layer_count: 14,
-    layers: &[
-        Layer {
-            position: 2,
-            sha256: "2461f341662cdfe9c286bfdc0c697d1ef3e31b196ef3d95990494c27902e537a",
-            bytes: 148277847,
-            members: &["libcudart.so"],
-        },
-        Layer {
-            position: 6,
-            sha256: "e057baa91bc24d2a2ca33cebf7b7236e044ef239b15aef11710c0e59fc58d9ae",
-            bytes: 1276111780,
-            members: &["libcublas.so", "libcublasLt.so"],
-        },
-        Layer {
-            position: 12,
-            sha256: "04cf7a94fd58e7cfc509e411540a28844521f3dbd76c5ee6eda298ddc21f9467",
-            bytes: 874543683,
-            members: &["app/"],
-        },
-        Layer {
-            position: 13,
-            sha256: "533a448bd20130c6aa8528bf7110a1ca5dcf1ad70bb9f308f0b3a69928489e64",
-            bytes: 7210771,
-            members: &["app/"],
-        },
-    ],
-};
+const IK: &str = super::ENGINE_BUILDS;
+const IK_TAG: &str = "ik_llama.cpp-b5591";
 const UV: &str = "astral-sh/uv";
 const UV_TAG: &str = "0.13.13";
 
@@ -297,14 +235,18 @@ macro_rules! mistralrs_cuda {
     };
 }
 macro_rules! ik_cuda {
-    ($target:literal) => {
-        image(
+    ($target:literal, $bytes:literal, $sha:literal) => {
+        linux(
             Engine::IkLlamaCpp,
             "cuda",
             Some($target),
-            IK_LLAMA,
-            IK_CUDA,
-            &IK_CUDA_IMAGE,
+            (IK, IK_TAG),
+            (
+                concat!("ik-llama-b5591-linux-cuda-", $target, ".tar.gz"),
+                $bytes,
+                $sha,
+            ),
+            ArchiveFormat::TarGz,
         )
     };
 }
@@ -355,9 +297,7 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         tasks: &["chat"],
         formats: &["GGUF"],
         upstream: "https://github.com/ikawrakow/ik_llama.cpp",
-        note: Some(
-            "Installs from the project's container images. No AMD GPU build is published; AMD hosts run the CPU build. The CUDA build carries kernels for RTX 30 and 40 GPUs; other NVIDIA GPUs compile them on first load, which takes several minutes once.",
-        ),
+        note: Some("No AMD GPU build is published; AMD hosts run the CPU build."),
     },
     EngineInfo {
         engine: Engine::FastFlowLm,
@@ -720,23 +660,58 @@ pub(super) const BUILDS: &[Build] = &[
         ),
         ArchiveFormat::TarGz,
     ),
-    // ik_llama.cpp publishes container images only; the install keeps their engine layers.
-    image(
+    linux(
         Engine::IkLlamaCpp,
         "cpu",
         None,
-        IK_LLAMA,
-        IK_CPU,
-        &IK_CPU_IMAGE,
+        (IK, IK_TAG),
+        (
+            "ik-llama-b5591-linux-cpu-avx2.tar.gz",
+            17711779,
+            "f2b54335d5ab21dd2e21a6dd53b494b61f4b7ab6f72b9445ac02766ab6b8a1c7",
+        ),
+        ArchiveFormat::TarGz,
     ),
-    ik_cuda!("sm_75"),
-    ik_cuda!("sm_80"),
-    ik_cuda!("sm_86"),
-    ik_cuda!("sm_89"),
-    ik_cuda!("sm_90"),
-    ik_cuda!("sm_100"),
-    ik_cuda!("sm_120"),
-    ik_cuda!("sm_121"),
+    ik_cuda!(
+        "sm_75",
+        729048249,
+        "d8fad448d5a04004792fe8b8616facd2e8c138b5022ffd2853b7e16550ac9d63"
+    ),
+    ik_cuda!(
+        "sm_80",
+        724331342,
+        "afef656ba2287de2d93db0cd71bde7232c097694c595759cc2fa27026161232d"
+    ),
+    ik_cuda!(
+        "sm_86",
+        709938247,
+        "351fea1881989483d64a5b56a76e1fb10bd5fddba0cb1992bc64c81eae055e27"
+    ),
+    ik_cuda!(
+        "sm_89",
+        709516052,
+        "983f916ac4230b571c9c27c1891794c1d54171e85d08325ef6d5de1fe7db7843"
+    ),
+    ik_cuda!(
+        "sm_90",
+        723096983,
+        "9009ad4033773bcfbe1b6ae0438335c7d5e2673290c36c2794bcd8f5c4fdae72"
+    ),
+    ik_cuda!(
+        "sm_100",
+        759858689,
+        "18d49bb4099b2b17fb0284d733bb7aaec242779ac9a8bbec8338035cb680a517"
+    ),
+    ik_cuda!(
+        "sm_120",
+        754354465,
+        "f97a202f7a441bc61ad05f3f22230e297b55e18ece18beae803df279846bd4f8"
+    ),
+    ik_cuda!(
+        "sm_121",
+        754351770,
+        "deaf2558816e7a9f336a0e0284716bd47bf0970cd97e0c9fc445ae6c464b1583"
+    ),
     // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
     // 13.0 runtime libraries.
     linux(
@@ -794,11 +769,11 @@ pub(super) const BUILDS: &[Build] = &[
             Engine::Strata,
             "cuda",
             None,
-            (STRATA, STRATA_ENGINE_TAG),
+            (STRATA, STRATA_TAG),
             (
-                "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz",
-                612551028,
-                "cb26b74a4e62b0f820e600e3dad0d30d33bb69f8de0f2ad3916f9c882cee41a2",
+                "strata-engine-0.1.97-linux-x86_64-cuda-cuda13.tar.gz",
+                814583192,
+                "691f44f108405abf2a4bfeec713cb62475ba2f7abbc8d8a4c4ddabcacb98bdc7",
             ),
             ArchiveFormat::TarGz,
         ),

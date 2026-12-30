@@ -13,7 +13,6 @@ export type Move = { old: Asset; new: Asset };
 export type Change = { engine: string; from: string; to: string; level: Level; url: string; repository: string; assets: Move[] };
 export type Held = { engine: string; from: string; to: string; reason: string };
 
-export type Manifest = { digest: string; layers: { digest: string; size: number }[] };
 export type Environment = { engine: string; name: string; package?: string; wheel?: string; platform?: string; torch_backend?: string; indexes?: string[]; requirements: string[] };
 export type Lock = { from: string; to: string; text: string };
 
@@ -22,7 +21,8 @@ const REPOSITORY = "Nulifyer/engine-builds";
 const PROJECTS = [
   { engine: "futo-transcribe", repository: "Nulifyer/futo-transcribe", tag: "" },
 ];
-const IMAGES = { engine: "ik_llama.cpp", repository: "ikawrakow/ik-llama-cpp", url: "https://github.com/ikawrakow/ik_llama.cpp/pkgs/container/ik-llama-cpp", series: ["cpu-server", "cu13-server"] };
+/** Engines whose builds a person moves, because no automatic test can run them. */
+const UNTESTED = ["strata"];
 const LOCKS = "service/src/engines/catalog/locks";
 const ROOT = resolve(import.meta.dir, "..");
 const CATALOG = ["service/src/engines/catalog/llm.rs", "service/src/engines/catalog/media.rs"];
@@ -115,30 +115,6 @@ export function move(files: Map<string, string>, prefix: string, old: Release, n
   return { files: result, assets };
 }
 
-/** The newest build number every series publishes, when it is later than the pinned one. */
-export function newestImage(pinned: string, tags: string[], series: string[]): string | null {
-  const number = (tag: string, name: string) => tag.match(new RegExp(`^${name}-(\\d+)$`))?.[1];
-  const common = tags.map((tag) => number(tag, series[0]!)).filter((build) => build !== undefined && Number(build) > Number(pinned) && series.every((name) => tags.includes(`${name}-${build}`)));
-  return common.sort((a, b) => Number(b) - Number(a))[0] ?? null;
-}
-
-/** Rewrites one image pin: its tag, manifest digest and the digest and size of each layer the catalog keeps. */
-export function moveImage(text: string, from: string, to: string, old: Manifest, next: Manifest): string {
-  if (old.layers.length !== next.layers.length) throw new Error(`${to} has ${next.layers.length} layers, not ${old.layers.length}`);
-  const bare = (digest: string) => digest.replace(/^sha256:/, "");
-  if (!text.includes(bare(old.digest))) throw new Error(`${from} is not pinned at ${old.digest}`);
-  let output = text.replaceAll(`"${from}"`, `"${to}"`).replaceAll(bare(old.digest), bare(next.digest));
-  let kept = 0;
-  old.layers.forEach((layer, position) => {
-    output = output.replace(new RegExp(`(position: ${position},\\s*sha256: )"${bare(layer.digest)}"(,\\s*bytes: )\\d+`, "g"), (_, before: string, between: string) => {
-      kept++;
-      return `${before}"${bare(next.layers[position]!.digest)}"${between}${next.layers[position]!.size}`;
-    });
-  });
-  if (!kept) throw new Error(`no pinned layer belongs to ${from}`);
-  return output;
-}
-
 /** Points one Python environment at its new lock. */
 export function moveLock(text: string, from: string, to: string, lock: Lock): string {
   const at = text.indexOf(`include_str!("locks/${lock.from}")`);
@@ -169,23 +145,6 @@ async function get(url: string): Promise<unknown> {
   const response = await fetch(url, { headers: token ? { authorization: `Bearer ${token}` } : {} });
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   return response.json();
-}
-
-async function manifests(): Promise<{ tags: string[]; read: (tag: string) => Promise<Manifest> }> {
-  const base = "https://ghcr.io";
-  const { token } = (await get(`${base}/token?scope=repository:${IMAGES.repository}:pull`)) as { token: string };
-  const request = async (path: string) => {
-    const response = await fetch(`${base}/v2/${IMAGES.repository}/${path}`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" } });
-    if (!response.ok) throw new Error(`${IMAGES.repository} ${path} answered ${response.status}`);
-    return response.text();
-  };
-  const read = async (reference: string): Promise<Manifest> => {
-    const text = await request(`manifests/${reference}`);
-    const document = JSON.parse(text);
-    if (document.manifests) return read(document.manifests.find((entry: any) => entry.platform?.os === "linux" && entry.platform?.architecture === "amd64").digest);
-    return { digest: new Bun.CryptoHasher("sha256").update(text).digest("hex"), layers: document.layers };
-  };
-  return { tags: JSON.parse(await request("tags/list?n=10000")).tags, read };
 }
 
 /** The newest stable version of a Python engine and, for one released as wheels, that release. */
@@ -240,8 +199,8 @@ async function main() {
     const next = pinned && newest(`${engine}-`, pinned, releases);
     if (!pinned) console.log(`not pinned: ${engine}`);
     if (!pinned || !next) continue;
-    if (hold.includes(engine)) {
-      held.push({ engine, from: pinned, to: next.tag_name, reason: "held by the maintainer" });
+    if (hold.includes(engine) || UNTESTED.includes(engine)) {
+      held.push({ engine, from: pinned, to: next.tag_name, reason: hold.includes(engine) ? "held by the maintainer" : "waiting for a test on a GPU" });
       continue;
     }
     try {
@@ -275,20 +234,6 @@ async function main() {
     if (!old) console.log(`not pinned: ${engine}`);
     const next = old && newest(tag, old.tag_name, listed);
     if (old && next) await attempt(engine, old.tag_name, next.tag_name, next.html_url, repository, async () => move(files, tag, old, next));
-  });
-  await source(IMAGES.engine, async () => {
-  const pinnedImage = catalog.match(new RegExp(`"${IMAGES.series[0]}-(\\d+)"`))?.[1];
-  const registry = pinnedImage ? await manifests() : null;
-  const image = pinnedImage && registry && newestImage(pinnedImage, registry.tags, IMAGES.series);
-  if (image) await attempt(IMAGES.engine, `${IMAGES.series[0]}-${pinnedImage}`, `${IMAGES.series[0]}-${image}`, IMAGES.url, IMAGES.repository, async () => {
-    const moved = new Map(files);
-    for (const name of IMAGES.series) {
-      const [from, to] = [`${name}-${pinnedImage}`, `${name}-${image}`];
-      moved.set(CATALOG[0]!, moveImage(moved.get(CATALOG[0]!)!, from, to, await registry.read(from), await registry.read(to)));
-      for (const [path, text] of moved) if (!CATALOG.includes(path)) moved.set(path, text.replaceAll(`"${from}"`, `"${to}"`));
-    }
-    return { files: moved };
-  });
   });
   const environments = (await Bun.file(resolve(ROOT, LOCKS, "environments.json")).json()) as Environment[];
   for (const engine of new Set(environments.map((environment) => environment.engine))) await source(engine, async () => {

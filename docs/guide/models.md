@@ -353,15 +353,16 @@ the other parts from the first one's name.
   parts one at a time. If an upload fails partway, the parts that finished stay
   in the library. Pick the same files again to finish.
 - On the server, the folder shows a split model once, as its first part with the
-  part count and total size. Split models can only be used in place, so pick
-  **Where it is**. If a part is missing, Juiced names it and adds nothing.
+  part count and total size. **Copy to library** copies the parts one at a
+  time. If a part is missing, Juiced names it and adds nothing.
 
 A vision model needs its projector, usually a file named `mmproj-…gguf`.
 
 - When uploading, select the projector together with the model file or parts.
 - When picking from the server, Juiced offers the projectors in the model's
   folder under **Vision projector** and selects the first one. Choose
-  **None (text only)** to add the model without image input.
+  **None (text only)** to add the model without image input. **Copy to library**
+  copies the first projector with the model.
 
 Uploading or picking only a projector is refused, because it cannot run alone.
 The memory estimate counts every part and the projector.

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compare, level, move, moveImage, moveLock, newest, newestImage, nextVersion, notes, type Release } from "./engine-pins";
+import { compare, level, move, moveLock, newest, nextVersion, notes, type Release } from "./engine-pins";
 
 const sha = (letter: string) => letter.repeat(64);
 const release = (tag_name: string, assets: [string, number, string][]): Release => ({
@@ -72,20 +72,6 @@ test("dated releases with a commit follow their date", () => {
   const futo = (tag: string) => release(tag, []);
   expect(newest("", "2026.11.12-2763a3e277ce", [futo("2026.10.30-ffffffffffff"), futo("2026.12.02-0a1b2c3d4e5f")])?.tag_name).toBe("2026.12.02-0a1b2c3d4e5f");
   expect(newest("", "2026.11.12-2763a3e277ce", [futo("2026.11.12-2763a3e277ce")])).toBeNull();
-});
-
-test("an image moves only to a build every series publishes", () => {
-  const tags = ["cpu-server-10", "cu13-server-10", "cpu-server-12", "cpu-server-11", "cu13-server-11", "cu13-swap-13", "cpu-server-11-ab12cd3"];
-  expect(newestImage("10", tags, ["cpu-server", "cu13-server"])).toBe("11");
-  expect(newestImage("11", tags, ["cpu-server", "cu13-server"])).toBeNull();
-});
-
-test("an image move replaces its manifest and each kept layer by position", () => {
-  const text = `("cpu-server-10", "${sha("a")}") Layer { position: 1, sha256: "${sha("c")}", bytes: 20, members }`;
-  const manifest = (digest: string, layers: [string, number][]) => ({ digest: sha(digest), layers: layers.map(([letter, size]) => ({ digest: `sha256:${sha(letter)}`, size })) });
-  const old = manifest("a", [["b", 10], ["c", 20]]);
-  expect(moveImage(text, "cpu-server-10", "cpu-server-11", old, manifest("d", [["b", 10], ["e", 30]]))).toBe(`("cpu-server-11", "${sha("d")}") Layer { position: 1, sha256: "${sha("e")}", bytes: 30, members }`);
-  expect(() => moveImage(text, "cpu-server-10", "cpu-server-11", old, manifest("d", [["b", 10]]))).toThrow("1 layers, not 2");
 });
 
 test("a new lock changes only its own environment", () => {

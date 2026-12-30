@@ -438,7 +438,7 @@ fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
     let build = resolve(Engine::Strata, "cuda", &rtx).unwrap();
     assert_eq!(
         build.asset,
-        "strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
+        "strata-engine-0.1.97-linux-x86_64-cuda-cuda13.tar.gz"
     );
     let control = build.runtime.unwrap();
     assert_eq!(control.directory, "control");
@@ -448,12 +448,11 @@ fn strata_installs_its_cuda_engine_with_the_control_bundle_on_nvidia_only() {
         api: crate::engines::GITHUB_API.into(),
         runtimes: catalog::THEROCK_HOST.into(),
         vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
-        registry: crate::engines::REGISTRY.into(),
         pinned_digests: true,
     };
     assert_eq!(
         releases.runtime_url(control),
-        "https://github.com/Niko1221/Strata/releases/download/v0.2.28/strata-control-0.1.75.2-linux-x86_64.tar.gz"
+        "https://github.com/Nulifyer/engine-builds/releases/download/strata-v0.2.45/strata-control-0.1.97-linux-x86_64.tar.gz"
     );
     assert!(control.keeps(std::path::Path::new("serve/server.py")));
     assert!(control.keeps(std::path::Path::new("python/bin/python3.12")));

@@ -25,8 +25,6 @@ use serde_json::Value;
 
 pub const GITHUB: &str = "https://github.com";
 pub const GITHUB_API: &str = "https://api.github.com";
-/// The container registry image builds come from; only GitHub's is catalogued.
-pub const REGISTRY: &str = "https://ghcr.io";
 
 #[derive(Clone, Debug)]
 pub struct ReleaseEndpoints {
@@ -34,7 +32,6 @@ pub struct ReleaseEndpoints {
     pub api: String,
     pub runtimes: String,
     pub vendor: String,
-    pub registry: String,
     pub pinned_digests: bool,
 }
 
@@ -49,7 +46,6 @@ impl ReleaseEndpoints {
                 api: format!("{base}/api"),
                 runtimes: format!("{base}/runtimes"),
                 vendor: format!("{base}/vendor"),
-                registry: format!("{base}/registry"),
                 downloads: base,
                 pinned_digests: false,
             };
@@ -59,7 +55,6 @@ impl ReleaseEndpoints {
             api: GITHUB_API.into(),
             runtimes: catalog::THEROCK_HOST.into(),
             vendor: catalog::ROCM_FRAMEWORKS_HOST.into(),
-            registry: REGISTRY.into(),
             pinned_digests: true,
         }
     }

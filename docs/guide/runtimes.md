@@ -85,9 +85,8 @@ gfx1101, gfx1102, gfx1200 and gfx1201. Radeon iGPUs such as the 780M (gfx1103)
 and the 680M (gfx1035) have no ROCm build, so they use Vulkan.
 FUTO transcribe comes from its own repository,
 [futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
-each new FUTO commit the same way. ik_llama.cpp comes from its project's
-container images. vLLM and SGLang come from PyPI and ExLlamaV3 from its project's
-release wheel, each with every package pinned by its hash.
+each new FUTO commit the same way. vLLM and SGLang come from PyPI and ExLlamaV3
+from its project's release wheel, each with every package pinned by its hash.
 
 Strata and the Python engines change less often: a person moves them, because no
 automatic test runs them.
@@ -252,9 +251,8 @@ reviewed `launch_server` flags, such as `--schedule-policy` and
 
 ik_llama.cpp is a llama.cpp fork that is often faster on the CPU and when a large
 MoE model is split between the CPU and the GPU. It also runs its own IQ_K
-quantizations. Juiced never picks it on its own. Upstream publishes it only as
-container images, so Juiced downloads the image layers that hold the engine and
-checks each one against its SHA-256 digest. AMD hosts get its CPU build only.
+quantizations. Juiced never picks it on its own. AMD hosts get its CPU build
+only, which needs a CPU with AVX2.
 
 1. In **Models → Discover**, select a GGUF chat quant, or pick a `.gguf` file from
    the server or this computer.
@@ -262,10 +260,9 @@ checks each one against its SHA-256 digest. AMD hosts get its CPU build only.
 3. Select **Download** or **Install**. Juiced offers to install the ik_llama.cpp
    build for this machine when it is missing.
 
-The CUDA build downloads about 2 GB, because it includes the CUDA runtime and
-cuBLAS. Its kernels are built for RTX 30 and RTX 40 GPUs. On other NVIDIA GPUs,
-the first load compiles them, which took about 30 seconds on an RTX 5080. From a
-script, send `"engine": "ik_llama.cpp"` to `POST /v1/juiced/models/add`.
+The CUDA build downloads about 750 MB, because it includes the CUDA runtime and
+cuBLAS. Each one is built for one GPU generation. From a script, send
+`"engine": "ik_llama.cpp"` to `POST /v1/juiced/models/add`.
 
 ik_llama.cpp models show the llama.cpp settings except **Cache reuse chunk**,
 plus **Repack weights at load** and, with **Advanced** on, **MLA mode** and

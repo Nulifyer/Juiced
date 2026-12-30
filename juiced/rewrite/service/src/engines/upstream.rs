@@ -1,86 +1,6 @@
-//! Compares release tags and reads container image manifests.
+//! Compares release tags.
 
-use super::catalog::{Build, Image, Layer};
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-    sync::{Mutex, OnceLock},
-};
-
-/// An image manifest's digest and its layers' digests and sizes, in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Manifest {
-    pub digest: String,
-    pub layers: Vec<(String, u64)>,
-}
-
-pub enum Parsed {
-    /// A multi-platform index: the linux/amd64 manifest's digest.
-    Index(String),
-    Manifest(Vec<(String, u64)>),
-}
-
-fn sha256_hex(value: &str) -> Option<String> {
-    value
-        .strip_prefix("sha256:")
-        .filter(|digest| {
-            digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-        .map(str::to_owned)
-}
-
-/// An image index (its linux/amd64 entry) or an image manifest (its layers).
-pub fn parse_manifest(body: &[u8]) -> Option<Parsed> {
-    let document: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if let Some(manifests) = document["manifests"].as_array() {
-        return manifests
-            .iter()
-            .find(|entry| {
-                entry["platform"]["os"] == "linux" && entry["platform"]["architecture"] == "amd64"
-            })
-            .and_then(|entry| sha256_hex(entry["digest"].as_str()?))
-            .map(Parsed::Index);
-    }
-    document["layers"]
-        .as_array()?
-        .iter()
-        .map(|layer| {
-            let compressed = layer["mediaType"]
-                .as_str()
-                .is_some_and(|kind| kind.ends_with("tar+gzip") || kind.ends_with(".tar.gzip"));
-            Some((
-                sha256_hex(layer["digest"].as_str()?)?,
-                layer["size"]
-                    .as_u64()
-                    .filter(|bytes| *bytes > 0 && compressed)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(Parsed::Manifest)
-}
-
-/// `build` with the layers and digest of its image's published manifest, when that manifest
-/// has the pinned layout.
-pub fn from_manifest(build: Build, manifest: &Manifest) -> Option<Build> {
-    let image = build.image?;
-    if manifest.layers.len() != image.layer_count {
-        return None;
-    }
-    let layers = image
-        .layers
-        .iter()
-        .map(|layer| manifest.layers.get(layer.position).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    Some(Build {
-        archive_bytes: layers.iter().map(|(_, bytes)| bytes).sum(),
-        sha256: Some(intern(&manifest.digest)),
-        image: Some(image_for(image, &layers)),
-        ..build
-    })
-}
+use std::ops::Range;
 
 /// Whether a build installed from release `installed` should move to this version of Juiced's
 /// `pinned` release. A release later than the pinned one stays.
@@ -151,7 +71,12 @@ fn later(candidate: &str, installed: &str) -> Option<bool> {
 }
 
 /// Catalog builds hold `'static` text. Names read at runtime are kept once per process.
+#[cfg(feature = "test-fixture")]
 pub(super) fn intern(value: &str) -> &'static str {
+    use std::{
+        collections::HashSet,
+        sync::{Mutex, OnceLock},
+    };
     static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut names = NAMES
         .get_or_init(Default::default)
@@ -165,52 +90,9 @@ pub(super) fn intern(value: &str) -> &'static str {
     name
 }
 
-/// The pinned image's layout with another manifest's layers, kept for the process.
-fn image_for(pinned: &'static Image, layers: &[(String, u64)]) -> &'static Image {
-    type Known = HashMap<(usize, Vec<(String, u64)>), &'static Image>;
-    static IMAGES: OnceLock<Mutex<Known>> = OnceLock::new();
-    let mut known = IMAGES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let key = (std::ptr::from_ref(pinned) as usize, layers.to_vec());
-    if let Some(image) = known.get(&key) {
-        return image;
-    }
-    let kept: Vec<Layer> = pinned
-        .layers
-        .iter()
-        .zip(layers)
-        .map(|(layer, (sha256, bytes))| Layer {
-            position: layer.position,
-            sha256: intern(sha256),
-            bytes: *bytes,
-            members: layer.members,
-        })
-        .collect();
-    let image: &'static Image = Box::leak(Box::new(Image {
-        registry: pinned.registry,
-        repository: pinned.repository,
-        layer_count: pinned.layer_count,
-        layers: Box::leak(kept.into_boxed_slice()),
-    }));
-    known.insert(key, image);
-    image
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::catalog::{self, Engine};
-
-    fn build(engine: Engine, backend: &str, target: Option<&str>) -> Build {
-        *catalog::builds()
-            .find(|build| {
-                build.engine == engine && build.backend == backend && build.gpu_target == target
-            })
-            .unwrap()
-    }
-
     #[test]
     fn later_compares_releases_of_one_series_only() {
         assert_eq!(later("llama.cpp-b13146", "llama.cpp-b13046"), Some(true));
@@ -255,61 +137,5 @@ mod tests {
         ] {
             assert_eq!(shape(tag), shaped, "{tag}");
         }
-    }
-
-    #[test]
-    fn a_published_manifest_fills_the_pinned_layers() {
-        let cuda = build(Engine::IkLlamaCpp, "cuda", Some("sm_120"));
-        let digest = |n: u8| format!("{n:02x}").repeat(32);
-        let manifest = Manifest {
-            digest: digest(0xee),
-            layers: (0..14u8).map(|n| (digest(n), 100 + u64::from(n))).collect(),
-        };
-        let updated = from_manifest(cuda, &manifest).unwrap();
-        assert_eq!(updated.sha256, Some(&*digest(0xee).leak()));
-        assert_eq!(updated.archive_bytes, 102 + 106 + 112 + 113);
-        assert_eq!(updated.tag, cuda.tag);
-        let image = updated.image.unwrap();
-        assert_eq!(
-            image
-                .layers
-                .iter()
-                .map(|layer| (layer.position, layer.sha256))
-                .collect::<Vec<_>>(),
-            [2, 6, 12, 13]
-                .map(|n| (n, digest(n as u8)))
-                .map(|(n, d)| (n, &*d.leak()))
-        );
-        assert!(image.layers[1].keeps(std::path::Path::new(
-            "usr/local/cuda-13.2/targets/x86_64-linux/lib/libcublasLt.so.13"
-        )));
-        assert!(!image.layers[1].keeps(std::path::Path::new("usr/lib/libcufft.so.12")));
-        let mut moved = manifest.clone();
-        moved.layers.pop();
-        assert!(from_manifest(cuda, &moved).is_none());
-    }
-
-    #[test]
-    fn manifests_name_their_amd64_image_and_its_gzip_layers() {
-        let digest = format!("sha256:{}", "a".repeat(64));
-        let index = serde_json::json!({"manifests": [
-            {"digest": format!("sha256:{}", "b".repeat(64)), "platform": {"os": "unknown", "architecture": "unknown"}},
-            {"digest": digest, "platform": {"os": "linux", "architecture": "amd64"}},
-        ]});
-        assert!(matches!(
-            parse_manifest(index.to_string().as_bytes()),
-            Some(Parsed::Index(found)) if found == "a".repeat(64)
-        ));
-        let manifest = serde_json::json!({"layers": [
-            {"digest": digest, "size": 5, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"},
-        ]});
-        assert!(matches!(
-            parse_manifest(manifest.to_string().as_bytes()),
-            Some(Parsed::Manifest(layers)) if layers == [("a".repeat(64), 5)]
-        ));
-        let zstd = serde_json::json!({"layers": [
-            {"digest": digest, "size": 5, "mediaType": "application/vnd.oci.image.layer.v1.tar+zstd"},
-        ]});
-        assert!(parse_manifest(zstd.to_string().as_bytes()).is_none());
     }
 }
