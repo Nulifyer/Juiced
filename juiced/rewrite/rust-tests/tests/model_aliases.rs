@@ -95,7 +95,7 @@ async fn aliases_route_every_protocol_swap_without_interrupting_in_flight_work_a
     assert_ne!(first, 0);
     assert_eq!(
         created["aliases"],
-        json!([{"alias":"chat","target":"fixture.one","target_state":"unloaded","target_policy":"on-demand","available":true}])
+        json!([{"alias":"chat","target":"fixture.one","thinking":null,"target_state":"unloaded","target_policy":"on-demand","available":true}])
     );
     let (status, stale) = set(&server, "chat", json!("fixture.two"), &json!(0)).await;
     assert_eq!(status, StatusCode::CONFLICT);

@@ -20,6 +20,9 @@ pub struct ModelAliases {
     pub revision: u64,
     #[serde(default)]
     pub entries: std::collections::BTreeMap<String, String>,
+    /// The thinking level every request to an alias runs at, whatever the request says.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub thinking: std::collections::BTreeMap<String, String>,
 }
 
 impl ModelAliases {
@@ -1204,6 +1207,12 @@ impl Config {
             return Err(format!(
                 "At most {MAXIMUM_ALIASES} model aliases are supported"
             ));
+        }
+        if self.aliases.thinking.iter().any(|(alias, level)| {
+            !self.aliases.entries.contains_key(alias)
+                || RequestDefaults::thinking_level(level).as_ref() != Some(level)
+        }) {
+            return Err("An alias thinking level needs a saved alias and a valid level".into());
         }
         for (alias, target) in &self.aliases.entries {
             if !valid_model_id(alias) || ids.contains(alias) || !ids.contains(target) {

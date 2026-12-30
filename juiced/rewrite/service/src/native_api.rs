@@ -2216,6 +2216,7 @@ async fn internal_alias_set(
         .unwrap_or_default();
     let manager = state.manager.clone();
     let change = crate::supervisor::AliasChange {
+        thinking: None,
         alias: alias.to_owned(),
         target: Some(id),
         expected_revision: revision,
@@ -2237,6 +2238,7 @@ async fn internal_alias_delete(
         .unwrap_or_default();
     let manager = state.manager.clone();
     let change = crate::supervisor::AliasChange {
+        thinking: None,
         alias: alias.clone(),
         target: None,
         expected_revision: revision,

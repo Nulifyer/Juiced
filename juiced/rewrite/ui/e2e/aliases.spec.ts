@@ -85,3 +85,40 @@ test("a stale alias revision reports the conflict and keeps the list intact", as
     await clearAliases(service);
   }
 });
+
+test("an alias holds its requests to a thinking level where the model has levels", async ({ page }) => {
+  let aliases: { alias: string; target: string; thinking: string | null }[] = [];
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/v1/juiced/catalog", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const model of body.data) if (model.id === hotModel) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], default_level: null };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/v1/juiced/aliases", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as { alias: string; target: string; thinking?: string | null };
+      const saved = aliases.find((entry) => entry.alias === body.alias);
+      sent.push(body);
+      aliases = [{ alias: body.alias, target: body.target, thinking: body.thinking === undefined ? saved?.thinking ?? null : body.thinking }];
+    }
+    await route.fulfill({ json: { revision: sent.length, aliases: aliases.map((entry) => ({ ...entry, target_state: "ready", target_policy: "hot" })) } });
+  });
+  await open(page);
+  await navigate(page, "Models");
+  await tab(page, "Models views", "Aliases").click();
+  const view = page.getByRole("region", { name: "Aliases" });
+  const form = view.getByRole("form", { name: "New alias" });
+  await expect(form.getByLabel("Alias thinking")).toHaveCount(0);
+  await form.getByLabel("Alias name").fill("quick");
+  await pickModel(form.getByLabel("Alias target"), hotModel);
+  await expect(form.getByLabel("Alias thinking").locator("option")).toHaveText(["Thinking: as requested", "Never thinks", "Always Low", "Always High"]);
+  await form.getByLabel("Alias thinking").selectOption("low");
+  await form.getByRole("button", { name: "Add alias" }).click();
+  const thinking = view.getByRole("row", { name: "quick" }).getByLabel("Thinking for quick");
+  await expect(thinking).toHaveValue("low");
+  await thinking.selectOption("");
+  await expect(thinking).toHaveValue("");
+  expect(sent.map((body) => body.thinking)).toEqual(["low", null]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

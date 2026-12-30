@@ -1,4 +1,4 @@
-use super::{Manager, ModelView, Worker, publication};
+use super::{Manager, ModelView, Worker, publication, request_defaults};
 use crate::{
     ApiError,
     config::{MAXIMUM_ALIASES, ModelAliases, Policy, valid_model_id},
@@ -14,6 +14,9 @@ pub struct AliasChange {
     #[serde(deserialize_with = "explicit_target")]
     pub target: Option<String>,
     pub expected_revision: u64,
+    /// Omitted keeps the saved level; `null` clears it.
+    #[serde(default, deserialize_with = "request_defaults::present")]
+    pub thinking: Option<Option<String>>,
 }
 
 fn explicit_target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
@@ -77,6 +80,11 @@ impl Manager {
         self.alias_snapshot().entries.get(alias).cloned()
     }
 
+    /// The level every request to this alias runs at.
+    pub(crate) fn alias_thinking(&self, requested: &str) -> Option<String> {
+        self.alias_snapshot().thinking.get(requested).cloned()
+    }
+
     pub fn aliased_views(&self, catalog: &[ModelView]) -> Vec<(String, ModelView)> {
         self.alias_snapshot()
             .entries
@@ -101,6 +109,7 @@ impl Manager {
                 serde_json::json!({
                     "alias": alias,
                     "target": target,
+                    "thinking": aliases.thinking.get(alias),
                     "target_state": view.map(|view| view.state),
                     "target_policy": view.map(|view| view.policy),
                     "available": view.is_some_and(alias_available),
@@ -148,12 +157,30 @@ impl Manager {
         next.aliases.revision = next.generation;
         match change.target {
             Some(target) => {
-                if !config.models.iter().any(|model| model.id == target) {
+                let Some(spec) = config.models.iter().find(|model| model.id == target) else {
                     return Err(ApiError::new(
                         StatusCode::NOT_FOUND,
                         "unknown_model",
                         "The alias target is not a registered model.",
                     ));
+                };
+                let thinks = request_defaults::reads_thinking(spec);
+                match change.thinking {
+                    Some(Some(_)) if !thinks => {
+                        return Err(ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "thinking_default_unsupported",
+                            "A thinking level applies only to chat models on llama.cpp.",
+                        ));
+                    }
+                    Some(Some(level)) => {
+                        let level = request_defaults::checked_thinking(&level)?;
+                        next.aliases.thinking.insert(change.alias.clone(), level);
+                    }
+                    None if thinks => {}
+                    Some(None) | None => {
+                        next.aliases.thinking.remove(&change.alias);
+                    }
                 }
                 if !config.aliases.entries.contains_key(&change.alias)
                     && config.aliases.entries.len() >= MAXIMUM_ALIASES
@@ -174,6 +201,7 @@ impl Manager {
                         "The alias is not saved.",
                     ));
                 }
+                next.aliases.thinking.remove(&change.alias);
             }
         }
         next.validate().map_err(|_| invalid_alias())?;
@@ -203,6 +231,7 @@ mod tests {
             alias: alias.into(),
             target: target.map(str::to_owned),
             expected_revision,
+            thinking: None,
         }
     }
 
@@ -279,6 +308,8 @@ mod tests {
         let persisted = crate::config::Config::read(&manager.config_path).unwrap();
         assert_eq!(persisted.aliases.revision, revision);
         assert_eq!(persisted.aliases.entries.get("chat"), Some(&target));
+
+        assert_eq!(saved["aliases"][0]["thinking"], serde_json::Value::Null);
 
         let disabled = manager
             .set_policy(&target, Policy::Disabled, 1)

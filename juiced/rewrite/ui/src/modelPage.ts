@@ -43,6 +43,13 @@ export function thinkingChoices(model: Model): ThinkingChoices | null {
   };
 }
 
+/** What an alias can hold its requests to, or null when its model has no thinking to choose. */
+export function aliasThinkingChoices(model: Model | undefined, saved: string | null): [string, string][] | null {
+  const levels = (model && thinkingChoices(model)?.choices.slice(1)) ?? [];
+  if (saved && !levels.some(([level]) => level === saved)) levels.push([saved, levelName(saved)]);
+  return levels.length ? [["", "Thinking: as requested"], ...levels.map(([level, label]): [string, string] => [level, level === "none" ? "Never thinks" : `Always ${label}`])] : null;
+}
+
 const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
 
 /** One plain sentence or two on what the model does as it is set up now. */

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Model } from "../src/domain";
-import { languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
+import { aliasThinkingChoices, languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
 import { hiddenSettings } from "../src/ContextInspector";
 import { parseLaunchFields, tunedDraft, tunedFields } from "../src/modelSettings";
 import launchFields from "../../service/src/launch_fields.json";
@@ -54,4 +54,12 @@ test("a speech model says its longest clip and offers only its languages", () =>
   const speech = model({ operations: ["audio/transcriptions"], speech: { max_seconds: 35, languages: ["en", "de"] } });
   expect(readyLine(speech)).toBe("Speech to text in 2 languages. Clips can be up to 35 seconds long.");
   expect(languageChoices(null, speech.speech!.languages).map(([code]) => code)).toEqual(["en", "de"]);
+});
+
+test("an alias offers a model's levels and keeps a saved one the model lost", () => {
+  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "high"] };
+  const levels = model({ thinking: thinking as unknown as Model["thinking"] });
+  expect(aliasThinkingChoices(levels, null)?.map(([level]) => level)).toEqual(["", "none", "low", "high"]);
+  expect(aliasThinkingChoices(undefined, null)).toBeNull();
+  expect(aliasThinkingChoices(undefined, "low")).toEqual([["", "Thinking: as requested"], ["low", "Always Low"]]);
 });

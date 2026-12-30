@@ -2324,6 +2324,24 @@ pub(crate) async fn forward_prioritized(
         };
         let recipe = manager.lease_recipe(&lease).await;
         let mut filled = crate::supervisor::Filled::default();
+        if let Some(level) = manager.alias_thinking(&requested) {
+            match facts.as_deref().and_then(|facts| {
+                crate::model_discovery::force_effort(
+                    &body,
+                    facts,
+                    &level,
+                    operation == Operation::Responses,
+                )
+            }) {
+                Some(next) => {
+                    body = Bytes::from(next);
+                    filled.thinking = Some(level);
+                }
+                None => warnings.push(format!(
+                    "This model could not run at the alias's thinking level {level}"
+                )),
+            }
+        }
         let level = manager
             .request_defaults(lease.model_id())
             .thinking

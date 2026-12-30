@@ -533,6 +533,29 @@ pub fn fill_sampling(
     Some((serde_json::to_vec(&value).ok()?, set.clone()))
 }
 
+/// Runs a request at `level`, dropping whatever it says about thinking itself. `None` when the
+/// loaded template cannot take the level.
+pub fn force_effort(
+    body: &[u8],
+    facts: &EngineFacts,
+    level: &str,
+    responses: bool,
+) -> Option<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    remove_effort(&mut value);
+    let fields = value.as_object_mut()?;
+    for budget in THINKING_BUDGETS {
+        fields.remove(&budget[1..]);
+    }
+    if let Some(kwargs) = fields
+        .get_mut("chat_template_kwargs")
+        .and_then(Value::as_object_mut)
+    {
+        kwargs.remove("enable_thinking");
+    }
+    fill_effort(&serde_json::to_vec(&value).ok()?, facts, level, responses)
+}
+
 /// Adds the model's default thinking level to a request that says nothing about thinking.
 /// `None` leaves the request alone, also when the loaded template cannot take the level.
 pub fn fill_effort(

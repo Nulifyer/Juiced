@@ -731,8 +731,60 @@ async fn a_saved_thinking_level_applies_when_a_request_names_none_and_needs_no_r
     }
     let (_, cleared) = save(&path_for("/v1"), json!({"thinking": null})).await;
     assert_eq!(cleared["request_defaults"], json!({"thinking": null}));
-    let body = sent("/v1/chat/completions", chat).await;
+    let body = sent("/v1/chat/completions", chat.clone()).await;
     assert!(body.get("reasoning_effort").is_none());
+
+    let revision = server.get("juiced/aliases").await["revision"].clone();
+    let alias = json!({"alias": "quick", "target": "fixture.one", "thinking": "Low", "expected_revision": revision});
+    let (status, view) = save("/v1/juiced/aliases", alias).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["aliases"][0]["thinking"], "low");
+    let quick = |fields: Value| {
+        let mut body = chat.clone();
+        body["model"] = json!("quick");
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        body
+    };
+    for fields in [
+        json!({}),
+        json!({"reasoning_effort": "high"}),
+        json!({"enable_thinking": false}),
+        json!({"thinking_budget_tokens": 4096}),
+    ] {
+        let body = sent("/v1/chat/completions", quick(fields.clone())).await;
+        assert_eq!(body["reasoning_effort"], "low", "{fields}");
+        assert!(body.get("thinking_budget_tokens").is_none());
+    }
+    let body = sent(
+        "/v1/responses",
+        json!({"model":"quick","input":"hi","reasoning":{"effort":"high"}}),
+    )
+    .await;
+    assert_eq!(body["reasoning"]["effort"], "low");
+    let body = sent(
+        "/api/chat",
+        json!({"model":"quick","messages":talk,"think":"high","stream":false}),
+    )
+    .await;
+    assert_eq!(body["reasoning_effort"], "low");
+    let mut high = chat;
+    high["reasoning_effort"] = json!("high");
+    let body = sent("/v1/chat/completions", high).await;
+    assert_eq!(body["reasoning_effort"], "high");
+    let (_, kept) = save(
+        "/v1/juiced/aliases",
+        json!({"alias": "quick", "target": "fixture.one", "expected_revision": view["revision"]}),
+    )
+    .await;
+    assert_eq!(kept["aliases"][0]["thinking"], "low");
+    let (_, removed) = save(
+        "/v1/juiced/aliases",
+        json!({"alias": "quick", "target": null, "expected_revision": kept["revision"]}),
+    )
+    .await;
+    assert_eq!(removed["aliases"], json!([]));
 }
 
 #[tokio::test]

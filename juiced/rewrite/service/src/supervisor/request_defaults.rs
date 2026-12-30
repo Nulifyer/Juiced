@@ -28,7 +28,7 @@ pub struct RequestDefaultsChange {
     pub voices: Option<BTreeMap<String, Option<String>>>,
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
@@ -75,8 +75,17 @@ fn reads_language(spec: &ModelSpec) -> bool {
         )
 }
 
-fn reads_thinking(spec: &ModelSpec) -> bool {
+pub(super) fn reads_thinking(spec: &ModelSpec) -> bool {
     spec.operations.contains(&Operation::Chat) && spec.execution_profile.adapter.llama_server()
+}
+
+pub(super) fn checked_thinking(level: &str) -> Result<String, ApiError> {
+    RequestDefaults::thinking_level(level).ok_or_else(|| {
+        invalid(
+            "invalid_thinking_default",
+            "thinking must be none or a level name such as low, medium or high.",
+        )
+    })
 }
 
 fn speaks(spec: &ModelSpec) -> bool {
@@ -188,17 +197,7 @@ fn apply(
                 "A default thinking level applies only to chat models on llama.cpp.",
             ));
         }
-        defaults.thinking = thinking
-            .as_deref()
-            .map(|level| {
-                RequestDefaults::thinking_level(level).ok_or_else(|| {
-                    invalid(
-                        "invalid_thinking_default",
-                        "thinking must be none or a level name such as low, medium or high.",
-                    )
-                })
-            })
-            .transpose()?;
+        defaults.thinking = thinking.as_deref().map(checked_thinking).transpose()?;
     }
     if let Some(language) = &change.language {
         if language.is_some() && !reads_language(spec) {

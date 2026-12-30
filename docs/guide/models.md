@@ -427,6 +427,21 @@ Face. For other models, download the new files from Discover.
 When Juiced knows a model's repository, the model's details link to its model
 card and README on Hugging Face.
 
+## Give a model a second name
+
+An alias is a name of your choice that points to a model. Apps keep using the
+alias while you change the model behind it.
+
+1. Open **Models**, then **Aliases**.
+2. Enter a name and choose the model.
+3. If the model has thinking levels, choose one to hold the alias to it. For
+   example, **Always Low** makes every request through this alias think little,
+   even when the app asks for more. **Never thinks** turns thinking off.
+4. Select **Add alias**, then use the name as the model in your app.
+
+Two aliases can share one model, such as a quick one for a voice assistant and one
+without a level for coding. The model loads once.
+
 ## Remove a model
 
 1. Open the model and open the **Manage** tab. It lists the model's files and

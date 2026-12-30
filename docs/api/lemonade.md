@@ -45,7 +45,7 @@ operator key. Request and response bodies follow the v0.9.2 shapes. Errors use
 | `POST /install`, `POST /uninstall` | Installs or removes an engine build by `recipe` and `backend`; `stream: true` sends progress. | Uninstall refuses with 409 while a registered model uses the build. Cloud providers return 501. |
 | `POST /install/dry-run` | Resolves the release file the install would fetch. `arch` stands in for GPU detection. | |
 | `GET /system-info` | Adds the native `recipes` block, `Processor` and `Physical Memory` to Juiced's hardware report. Under a cgroup v2 memory limit, `devices.memory` adds `limit_bytes` (the tightest `memory.max` up to the root), `limit_available_bytes` (with droppable page cache counted as free) and `limit_source`; they are `null` without a limit. | No `model_storage`, native `devices` map or `unavailable_recipes`. |
-| `GET/POST /internal/aliases`, `DELETE /internal/aliases/{alias}` | Reads and changes model aliases. | The target must be a registered model. |
+| `GET/POST /internal/aliases`, `DELETE /internal/aliases/{alias}` | Reads and changes model aliases. An alias can hold its requests to a thinking level; see [Juiced aliases](juiced.md#set-an-alias). | The target must be a registered model. |
 | `POST /internal/pin` | `pinned: true` sets Hot; `false` sets On demand. | |
 | `POST /internal/shutdown` | Stops the service gracefully. | |
 

@@ -171,6 +171,31 @@ are kept per engine package and model, and stop applying once the model's files,
 arguments, tuning or companions change. Installing a build of the same engine and
 backend clears them, and so does a successful `load_anyway`.
 
+## Set an alias
+
+An alias is a second name for a model. `GET /v1/juiced/aliases` lists them with a
+`revision`. `POST /v1/juiced/aliases` creates, changes or removes one. Both need
+operator authority.
+
+| Key | Values |
+| --- | --- |
+| `alias` | The name clients send as `model` |
+| `target` | A registered model, or `null` to remove the alias |
+| `thinking` | A thinking level such as `low`, or `none` for off. Leave it out to keep the saved level; `null` clears it |
+| `expected_revision` | The `revision` you last read. A stale one returns 409 |
+
+```bash
+curl --fail-with-body http://localhost:8080/v1/juiced/aliases \
+  -H 'Content-Type: application/json' \
+  -d '{"alias":"quick","target":"your-model-id","thinking":"low","expected_revision":0}'
+```
+
+An alias's level replaces any level, thinking switch or thinking budget in the
+request. Requests that use the model's own name aren't affected. The level needs a
+chat model on llama.cpp or ik_llama.cpp with thinking levels; another target returns
+400 `thinking_default_unsupported`. Pointing the alias at a model that can't use the
+level clears it.
+
 ## Read operational inventories
 
 | Endpoint | Contents |
