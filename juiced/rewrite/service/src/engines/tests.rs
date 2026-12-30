@@ -419,6 +419,22 @@ fn names(root: &Path) -> Vec<String> {
 }
 
 #[test]
+fn a_bundled_python_keeps_the_name_launcher_scripts_call() {
+    let mut builder = TarBuilder::default();
+    builder
+        .symlink("bin/python", "python3.14")
+        .symlink("bin/python3", "python3.14")
+        .file("bin/python3.14", 0o755, b"python")
+        .file("bin/thenoise", 0o755, b"exec python3");
+    let (directory, result) = unpack(&builder, &LIMITS);
+    result.unwrap();
+    assert_eq!(
+        names(&directory.path().join("tree")),
+        ["bin/python3", "bin/thenoise"]
+    );
+}
+
+#[test]
 fn release_layout_extracts_regular_files_and_keeps_one_soname_per_library_chain() {
     let mut builder = TarBuilder::default();
     builder

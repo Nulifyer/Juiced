@@ -4200,6 +4200,51 @@ async fn add_intent_is_journaled_with_its_pull_and_holds_it_until_settled() {
 }
 
 #[tokio::test]
+async fn a_restart_does_not_download_deleted_files_again() {
+    for outcome in [
+        FollowUpOutcome::done("tiny"),
+        FollowUpOutcome::failed("artifact_limit", "Too large."),
+    ] {
+        let fixture = fixture().await;
+        let directory = tempfile::tempdir().unwrap();
+        let store = store(&directory, SourcePolicy::AllowLoopbackHttp);
+        let lease = DirectoryLease::acquire(directory.path().join("state")).unwrap();
+        let scope = crate::storage::LiveRoots::single(lease.clone()).unwrap();
+        let journal = crate::acquisitions::Journal::open(lease, scope);
+        let library = library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+        library.attach_journal(journal.clone());
+        let mut request = tiny_pull();
+        request.expected_generation = store.generation();
+        request.then = Some(AddWhenDone {
+            id: None,
+            policy: crate::config::Policy::Disabled,
+            engine: None,
+        });
+        let started = library.pull(store.clone(), request).await.unwrap();
+        let id = started["pull"].as_str().unwrap().to_owned();
+        wait_for_pull(&library, &id).await;
+        let section = crate::acquisitions::Section::Pulls;
+        let mut saved = journal.entries(section).remove(0).1;
+        assert!(library.claim_follow_up(&id));
+        library.settle_follow_up(&id, outcome.clone());
+        saved["follow_up"]["outcome"] = serde_json::to_value(&outcome).unwrap();
+        drop(library);
+        journal.put(section, &id, saved);
+
+        let empty = tempfile::tempdir().unwrap();
+        let emptied = self::store(&empty, SourcePolicy::AllowLoopbackHttp);
+        let restarted = self::library(&fixture, SourcePolicy::AllowLoopbackHttp, None);
+        restarted.attach_journal(journal.clone());
+        restarted.recover(emptied).await;
+        assert_eq!(
+            restarted.pull_view(&id).unwrap_err().code,
+            "library_pull_not_found"
+        );
+        assert!(journal.entries(section).is_empty());
+    }
+}
+
+#[tokio::test]
 async fn a_finished_pull_leaves_the_list_once_its_model_exists_and_a_failed_one_can_retry() {
     let fixture = fixture().await;
     let directory = tempfile::tempdir().unwrap();

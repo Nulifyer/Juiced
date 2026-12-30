@@ -1750,6 +1750,7 @@ impl Library {
                 continue;
             }
             record.released = true;
+            self.forget_saved(&record.id);
         }
     }
 

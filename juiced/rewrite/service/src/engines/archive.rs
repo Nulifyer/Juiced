@@ -324,7 +324,8 @@ impl<'a> Writer<'a> {
 
     /// The loader resolves libraries by SONAME (`libfoo.so.N`), so each aliased file is
     /// stored once under its shortest versioned name; development and full-version
-    /// aliases are dropped instead of being duplicated.
+    /// aliases are dropped instead of being duplicated. A bundled Python keeps the
+    /// `python3` name that launcher scripts call.
     fn materialize_aliases(&mut self) -> Result<(), ArchiveError> {
         let links: BTreeMap<_, _> = self.links.iter().cloned().collect();
         let mut groups: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
@@ -366,7 +367,13 @@ impl<'a> Writer<'a> {
                     soname_rank(name).map(|rank| (rank, name.as_os_str().len(), name))
                 })
                 .min()
-                .map_or(&file, |(_, _, name)| name)
+                .map(|(_, _, name)| name)
+                .or_else(|| {
+                    local
+                        .iter()
+                        .find(|name| name.file_name().is_some_and(|name| name == "python3"))
+                })
+                .unwrap_or(&file)
                 .clone();
             let renamed = keep != file;
             if renamed {

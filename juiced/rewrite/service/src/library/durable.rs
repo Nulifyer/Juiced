@@ -1,5 +1,6 @@
 use super::{
-    Library, Part, PartStatus, PlannedSet, PullRecord, SetState, existing_status, observe,
+    FollowUpState as OutcomeState, Library, Part, PartStatus, PlannedSet, PullRecord, SetState,
+    existing_status, observe,
 };
 use crate::{
     acquisitions::{Journal, Section},
@@ -137,6 +138,25 @@ fn saved(record: &PullRecord) -> SavedPull {
     }
 }
 
+/// A download that finished before the restart and whose model exists, or whose files are gone
+/// since. Restoring it would fetch files the operator deleted.
+fn spent(saved: &SavedPull, store: &ArtifactStore) -> bool {
+    let Some(follow_up) = &saved.follow_up else {
+        return false;
+    };
+    match follow_up.outcome.state {
+        OutcomeState::Pending => false,
+        OutcomeState::Done => true,
+        OutcomeState::Failed => {
+            let digests: BTreeSet<String> =
+                saved.parts.iter().map(|part| part.sha256.clone()).collect();
+            store
+                .presence(&digests)
+                .is_ok_and(|presence| presence.artifacts.len() < digests.len())
+        }
+    }
+}
+
 fn restored(saved: SavedPull, store: &ArtifactStore) -> PullRecord {
     let digests: BTreeSet<String> = saved.parts.iter().map(|part| part.sha256.clone()).collect();
     let presence = store.presence(&digests).ok();
@@ -203,6 +223,10 @@ impl Library {
     }
 
     pub(super) fn persist(&self, record: &PullRecord) {
+        if record.settled() {
+            self.forget_saved(&record.id);
+            return;
+        }
         if let Some(journal) = self.journal.get()
             && let Ok(value) = serde_json::to_value(saved(record))
         {
@@ -229,7 +253,9 @@ impl Library {
                 entries
                     .into_iter()
                     .filter_map(|(id, value)| {
-                        let saved = serde_json::from_value::<SavedPull>(value).ok();
+                        let saved = serde_json::from_value::<SavedPull>(value)
+                            .ok()
+                            .filter(|saved| !spent(saved, &store));
                         if saved.is_none() {
                             journal.remove(Section::Pulls, &id);
                         }
