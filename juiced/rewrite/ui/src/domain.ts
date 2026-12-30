@@ -45,11 +45,14 @@ export type Model = {
   loading_started_unix_ms?: number;
   /** How long the last successful load on this engine took. */
   last_load_ms?: number;
+  /** What the running engine holds now; `total_bytes` is null when a part is unknown. */
+  measured_memory?: MeasuredMemory;
   /** Present while a load the operator forced past a prediction runs. */
   forced_load?: ForcedLoad;
   /** This model's engine build refused its architecture before, with what to do about it. */
   engine_support?: EngineSupport;
 };
+export type MeasuredMemory = { total_bytes: number | null; process_bytes: number; gpu_bytes: number | null; gpu_shared_bytes: number; npu_bytes: number };
 export type ForcedLoad = { reasons: string[]; reservation_bytes: number; free_bytes: number; forced_at_unix_ms: number };
 export type EngineSupport = {
   engine: string; display: string; backend: string | null; package: string; version: string | null; architecture: string | null;
@@ -81,6 +84,20 @@ export function bytes(value: number | null): string {
   if (value < 1000 * 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MiB`;
   if (value < 1000 * 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GiB`;
   return `${(value / 1024 ** 4).toFixed(1)} TiB`;
+}
+
+/** Where a running model's memory sits, largest part first. */
+export function memoryParts(memory: MeasuredMemory): string {
+  const parts: [string, number | null][] = [["GPU", memory.gpu_bytes], ["shared with the GPU", memory.gpu_shared_bytes], ["engine process", memory.process_bytes], ["NPU", memory.npu_bytes]];
+  const shown = parts.filter((part): part is [string, number] => (part[1] ?? 0) >= 1024 ** 2 * 100).sort((left, right) => right[1] - left[1]).map(([name, size]) => `${bytes(size)} ${name}`);
+  return [...shown, ...(memory.gpu_bytes === null ? ["GPU memory unknown"] : [])].join(", ");
+}
+
+/** A running model that holds clearly more than Juiced set aside for it. */
+export function overReserved(model: Model): boolean {
+  const used = model.measured_memory?.total_bytes ?? 0;
+  const reserved = model.resident_bytes ?? 0;
+  return reserved > 0 && used > reserved * 1.1 && used - reserved > 512 * 1024 ** 2;
 }
 
 /** Two sizes in one unit read as one figure: "59.4 / 80.0 GiB". */

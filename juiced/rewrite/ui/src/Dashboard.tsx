@@ -97,7 +97,7 @@ export function Dashboard({ client, snapshot, stats, onOpenModel, onOpenRequests
         {running.length === 0 ? <Empty title="Nothing loaded">On demand models load on their first request.</Empty> : <ul className="row-list">
           {running.map((model) => <li key={model.id}><button className="row-button" onClick={() => onOpenModel(model.id)}>
             <span className={`status-dot ${workerTone(model)}`} />
-            <span className="row-main"><strong>{model.id}</strong><span className="muted">{[model.loaded && model.state === "ready" ? "" : workerState(model), policyNames[model.policy], model.resident_bytes ? memorySize(model.resident_bytes) : "", usage(model, now)].filter(Boolean).join(" · ")}</span></span>
+            <span className="row-main"><strong>{model.id}</strong><span className="muted">{[model.loaded && model.state === "ready" ? "" : workerState(model), policyNames[model.policy], model.loaded && model.measured_memory?.total_bytes ? `${memorySize(model.measured_memory.total_bytes)} in use` : model.resident_bytes ? memorySize(model.resident_bytes) : "", usage(model, now)].filter(Boolean).join(" · ")}</span></span>
             {model.active_requests > 0 && <span className="row-meta"><span>{model.active_requests}/{model.max_inflight} busy</span></span>}
           </button></li>)}
         </ul>}

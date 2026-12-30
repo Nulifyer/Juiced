@@ -274,7 +274,7 @@ async fn native_read_contracts_keep_observation_and_intent_distinct() {
         state["resources"]["reservation_source"],
         "operator-declared"
     );
-    assert_eq!(state["resources"]["measured_memory_bytes"], Value::Null);
+    assert_eq!(state["resources"]["measured_memory_bytes"], 0);
     let models = server.get("models").await;
     assert_eq!(models["object"], "list");
     assert_eq!(models["data"].as_array().unwrap().len(), 2);

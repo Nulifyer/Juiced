@@ -70,6 +70,7 @@ number. Fields not listed here are operator details and may change.
 | `labels` | Native labels derived from the same evidence: `chat`, `embeddings`, `transcription`, `tts`, `image`, `vision`, `reasoning`, `tool-calling` |
 | `capability_contract` | The native contract entry, including `limits.per_request_context_tokens` and `features` (`tools`, `vision`, `reasoning`: `"declared"`, `false` or `null` for unknown) |
 | `resident_bytes` | Memory reserved against the model budget while loaded. An unloaded model shows the reservation its next load takes; it is not the size on disk |
+| `measured_memory` | In the catalog, while the model's engine runs: the memory it holds now, at most a few seconds old. `process_bytes` is ordinary memory, `gpu_bytes` the GPU's own memory, `gpu_shared_bytes` system memory the GPU uses and `npu_bytes` NPU buffers. `total_bytes` adds all but the NPU's. `gpu_bytes` and `total_bytes` are `null` when the driver doesn't say, as for NVIDIA GPUs inside a container |
 | `loading_started_unix_ms` | While `state` is `loading`, when the engine process was started; absent otherwise |
 | `last_load_ms` | How long the last successful load of this model on its current engine took, in milliseconds. Kept in memory until the service restarts; absent before the first load |
 | `forced_load` | While a load forced past a prediction runs: `reasons` (`memory_estimate`, `engine_support`), `reservation_bytes`, `free_bytes` (budget left when it was forced) and `forced_at_unix_ms`; `null` otherwise |
@@ -210,7 +211,7 @@ level clears it.
 | `GET /v1/juiced/requests` | Bounded request metadata for diagnostics; `?limit=N` (1 to 1000, default 128) |
 | `GET`/`POST /v1/juiced/requests/capture` | Opt-in body capture state; `POST {"enabled":true}` turns it on (operator) |
 | `GET /v1/juiced/requests/{id}/capture` | The captured request and response bodies of one request (operator) |
-| `GET /v1/juiced/state` | Version, resources, residency, v0.9.2 adoption and `release`: `check` (the release check is on), `current`, `latest` (the newest published tag or `null`), `url`, `checked_at_ms` and `newer`. With the check off, `latest` is `null` |
+| `GET /v1/juiced/state` | Version, resources (`measured_memory_bytes` is what the running engines hold together, `null` when one is unknown), residency, v0.9.2 adoption and `release`: `check` (the release check is on), `current`, `latest` (the newest published tag or `null`), `url`, `checked_at_ms` and `newer`. With the check off, `latest` is `null` |
 | `POST /v1/juiced/release` | `{"enabled": false}` turns the daily GitHub release check off and saves `release_check` in `config.json`; `true` turns it on. Returns `{"release": ...}` |
 | `GET /v1/system-stats` | CPU, memory, GPU and NPU use. A GPU's `gpu_percent` is `null` with `utilization_source: "amdgpu-sysfs-unverified"` while an AMD GPU has reported only 100% busy since the service started, because some integrated GPUs report 100% while idle. When ROCm processes are using such a GPU, `gpu_percent` is instead the share of compute units they occupy, with `utilization_source: "amdkfd-compute-units"` |
 | `GET /v1/health` | Liveness plus `version`, `model_loaded`, `all_models_loaded` (one entry per running worker with `model_name`, `type`, `recipe`, `status`, `pid`, `context_length`), `max_models` and `pinned_models` per model type |

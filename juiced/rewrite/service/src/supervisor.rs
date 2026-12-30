@@ -1529,6 +1529,9 @@ pub struct ModelView {
     pub loading_started_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_load_ms: Option<u64>,
+    /// What the running engine holds now; absent while the model is unloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_memory: Option<crate::memory_use::MemoryUse>,
     /// Present while a load the operator forced past a prediction is running.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forced_load: Option<ForcedLoad>,
@@ -2051,6 +2054,7 @@ pub struct Manager {
     metrics: crate::metrics::Counters,
     cors: crate::cors::Policy,
     system_stats: crate::system_stats::Sampler,
+    memory_use: crate::memory_use::Meter,
     library: Arc<crate::library::Library>,
     next_request: AtomicU64,
     shutting_down: std::sync::atomic::AtomicBool,
@@ -2604,6 +2608,7 @@ impl Manager {
             metrics: crate::metrics::Counters::default(),
             cors,
             system_stats: crate::system_stats::Sampler::default(),
+            memory_use: crate::memory_use::Meter::default(),
             library,
             shutting_down: std::sync::atomic::AtomicBool::new(false),
             paused: std::sync::atomic::AtomicBool::new(false),
@@ -3491,6 +3496,7 @@ impl Manager {
             residency: None,
             loading_started_unix_ms: None,
             last_load_ms: None,
+            measured_memory: None,
             forced_load: state.running.as_ref().and_then(|run| run.forced.clone()),
             engine_support: None,
             // Protected request profiles accept only text parts, so images would be refused.
@@ -3669,6 +3675,35 @@ impl Manager {
             result.push(view);
         }
         result
+    }
+
+    /// The catalog with what each running engine holds in memory.
+    pub async fn measured_catalog(&self) -> Vec<ModelView> {
+        let mut result = self.catalog().await;
+        self.measure_memory(result.iter_mut().collect()).await;
+        result
+    }
+
+    pub(crate) async fn measure_memory(&self, views: Vec<&mut ModelView>) {
+        let leaders = views.iter().filter_map(|view| view.pid).collect();
+        let measured = self.memory_use.read(leaders).await;
+        for view in views {
+            view.measured_memory = view.pid.and_then(|pid| measured.get(&pid).copied());
+        }
+    }
+
+    /// Resources with the memory all running engines hold together; null when one is unknown.
+    pub async fn measured_resources(&self) -> serde_json::Value {
+        let measured: Option<u64> = self
+            .measured_catalog()
+            .await
+            .iter()
+            .filter(|model| model.pid.is_some())
+            .map(|model| model.measured_memory.and_then(|memory| memory.total_bytes))
+            .sum();
+        let mut resources = self.resources();
+        resources["measured_memory_bytes"] = measured.into();
+        resources
     }
 
     pub fn resources(&self) -> serde_json::Value {

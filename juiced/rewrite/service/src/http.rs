@@ -1527,7 +1527,7 @@ async fn model_detail(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let target = state.manager.alias_target(&id);
-    let catalog = state.manager.catalog().await;
+    let catalog = state.manager.measured_catalog().await;
     let lookup = target
         .as_deref()
         .or_else(|| crate::native_api::namespaced(&id, &catalog))
@@ -1690,8 +1690,9 @@ async fn capabilities(State(state): State<AppState>, headers: HeaderMap) -> Resp
 }
 
 async fn service_state(State(state): State<AppState>) -> Json<Value> {
+    let resources = state.manager.measured_resources().await;
     Json(
-        json!({"schema_version": 1, "version": crate::VERSION, "implementation": "rust-experiment", "resources": state.manager.resources(), "residency": state.manager.residency_settings(), "native_adoption": state.manager.native_adoption_status(), "release": state.manager.release_notice()}),
+        json!({"schema_version": 1, "version": crate::VERSION, "implementation": "rust-experiment", "resources": resources, "residency": state.manager.residency_settings(), "native_adoption": state.manager.native_adoption_status(), "release": state.manager.release_notice()}),
     )
 }
 

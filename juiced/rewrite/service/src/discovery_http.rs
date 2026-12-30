@@ -107,7 +107,10 @@ pub async fn health(manager: &Arc<Manager>) -> Value {
 }
 
 pub async fn catalog(manager: &Arc<Manager>, headers: &HeaderMap) -> Response {
-    let models = manager.discovered(true).await;
+    let mut models = manager.discovered(true).await;
+    manager
+        .measure_memory(models.iter_mut().map(|model| &mut model.view).collect())
+        .await;
     let revision = catalog_revision(&models, &aliases(manager, &models));
     let data: Vec<Value> = models.iter().map(Discovered::entry).collect();
     conditional(

@@ -40,6 +40,7 @@ pub mod library;
 mod llama_routes;
 pub mod logs;
 pub mod media;
+pub mod memory_use;
 pub mod metrics;
 pub mod mistralrs;
 pub mod model_discovery;
