@@ -106,6 +106,38 @@ async fn endpoint_inventory_matches_exercised_http_contracts() {
 }
 
 #[tokio::test]
+async fn video_routes_need_a_key_on_every_prefix() {
+    let server = Server::new(true).await;
+    for prefix in PREFIXES {
+        for (method, path, _) in ACTION_ROUTES
+            .iter()
+            .filter(|(_, path, _)| path.starts_with("/videos"))
+        {
+            let path = format!("{prefix}{}", path.replace("{id}", "video_missing"));
+            for (token, expected) in [
+                (None, StatusCode::UNAUTHORIZED),
+                (Some("invalid-key"), StatusCode::UNAUTHORIZED),
+                (
+                    Some(CLIENT_KEY),
+                    match (*method, path.ends_with("/videos")) {
+                        ("GET", true) => StatusCode::OK,
+                        ("POST", true) => StatusCode::BAD_REQUEST,
+                        _ => StatusCode::NOT_FOUND,
+                    },
+                ),
+            ] {
+                let body = (*method == "POST").then(|| json!({}));
+                let response = server
+                    .request(method.parse().unwrap(), &path, body, token)
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), expected, "{method} {path} {token:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn all_prefixes_enforce_read_inference_and_operator_authority() {
     let server = Server::new(true).await;
     for prefix in PREFIXES {

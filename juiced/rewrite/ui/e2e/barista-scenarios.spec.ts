@@ -42,6 +42,9 @@ function barista(request: APIRequestContext) {
   };
 }
 
+/** The catalog without the memory reading, which moves by itself. */
+const settled = async (service: ReturnType<typeof api>) => (await service.catalog()).map((model) => ({ ...model, measured_memory: null }));
+
 test.describe("Barista jobs", () => {
   test.beforeEach(({}, info) => { test.skip(info.project.name !== "desktop", "The scripts call the service directly; one viewport is enough."); });
   test.setTimeout(120000);
@@ -174,7 +177,7 @@ test.describe("Barista jobs", () => {
   test("5. free disk space only through previews and reference checks", async ({ request }) => {
     const b = barista(request);
     await b.start();
-    const before = await b.service.catalog();
+    const before = await settled(b.service);
     const procedure = await b.ok("juiced_help", { topic: "free-disk" });
     expect(procedure.data.procedure).toContain("expected_revision");
     const free = await b.ok("juiced_storage", { summary: true });
@@ -211,7 +214,7 @@ test.describe("Barista jobs", () => {
     expect(after.data.items.items.map((item: any) => item.id)).not.toContain(file.id);
     for (const pull of (await b.service.json<{ data: any[] }>("/v1/juiced/library/pulls")).data) await request.post(`/v1/juiced/library/pulls/${pull.pull}`, { data: { action: "dismiss" } });
     await b.service.removeArtifact(tiny);
-    expect(await b.service.catalog()).toEqual(before);
+    expect(await settled(b.service)).toEqual(before);
   });
 
   test("6. connect SillyTavern without the model seeing a secret", async ({ request }) => {

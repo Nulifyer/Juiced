@@ -178,12 +178,18 @@ pub const MEDIA_INFERENCE_ROUTES: [&str; 5] = [
 ];
 pub const WEBSOCKET_INFERENCE_ROUTES: [&str; 1] = ["/realtime"];
 /// Quad-prefixed POST actions that take no body, with their authority.
-pub const ACTION_ROUTES: [(&str, &str, &str); 5] = [
+pub const ACTION_ROUTES: [(&str, &str, &str); 11] = [
     ("POST", "/models/check-updates", "operator"),
     ("POST", "/models/{model}/adapter", "operator"),
     ("DELETE", "/models/{model}/adapter", "operator"),
     ("POST", "/models/{model}/drafter", "operator"),
     ("DELETE", "/models/{model}/drafter", "operator"),
+    ("GET", "/videos", "inference"),
+    ("POST", "/videos", "inference"),
+    ("GET", "/videos/{id}", "inference"),
+    ("DELETE", "/videos/{id}", "inference"),
+    ("GET", "/videos/{id}/content", "inference"),
+    ("POST", "/videos/{id}/cancel", "inference"),
 ];
 pub const LLAMA_ROUTES: [(&str, &str, &str); 10] = [
     ("POST", "/classify", "inference"),
