@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.18.0 is the latest release: Ollama generate chats through the template, earlier thinking returns to the model, Anthropic streams ping and count input tokens, Strata and mistral.rs take downloads with a projector, and deleted models stay deleted after a restart. mage runs it. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.18.1 is the latest release: Ollama generate chats through the template, earlier thinking returns to the model, Anthropic streams ping and count input tokens, Strata and mistral.rs take downloads with a projector, and deleted models stay deleted after a restart. mage runs it. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active

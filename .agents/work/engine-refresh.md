@@ -25,7 +25,7 @@ Phase: every engine installs from its release or our mirror; hardware checks rem
 Plan: KTransformers only if wanted.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: install TheNoise on mage from the next release and make one image; then close this ledger or keep it for KTransformers, as the user prefers.
+Next action: the user says whether KTransformers is wanted; if not, close this ledger.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -50,7 +50,7 @@ Next action: install TheNoise on mage from the next release and make one image; 
 | ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
 | Strata refused every download that carried a vision projector, so the documented path failed; mistral.rs had the same fault | kdesk, 2026-12-30, Unsloth Q2_K_XL through Juiced | fixed in v0.18.0 |
 | Strata 0.1.97 works on an RTX 5080: load 48 s, about 200 tokens/s, 19,505-token prompt in 33 s and 2.5 s when repeated, tools, streaming, cancel and unload | same run | verified; upstream v0.2.46 keeps this CUDA engine |
-| TheNoise never worked: its file list passed three size limits, and the unpacker dropped the `python3` link its launcher calls | mage, 2026-12-30: install 101 s on v0.17.0; with the link restored by hand, the first image took 25 s and the next 8 s | limits fixed in v0.17.0, link in v0.18.0 |
+| TheNoise never worked: three size limits, a dropped `python3` link, an identity check that expected the launcher script, and a JSON reply it no longer sends | mage, 2026-12-30: a trial container built from the fix made a 512x512 image in 33 s, then 4 s | fixed in v0.18.1 |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
 
 ## Changes
