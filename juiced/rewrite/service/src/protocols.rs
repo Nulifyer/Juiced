@@ -260,6 +260,7 @@ pub fn anthropic_request(input: Value, count_tokens: bool) -> Result<ProtocolReq
         }
         let blocks = array(message, "content")?;
         let mut parts = Vec::new();
+        let mut reasoning = String::new();
         let mut tool_calls = Vec::new();
         let mut results = Vec::new();
         for block in blocks {
@@ -311,8 +312,24 @@ pub fn anthropic_request(input: Value, count_tokens: bool) -> Result<ProtocolReq
                     };
                     results.push(json!({"role":"tool","tool_call_id":text(block,"tool_use_id")?,"content":content}));
                 }
-                "thinking" | "redacted_thinking" => {
-                    warn(&mut warnings, "Ignored prior thinking blocks");
+                "thinking" => {
+                    ignore_extra(block, &["type", "thinking", "signature"], &mut warnings)?;
+                    if role != "assistant" {
+                        warn(
+                            &mut warnings,
+                            "Ignored thinking block outside assistant role",
+                        );
+                        continue;
+                    }
+                    reasoning.push_str(match block.get("thinking") {
+                        None | Some(Value::Null) => "",
+                        thinking => thinking
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| invalid("thinking must be text."))?,
+                    });
+                }
+                "redacted_thinking" => {
+                    warn(&mut warnings, "Ignored redacted thinking blocks");
                 }
                 kind => warn(
                     &mut warnings,
@@ -336,6 +353,9 @@ pub fn anthropic_request(input: Value, count_tokens: bool) -> Result<ProtocolReq
             let mut converted = json!({"role":role,"content":content});
             if !tool_calls.is_empty() {
                 converted["tool_calls"] = Value::Array(tool_calls);
+            }
+            if !reasoning.is_empty() {
+                converted["reasoning_content"] = json!(reasoning);
             }
             messages.push(converted);
         }
@@ -544,7 +564,7 @@ pub fn anthropic_response(input: &Value) -> Result<Value, CodecError> {
             .as_str()
             .ok_or_else(|| upstream("Worker reasoning must be text."))?;
         if !reasoning.is_empty() {
-            blocks.push(json!({"type":"thinking","thinking":reasoning}));
+            blocks.push(json!({"type":"thinking","thinking":reasoning,"signature":""}));
         }
     }
     if let Some(content) = message.get("content").filter(|value| !value.is_null()) {
@@ -636,6 +656,64 @@ fn ollama_option(key: &str) -> bool {
     OLLAMA_SAMPLERS.contains(&key) || OLLAMA_LIMITS.contains(&key)
 }
 
+fn ollama_content(text: &str, images: Option<&Value>) -> Result<Value, CodecError> {
+    let images = match images {
+        None | Some(Value::Null) => return Ok(json!(text)),
+        Some(images) => images
+            .as_array()
+            .ok_or_else(|| invalid("images must be an array of base64 strings."))?,
+    };
+    if images.is_empty() {
+        return Ok(json!(text));
+    }
+    let mut parts = vec![json!({"type":"text","text":text})];
+    for image in images {
+        let image = image
+            .as_str()
+            .filter(|image| !image.is_empty())
+            .ok_or_else(|| invalid("Images must be nonempty base64 strings."))?;
+        parts.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{image}")}}));
+    }
+    Ok(Value::Array(parts))
+}
+
+fn ollama_think(input: &Value, output: &mut Value, warnings: &mut Vec<String>) {
+    match input.get("think") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(enabled)) => output["enable_thinking"] = json!(enabled),
+        Some(Value::String(level))
+            if crate::model_discovery::EFFORT_SCALE
+                .contains(&level.to_ascii_lowercase().as_str()) =>
+        {
+            output["enable_thinking"] = json!(true);
+            output["reasoning_effort"] = json!(level);
+        }
+        Some(_) => warn(warnings, "Ignored unsupported think value"),
+    }
+}
+
+/// `/api/generate` answers from a chat completion, or from a text completion when `raw`.
+fn generated(
+    choice: &Value,
+    field: &str,
+    unavailable: &'static str,
+) -> Result<(String, Option<String>), CodecError> {
+    if let Some(text) = choice.get("text") {
+        let text = text.as_str().ok_or_else(|| upstream(unavailable))?;
+        return Ok((text.to_owned(), None));
+    }
+    let message = choice.get(field).ok_or_else(|| upstream(unavailable))?;
+    let part = |key: &str| match message.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone()).filter(|text| !text.is_empty())),
+        Some(_) => Err(upstream(unavailable)),
+    };
+    Ok((
+        part("content")?.unwrap_or_default(),
+        part("reasoning_content")?,
+    ))
+}
+
 pub fn ollama_request(
     input: Value,
     operation: OllamaOperation,
@@ -645,7 +723,9 @@ pub fn ollama_request(
         OllamaOperation::Chat => &[
             "model", "messages", "stream", "options", "format", "think", "tools",
         ],
-        OllamaOperation::Generate => &["model", "prompt", "stream", "options", "format", "raw"],
+        OllamaOperation::Generate => &[
+            "model", "prompt", "system", "images", "stream", "options", "format", "think", "raw",
+        ],
         OllamaOperation::Embed => &["model", "input", "options"],
         OllamaOperation::LegacyEmbed => &["model", "prompt", "input", "options"],
     };
@@ -696,23 +776,17 @@ pub fn ollama_request(
                         .and_then(Value::as_str)
                         .ok_or_else(|| invalid("Message content must be text."))?,
                 };
-                let mut converted = json!({"role":role,"content":content});
-                if let Some(images) = message
-                    .get("images")
-                    .filter(|images| !images.is_null())
-                    .map(|images| {
-                        images
-                            .as_array()
-                            .ok_or_else(|| invalid("images must be an array of base64 strings."))
-                    })
-                    .transpose()?
-                    .filter(|images| !images.is_empty())
+                let mut converted =
+                    json!({"role":role,"content":ollama_content(content, message.get("images"))?});
+                if role == "assistant"
+                    && let Some(thinking) = message.get("thinking").filter(|value| !value.is_null())
                 {
-                    let mut parts = vec![json!({"type":"text","text":content})];
-                    for image in images {
-                        parts.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}", image.as_str().filter(|s| !s.is_empty()).ok_or_else(|| invalid("Images must be nonempty base64 strings."))?)}}));
+                    let thinking = thinking
+                        .as_str()
+                        .ok_or_else(|| invalid("thinking must be text."))?;
+                    if !thinking.is_empty() {
+                        converted["reasoning_content"] = json!(thinking);
                     }
-                    converted["content"] = Value::Array(parts);
                 }
                 if let Some(calls) = message.get("tool_calls").filter(|calls| !calls.is_null()) {
                     if role != "assistant" {
@@ -787,18 +861,7 @@ pub fn ollama_request(
                     output["tools"] = tools.clone();
                 }
             }
-            match input.get("think") {
-                None | Some(Value::Null) => {}
-                Some(Value::Bool(enabled)) => output["enable_thinking"] = json!(enabled),
-                Some(Value::String(level))
-                    if crate::model_discovery::EFFORT_SCALE
-                        .contains(&level.to_ascii_lowercase().as_str()) =>
-                {
-                    output["enable_thinking"] = json!(true);
-                    output["reasoning_effort"] = json!(level);
-                }
-                Some(_) => warn(&mut warnings, "Ignored unsupported think value"),
-            }
+            ollama_think(&input, &mut output, &mut warnings);
             "chat/completions"
         }
         OllamaOperation::Generate => {
@@ -806,14 +869,31 @@ pub fn ollama_request(
                 .get("prompt")
                 .and_then(Value::as_str)
                 .ok_or_else(|| invalid("prompt must be text."))?;
-            if input.get("raw").is_some() && !boolean(&input, "raw", false)? {
-                warn(
-                    &mut warnings,
-                    "Ignored raw=false; the prompt is sent without a chat template",
+            if boolean(&input, "raw", false)? {
+                for key in ["system", "images", "think"] {
+                    if input.get(key).is_some_and(|value| !value.is_null()) {
+                        warn(&mut warnings, format!("Ignored '{key}' with raw=true"));
+                    }
+                }
+                output["prompt"] = json!(prompt);
+                "completions"
+            } else {
+                let mut messages = Vec::new();
+                if let Some(system) = input.get("system").filter(|value| !value.is_null()) {
+                    let system = system
+                        .as_str()
+                        .ok_or_else(|| invalid("system must be text."))?;
+                    if !system.is_empty() {
+                        messages.push(json!({"role":"system","content":system}));
+                    }
+                }
+                messages.push(
+                    json!({"role":"user","content":ollama_content(prompt, input.get("images"))?}),
                 );
+                output["messages"] = Value::Array(messages);
+                ollama_think(&input, &mut output, &mut warnings);
+                "chat/completions"
             }
-            output["prompt"] = json!(prompt);
-            "completions"
         }
         OllamaOperation::Embed | OllamaOperation::LegacyEmbed => {
             if input.get("prompt").is_some() && input.get("input").is_some() {
@@ -971,12 +1051,11 @@ pub fn ollama_response(
     if operation == OllamaOperation::Chat {
         result["message"] = ollama_message(&choice["message"])?;
     } else {
-        result["response"] = json!(
-            choice
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| upstream("Completion text is unavailable."))?
-        );
+        let (response, thinking) = generated(choice, "message", "Completion text is unavailable.")?;
+        result["response"] = json!(response);
+        if let Some(thinking) = thinking {
+            result["thinking"] = json!(thinking);
+        }
     }
     let (prompt, completion) = token_usage(input)?;
     if let Some(count) = prompt {
@@ -1885,6 +1964,7 @@ pub struct AnthropicStream {
     active: Option<(u64, &'static str)>,
     tools: BTreeMap<u64, ToolFragment>,
     finish_reason: Option<String>,
+    input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     warnings: Vec<String>,
 }
@@ -1903,6 +1983,7 @@ impl AnthropicStream {
             active: None,
             tools: BTreeMap::new(),
             finish_reason: None,
+            input_tokens: None,
             output_tokens: None,
             warnings: Vec::new(),
         }
@@ -1910,7 +1991,7 @@ impl AnthropicStream {
     fn start(&mut self, input: &Value, output: &mut Vec<u8>) {
         if !self.started {
             self.started = true;
-            output.extend(sse("message_start",json!({"type":"message_start","message":{"id":input.get("id").cloned().unwrap_or(Value::Null),"type":"message","role":"assistant","model":self.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":input.pointer("/usage/prompt_tokens").cloned().unwrap_or(Value::Null),"output_tokens":0}}})));
+            output.extend(sse("message_start",json!({"type":"message_start","message":{"id":input.get("id").cloned().unwrap_or(Value::Null),"type":"message","role":"assistant","model":self.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":self.input_tokens.unwrap_or(0),"output_tokens":0}}})));
         }
     }
     fn close(&mut self, output: &mut Vec<u8>) {
@@ -1931,7 +2012,7 @@ impl AnthropicStream {
             self.next_block += 1;
             self.active = Some((index, kind));
             let block = if kind == "thinking" {
-                json!({"type":"thinking","thinking":""})
+                json!({"type":"thinking","thinking":"","signature":""})
             } else {
                 json!({"type":"text","text":""})
             };
@@ -1963,15 +2044,20 @@ impl AnthropicStream {
         if event.event.as_deref() == Some("error") || input.get("error").is_some() {
             return Err(upstream("The worker stream reported an error."));
         }
+        for (field, count) in [
+            ("/usage/prompt_tokens", &mut self.input_tokens),
+            ("/usage/completion_tokens", &mut self.output_tokens),
+        ] {
+            if let Some(tokens) = input.pointer(field) {
+                *count = Some(
+                    tokens
+                        .as_u64()
+                        .ok_or_else(|| upstream("Invalid streaming token usage."))?,
+                );
+            }
+        }
         let mut output = Vec::new();
         self.start(&input, &mut output);
-        if let Some(tokens) = input.pointer("/usage/completion_tokens") {
-            self.output_tokens = Some(
-                tokens
-                    .as_u64()
-                    .ok_or_else(|| upstream("Invalid streaming token usage."))?,
-            );
-        }
         let Some(choices) = input.get("choices").and_then(Value::as_array) else {
             return Err(upstream("Streaming choices are unavailable."));
         };
@@ -2034,6 +2120,9 @@ impl AnthropicStream {
             ));
         }
         let mut delta = json!({"type":"message_delta","delta":{"stop_reason":if self.tools.is_empty(){stop_reason(self.finish_reason.as_deref())?}else{"tool_use"},"stop_sequence":null},"usage":{"output_tokens":self.output_tokens}});
+        if let Some(tokens) = self.input_tokens {
+            delta["usage"]["input_tokens"] = json!(tokens);
+        }
         if !self.warnings.is_empty() {
             delta["warnings"] = json!(self.warnings);
         }
@@ -2118,12 +2207,16 @@ impl OllamaStream {
                 result["message"] = message;
             }
         } else {
-            result["response"] = json!(
-                choice
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| upstream("Streaming completion text is unavailable."))?
-            );
+            let (response, thinking) =
+                generated(choice, "delta", "Streaming completion text is unavailable.")?;
+            if response.is_empty() && thinking.is_none() {
+                result = Value::Null;
+            } else {
+                result["response"] = json!(response);
+                if let Some(thinking) = thinking {
+                    result["thinking"] = json!(thinking);
+                }
+            }
         }
         if let Some(reason) = choice.get("finish_reason").filter(|v| !v.is_null()) {
             self.finish_reason = Some(
@@ -2190,6 +2283,123 @@ mod tests {
     }
     fn chunk(delta: Value, reason: Value) -> SseEvent {
         SseEvent {event:None,data:json!({"id":"c1","model":"tiny","choices":[{"index":0,"delta":delta,"finish_reason":reason}]}).to_string()}
+    }
+
+    #[test]
+    fn streamed_messages_report_input_tokens_at_the_end() {
+        let mut stream = AnthropicStream::new("tiny");
+        let mut output = stream
+            .event(chunk(json!({"content":"hi"}), json!("stop")))
+            .unwrap();
+        output.extend(
+            stream
+                .event(SseEvent {
+                    event: None,
+                    data: json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}})
+                        .to_string(),
+                })
+                .unwrap(),
+        );
+        output.extend(stream.finish().unwrap());
+        let output = String::from_utf8(output).unwrap();
+        let usage = |kind: &str| {
+            output
+                .lines()
+                .filter_map(|line| line.strip_prefix("data: "))
+                .map(|data| serde_json::from_str::<Value>(data).unwrap())
+                .find(|event| event["type"] == kind)
+                .unwrap()
+        };
+        assert_eq!(
+            usage("message_start")["message"]["usage"]["input_tokens"],
+            0
+        );
+        assert_eq!(
+            usage("message_delta")["usage"],
+            json!({"input_tokens":7,"output_tokens":2})
+        );
+    }
+
+    #[test]
+    fn earlier_thinking_returns_to_the_model() {
+        let mut input = anthropic();
+        input["messages"] = json!([
+            {"role":"user","content":"hello"},
+            {"role":"assistant","content":[
+                {"type":"thinking","thinking":"plan","signature":""},
+                {"type":"redacted_thinking","data":"x"},
+                {"type":"tool_use","id":"c1","name":"read","input":{}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"ok"}]}
+        ]);
+        let converted = anthropic_request(input, false).unwrap();
+        assert_eq!(converted.body["messages"][1]["reasoning_content"], "plan");
+        assert_eq!(converted.warnings, ["Ignored redacted thinking blocks"]);
+        let chat = ollama_request(
+            json!({"model":"tiny","messages":[
+                {"role":"user","content":"hello"},
+                {"role":"assistant","content":"hi","thinking":"plan"},
+                {"role":"user","content":"more"}]}),
+            OllamaOperation::Chat,
+        )
+        .unwrap();
+        assert_eq!(chat.body["messages"][1]["reasoning_content"], "plan");
+        assert!(chat.body["messages"][0].get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn ollama_generate_chats_unless_raw() {
+        let generate = |input| ollama_request(input, OllamaOperation::Generate).unwrap();
+        let chat = generate(
+            json!({"model":"tiny","prompt":"what","system":"brief","images":["aGk="],"think":false}),
+        );
+        assert_eq!(chat.operation, "chat/completions");
+        assert_eq!(
+            chat.body["messages"][0],
+            json!({"role":"system","content":"brief"})
+        );
+        assert_eq!(
+            chat.body["messages"][1]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,aGk="
+        );
+        assert_eq!(chat.body["enable_thinking"], false);
+        assert!(chat.warnings.is_empty());
+        let raw = generate(json!({"model":"tiny","prompt":"what","system":"brief","raw":true}));
+        assert_eq!(raw.operation, "completions");
+        assert_eq!(raw.body["prompt"], "what");
+        assert_eq!(raw.warnings, ["Ignored 'system' with raw=true"]);
+
+        let reply = |choice| {
+            ollama_response(
+                &json!({"choices":[choice]}),
+                OllamaOperation::Generate,
+                "tiny",
+                "now",
+            )
+            .unwrap()
+        };
+        let answer = reply(
+            json!({"message":{"content":"yes","reasoning_content":"hm"},"finish_reason":"stop"}),
+        );
+        assert_eq!(answer["response"], "yes");
+        assert_eq!(answer["thinking"], "hm");
+        assert_eq!(
+            reply(json!({"text":"yes","finish_reason":"stop"}))["response"],
+            "yes"
+        );
+        let mut stream = OllamaStream::new("tiny", "now", OllamaOperation::Generate).unwrap();
+        let line = stream
+            .event(chunk(json!({"content":"y"}), Value::Null))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&line).unwrap()["response"],
+            "y"
+        );
+        assert!(
+            stream
+                .event(chunk(json!({"role":"assistant"}), json!("stop")))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2360,12 +2570,11 @@ mod tests {
         assert_eq!(lenient.body["repeat_penalty"], 1.1);
         assert_eq!(lenient.body["temperature"], 0.5);
         assert!(lenient.body.get("max_tokens").is_none());
-        assert!(lenient.body.get("system").is_none());
-        for warning in [
-            "Ignored 'system' field",
-            "Ignored 'context' field",
-            "Ignored 'num_thread' option",
-        ] {
+        assert_eq!(
+            lenient.body["messages"][0],
+            json!({"role":"system","content":"s"})
+        );
+        for warning in ["Ignored 'context' field", "Ignored 'num_thread' option"] {
             assert!(
                 lenient.warnings.iter().any(|item| item == warning),
                 "{:?}",

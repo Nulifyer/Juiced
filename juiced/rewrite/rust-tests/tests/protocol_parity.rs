@@ -114,7 +114,9 @@ async fn native_v092_anthropic_and_ollama_fields_are_ignored_with_warnings() {
     assert_eq!(chat["repeat_penalty"], 1.1);
     assert!(chat.get("num_thread").is_none() && chat.get("num_ctx").is_none());
     assert_eq!(chat["chat_template_kwargs"]["enable_thinking"], false);
-    assert_eq!(generate["prompt"], "Hi");
+    assert_eq!(generate["messages"][0]["role"], "system");
+    assert_eq!(generate["messages"][0]["content"], "Be brief.");
+    assert_eq!(generate["messages"][1]["content"], "Hi");
     assert_eq!(generate["repeat_penalty"], 1.2);
     assert!(generate.get("system").is_none() && generate.get("max_tokens").is_none());
 }

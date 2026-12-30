@@ -24,11 +24,17 @@ are not implemented.
 
 Fields that the translation cannot use are ignored, not rejected. Examples are
 `metadata`, `service_tier`, `cache_control`, `thinking.budget_tokens`,
-provider-hosted tools, and earlier `thinking` blocks. Each ignored part is named
+provider-hosted tools, and `redacted_thinking` blocks. Each ignored part is named
 in the `X-Lemonade-Warning` response header, separated by ` | `. A non-streaming
 reply also lists them in `warnings`; a stream lists them in `message_delta`.
 `thinking: {"type":"disabled"}` turns reasoning off on models whose chat template
-supports it.
+supports it. Earlier `thinking` blocks go back to the model, whose chat template
+decides whether it reads them.
+
+A stream that stays silent for 10 seconds, for example while a model loads or reads
+a long prompt, sends `ping` events. An error after the first `ping` arrives as an
+`error` event, because the HTTP status is already sent. `message_delta` reports the
+input and output token counts.
 
 `output_config.effort` sets how much a model with thinking levels thinks. Levels the
 model lacks become the [nearest one it has](openai.md#choose-how-much-a-model-thinks).

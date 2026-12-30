@@ -22,8 +22,9 @@ use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    pin::Pin,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::watch;
 
@@ -509,6 +510,13 @@ fn absorb_warnings(response: &Response, warnings: &mut Vec<String>) {
         warnings.extend(added.split(" | ").map(str::to_owned));
     }
 }
+fn rejected(status: StatusCode) -> CodecError {
+    codec(
+        status.as_u16(),
+        "worker_rejected",
+        "The selected model service rejected the request.",
+    )
+}
 async fn collect(response: Response) -> Result<Value, CodecError> {
     let status = response.status();
     let bytes = to_bytes(response.into_body(), MAX_RESPONSE_BYTES)
@@ -521,11 +529,7 @@ async fn collect(response: Response) -> Result<Value, CodecError> {
             )
         })?;
     if !status.is_success() {
-        return Err(codec(
-            status.as_u16(),
-            "worker_rejected",
-            "The selected model service rejected the request.",
-        ));
+        return Err(rejected(status));
     }
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
         codec(
@@ -570,18 +574,38 @@ async fn anthropic(
     let result = async {
         let input = parse_body(&headers, body, false)?;
         let mut request = protocols::anthropic_request(input, count)?;
-        let response = forward(&state, &headers, &request, &context).await?;
-        absorb_warnings(&response, &mut request.warnings);
+        let encoder = |warnings: &[String]| {
+            Encoder::Anthropic(
+                protocols::AnthropicStream::new(request.body["model"].as_str().unwrap_or_default())
+                    .with_warnings(warnings.to_vec()),
+            )
+        };
+        let response = if request.stream {
+            let mut pending = Box::pin({
+                let (state, headers, context) = (state.clone(), headers.clone(), context.clone());
+                let request = request.clone();
+                async move { forward(&state, &headers, &request, &context).await }
+            });
+            match tokio::time::timeout(PING_INTERVAL, &mut pending).await {
+                Ok(response) => response?,
+                Err(_) => {
+                    let response = pending_stream(pending, encoder(&request.warnings));
+                    return Ok(with_warnings(
+                        &state,
+                        "Anthropic",
+                        &request.warnings,
+                        response,
+                    ));
+                }
+            }
+        } else {
+            forward(&state, &headers, &request, &context).await?
+        };
+        let mut warnings = request.warnings.clone();
+        absorb_warnings(&response, &mut warnings);
         if request.stream && response.status().is_success() {
-            let response = stream_response(
-                response,
-                Encoder::Anthropic(
-                    protocols::AnthropicStream::new(
-                        request.body["model"].as_str().unwrap_or_default(),
-                    )
-                    .with_warnings(request.warnings.clone()),
-                ),
-            );
+            let response = stream_response(response, encoder(&warnings));
+            request.warnings = warnings;
             return Ok(with_warnings(
                 &state,
                 "Anthropic",
@@ -589,6 +613,7 @@ async fn anthropic(
                 response,
             ));
         }
+        request.warnings = warnings;
         let value = collect(response).await?;
         let output = if count {
             protocols::anthropic_token_count(&value)?
@@ -1325,7 +1350,15 @@ impl Encoder {
         Bytes::from(text)
     }
 }
+/// Claude clients give up on a stream that stays silent, as it does while a model loads,
+/// reads a long prompt or writes a tool call.
+const PING_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 10_000 });
+const PING: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
+
+type Pending = Pin<Box<dyn Future<Output = Result<Response, CodecError>> + Send>>;
+
 struct Translation {
+    pending: Option<Pending>,
     source: BodyDataStream,
     decoder: protocols::SseDecoder,
     encoder: Encoder,
@@ -1354,19 +1387,62 @@ impl Translation {
     }
 }
 fn stream_response(response: Response, encoder: Encoder) -> Response {
+    translated(None, response.into_body(), encoder)
+}
+
+/// Answers before the worker has: errors arrive as stream events, since the status is sent.
+fn pending_stream(pending: Pending, encoder: Encoder) -> Response {
+    translated(Some(pending), Body::empty(), encoder)
+}
+
+fn translated(pending: Option<Pending>, body: Body, encoder: Encoder) -> Response {
     let anthropic = matches!(encoder, Encoder::Anthropic(_));
+    let silent = pending.is_some();
     let translation = Translation {
-        source: response.into_body().into_data_stream(),
+        pending,
+        source: body.into_data_stream(),
         decoder: protocols::SseDecoder::default(),
         encoder,
         stopped: false,
     };
-    let body = stream::unfold(translation, |mut state| async move {
+    let body = stream::unfold((translation, silent), move |(mut state, ping)| async move {
+        if ping {
+            return Some((Ok(Bytes::from_static(PING)), (state, false)));
+        }
         loop {
             if state.stopped {
                 return None;
             }
-            let result = match state.source.next().await {
+            let next = async {
+                if let Some(pending) = &mut state.pending {
+                    let response = pending.await;
+                    state.pending = None;
+                    match response {
+                        Ok(response) if response.status().is_success() => {
+                            state.source = response.into_body().into_data_stream();
+                        }
+                        Ok(response) => return Err(rejected(response.status())),
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(state.source.next().await)
+            };
+            let next = if anthropic {
+                match tokio::time::timeout(PING_INTERVAL, next).await {
+                    Ok(next) => next,
+                    Err(_) => return Some((Ok(Bytes::from_static(PING)), (state, false))),
+                }
+            } else {
+                next.await
+            };
+            let next = match next {
+                Ok(next) => next,
+                Err(error) => {
+                    let bytes = state.fail(error);
+                    return Some((Ok(bytes), (state, false)));
+                }
+            };
+            let result = match next {
                 Some(Ok(bytes)) if bytes.len() <= MAX_STREAM_CHUNK => state
                     .decoder
                     .push(&bytes)
@@ -1399,10 +1475,10 @@ fn stream_response(response: Response, encoder: Encoder) -> Response {
             };
             match result {
                 Ok(bytes) if bytes.is_empty() => continue,
-                Ok(bytes) => return Some((Ok::<Bytes, std::io::Error>(bytes), state)),
+                Ok(bytes) => return Some((Ok::<Bytes, std::io::Error>(bytes), (state, false))),
                 Err(error) => {
                     let bytes = state.fail(error);
-                    return Some((Ok(bytes), state));
+                    return Some((Ok(bytes), (state, false)));
                 }
             }
         }
@@ -1458,6 +1534,52 @@ pub(crate) fn utc_timestamp(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_silent_anthropic_stream_pings_before_and_after_the_worker_answers() {
+        let encoder = || Encoder::Anthropic(protocols::AnthropicStream::new("tiny"));
+        let chunk = |delta: &str, reason: &str| {
+            Ok::<_, std::io::Error>(Bytes::from(format!(
+                "data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{reason}}}]}}\n\n"
+            )))
+        };
+        let pending: Pending = Box::pin(async move {
+            tokio::time::sleep(PING_INTERVAL * 5 / 2).await;
+            let slow = stream::once(async move {
+                tokio::time::sleep(PING_INTERVAL * 3 / 2).await;
+                chunk("{\"content\":\"hi\"}", "null")
+            })
+            .chain(stream::iter([chunk("{}", "\"stop\"")]));
+            Ok(Response::new(Body::from_stream(slow)))
+        });
+        let bytes = to_bytes(
+            pending_stream(pending, encoder()).into_body(),
+            MAX_RESPONSE_BYTES,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.matches("event: ping").count() >= 3, "{text}");
+        assert!(text.starts_with("event: ping"));
+        assert!(text.ends_with("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
+
+        let refused: Pending = Box::pin(async {
+            Err(codec(
+                503,
+                "model_loading_failed",
+                "The model could not load.",
+            ))
+        });
+        let bytes = to_bytes(
+            pending_stream(refused, encoder()).into_body(),
+            MAX_RESPONSE_BYTES,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.contains("event: error"), "{text}");
+        assert!(text.contains("The model could not load."), "{text}");
+    }
 
     #[test]
     fn timestamps_are_utc_calendar_dates() {

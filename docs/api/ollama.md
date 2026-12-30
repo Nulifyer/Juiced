@@ -51,7 +51,7 @@ inference credential when needed.
 | `POST /api/show` | Read named-model metadata |
 | `GET /api/ps` | Loaded model information |
 | `POST /api/chat` | Chat and supported tool calls |
-| `POST /api/generate` | Prompt completion |
+| `POST /api/generate` | Answer to one prompt, with optional `system` and `images` |
 | `POST /api/embed` | Embeddings |
 | `POST /api/embeddings` | Legacy single-prompt embeddings |
 
@@ -78,10 +78,13 @@ such as `think: "low"` turns it on and sets how much the model thinks. Levels th
 lacks become the [nearest one it has](openai.md#choose-how-much-a-model-thinks); models
 without levels ignore it with a warning.
 
+`/api/generate` uses the model's chat template. Set `raw: true` to send the prompt
+as it is; `system`, `images` and `think` are then ignored. On `/api/chat`, the
+`thinking` of earlier assistant messages goes back to the model.
+
 Other options and fields are ignored, not rejected. Examples are `num_thread`,
-`num_gpu`, and `system`, `context` or `raw: false` on `/api/generate`. Generation
-sends the prompt to the model without a chat template. Each ignored part is
-named in the `X-Lemonade-Warning` response header.
+`num_gpu`, and `context`, `suffix` or `template` on `/api/generate`. Each ignored
+part is named in the `X-Lemonade-Warning` response header.
 
 Select **Memory** cache mode for models used through this interface when
 persistent mode rejects the request. Tool-call execution belongs to the client.
