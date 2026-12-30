@@ -5,9 +5,9 @@ use super::{
 use crate::config::Provider;
 
 const LLAMA: &str = super::ENGINE_BUILDS;
-const LLAMA_TAG: &str = "llama.cpp-b13800";
+const LLAMA_TAG: &str = "llama.cpp-b13815";
 const FLM: &str = super::ENGINE_BUILDS;
-const FLM_TAG: &str = "fastflowlm-v1.0.17";
+const FLM_TAG: &str = "fastflowlm-v1.0.18";
 const HRX: &str = super::ENGINE_BUILDS;
 const HRX_TAG: &str = "llama-hrx-hrx-b148";
 const DS4: &str = super::ENGINE_BUILDS;
@@ -48,7 +48,7 @@ static STRATA_CONTROL: Runtime = Runtime {
     ],
 };
 const IK: &str = super::ENGINE_BUILDS;
-const IK_TAG: &str = "ik_llama.cpp-b5591";
+const IK_TAG: &str = "ik_llama.cpp-b5604";
 const UV: &str = "astral-sh/uv";
 const UV_TAG: &str = "0.13.13";
 
@@ -206,7 +206,7 @@ macro_rules! cuda {
             Some($sm),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13800-linux-cuda-", $sm, ".tar.gz"),
+                concat!("llama-b13815-linux-cuda-", $sm, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -242,7 +242,7 @@ macro_rules! ik_cuda {
             Some($target),
             (IK, IK_TAG),
             (
-                concat!("ik-llama-b5591-linux-cuda-", $target, ".tar.gz"),
+                concat!("ik-llama-b5604-linux-cuda-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -258,7 +258,7 @@ macro_rules! rocm {
             Some($target),
             (LLAMA, LLAMA_TAG),
             (
-                concat!("llama-b13800-linux-rocm-", $target, ".tar.gz"),
+                concat!("llama-b13815-linux-rocm-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -529,9 +529,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13800-bin-ubuntu-x64.tar.gz",
-            24876252,
-            "7c3d012802bdb004a4b0a07fdd750e6aff465504d827337c91697bec0888aa08",
+            "llama-b13815-bin-ubuntu-x64.tar.gz",
+            24880840,
+            "db354ecef7315d0533835cd1c39cbd8ae2fece6976b3e6af6a8f0871075920ec",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -541,86 +541,86 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (LLAMA, LLAMA_TAG),
         (
-            "llama-b13800-bin-ubuntu-vulkan-x64.tar.gz",
-            33063504,
-            "2833d67e7b3ab068c9188d0713b8882784367c6ac7e8c2a515598755a0abdc35",
+            "llama-b13815-bin-ubuntu-vulkan-x64.tar.gz",
+            33069179,
+            "715a5c621501890590ccc23770e27d3538c2d058800d3d6482eb9d7d74c041a4",
         ),
         ArchiveFormat::TarGz,
     ),
     cuda!(
         "sm_75",
-        448040451,
-        "be4ececb9081dce763213fc0fd44503b03fca54d3a40d1f007d4c5383a244750"
+        448043677,
+        "016e16adc13958cf5543f22a61c4f6c1bb4f7882a2942704b77dfa630e101533"
     ),
     cuda!(
         "sm_80",
-        447656199,
-        "1d4236e430b463e40c87c6df408f349d2ed417d23ceef87fbe8fcc39124d4348"
+        447658942,
+        "0e8e502cbf14f01e463a2a4df34635a76e8fca093344d0aacbedb2b14bcbf976"
     ),
     cuda!(
         "sm_86",
-        446464306,
-        "5d8fd1950e17e92c8b9850cb635288dd2088dae3b047ccefc138e50abd35e87d"
+        446466950,
+        "34b99e5780321d70e122dcd25df7dae35aaa3095fe051ce07b0bd1e0077c6dd8"
     ),
     cuda!(
         "sm_89",
-        446625241,
-        "62b927631161b67355c7a9765224d0501e3ea127190d0740c3aa65d3dfa04022"
+        446626299,
+        "4735aeef930be929ed16b02ddf93bd2113737e7a17a1b93a8b35cfb12d0c6510"
     ),
     cuda!(
         "sm_90",
-        448400486,
-        "3969a3059cd940d15698894aabebcd9b2c58af87270db1effaa050de4d408119"
+        448404996,
+        "9c432905bcc4a51acb6de2e10c3458fd1495c54e3a47aeb12b35296a605b9df0"
     ),
     cuda!(
         "sm_100",
-        450167450,
-        "794221d1858c9e5cc23dc29532f29d3ecdf36388ab416f6053166d8a57cdcc69"
+        450176624,
+        "5e18dda1cc70882cde707286cb21a44640505dcc23b78b94900fd1fdfc043c64"
     ),
     cuda!(
         "sm_120",
-        450284081,
-        "7f464e5ab82df1479f38e3043d32b25ea00b3072c86b3550ff73545e07cd809d"
+        450304041,
+        "e3d4e8ce108c1ffb2f2a04e638ce4449774568bd126bb682ea22e2077552beaa"
     ),
     cuda!(
         "sm_121",
-        450431930,
-        "8de80a068a612525c3be8ccd1f9e6b10bf0f641bc412d324f4cd5101d0bcd29b"
+        450444818,
+        "2e88786aa453935cc14fc2fadca6e4c75b0895feff1d3910eb4964ecfe21b6be"
     ),
     rocm!(
         "gfx103X",
-        360099019,
-        "9c43ec3d00f20330be13fabd3dc7ef4cf7e50ac553960a5d27e18e7ebbf3a525"
+        360103355,
+        "dda97e3581f8ca89b8652787dd1c9e20b03d59206737904065734ef3099e48ef"
     ),
     rocm!(
         "gfx110X",
-        326652238,
-        "72ec5883538fbfdc376bddebd94b6ac85a447676112516f425c35e78319ff997"
+        326724808,
+        "777b5cd300fa679b7f67374f0f9e6f9a5e6a97b3cdae7e00238f3f33de29fc11"
     ),
     rocm!(
         "gfx1150",
-        185204512,
-        "3c9f5c9a22d810785ecb515879104ca20436f8ab702dd36927ca3e5f12b630c7"
+        185242751,
+        "b8d429a2edd08841da40206fdb69cf046a3e3bba98cbd5950e46733705092a8e"
     ),
     rocm!(
         "gfx1151",
-        188826182,
-        "7c24e23b734574c7516b32b53265e3dfa646fa1df2d763e8c4857baca39dcd3f"
+        188851507,
+        "bf82a863a8baa9e99c893c966225e464dc49758811695d5502514c7b298d951f"
     ),
     rocm!(
         "gfx120X",
-        622823069,
-        "89c181d85a86902f2a6dc287127aff87b3d465991eba7735a0bc55083b8d6c00"
+        623053240,
+        "b91acb6822754cc4fe86c7d9496a2b66382a86533b1e29ba1369831d3adc54bc"
     ),
     rocm!(
         "gfx908",
-        185719463,
-        "36a57ff4f337132d155bf1649a9128d0cc810fbeee86b5116bb93c8ba2870c97"
+        185793203,
+        "1964efc0dbdc3db7961b7f4f0d7a309122ab8a6b7a92bd69ac47b67b24d6c4b4"
     ),
     rocm!(
         "gfx90a",
-        301099879,
-        "bedf932073fc545322dbf36462745ffeff5a7881a59bbbeb2e5a889908533549"
+        301164014,
+        "c3f83dfd1fcd8cc938e4681c17869cb7eab41ba75da54ac99842dea74d944b24"
     ),
     linux(
         Engine::FastFlowLm,
@@ -628,9 +628,9 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (FLM, FLM_TAG),
         (
-            "fastflowlm_1.0.17_linux.tar.gz",
-            79314981,
-            "476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1c013b27045",
+            "fastflowlm_1.0.18_linux.tar.gz",
+            89492642,
+            "f6a43f6047a003065cf258d9aa8b6a2daedfdf941dfa1fe0e95ee33a5e5468c8",
         ),
         ArchiveFormat::TarGz,
     ),
@@ -666,51 +666,51 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (IK, IK_TAG),
         (
-            "ik-llama-b5591-linux-cpu-avx2.tar.gz",
-            17711779,
-            "f2b54335d5ab21dd2e21a6dd53b494b61f4b7ab6f72b9445ac02766ab6b8a1c7",
+            "ik-llama-b5604-linux-cpu-avx2.tar.gz",
+            17717366,
+            "b20b3b97ed463ba8f56978827d7b0df8bdb5c80bcdd21a01231d32f4ce149621",
         ),
         ArchiveFormat::TarGz,
     ),
     ik_cuda!(
         "sm_75",
-        729048249,
-        "d8fad448d5a04004792fe8b8616facd2e8c138b5022ffd2853b7e16550ac9d63"
+        729070511,
+        "22864cafd34d7475fdb009bf1f801c3175d58d803a1533ad56f619d88c3735c3"
     ),
     ik_cuda!(
         "sm_80",
-        724331342,
-        "afef656ba2287de2d93db0cd71bde7232c097694c595759cc2fa27026161232d"
+        724341568,
+        "68b4fec044ebdb5278119f600442748582c4fa708ecee9b2c1718ab084739b51"
     ),
     ik_cuda!(
         "sm_86",
-        709938247,
-        "351fea1881989483d64a5b56a76e1fb10bd5fddba0cb1992bc64c81eae055e27"
+        709951373,
+        "22763851bf471480151188bc73743d5b094f5a001a3ed11a76131c13b46a0edc"
     ),
     ik_cuda!(
         "sm_89",
-        709516052,
-        "983f916ac4230b571c9c27c1891794c1d54171e85d08325ef6d5de1fe7db7843"
+        709512457,
+        "c9aa39a6175176e50848e4760a3752bccd0916625ee2ada169abe05cba9d81dd"
     ),
     ik_cuda!(
         "sm_90",
-        723096983,
-        "9009ad4033773bcfbe1b6ae0438335c7d5e2673290c36c2794bcd8f5c4fdae72"
+        723111209,
+        "522531be0ba98a812dce9699e3c5a641015c3c6d038c964f9d4ff6335e45c319"
     ),
     ik_cuda!(
         "sm_100",
-        759858689,
-        "18d49bb4099b2b17fb0284d733bb7aaec242779ac9a8bbec8338035cb680a517"
+        759864199,
+        "0311d2abf99a8ca0c22575cf6117d8ff30b0d4f6ff70a629173015dee78e4b54"
     ),
     ik_cuda!(
         "sm_120",
-        754354465,
-        "f97a202f7a441bc61ad05f3f22230e297b55e18ece18beae803df279846bd4f8"
+        754354615,
+        "070460518b99de808c2ed36caa1fa37319d4f0f65f79c74f9ade7b30d9e8a85a"
     ),
     ik_cuda!(
         "sm_121",
-        754351770,
-        "deaf2558816e7a9f336a0e0284716bd47bf0970cd97e0c9fc445ae6c464b1583"
+        754351056,
+        "4a96cc84cbc45ec1fe21760ca0b7568ce0c09d48394b889fb189981772ac1b3e"
     ),
     // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
     // 13.0 runtime libraries.

@@ -19,24 +19,24 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_the_cpu_and_vulkan_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::LlamaCpp, "cuda", &host).unwrap();
     assert_eq!(cuda.repository, "Nulifyer/engine-builds");
-    assert_eq!(cuda.tag, "llama.cpp-b13800");
+    assert_eq!(cuda.tag, "llama.cpp-b13815");
     assert_eq!(cuda.gpu_target, Some("sm_120"));
-    assert_eq!(cuda.asset, "llama-b13800-linux-cuda-sm_120.tar.gz");
+    assert_eq!(cuda.asset, "llama-b13815-linux-cuda-sm_120.tar.gz");
     assert_eq!(cuda.format, ArchiveFormat::TarGz);
     assert_eq!(
         cuda.sha256,
-        Some("7f464e5ab82df1479f38e3043d32b25ea00b3072c86b3550ff73545e07cd809d")
+        Some("e3d4e8ce108c1ffb2f2a04e638ce4449774568bd126bb682ea22e2077552beaa")
     );
     assert_eq!(
         cuda.download_url(GITHUB),
-        "https://github.com/Nulifyer/engine-builds/releases/download/llama.cpp-b13800/llama-b13800-linux-cuda-sm_120.tar.gz"
+        "https://github.com/Nulifyer/engine-builds/releases/download/llama.cpp-b13815/llama-b13815-linux-cuda-sm_120.tar.gz"
     );
     let cpu = resolve(Engine::LlamaCpp, "cpu", &host).unwrap();
     assert_eq!(cpu.repository, "Nulifyer/engine-builds");
-    assert_eq!(cpu.asset, "llama-b13800-bin-ubuntu-x64.tar.gz");
+    assert_eq!(cpu.asset, "llama-b13815-bin-ubuntu-x64.tar.gz");
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().asset,
-        "llama-b13800-bin-ubuntu-vulkan-x64.tar.gz"
+        "llama-b13815-bin-ubuntu-vulkan-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
@@ -61,7 +61,7 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_the_npu_only_for_fastflo
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.repository, "Nulifyer/engine-builds");
-    assert_eq!(rocm.asset, "llama-b13800-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13815-linux-rocm-gfx1150.tar.gz");
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,
@@ -73,12 +73,12 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_the_npu_only_for_fastflo
     );
     let flm = resolve(Engine::FastFlowLm, "npu", &host).unwrap();
     assert_eq!(flm.repository, "Nulifyer/engine-builds");
-    assert_eq!(flm.tag, "fastflowlm-v1.0.17");
-    assert_eq!(flm.asset, "fastflowlm_1.0.17_linux.tar.gz");
+    assert_eq!(flm.tag, "fastflowlm-v1.0.18");
+    assert_eq!(flm.asset, "fastflowlm_1.0.18_linux.tar.gz");
     assert_eq!(flm.engine.entrypoint(), "flm-real");
     assert_eq!(
         flm.sha256,
-        Some("476fb9b4c6ad3c24f318424fb8769ba1fac0da155e4239d31928c1c013b27045")
+        Some("f6a43f6047a003065cf258d9aa8b6a2daedfdf941dfa1fe0e95ee33a5e5468c8")
     );
     let inventory = inventory(&host);
     assert_eq!(

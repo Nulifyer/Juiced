@@ -15,8 +15,8 @@ use tokio::{
 };
 
 const FLM_REPOSITORY: &str = "Nulifyer/engine-builds";
-const FLM_TAG: &str = "fastflowlm-v1.0.17";
-const FLM_ASSET: &str = "fastflowlm_1.0.17_linux.tar.gz";
+const FLM_TAG: &str = "fastflowlm-v1.0.18";
+const FLM_ASSET: &str = "fastflowlm_1.0.18_linux.tar.gz";
 
 type Releases = BTreeMap<(String, String), Vec<u8>>;
 
