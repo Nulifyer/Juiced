@@ -1,6 +1,6 @@
 # Lemonade changes since the fork
 
-Survey of `lemonade-sdk/lemonade` from `05d32f01` (2026-10-20, the last shared commit) to `c033556d` (2026-12-28), 298 commits, read on 2026-12-30. Source reading only; nothing was reproduced. Paths are under `juiced/rewrite/service/src/`. The user has not chosen any item yet.
+Survey of `lemonade-sdk/lemonade` from `05d32f01` (2026-10-20, the last shared commit) to `c033556d` (2026-12-28), 298 commits, read on 2026-12-30. Source reading only; nothing was reproduced. Paths are under `juiced/rewrite/service/src/`. Items 1 to 5 were chosen on 2026-12-30 and are done; 6 to 9 were not chosen. ik_llama.cpp has no origin setting, so item 5 covers llama.cpp only.
 
 1. Streamed `/v1/messages` never reports input tokens: `message_delta` sends only `output_tokens` (`protocols.rs`; upstream PR #4613). Small.
 2. Anthropic streams send no `ping`, so a long prompt or tool call is silent and clients can time out (upstream #4457, #4334). Small.

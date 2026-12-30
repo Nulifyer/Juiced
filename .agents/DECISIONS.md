@@ -19,9 +19,10 @@
 - 2026-12-29-linux-only: Juiced runs on Linux, directly or in its container; Windows and macOS are not built, tested or supported (rejected: fixing the 26 and 18 service tests that failed there). Replaces the native Windows and macOS packaging in the platform and rewrite plans. Evidence: user, 2026-12-29.
 - 2026-12-29-recipes-by-evidence: Measured speed settings apply only on the backend they were measured on; publisher and community values are labelled as such; per-request samplers apply only to requests that set none. Evidence: user accepted D1, D3, D5, D7 and D8, 2026-12-29; service/src/model_recipes.json.
 - 2026-12-29-mage-keeps-qwen4: mage's main model stays Qwen4-35B-A3B UD-Q5_K_XL (rejected: Inkling 2 Mini, level on time at low effort and slower on routine tasks). Evidence: user, 2026-12-29; archive/inkling-2-mini.md. Revisit when: llama.cpp #35361 speeds up AMD.
+- 2026-12-30-prune-engine-builds: `Nulifyer/engine-builds` keeps the newest five releases per engine and every build a Juiced release installs; its Daily workflow deletes the rest. Evidence: user, 2026-12-30; engine-builds scripts/prune.sh.
 
 ## Open decisions
-- Pruning old releases in `Nulifyer/engine-builds`; see [engine refresh](work/engine-refresh.md).
+None.
 
 ## Superseded decisions
 - 2026-12-07-futo-only-mirror: One mirror repository per engine; replaced by 2026-12-07-one-engine-mirror.

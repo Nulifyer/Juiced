@@ -21,11 +21,11 @@ In: engine catalog, launch and supervisor code for engines, `Nulifyer/engine-bui
 Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OGA.
 
 ## Current state
-Phase: every engine installs from its release or our mirror; waiting on hardware checks and the user's pruning decision.
-Plan: run Strata 0.1.97 on an NVIDIA card; prune the mirror once the user agrees; KTransformers only if wanted.
+Phase: every engine installs from its release or our mirror; hardware checks remain.
+Plan: KTransformers only if wanted.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: the user decides on pruning and on a Strata trial on kdesk.
+Next action: install TheNoise on mage from the next release and make one image; then close this ledger or keep it for KTransformers, as the user prefers.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -48,17 +48,18 @@ Next action: the user decides on pruning and on a Strata trial on kdesk.
 | Extra arguments are editable only for llama.cpp models | v0.11.42 notes | open; rollback builds are now removable (f0fb4d9e) |
 | `POST /juiced/engines/switch` is synchronous, about 62 s per busy model | v0.11.44 notes | open; setting a model to Hot now loads it (f0fb4d9e) |
 | ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
+| Strata refused every download that carried a vision projector, so the documented path failed; mistral.rs had the same fault | kdesk, 2026-12-30, Unsloth Q2_K_XL through Juiced | fixed on `main`, not yet released |
+| Strata 0.1.97 works on an RTX 5080: load 48 s, about 200 tokens/s, 19,505-token prompt in 33 s and 2.5 s when repeated, tools, streaming, cancel and unload | same run | verified; upstream v0.2.46 keeps this CUDA engine |
 | TheNoise never worked: its file list passed three size limits, and the unpacker dropped the `python3` link its launcher calls | mage, 2026-12-30: install 101 s on v0.17.0; with the link restored by hand, the first image took 25 s and the next 8 s | limits fixed in v0.17.0, link in the next release |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
-| Nulifyer/engine-builds | Shared mirror with daily builds and one index | Daily releases through 2026-12-28 |
+| Nulifyer/engine-builds | Shared mirror with daily builds and one index | Daily releases; pruned from 414 GB to 168 GB on 2026-12-30, then daily by scripts/prune.sh |
 | service/src/engines, engine_settings.rs | Descriptors, runtime updates, per-engine settings | released through v0.11.54; detail in git before 2026-12-28 |
 
 ## Risks and unknowns
-- engine-builds keeps every release, about 7 GB a day for llama.cpp alone. Pruning must keep each tag a Juiced release pins; needs the user's decision.
-- Strata 0.1.97 was checked against its launch contract only, not run on a GPU. The AMD vLLM bundle has no upstream check.
+- The AMD vLLM bundle has no upstream check.
 - mistral.rs refuses split GGUFs, and its KV size setting fails at load on the CPU build.
 - Served live on mage on 2026-12-30: ONNX Runtime, TRELLIS, ACE-Step and FastFlowLM.
