@@ -1230,9 +1230,44 @@ impl Manager {
             available_bytes,
             total_at,
         );
-        let largest = total_at(largest)
+        let mut largest = total_at(largest)
             .is_some_and(|total| total <= available_bytes)
             .then_some(largest);
+        if let (Some(bundle), Ok(model), "llama-fit-params", Some(estimated)) = (
+            spec.execution_profile.runtime_bundle(),
+            &model,
+            source,
+            largest,
+        ) {
+            let args = without_flags(
+                &with_member_paths(spec, Some(&worker), &args),
+                &["-c", "--ctx-size"],
+            );
+            let current = (plan.context_tokens, total_bytes);
+            let fallback = (total_bytes <= available_bytes).then_some(plan.context_tokens);
+            let (mut known, mut candidate) = (current, Some(estimated));
+            for _ in 0..ADVICE_PROBES {
+                let Some(context) = candidate.filter(|context| Some(*context) > fallback) else {
+                    candidate = None;
+                    break;
+                };
+                let mut at = plan.clone();
+                at.context_tokens = context;
+                let mut args = args.clone();
+                args.extend(["--ctx-size".into(), context.to_string()]);
+                // The formula stands when the engine can't measure.
+                let Ok(devices) = fit_probe(bundle, model, &args).await else {
+                    break;
+                };
+                let total = memory::with_fit(&formula(&at), &devices).total();
+                if total <= available_bytes {
+                    break;
+                }
+                candidate = narrower_context(known, (context, total), available_bytes);
+                known = (context, total);
+            }
+            largest = candidate.or(fallback);
+        }
         let largest_slots = (!plan.kv_unified).then(|| {
             let per_request = plan.context_per_stream();
             let fits = |slots: u64| {
@@ -1273,6 +1308,25 @@ impl Manager {
             "placement": placement, "warnings": warnings,
         }))
     }
+}
+
+const ADVICE_PROBES: usize = 3;
+
+/// The next context to measure after `missed` came out above `available`, on the line through
+/// it and another measured point.
+fn narrower_context(known: (u64, u64), missed: (u64, u64), available: u64) -> Option<u64> {
+    const STEP: u64 = 1024;
+    let run = missed.0.abs_diff(known.0);
+    let rise = missed.1.abs_diff(known.1);
+    let excess = missed.1.checked_sub(available)?;
+    if run == 0 || rise == 0 {
+        return None;
+    }
+    let back = (u128::from(excess) * u128::from(run)).div_ceil(u128::from(rise));
+    let next = missed.0.checked_sub(u64::try_from(back).ok()?)? / STEP * STEP;
+    (memory::MINIMUM_AUTO_CONTEXT..missed.0)
+        .contains(&next)
+        .then_some(next)
 }
 
 fn without_flags(args: &[String], flags: &[&str]) -> Vec<String> {
@@ -1738,6 +1792,21 @@ impl Manager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn advice_the_engine_measures_as_too_large_is_narrowed() {
+        const MIB: u64 = 1024 * 1024;
+        let engine = |context: u64| (context, 16_000 * MIB + context * 99 * 1024);
+        let available = 40_000 * MIB;
+        for current in [8192, 524_288] {
+            let next = narrower_context(engine(current), engine(1_048_576), available).unwrap();
+            assert!(engine(next).1 <= available, "{next}");
+            assert!(engine(next + 2048).1 > available, "{next}");
+        }
+        let nothing_fits = narrower_context(engine(8192), engine(262_144), 15_000 * MIB);
+        assert_eq!(nothing_fits, None);
+        assert_eq!(narrower_context(engine(8192), engine(8192), MIB), None);
+    }
+
     #[test]
     fn device_lists_read_names_descriptions_and_memory() {
         let devices = super::parse_device_list(
