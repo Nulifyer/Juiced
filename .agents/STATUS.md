@@ -12,7 +12,7 @@ v0.16.0 is the latest release (v0.15.0 was tagged but its image failed to build)
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-The user decides on voice cloning (G18 of [model setup](work/model-setup.md)) and tries a voice turn with Home Assistant.
+The user tries a voice turn with Home Assistant and picks the next item from [open follow-ups](work/open-follow-ups.md) or [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.

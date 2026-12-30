@@ -28,7 +28,7 @@ Phase: E (default and saved voices, Wyoming languages) in v0.16.0, reviewed by F
 Plan: phase E of the design
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) waits for the user's decision.
+Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) is parked by the user (2026-12-30).
 
 ## Decisions
 | Decision | Reason | Evidence |
