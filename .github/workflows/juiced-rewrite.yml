@@ -52,7 +52,7 @@ jobs:
       - name: Imported product plan integrity
         working-directory: juiced/rewrite
         run: |
-          bun test scripts/plan.test.ts
+          bun test scripts/plan.test.ts scripts/container-inputs.test.ts
           bun catalog-design/inventory.ts --check
       - name: Build the service and test fixtures
         working-directory: juiced/rewrite

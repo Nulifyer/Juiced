@@ -24,6 +24,8 @@ WORKDIR /src/juiced/rewrite/ui
 COPY juiced/rewrite/ui/package.json juiced/rewrite/ui/bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY juiced/rewrite/ui/ ./
+# The type check covers the tests, which read the service's own settings list.
+COPY juiced/rewrite/service/src/launch_fields.json ../service/src/
 RUN bun run build
 
 
