@@ -15,6 +15,8 @@ Every type of model has one short setup path, a few common settings, its advance
 - [x] An embedding model and a reranker added from Discover answer their own endpoints on a real host.
 - [x] Wyoming keeps its speech model when another one is enabled.
 - [x] A model's page says what it does as set up, shows its type's common settings first and gives a working request (phase B).
+- [x] Embedding, rerank, transcription and speech models are checked against a known answer after a start (phase D).
+- [x] A speech request without a voice gets the model's voice, a saved name works for any client, and Wyoming offers each model's languages (phase E; checked on mage over HTTP and Wyoming, v0.16.0).
 - [x] A recipe says what backs it, stays off a GPU backend it was not measured on, and shows in the request history when it changes a request (phase C).
 
 ## Scope
@@ -26,7 +28,7 @@ Phase: E (default and saved voices, Wyoming languages) in v0.16.0, reviewed by F
 Plan: phase E of the design
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: check v0.16.0 on mage, with Home Assistant. G18 (cloning) waits for the user's decision.
+Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) waits for the user's decision.
 
 ## Decisions
 | Decision | Reason | Evidence |
