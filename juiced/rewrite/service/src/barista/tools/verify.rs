@@ -166,10 +166,14 @@ pub(super) async fn chat(
     Ok((reply, started.elapsed().as_millis() as u64))
 }
 
-fn multipart(model: &str, audio: &[u8]) -> (String, Vec<u8>) {
+fn multipart(model: &str, language: Option<&str>, audio: &[u8]) -> (String, Vec<u8>) {
     let boundary = format!("juiced-barista-{:x}", audio.len() ^ 0x5a5a_5a5a);
     let mut body = Vec::new();
-    for (name, value) in [("model", model), ("response_format", "json")] {
+    let fields = [("model", model), ("response_format", "json")];
+    for (name, value) in fields
+        .into_iter()
+        .chain(language.map(|language| ("language", language)))
+    {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
@@ -183,6 +187,41 @@ fn multipart(model: &str, audio: &[u8]) -> (String, Vec<u8>) {
     body.extend_from_slice(audio);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+/// What the shipped English clip says. A model set to another language is told it is English.
+pub(super) const SPEECH_CHECK_TEXT: &str = "Just seeing if this is working.";
+
+pub(super) async fn transcribe_clip(
+    context: &Context<'_>,
+    model: &Value,
+    id: &str,
+) -> Result<String> {
+    let language = model["default_language"].is_string().then_some("en");
+    let (content_type, body) = multipart(id, language, SPEECH_CHECK);
+    let raw = context
+        .post_bytes("audio/transcriptions", &content_type, body)
+        .await?;
+    if !(200..300).contains(&raw.status) {
+        return Err(failed(&raw));
+    }
+    let reply: Value = serde_json::from_slice(&raw.bytes).unwrap_or(Value::Null);
+    Ok(reply["text"].as_str().unwrap_or("").to_owned())
+}
+
+/// Speaks `text` as WAV, with the model's first listed voice when it has a list.
+pub(super) async fn speak(context: &Context<'_>, id: &str, text: &str) -> Result<Vec<u8>> {
+    let mut body = json!({"model": id, "input": text, "response_format": "wav"});
+    if let Ok(listed) = context.get(&format!("juiced/voices?model={id}")).await
+        && let Some(voice) = listed["data"][0]["voices"][0].as_str()
+    {
+        body["voice"] = json!(voice);
+    }
+    let raw = context.post_raw("audio/speech", body).await?;
+    if !(200..300).contains(&raw.status) {
+        return Err(failed(&raw));
+    }
+    Ok(raw.bytes.to_vec())
 }
 
 /// One fixed-input request of the model's own kind, for the model check.
@@ -324,15 +363,7 @@ async fn test(context: &Context<'_>, args: Value) -> Result<Outcome> {
             )
         }
         "transcribe" => {
-            let (content_type, body) = multipart(&test.model, SPEECH_CHECK);
-            let raw = context
-                .post_bytes("audio/transcriptions", &content_type, body)
-                .await?;
-            if !(200..300).contains(&raw.status) {
-                return Err(failed(&raw));
-            }
-            let reply: Value = serde_json::from_slice(&raw.bytes).unwrap_or(Value::Null);
-            let text = reply["text"].as_str().unwrap_or("");
+            let text = &transcribe_clip(context, &model, &test.model).await?;
             (
                 format!(
                     "{} transcribed the shipped check clip: \"{}\"",

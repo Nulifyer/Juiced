@@ -416,7 +416,7 @@ async fn check_once(state: &AppState, id: &str, fingerprint: std::sync::Arc<str>
     }
 }
 
-/// Checks each chat model once per launch fingerprint after its worker becomes ready.
+/// Checks each model that has a quick check once per launch fingerprint after its worker becomes ready.
 pub(crate) fn spawn_automatic_checks(state: AppState) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
@@ -434,7 +434,7 @@ pub(crate) fn spawn_automatic_checks(state: AppState) {
             };
             // Tune reloads the model several times; checks then would skew its measurements.
             if state.manager.tuning(&id)
-                || !state.manager.serves_chat(&id)
+                || !state.manager.checks_automatically(&id)
                 || state.manager.checked(&id, &fingerprint)
             {
                 continue;

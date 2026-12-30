@@ -2198,6 +2198,24 @@ impl Manager {
         self.worker(id).is_ok()
     }
 
+    /// Whether Juiced checks this model by itself after it starts. The other types take too
+    /// long or have no answer to compare with.
+    pub fn checks_automatically(&self, id: &str) -> bool {
+        use crate::config::Operation;
+        self.worker(id).is_ok_and(|worker| {
+            worker.spec.operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    Operation::Chat
+                        | Operation::Embeddings
+                        | Operation::Rerank
+                        | Operation::Transcription
+                        | Operation::Speech
+                )
+            })
+        })
+    }
+
     /// Whether the registered model serves chat completions.
     pub fn serves_chat(&self, id: &str) -> bool {
         self.worker(id).is_ok_and(|worker| {

@@ -49,9 +49,9 @@ docker compose up -d juiced
 docker compose logs --tail 100 juiced
 ```
 
-5. Open the console and check model IDs, policies and loaded state. Each chat
+5. Open the console and check model IDs, policies and loaded state. A
    model's **Check** on its Overview runs after it starts with new settings or a
-   new engine.
+   new engine, except for image, music, sound, 3D and classifier models.
 6. Send a representative request from each connected client.
 
 The container health check shows that the service answers. It does not prove

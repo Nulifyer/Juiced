@@ -67,7 +67,7 @@ export function ModelCheck({ model, client, online, disabled }: { model: Model; 
   }
   if (model.policy === "disabled" && !result) return null;
   return <section className="inspector-section model-check" aria-label="Model check">
-    <div className="section-heading"><div className="page-title"><h3>Check</h3><HelpTip label="Model check">A few short real requests: chat, tool calls, the thinking switch and image input where the model declares them, plus decode speed. Juiced runs it after a chat model starts with new settings or a new engine.</HelpTip></div>
+    <div className="section-heading"><div className="page-title"><h3>Check</h3><HelpTip label="Model check">Short real requests that show whether the model does its job. Chat models are tried on a reply and the features they declare; most other types get one request with a known answer. Juiced runs it after a model starts with new settings or a new engine, except for slower types such as images and music.</HelpTip></div>
       {result && <Badge tone={result.passed ? "good" : "bad"}>{result.passed ? "Passed" : "Failed"}</Badge>}</div>
     {result?.error && <p className="inline-error">{result.error}</p>}
     {result && result.steps.length > 0 && <ul className="check-steps">{result.steps.map((step) => { const detail = stepDetail(step); return <li key={step.id} className={`check-${step.status}`}><span className="check-mark" aria-hidden="true">{marks[step.status]}</span><span>{step.label}</span><span className="muted" title={detail.title}>{detail.text}</span></li>; })}</ul>}

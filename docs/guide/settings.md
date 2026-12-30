@@ -124,13 +124,27 @@ the model saved its own arguments.
 
 ## Check a model
 
-**Check** on a model's Overview sends a few short real requests: a chat reply,
-a tool call, the thinking switch and an image, for the features the model
-declares, and shows its decode speed. Each line passes, fails or is skipped with
-a short reason; hover it for the full text. The chat line shows how long the
-reply took. Juiced runs it by itself after a chat model starts with new settings
-or a new engine; **Run check** runs it again, and **Load and check** loads an On
-demand model first.
+**Check** on a model's Overview sends the model short real requests. Each line
+passes, fails or is skipped with a short reason; hover it for the full text.
+
+A chat model is asked for a reply, and for a tool call, the thinking switch and
+an image when it declares them. The check also shows its decode speed, and the
+chat line shows how long the reply took.
+
+Other models get one request with a known answer:
+
+| Type | Passes when |
+|---|---|
+| Embeddings | Two similar sentences score closer than an unrelated one |
+| Rerank | The document with the answer comes first |
+| Transcription | It hears at least half the words of a short English clip |
+| Speech | One sentence comes back audible and not too short or long |
+| Images, music, sound, 3D and classifiers | The request succeeds |
+
+Juiced runs the check by itself after a chat, embedding, rerank, transcription
+or speech model starts with new settings or a new engine. The other types take
+longer, so they wait for you. **Run check** runs it again, and **Load and
+check** loads an On demand model first.
 
 ## Juiced defaults
 

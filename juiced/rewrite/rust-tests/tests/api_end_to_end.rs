@@ -1091,6 +1091,50 @@ async fn a_model_check_sends_real_requests_and_is_kept_for_its_launch() {
 }
 
 #[tokio::test]
+async fn a_model_check_judges_the_answer_of_models_that_do_not_chat() {
+    for (operation, step, passes) in [
+        ("embeddings", "meaning", true),
+        ("rerank", "order", true),
+        // The fixture never says what the clip says.
+        ("audio/transcriptions", "words", false),
+    ] {
+        let mut server = Server::prepare(true, |config| {
+            let model = &mut config["models"][0];
+            model["operations"] = json!([operation]);
+            if operation == "audio/transcriptions" {
+                model["provider"] = json!("parakeet");
+                model["max_inflight"] = json!(1);
+                model["args"] = json!(["--port", "{port}", "--model", "{model}"]);
+            }
+        });
+        server.set_environment("JUICED_AUTOMATIC_MODEL_CHECKS", "1");
+        server.start().await;
+        let (status, loaded) = server
+            .post("load", json!({"model_name": "fixture.one"}))
+            .await;
+        assert!(status.is_success(), "{operation}: {loaded}");
+        let mut checked = Value::Null;
+        for _ in 0..200 {
+            checked = server
+                .json(
+                    Method::GET,
+                    "/v1/models/fixture.one/check",
+                    None,
+                    Some(CLIENT_KEY),
+                )
+                .await
+                .1;
+            if checked["checked"] == true {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(checked["steps"][0]["id"], step, "{checked}");
+        assert_eq!(checked["passed"], passes, "{checked}");
+    }
+}
+
+#[tokio::test]
 async fn an_automatic_check_never_reloads_a_model_that_was_just_unloaded() {
     let mut server = Server::prepare(true, |_| {});
     server.set_environment("JUICED_AUTOMATIC_MODEL_CHECKS", "1");

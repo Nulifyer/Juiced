@@ -1,6 +1,6 @@
 //! The model check: a few bounded real requests through the normal API that show whether a
-//! model's declared features work once it runs (chat, tool-call parsing, the thinking switch,
-//! image input) and how fast it decodes.
+//! model does its job once it runs. Chat models show their declared features and speed; other
+//! types get one request whose answer is known.
 
 use super::{Context, Failure, Result};
 use serde_json::{Value, json};
@@ -229,6 +229,135 @@ async fn chat_checks(context: &Context<'_>, model: &Value, id: &str) -> Vec<Valu
     steps
 }
 
+type Verdict = Result<(bool, String)>;
+
+fn vector(row: &Value) -> Vec<f64> {
+    row["embedding"]
+        .as_array()
+        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default()
+}
+
+fn cosine(left: &[f64], right: &[f64]) -> Option<f64> {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let scale = (dot(left, left) * dot(right, right)).sqrt();
+    (left.len() == right.len() && scale > 0.0).then(|| dot(left, right) / scale)
+}
+
+/// Two sentences that say the same must score closer than one about something else.
+fn judge_embeddings(reply: &Value) -> (bool, String) {
+    let row = |index: usize| {
+        reply["data"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["index"] == index))
+            .map(vector)
+            .unwrap_or_default()
+    };
+    let (first, same, other) = (row(0), row(1), row(2));
+    match (cosine(&first, &same), cosine(&first, &other)) {
+        (Some(same), Some(other)) => (
+            same > other,
+            format!("Similar sentences score {same:.2}, unrelated ones {other:.2}."),
+        ),
+        _ => (false, "The vectors were empty or of unequal length.".into()),
+    }
+}
+
+async fn embeds(context: &Context<'_>, id: &str) -> Verdict {
+    let input = [
+        "The cat is sleeping on the sofa.",
+        "A cat is asleep on the couch.",
+        "Interest rates rose again last month.",
+    ];
+    let reply = context
+        .post("embeddings", json!({"model": id, "input": input}))
+        .await?;
+    Ok(judge_embeddings(&reply))
+}
+
+const RERANK_ANSWER: u64 = 1;
+
+fn judge_ranking(reply: &Value) -> (bool, String) {
+    let best = reply["results"].as_array().and_then(|rows| {
+        rows.iter()
+            .filter_map(|row| Some((row["index"].as_u64()?, row["relevance_score"].as_f64()?)))
+            .max_by(|left, right| left.1.total_cmp(&right.1))
+    });
+    match best {
+        Some((RERANK_ANSWER, _)) => (true, "The document with the answer came first.".into()),
+        Some(_) => (false, "A document without the answer came first.".into()),
+        None => (false, "The reply ranked no documents.".into()),
+    }
+}
+
+async fn ranks(context: &Context<'_>, id: &str) -> Verdict {
+    let documents = [
+        "The cat slept on the warm windowsill.",
+        "Espresso is brewed by forcing hot water through ground coffee.",
+        "Rain is expected tomorrow afternoon.",
+    ];
+    let reply = context
+        .post(
+            "rerank",
+            json!({"model": id, "query": "How do I brew coffee with hot water", "documents": documents}),
+        )
+        .await?;
+    Ok(judge_ranking(&reply))
+}
+
+/// Half of the clip's words are enough: this proves the path, not the model's accuracy.
+fn judge_transcript(text: &str) -> (bool, String) {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|letter: char| !letter.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (heard, spoken) = (words(text), words(super::verify::SPEECH_CHECK_TEXT));
+    let found = spoken.iter().filter(|word| heard.contains(word)).count();
+    let detail = if heard.is_empty() {
+        "The transcript was empty.".into()
+    } else {
+        format!("Heard: {}", excerpt(text))
+    };
+    (found * 2 >= spoken.len(), detail)
+}
+
+async fn transcribes(context: &Context<'_>, model: &Value, id: &str) -> Verdict {
+    let text = super::verify::transcribe_clip(context, model, id).await?;
+    Ok(judge_transcript(&text))
+}
+
+/// Quieter than this, about -40 dB, the audio counts as silent.
+const AUDIBLE: u16 = 328;
+
+fn judge_speech(wav: &[u8]) -> (bool, String) {
+    let Some(audio) = crate::audio::decode_wav(wav) else {
+        return (false, "The reply was not WAV audio.".into());
+    };
+    let seconds = audio.samples.len() as f64 / f64::from(audio.rate.max(1));
+    let peak = audio
+        .samples
+        .iter()
+        .map(|sample| sample.unsigned_abs())
+        .max();
+    if peak.unwrap_or(0) < AUDIBLE {
+        (false, format!("{seconds:.1} s of silence."))
+    } else if !(0.5..=15.0).contains(&seconds) {
+        (
+            false,
+            format!("{seconds:.1} s of audio for one short sentence."),
+        )
+    } else {
+        (true, format!("{seconds:.1} s of speech."))
+    }
+}
+
+async fn speaks(context: &Context<'_>, id: &str) -> Verdict {
+    let wav = super::verify::speak(context, id, super::verify::SPEECH_CHECK_TEXT).await?;
+    Ok(judge_speech(&wav))
+}
+
 /// Runs the check for one registered model and returns `{model, checked_at_ms, steps, passed}`.
 pub(super) async fn run(context: &Context<'_>, id: &str) -> Result<Value> {
     let model = context.model(id).await?;
@@ -247,11 +376,23 @@ pub(super) async fn run(context: &Context<'_>, id: &str) -> Result<Value> {
     let steps = if operations.contains(&"chat/completions") {
         chat_checks(context, &model, id).await
     } else {
-        let label = "Request";
-        match super::verify::test_once(context, id).await {
-            Ok(summary) => vec![step("request", label, true, summary, started)],
-            Err(failure) => vec![failed("request", label, &failure, started)],
-        }
+        let (step_id, label, outcome) = match super::inspect::task_of(&model) {
+            "embeddings" => ("meaning", "Meaning", embeds(context, id).await),
+            "reranking" => ("order", "Order", ranks(context, id).await),
+            "transcription" => ("words", "Words", transcribes(context, &model, id).await),
+            "tts" => ("audio", "Audio", speaks(context, id).await),
+            _ => (
+                "request",
+                "Request",
+                super::verify::test_once(context, id)
+                    .await
+                    .map(|summary| (true, summary)),
+            ),
+        };
+        vec![match outcome {
+            Ok((passed, detail)) => step(step_id, label, passed, detail, started),
+            Err(failure) => failed(step_id, label, &failure, started),
+        }]
     };
     let passed = steps.iter().all(|step| step["status"] != "fail");
     let checked_at_ms = std::time::SystemTime::now()
@@ -260,4 +401,54 @@ pub(super) async fn run(context: &Context<'_>, id: &str) -> Result<Value> {
     Ok(
         json!({"schema_version": 1, "model": id, "checked_at_ms": checked_at_ms, "seconds": started.elapsed().as_secs_f64(), "passed": passed, "steps": steps}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embeddings_pass_only_when_the_similar_pair_scores_closer() {
+        let reply = |rows: [[f64; 2]; 3]| {
+            let data: Vec<Value> = rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| json!({"index": index, "embedding": row}))
+                .collect();
+            json!({"data": data})
+        };
+        assert!(judge_embeddings(&reply([[1.0, 0.1], [1.0, 0.2], [0.0, 1.0]])).0);
+        assert!(!judge_embeddings(&reply([[1.0, 0.0], [0.0, 1.0], [1.0, 0.1]])).0);
+        assert!(!judge_embeddings(&reply([[0.5, 0.5]; 3])).0);
+        assert!(!judge_embeddings(&reply([[0.0, 0.0]; 3])).0);
+        assert!(!judge_embeddings(&json!({"data": []})).0);
+    }
+
+    #[test]
+    fn a_ranking_passes_by_score_whatever_order_the_rows_come_in() {
+        let row = |index: u64, score: f64| json!({"index": index, "relevance_score": score});
+        let reply = |rows: [Value; 3]| json!({"results": rows});
+        assert!(judge_ranking(&reply([row(0, -9.0), row(1, 3.0), row(2, -8.0)])).0);
+        assert!(!judge_ranking(&reply([row(0, 4.0), row(1, 3.0), row(2, -8.0)])).0);
+        assert!(!judge_ranking(&json!({"results": []})).0);
+    }
+
+    #[test]
+    fn a_transcript_needs_half_of_the_spoken_words() {
+        assert!(judge_transcript("just seeing if this is working").0);
+        assert!(judge_transcript("Seeing if it is working!").0);
+        assert!(!judge_transcript("Thank you for watching.").0);
+        assert!(!judge_transcript(" ").0);
+    }
+
+    #[test]
+    fn speech_must_be_audible_and_of_a_plausible_length() {
+        let tone =
+            |level: i16, seconds: usize| crate::audio::wav(&vec![level; 24_000 * seconds], 24_000);
+        assert!(judge_speech(&tone(8_000, 2)).0);
+        assert!(!judge_speech(&tone(10, 2)).0);
+        assert!(!judge_speech(&tone(8_000, 40)).0);
+        assert!(!judge_speech(&tone(8_000, 0)).0);
+        assert!(!judge_speech(b"not audio").0);
+    }
 }
