@@ -16,6 +16,7 @@ use tokio::{io::AsyncReadExt, sync::watch};
 const SMALL_FILE_BYTES: u64 = 4096;
 const MEMINFO_BYTES: u64 = 16 * 1024;
 const NVIDIA_OUTPUT_BYTES: u64 = 64 * 1024;
+const MAXIMUM_PROCESSES: usize = 256;
 const MAXIMUM_DEVICES: usize = 16;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 const NVIDIA_QUERY: &str = "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total";
@@ -218,6 +219,66 @@ fn read_trimmed(path: &Path) -> Option<String> {
         .map(|text| text.trim().to_owned())
 }
 
+const COMPUTE_UNITS: &str = "amdkfd-compute-units";
+
+/// The share of a GPU's compute units that ROCm processes occupy, from the driver's per-process
+/// counters. A loaded ROCm engine pins `gpu_busy_percent` at 100 while idle; this reads 0 then.
+/// `None` when no ROCm process uses the GPU or the driver reports no occupancy.
+fn compute_occupancy(class: &Path, slot: &str) -> Option<f64> {
+    let kfd = class.join("kfd/kfd");
+    let (domain, rest) = slot.split_once(':')?;
+    let (bus, rest) = rest.split_once(':')?;
+    let (device, function) = rest.split_once('.')?;
+    let hex = |text: &str| u64::from_str_radix(text, 16).ok();
+    let location = hex(bus)? << 8 | hex(device)? << 3 | hex(function)?;
+    let domain = hex(domain)?;
+    let entries = |path: PathBuf| {
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(MAXIMUM_PROCESSES)
+    };
+    let (gpu, units) = entries(kfd.join("topology/nodes")).find_map(|node| {
+        let properties = read_bounded(&node.path().join("properties"), MEMINFO_BYTES).ok()?;
+        let property = |name: &str| {
+            properties
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.trim().parse::<u64>().ok())
+        };
+        (property("location_id ")? == location && property("domain ")? == domain).then_some(())?;
+        let units = property("simd_count ")?.checked_div(property("simd_per_cu ")?)?;
+        (units > 0).then_some((read_trimmed(&node.path().join("gpu_id"))?, units))
+    })?;
+    let occupied: Vec<u64> = entries(kfd.join("proc"))
+        .filter_map(|process| {
+            let counter = format!("stats_{gpu}/cu_occupancy");
+            read_trimmed(&process.path().join(counter))?.parse().ok()
+        })
+        .collect();
+    (!occupied.is_empty()).then(|| {
+        (occupied.iter().sum::<u64>() as f64 / units as f64 * 100.0)
+            .min(100.0)
+            .round()
+    })
+}
+
+/// An idle ROCm reading says nothing about Vulkan work, so it is unknown during a request.
+pub fn doubt_idle_compute(stats: &mut Value) {
+    let doubtful = |gpu: &Value| {
+        gpu["utilization_source"] == COMPUTE_UNITS && gpu["gpu_percent"].as_f64() == Some(0.0)
+    };
+    let primary = doubtful(&stats["gpus"][0]);
+    for gpu in stats["gpus"].as_array_mut().into_iter().flatten() {
+        if doubtful(gpu) {
+            gpu["gpu_percent"] = Value::Null;
+        }
+    }
+    if primary {
+        stats["gpu_percent"] = Value::Null;
+    }
+}
+
 pub fn read_amdgpu(root: &Path) -> (Vec<Gpu>, SourceState) {
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
@@ -261,18 +322,23 @@ pub fn read_amdgpu(root: &Path) -> (Vec<Gpu>, SourceState) {
         let utilization = number_file("gpu_busy_percent")
             .filter(|value| *value <= 100)
             .map(|value| value as f64);
+        let occupied = utilization
+            .filter(|value| *value >= 100.0)
+            .and_then(|_| compute_occupancy(root.parent()?, slot.as_deref()?));
         gpus.push(Gpu {
             id: format!("amdgpu:{}", slot.unwrap_or(name)),
             vendor: "amd",
             name: None,
             index: Some(number),
-            utilization_percent: utilization,
+            utilization_percent: occupied.or(utilization),
             memory_used_bytes: number_file("mem_info_vram_used"),
             memory_total_bytes: number_file("mem_info_vram_total"),
             shared_memory_used_bytes: number_file("mem_info_gtt_used"),
             shared_memory_total_bytes: number_file("mem_info_gtt_total"),
             utilization_source: Some(if suspended {
                 "runtime-suspended"
+            } else if occupied.is_some() {
+                COMPUTE_UNITS
             } else {
                 "amdgpu-sysfs"
             }),
@@ -289,7 +355,10 @@ pub fn read_amdgpu(root: &Path) -> (Vec<Gpu>, SourceState) {
 /// Some integrated AMD GPUs (seen on a Radeon 890M) report `gpu_busy_percent` 100 while idle.
 /// A reading of 100 counts only for a card that has also reported less since the service started.
 pub fn screen_pinned(gpus: &mut [Gpu], varied: &mut BTreeSet<String>) {
-    for gpu in gpus.iter_mut().filter(|gpu| gpu.vendor == "amd") {
+    for gpu in gpus
+        .iter_mut()
+        .filter(|gpu| gpu.vendor == "amd" && gpu.utilization_source != Some(COMPUTE_UNITS))
+    {
         match gpu.utilization_percent {
             Some(value) if value < 100.0 => {
                 varied.insert(gpu.id.clone());
@@ -686,7 +755,10 @@ pub fn name_gpus(stats: &mut Value, detected: &[crate::hardware::Gpu]) {
         }
         // On the Radeon 890M the counter reads 100 whenever a ROCm model is loaded, idle or not,
         // and below 100 before any is, so a reading below 100 does not make 100 trustworthy.
-        if device.integrated == Some(true) && gpu["gpu_percent"].as_f64() >= Some(100.0) {
+        if device.integrated == Some(true)
+            && gpu["utilization_source"] != COMPUTE_UNITS
+            && gpu["gpu_percent"].as_f64() >= Some(100.0)
+        {
             gpu["gpu_percent"] = Value::Null;
             gpu["utilization_source"] = "amdgpu-sysfs-unverified".into();
         }
@@ -892,6 +964,49 @@ mod tests {
             query_nvidia(&directory.path().join("absent"), Duration::from_secs(1)).await,
             Err(SourceState::Unavailable)
         );
+    }
+
+    #[test]
+    fn a_pinned_card_reads_its_rocm_compute_units() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        write(root, "drm/card0/device/vendor", "0x1002\n");
+        write(
+            root,
+            "drm/card0/device/uevent",
+            "PCI_SLOT_NAME=0000:c7:00.0\n",
+        );
+        write(root, "drm/card0/device/gpu_busy_percent", "100\n");
+        write(
+            root,
+            "kfd/kfd/topology/nodes/0/properties",
+            "simd_count 0\nsimd_per_cu 0\nlocation_id 0\ndomain 0\n",
+        );
+        write(root, "kfd/kfd/topology/nodes/1/gpu_id", "37267\n");
+        write(
+            root,
+            "kfd/kfd/topology/nodes/1/properties",
+            "simd_count 32\nsimd_per_cu 2\nlocation_id 50944\ndomain 0\n",
+        );
+        let read = || {
+            let gpu = read_amdgpu(&root.join("drm")).0.remove(0);
+            (gpu.utilization_percent, gpu.utilization_source)
+        };
+        assert_eq!(read(), (Some(100.0), Some("amdgpu-sysfs")));
+        write(root, "kfd/kfd/proc/10/stats_37267/cu_occupancy", "0\n");
+        write(root, "kfd/kfd/proc/11/stats_37267/cu_occupancy", "0\n");
+        assert_eq!(read(), (Some(0.0), Some(COMPUTE_UNITS)));
+        write(root, "kfd/kfd/proc/11/stats_37267/cu_occupancy", "8\n");
+        assert_eq!(read(), (Some(50.0), Some(COMPUTE_UNITS)));
+
+        let mut stats = json!({"gpu_percent": 0.0, "gpus": [
+            {"gpu_percent": 0.0, "utilization_source": COMPUTE_UNITS},
+            {"gpu_percent": 0.0, "utilization_source": "amdgpu-sysfs"},
+        ]});
+        doubt_idle_compute(&mut stats);
+        assert_eq!(stats["gpu_percent"], Value::Null);
+        assert_eq!(stats["gpus"][0]["gpu_percent"], Value::Null);
+        assert_eq!(stats["gpus"][1]["gpu_percent"], 0.0);
     }
 
     #[test]

@@ -3771,7 +3771,11 @@ impl Manager {
             }
             None => {}
         }
-        stats["active_requests"] = self.active_requests().into();
+        let active = self.active_requests();
+        if active > 0 {
+            crate::system_stats::doubt_idle_compute(&mut stats);
+        }
+        stats["active_requests"] = active.into();
         stats["queued_requests"] = (self.admission.pending_count() as u64).into();
         stats["last_inference"] = serde_json::to_value(
             self.last_inference
