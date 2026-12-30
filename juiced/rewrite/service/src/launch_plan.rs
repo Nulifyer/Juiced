@@ -222,6 +222,13 @@ fn split_model(
     .ok_or_else(failure)
 }
 
+fn process_executable(adapter: Provider, launcher: &Path) -> PathBuf {
+    match adapter {
+        Provider::TheNoise => launcher.with_file_name("python3"),
+        _ => launcher.to_owned(),
+    }
+}
+
 /// The WebSocket and TCP streaming listeners are manager-owned loopback ports outside the
 /// semantic launch identity, like the HTTP port.
 fn auxiliary_ports() -> Result<[u16; 2], Error> {
@@ -1277,8 +1284,10 @@ impl LaunchPlan {
     pub(crate) fn bundle(&self) -> Option<&Arc<VerifiedBundle>> {
         self.bundle.as_ref()
     }
-    pub(crate) fn executable(&self) -> &Path {
-        self.executable.path()
+    /// The program the worker runs as once it is up. TheNoise's launcher script replaces
+    /// itself with the bundled Python beside it.
+    pub(crate) fn process_executable(&self) -> PathBuf {
+        process_executable(self.adapter, self.executable.path())
     }
     pub(crate) fn arguments(&self) -> &[String] {
         &self.args
@@ -1321,6 +1330,13 @@ impl LaunchPlan {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn a_launcher_script_is_identified_by_the_python_it_becomes() {
+        let of = |adapter| process_executable(adapter, Path::new("/engine/bin/launch"));
+        assert_eq!(of(Provider::TheNoise), Path::new("/engine/bin/python3"));
+        assert_eq!(of(Provider::LlamaCpp), Path::new("/engine/bin/launch"));
+    }
 
     #[test]
     fn a_saved_vllm_parser_keeps_its_pair_and_missing_ones_are_added() {

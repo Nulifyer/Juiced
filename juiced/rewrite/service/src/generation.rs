@@ -1064,9 +1064,10 @@ pub async fn openmoss_speech(
     )
 }
 
-/// TheNoise has no OpenAI image route: `/text2image` takes its own fields and answers one PNG.
+/// TheNoise has no OpenAI image route: `/text2image` takes its own fields and answers with
+/// the PNG file itself.
 pub fn thenoise_body(request: &crate::media::ImageRequest) -> Value {
-    let mut body = json!({"prompt": request.prompt, "out": "json"});
+    let mut body = json!({"prompt": request.prompt, "output_format": "png"});
     if let Some((width, height)) = request.size {
         body["width"] = json!(width);
         body["height"] = json!(height);
@@ -1126,9 +1127,8 @@ pub async fn thenoise_image(
             )
             .await?;
             lease.speech_reply_eof();
-            let image = serde_json::from_slice::<Value>(&reply)
-                .ok()
-                .and_then(|reply| reply["b64_json"].as_str().map(str::to_owned));
+            use base64::Engine as _;
+            let image = base64::engine::general_purpose::STANDARD.encode(&reply);
             let created = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs());
@@ -1136,9 +1136,7 @@ pub async fn thenoise_image(
                 serde_json::to_vec(&json!({"created": created, "data": [{"b64_json": image}]}))
                     .expect("image reply serializes"),
             );
-            if image.is_none()
-                || crate::media::validate_image_response(&wrapped, request.format).is_err()
-            {
+            if crate::media::validate_image_response(&wrapped, request.format).is_err() {
                 lease.finish("upstream_error", Some(200));
                 return Err(ApiError::new(
                     StatusCode::BAD_GATEWAY,

@@ -1049,10 +1049,9 @@ async fn generation_direct(
 }
 
 async fn generation_text2image(Json(body): Json<Value>) -> Response {
-    use base64::Engine as _;
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     png.extend(serde_json::to_vec(&body).unwrap());
-    Json(json!({"b64_json": base64::engine::general_purpose::STANDARD.encode(png)})).into_response()
+    ([("content-type", "image/png")], png).into_response()
 }
 
 #[derive(serde::Deserialize)]

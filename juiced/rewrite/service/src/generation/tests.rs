@@ -209,6 +209,6 @@ fn thenoise_requests_use_its_native_text2image_fields() {
     .unwrap();
     assert_eq!(
         thenoise_body(&request),
-        json!({"prompt": "a cat", "out": "json", "width": 1024, "height": 768, "negative_prompt": "blur", "steps": 8, "guidance_scale": 1.0, "seed": 5})
+        json!({"prompt": "a cat", "output_format": "png", "width": 1024, "height": 768, "negative_prompt": "blur", "steps": 8, "guidance_scale": 1.0, "seed": 5})
     );
 }

@@ -289,6 +289,7 @@ async fn trellis_receives_the_decoded_image_and_returns_glb() {
 
 #[tokio::test]
 async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
+    use std::os::unix::fs::PermissionsExt as _;
     let server = Server::configured(true, |config| {
         worker(
             config,
@@ -306,6 +307,16 @@ async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
             "images/generations",
             json!(["serve", "--dit", "{model}", "--port", "{port}"]),
         );
+        // The real engine starts from a script that becomes the Python beside it.
+        let model = &mut config["models"][1];
+        let weights = std::path::Path::new(model["model_file"].as_str().unwrap());
+        let engine = weights.parent().unwrap().join("thenoise");
+        std::fs::create_dir(&engine).unwrap();
+        std::fs::copy(model["command"].as_str().unwrap(), engine.join("python3")).unwrap();
+        let launcher = engine.join("juiced-test-worker");
+        std::fs::write(&launcher, "#!/bin/sh\nexec \"${0%/*}/python3\" \"$@\"\n").unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        model["command"] = json!(launcher);
     })
     .await;
     let (status, content_type, body) = post(
@@ -365,6 +376,6 @@ async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
     let received: Value = serde_json::from_slice(&png[8..]).unwrap();
     assert_eq!(
         received,
-        json!({"prompt": "a lighthouse", "out": "json", "width": 768, "height": 512, "steps": 8, "seed": 3})
+        json!({"prompt": "a lighthouse", "output_format": "png", "width": 768, "height": 512, "steps": 8, "seed": 3})
     );
 }

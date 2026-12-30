@@ -4688,7 +4688,7 @@ impl Manager {
             }
         }
         let pid = child.id().expect("live child");
-        let command_path = plan.executable().to_owned();
+        let command_path = plan.process_executable();
         let observed_bundle = bundle.clone();
         let observed_plan = plan.clone();
         let (runtime_identity, preparation) = blocking_preparation(
