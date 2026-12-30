@@ -124,6 +124,11 @@ export const test = base.extend<{ baseline: void }>({
     await expect.poll(async () => (await service.model(hotModel))?.loaded, { timeout: 15000 }).toBe(true);
     await use();
   }, { auto: true }],
+  // A route callback still waiting when its test ends would fail the next test.
+  page: async ({ page }, use) => {
+    await use(page);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  },
 });
 
 export async function open(page: Page) {
