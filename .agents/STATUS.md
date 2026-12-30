@@ -6,14 +6,13 @@ v0.14.0 is the latest release: recipes say what backs them and can fill request 
 
 ## Active tasks
 - [Muse Glimmer 1.5](work/muse-glimmer.md), nulifyer, active
-- [Inkling 2 Mini](work/inkling-2-mini.md), nulifyer, active
 - [Cohere Transcribe 2 Nano](work/cohere-transcribe-nano.md), nulifyer, active
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
 - [Model setup by type](work/model-setup.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-User decides on the Inkling 2 Mini recommendation (keep Qwen4 on mage).
+Phase D of [model setup](work/model-setup.md): one settings schema in the service, then a release with the new checks.
 
 ## Blockers
 - None known.

@@ -1,6 +1,6 @@
 # Inkling 2 Mini against Qwen4 on mage
 
-Status: active
+Status: complete
 Owner: nulifyer
 Repository: juiced/rewrite
 Base: main at v0.11.55
@@ -22,11 +22,10 @@ In: published GGUF quants of the original model, run in plain llama.cpp on mage.
 Out: kdesk; uncensored or fine-tuned variants; making our own quants; new Qwen4 runs beyond a baseline check.
 
 ## Current state
-Phase: measured; waiting for the user to accept the recommendation.
-Plan: close this ledger once accepted.
+Phase: closed; the user keeps Qwen4 on mage, 2026-12-29.
 Dependencies: none
 Integration: no Juiced change. The existing recipe stays: the gain came from the Vulkan engine, which recipes cannot select, and no other setting clearly beat it.
-Next action: user decides whether mage keeps Qwen4 (recommended) or tries Inkling at low effort.
+Next action: none.
 
 ## Decisions
 | Decision | Reason | Evidence |

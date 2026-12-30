@@ -36,7 +36,7 @@
           "backends": ["vulkan"],
           "launch": ["--spec-draft-n-max", "2", "--ubatch-size", "2048"],
           "reason": "With its DSpark drafter at draft depth 2 and a 2048-token prompt batch it reads 260 and writes 15.9 tok/s at 32K context, against 232 and 12.5 without the drafter at 512.",
-          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13741", "quant": "UD-Q4_K_XL", "source": ".agents/work/inkling-2-mini.md" }
+          "evidence": { "kind": "measured", "host": "Radeon 890M", "build": "b13741", "quant": "UD-Q4_K_XL", "source": ".agents/archive/inkling-2-mini.md" }
         }
       ]
     },
