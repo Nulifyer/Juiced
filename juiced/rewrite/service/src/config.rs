@@ -291,6 +291,8 @@ pub enum Provider {
     ExLlamaV3,
     #[serde(rename = "sglang")]
     Sglang,
+    #[serde(rename = "ktransformers")]
+    KTransformers,
     #[serde(rename = "strata")]
     Strata,
     #[serde(rename = "onnxruntime")]
@@ -325,6 +327,7 @@ impl Provider {
             Self::MistralRs => Some("mistral-rs"),
             Self::ExLlamaV3 => Some("exllamav3"),
             Self::Sglang => Some("sglang"),
+            Self::KTransformers => Some("ktransformers"),
             Self::Strata => Some("strata"),
             Self::OnnxRuntime => Some("onnxruntime"),
             Self::AceStep => Some("acestep-cpp"),
@@ -350,6 +353,7 @@ impl Provider {
             "mistral-rs" => Some(Self::MistralRs),
             "exllamav3" => Some(Self::ExLlamaV3),
             "sglang" => Some(Self::Sglang),
+            "ktransformers" => Some(Self::KTransformers),
             "strata" => Some(Self::Strata),
             "onnxruntime" => Some(Self::OnnxRuntime),
             "acestep-cpp" => Some(Self::AceStep),
@@ -386,6 +390,7 @@ impl Provider {
             | Self::MistralRs
             | Self::ExLlamaV3
             | Self::Sglang
+            | Self::KTransformers
             | Self::Strata
             | Self::OnnxRuntime => &[],
         }
@@ -413,6 +418,7 @@ impl Provider {
             | Self::MistralRs
             | Self::ExLlamaV3
             | Self::Sglang
+            | Self::KTransformers
             | Self::Strata
             | Self::OnnxRuntime
             | Self::AceStep
@@ -423,11 +429,12 @@ impl Provider {
         }
     }
     /// How long one readiness probe may take. SGLang's `/health` answers only after a
-    /// one-token test generation, which takes about a second; Strata's Python server can
+    /// one-token test generation, which takes about a second, and longer with CPU experts; Strata's Python server can
     /// answer slowly while the engine loads.
     pub fn readiness_timeout(self) -> std::time::Duration {
         match self {
             Self::Sglang => std::time::Duration::from_secs(10),
+            Self::KTransformers => std::time::Duration::from_secs(30),
             Self::Strata => std::time::Duration::from_secs(2),
             _ => std::time::Duration::from_millis(250),
         }
@@ -446,6 +453,7 @@ impl Provider {
                 | Self::Vllm
                 | Self::ExLlamaV3
                 | Self::Sglang
+                | Self::KTransformers
                 | Self::OnnxRuntime
         )
     }
@@ -464,7 +472,10 @@ impl Provider {
     }
     /// Engines that run from a Python engine environment's interpreter.
     pub fn python_environment(self) -> bool {
-        matches!(self, Self::Vllm | Self::ExLlamaV3 | Self::Sglang)
+        matches!(
+            self,
+            Self::Vllm | Self::ExLlamaV3 | Self::Sglang | Self::KTransformers
+        )
     }
     /// Engines that read a whole checkpoint directory beside the registered file.
     pub fn reads_checkpoint_directory(self) -> bool {

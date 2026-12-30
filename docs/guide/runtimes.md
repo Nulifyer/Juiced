@@ -50,7 +50,7 @@ back to previous**, as under [Switch a model's engine](#switch-a-models-engine).
 build installed: Juiced does not repeat an update it already has, so the model stays
 where you put it until the next Juiced update that brings a newer build.
 
-The Python engines (vLLM, SGLang and ExLlamaV3) do not update on their own, because their
+The Python engines (vLLM, SGLang, KTransformers and ExLlamaV3) do not update on their own, because their
 models cannot be moved between environments. Select **Update** to install the new
 environment, then remove the models that use the old one and add them again. Remove the
 old environment once nothing uses it.
@@ -85,7 +85,7 @@ gfx1101, gfx1102, gfx1200 and gfx1201. Radeon iGPUs such as the 780M (gfx1103)
 and the 680M (gfx1035) have no ROCm build, so they use Vulkan.
 FUTO transcribe comes from its own repository,
 [futo-transcribe](https://github.com/Nulifyer/futo-transcribe), which builds
-each new FUTO commit the same way. vLLM and SGLang come from PyPI and ExLlamaV3
+each new FUTO commit the same way. vLLM, SGLang and KTransformers come from PyPI and ExLlamaV3
 from its project's release wheel, each with every package pinned by its hash.
 
 Strata and the Python engines change less often: a person moves them, because no
@@ -132,6 +132,7 @@ supported architectures.
 | llama.cpp HRX | HRX | GGUF | Radeon gfx1100 or gfx1151 (Linux) |
 | vLLM | CUDA, ROCm | Transformers checkpoint folders (safetensors) | NVIDIA sm_75 or newer; Radeon gfx110X, gfx1150, gfx1151, gfx120X |
 | SGLang | CUDA | Transformers checkpoint folders, chosen in place of vLLM | NVIDIA sm_80 or newer |
+| KTransformers | CUDA | Mixture-of-experts checkpoint folders larger than the GPU, chosen in place of vLLM | NVIDIA sm_86, sm_89 or sm_120; a CPU with AVX2; RAM for the whole model |
 | DwarfStar4 | ROCm | Its own DeepSeek V4 GGUFs | Radeon gfx1151 |
 | ik_llama.cpp | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | An x86_64 CPU with AVX2; NVIDIA sm_75 or newer |
 | mistral.rs | CPU, CUDA | GGUF chat models, chosen in place of llama.cpp | Any x86_64 CPU; NVIDIA sm_80 or newer |
@@ -246,6 +247,41 @@ SGLang's names. SGLang models show **Prefix caching**, **Host memory cache**, th
 KV cache size and precision, and sampling defaults. Extra arguments accept
 reviewed `launch_server` flags, such as `--schedule-policy` and
 `--speculative-algorithm`.
+
+## Run a large MoE checkpoint on KTransformers
+
+KTransformers runs a mixture-of-experts checkpoint that is too big for the GPU. The
+attention, the KV cache and as many experts as fit stay on the GPU. The CPU computes
+the other experts from RAM, in the precision the checkpoint was published in. Juiced
+never picks it on its own.
+
+You need:
+
+- An NVIDIA RTX 30, 40 or 50 series GPU, or another with sm_86, sm_89 or sm_120.
+- A CPU with AVX2. AVX-512 is faster, and GLM-5.3-Flash needs it.
+- About as much free RAM as the model is large:
+
+| Checkpoint | Size |
+|------------|------|
+| `Qwen/Qwen3-30B-A3B-GPTQ-Int4` | 17 GB |
+| `Qwen/Qwen3.5-35B-A3B-FP8` | 38 GB |
+| `Qwen/Qwen3-Coder-Next-FP8` | 80 GB |
+| GLM-5.3-Flash FP8 | 330 GB |
+
+It also runs GLM-4.7, MiniMax-M2 and DeepSeek V3 checkpoints. The weights must be
+BF16, FP8 or GPTQ 4-bit. Models that run Python code from the checkpoint, such as
+Qwen4 and Kimi K2 on this engine, are not offered, because Juiced never runs a
+model's own code. Run their GGUFs on llama.cpp.
+
+1. Download the checkpoint from **Models → Discover**, or pick a checkpoint
+   folder's `config.json` on the server, as for vLLM.
+2. Under **Engine**, select **KTransformers**.
+3. Select **Download** or **Install**. Juiced offers to install KTransformers when
+   it is missing. It takes about 12 GB.
+
+Juiced picks how many experts go on the GPU from its memory, and uses about nine
+tenths of the physical cores. Change both with **Experts on the GPU** and **CPU
+threads** in the model's settings.
 
 ## Run a GGUF on ik_llama.cpp
 

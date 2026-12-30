@@ -237,7 +237,11 @@ impl ModelFormat {
                 engines
             }
             Self::Transformers { checkpoint } if !crate::exllamav3::serves(checkpoint) => {
-                vec![Engine::Vllm, Engine::Sglang]
+                let mut engines = vec![Engine::Vllm, Engine::Sglang];
+                if checkpoint.experts.is_some() {
+                    engines.push(Engine::KTransformers);
+                }
+                engines
             }
             other => vec![other.engine()],
         }

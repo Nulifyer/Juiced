@@ -1895,6 +1895,23 @@ fn search_results_list_every_engine_that_runs_them() {
         )),
         ["vllm", "sglang"]
     );
+    for (class, expected) in [
+        (
+            "Qwen3MoeForCausalLM",
+            &["vllm", "sglang", "ktransformers"][..],
+        ),
+        ("Qwen3ForCausalLM", &["vllm", "sglang"]),
+    ] {
+        assert_eq!(
+            names(runs_on(
+                Some(Task::Chat),
+                None,
+                Some(checkpoint::Kind::Transformers),
+                Some(class)
+            )),
+            expected
+        );
+    }
     assert_eq!(
         names(runs_on(
             Some(Task::Chat),

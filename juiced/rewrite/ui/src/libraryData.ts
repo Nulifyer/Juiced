@@ -195,7 +195,7 @@ export function searchEngineOptions(engines: { descriptors: { engine: string; di
   const installed = new Set(engines.installed.map((row) => row.engine));
   return engines.descriptors.filter((row) => row.engine !== "fastflowlm").map((row) => [row.engine, `${row.display} (${row.formats.join(", ")})${installed.has(row.engine) ? "" : " · not installed"}`]);
 }
-export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine", "parakeet.cpp": "Parakeet", "futo-transcribe.cpp": "FUTO transcribe", "acestep.cpp": "ACE-Step", "thinksound.cpp": "ThinkSound", "trellis.cpp": "TRELLIS", openmoss: "OpenMOSS" };
+export const engineNames: Record<string, string> = { flm: "FastFlowLM", "llama.cpp": "llama.cpp", vllm: "vLLM", onnxruntime: "ONNX Runtime", thenoise: "TheNoise", mistralrs: "mistral.rs", exllamav3: "ExLlamaV3", sglang: "SGLang", ktransformers: "KTransformers", strata: "Strata", "ik_llama.cpp": "ik_llama.cpp", "sd.cpp": "sd.cpp", "whisper.cpp": "whisper.cpp", kokoros: "Kokoro", moonshine: "Moonshine", "parakeet.cpp": "Parakeet", "futo-transcribe.cpp": "FUTO transcribe", "acestep.cpp": "ACE-Step", "thinksound.cpp": "ThinkSound", "trellis.cpp": "TRELLIS", openmoss: "OpenMOSS" };
 
 /** FastFlowLM's engine id in Discover; its models run on the NPU. */
 export const npuEngine = "flm";

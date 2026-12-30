@@ -501,6 +501,16 @@ Changing the KV cache size or precision moves the model's memory reservation
 with it. Scripts send `engine_settings` such as
 `{"kv_cache_tokens":32768,"kv_cache_type":"fp8_e4m3","hierarchical_cache":true}`.
 
+## Set KTransformers launch settings
+
+KTransformers models show SGLang's settings and:
+
+- **Experts on the GPU:** experts of each layer kept in GPU memory. Lower it when
+  the GPU runs out of memory; raise it when memory is free.
+- **CPU threads:** threads that compute the other experts.
+- **Read long prompts on the GPU:** with **Advanced** on, the prompt length from
+  which experts pass through the GPU one layer at a time. `0` turns it off.
+
 ## Set Strata launch settings
 
 Strata models show:

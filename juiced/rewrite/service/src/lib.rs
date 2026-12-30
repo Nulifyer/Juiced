@@ -34,6 +34,7 @@ pub mod hrx;
 pub mod http;
 pub mod identity;
 pub mod ik_llama;
+pub mod ktransformers;
 mod launch_fields;
 pub mod launch_provenance;
 pub mod library;

@@ -2413,7 +2413,9 @@ pub(crate) async fn forward_prioritized(
     }
     let context_flag = match lease.adapter() {
         crate::config::Provider::Vllm => Some("--max-model-len"),
-        crate::config::Provider::Sglang => Some("--context-length"),
+        crate::config::Provider::Sglang | crate::config::Provider::KTransformers => {
+            Some("--context-length")
+        }
         _ => None,
     };
     let context_capacity = if lease.adapter().llama_server() {

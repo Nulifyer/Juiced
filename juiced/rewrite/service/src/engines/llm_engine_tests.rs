@@ -46,7 +46,7 @@ fn engine_metadata_round_trips_through_names_aliases_and_serde() {
     assert!(serde_json::from_value::<Engine>(serde_json::json!("flm")).is_err());
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "hrx"), "llamacpp-hrx");
     assert_eq!(catalog::recipe_of(Engine::LlamaCpp, "cuda"), "llamacpp");
-    assert_eq!(Engine::all().count(), 21);
+    assert_eq!(Engine::all().count(), 22);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn environment_pins_are_exact_and_the_lock_matches_its_digest() {
         }
         assert!(environment.pin().len() > 10);
     }
-    assert_eq!(environments, 9);
+    assert_eq!(environments, 10);
 }
 
 #[test]
@@ -366,6 +366,20 @@ fn gguf_formats_offer_ds4_and_checkpoints_register_on_vllm() {
     assert_eq!(bytes, 1024);
     assert_eq!(format.engine(), Engine::Vllm);
     assert_eq!(format.engines(), [Engine::Vllm, Engine::Sglang]);
+    let moe = tempfile::tempdir().unwrap();
+    std::fs::write(
+        moe.path().join("config.json"),
+        r#"{"architectures":["Qwen3MoeForCausalLM"],"num_hidden_layers":48,"hidden_size":2048,"num_attention_heads":32,"num_experts":128,"moe_intermediate_size":768,"torch_dtype":"float16","quantization_config":{"quant_method":"gptq","bits":4}}"#,
+    )
+    .unwrap();
+    std::fs::write(moe.path().join("model.safetensors"), vec![0; 1024]).unwrap();
+    assert_eq!(
+        models::detect(&moe.path().join("config.json"))
+            .unwrap()
+            .0
+            .engines(),
+        [Engine::Vllm, Engine::Sglang, Engine::KTransformers]
+    );
     let estimate = models::estimate(&format, bytes, models::context_tokens(&format));
     assert_eq!(estimate.context_tokens, Some(8192));
     let registration = models::registration(&models::ProfileInputs {

@@ -25,6 +25,19 @@
     "platform": "x86_64-manylinux_2_34"
   },
   {
+    "engine": "ktransformers",
+    "name": "ktransformers-{version}-cu128",
+    "package": "ktransformers",
+    "platform": "x86_64-manylinux_2_35",
+    "indexes": [
+      "https://pypi.org/simple"
+    ],
+    "requirements": [
+      "ktransformers[sglang]=={version}",
+      "ziglang==0.17.1"
+    ]
+  },
+  {
     "engine": "exllamav3",
     "name": "exllamav3-{version}-cu130",
     "wheel": "turboderp-org/exllamav3/exllamav3-{version}+cu132.torch2.11.0-cp312-cp312-linux_x86_64.whl",

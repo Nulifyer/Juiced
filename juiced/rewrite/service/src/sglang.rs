@@ -10,7 +10,7 @@ use crate::runtime_arguments::Error;
 use serde_json::{Value, json};
 
 pub const MODULE: &str = "sglang.launch_server";
-const PREFIX: [&str; 6] = ["-I", "-B", "-m", MODULE, "--model-path", "{model}"];
+pub(crate) const PREFIX: [&str; 6] = ["-I", "-B", "-m", MODULE, "--model-path", "{model}"];
 const MODEL_POSITION: usize = 5;
 /// The first start compiles FlashInfer kernels and captures CUDA graphs; later starts reuse
 /// the kernel cache.
@@ -18,16 +18,27 @@ pub const STARTUP: std::time::Duration = std::time::Duration::from_secs(15 * 60)
 /// Requests one worker runs at once; they share the KV pool.
 pub const PARALLEL: u32 = 4;
 
-fn invalid() -> Error {
+fn invalid(engine: &str) -> Error {
     Error::new(
         "invalid_runtime_arguments",
-        "The SGLang worker accepts only its reviewed launch_server flags with valid values.",
+        format!(
+            "The {engine} worker accepts only its reviewed launch_server flags with valid values."
+        ),
     )
 }
 
-enum Arity {
+pub(crate) enum Arity {
     Flag,
     Value(fn(&str) -> bool),
+}
+
+impl Arity {
+    pub(crate) fn values(&self) -> u8 {
+        match self {
+            Self::Flag => 0,
+            Self::Value(_) => 1,
+        }
+    }
 }
 
 fn positive(value: &str) -> bool {
@@ -65,7 +76,7 @@ fn literal(value: &str) -> bool {
 /// The reviewed `launch_server` flags. Flags that name files, networks, credentials, remote
 /// code or other listeners (`--download-dir`, `--chat-template`, `--api-key`,
 /// `--trust-remote-code`, `--lora-paths`, `--dist-init-addr`, ...) are absent on purpose.
-fn arity(flag: &str) -> Option<Arity> {
+pub(crate) fn arity(flag: &str) -> Option<Arity> {
     Some(match flag {
         "--disable-radix-cache"
         | "--enable-mixed-chunk"
@@ -134,15 +145,21 @@ pub const KV_CACHE_TYPES: &[&str] = &["auto", "bfloat16", "fp8_e4m3", "fp8_e5m2"
 
 /// How many values a reviewed flag takes, for templates the test worker serves.
 pub(crate) fn flag_arity(flag: &str) -> Option<u8> {
-    arity(flag).map(|arity| match arity {
-        Arity::Flag => 0,
-        Arity::Value(_) => 1,
-    })
+    arity(flag).map(|arity| arity.values())
 }
 
 /// Validates an SGLang template and returns it with the model, port and host binding
 /// positions (`[model, port, host, cache]`).
 pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]), Error> {
+    validate_with(arguments, arity, "SGLang")
+}
+
+/// `validate` for an engine that starts the same way with its own `arity` table.
+pub(crate) fn validate_with(
+    arguments: &[String],
+    arity: fn(&str) -> Option<Arity>,
+    engine: &str,
+) -> Result<(Vec<String>, [Option<usize>; 4]), Error> {
     if arguments.len() < PREFIX.len()
         || arguments
             .iter()
@@ -151,7 +168,9 @@ pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]
     {
         return Err(Error::new(
             "missing_runtime_binding",
-            "The SGLang worker needs `-I -B -m sglang.launch_server --model-path {model}`.",
+            format!(
+                "The {engine} worker needs `-I -B -m sglang.launch_server --model-path {{model}}`."
+            ),
         ));
     }
     let mut result: Vec<String> = PREFIX.iter().map(|value| (*value).to_owned()).collect();
@@ -167,13 +186,13 @@ pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]
         if !seen.insert(flag.to_owned()) {
             return Err(Error::new(
                 "duplicate_runtime_binding",
-                "An SGLang worker argument was supplied more than once.",
+                format!("A {engine} worker argument was supplied more than once."),
             ));
         }
         let value = || {
             inline
                 .or_else(|| arguments.get(position + 1).map(String::as_str))
-                .ok_or_else(invalid)
+                .ok_or_else(|| invalid(engine))
         };
         let step = if inline.is_some() { 1 } else { 2 };
         match flag {
@@ -201,12 +220,12 @@ pub fn validate(arguments: &[String]) -> Result<(Vec<String>, [Option<usize>; 4]
                 Some(Arity::Value(valid)) => {
                     let value = value()?;
                     if !valid(value) {
-                        return Err(invalid());
+                        return Err(invalid(engine));
                     }
                     result.extend([flag.to_owned(), value.to_owned()]);
                     position += step;
                 }
-                Some(Arity::Flag) => return Err(invalid()),
+                Some(Arity::Flag) => return Err(invalid(engine)),
                 None => {
                     return Err(Error::new(
                         "unsupported_runtime_argument",

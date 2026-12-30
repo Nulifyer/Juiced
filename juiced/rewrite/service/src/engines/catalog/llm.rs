@@ -86,6 +86,22 @@ static SGLANG_CUDA: Environment = Environment {
     release: Some("1.0.0"),
 };
 
+/// KTransformers' fork of SGLang with PyTorch 2.9 for CUDA 12.8. Its `torchao` pin is on PyPI
+/// but not on PyTorch's own index, and PyPI's PyTorch 2.9 wheels are the CUDA 12.8 ones.
+static KTRANSFORMERS_CUDA: Environment = Environment {
+    version: "ktransformers 0.7.3 (CUDA 12.8)",
+    source: EnvironmentSource::Uv {
+        python: "3.12.16",
+        torch_backend: "cu128",
+        lock: include_str!("locks/ktransformers-0.7.3-cu128.txt"),
+        lock_sha256: "e0f4b039180ff70282762563b774372e215a903c2acc0b9078d7d26902714651",
+        source: None,
+        indexes: &["https://pypi.org/simple"],
+    },
+    installed_bytes: 12 * GIB,
+    release: Some("0.7.3"),
+};
+
 /// TabbyAPI publishes no releases, so its source comes from GitHub's archive of one commit.
 static TABBYAPI: SourceTree = SourceTree {
     repository: "theroyallab/tabbyAPI",
@@ -352,6 +368,24 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         ),
     },
     EngineInfo {
+        engine: Engine::KTransformers,
+        name: "ktransformers",
+        aliases: &["kt", "kt-kernel"],
+        recipe: "ktransformers",
+        provider: Provider::KTransformers,
+        entrypoint: "python3",
+        accepts_experimental: true,
+        licenses: &["Apache-2.0", "BSD-3-Clause", "MIT", "PSF-2.0"],
+        display: "KTransformers",
+        purpose: "Chat from large mixture-of-experts checkpoints with experts computed on the CPU, on NVIDIA GPUs",
+        tasks: &["chat"],
+        formats: &["safetensors folder"],
+        upstream: "https://github.com/kvcache-ai/ktransformers",
+        note: Some(
+            "Needs as much RAM as the model is large and a CPU with AVX2; AVX-512 is faster. Installs as a Python environment of about 12 GB. Runs Qwen3 MoE, Qwen3-Next, Qwen3.5 MoE, GLM-4.7, GLM-5.3-Flash, MiniMax-M2 and DeepSeek V3 checkpoints in BF16, FP8 or GPTQ 4-bit.",
+        ),
+    },
+    EngineInfo {
         engine: Engine::Ds4,
         name: "ds4",
         aliases: &["dwarfstar4", "ds4-server"],
@@ -462,6 +496,14 @@ pub(super) const SUPPLEMENTAL_SUPPORT_ROWS: &[SupportRow] = &[
         format: "python",
         os: &["linux"],
         device_declaration: "nvidia_gpu (sm_80, sm_86, sm_89, sm_90, sm_100, sm_120, sm_121)",
+    },
+    SupportRow {
+        recipe: "ktransformers",
+        backend: "cuda",
+        tier: "experimental",
+        format: "python",
+        os: &["linux"],
+        device_declaration: "nvidia_gpu (sm_86, sm_89, sm_120)",
     },
     SupportRow {
         recipe: "exllamav3",
@@ -847,6 +889,21 @@ pub(super) const BUILDS: &[Build] = &[
             ArchiveFormat::TarGz,
         ),
         &SGLANG_CUDA,
+    ),
+    with_environment(
+        linux(
+            Engine::KTransformers,
+            "cuda",
+            None,
+            (UV, UV_TAG),
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                17316400,
+                "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+            ),
+            ArchiveFormat::TarGz,
+        ),
+        &KTRANSFORMERS_CUDA,
     ),
     exllamav3_rocm!("gfx1150", &EXLLAMAV3_ROCM_GFX1150),
     exllamav3_rocm!("gfx1151", &EXLLAMAV3_ROCM_GFX1151),

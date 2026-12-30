@@ -253,6 +253,9 @@ pub struct Checkpoint {
     pub dtype: Option<String>,
     pub weights_bytes: u64,
     pub weight_files: u32,
+    /// The experts KTransformers can split between the GPU and the CPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experts: Option<crate::ktransformers::Experts>,
 }
 
 fn field(config: &Value, name: &str) -> Option<u64> {
@@ -294,6 +297,7 @@ pub fn checkpoint(config_path: &Path) -> Option<Checkpoint> {
     let attention_heads = field(&config, "num_attention_heads");
     let hidden = field(&config, "hidden_size");
     Some(Checkpoint {
+        experts: crate::ktransformers::experts(&config, &architecture),
         architecture,
         context_tokens: field(&config, "max_position_embeddings"),
         layers: field(&config, "num_hidden_layers"),

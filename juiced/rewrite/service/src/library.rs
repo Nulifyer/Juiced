@@ -585,6 +585,10 @@ impl Entry {
         self.summary.as_ref()?.architecture.as_deref()
     }
 
+    fn model_class(&self) -> Option<&str> {
+        self.summary.as_ref()?.model_class.as_deref()
+    }
+
     /// The engine the repository's pin or a variant's files name.
     fn pinned(&self, variant: Option<&quant::Variant>) -> Option<Engine> {
         layouts::known().engine(&self.repo).or_else(|| {
@@ -606,7 +610,7 @@ impl Entry {
             self.task,
             self.pinned(variant),
             variant.and_then(|variant| variant.checkpoint),
-            self.architecture(),
+            self.architecture().or_else(|| self.model_class()),
         )
     }
 }
@@ -4480,7 +4484,9 @@ fn entry_json(
         "gated": summary.and_then(|summary| summary.gated),
         "pipeline_tag": summary.and_then(|summary| summary.pipeline_tag.as_deref()),
         "parameters": summary.and_then(|summary| summary.parameters),
-        "architecture": summary.and_then(|summary| summary.architecture.as_deref()),
+        "architecture": summary.and_then(|summary| {
+            summary.architecture.as_deref().or(summary.model_class.as_deref())
+        }),
         "context_length": summary.and_then(|summary| summary.context_length),
         "base_models": summary.map(|summary| &summary.base_models),
         "estimate": entry.estimate.as_ref().map(|estimate| json!({

@@ -743,6 +743,45 @@ const STRATA: &[Setting] = &[
     },
 ];
 
+/// SGLang's settings with the CPU and GPU split first.
+static KTRANSFORMERS: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
+    [
+        Setting {
+            key: "gpu_experts",
+            group: "execution",
+            label: "Experts on the GPU",
+            help: "Experts of each layer kept in GPU memory; the CPU computes the rest. Lower it when the GPU runs out of memory.",
+            flag: "--kt-num-gpu-experts",
+            kind: Kind::Count { min: 0, max: 4096 },
+            advanced: false,
+        },
+        Setting {
+            key: "cpu_threads",
+            group: "execution",
+            label: "CPU threads",
+            help: "Threads that compute experts. Use a little fewer than the physical cores.",
+            flag: "--kt-cpuinfer",
+            kind: Kind::Count { min: 1, max: 1024 },
+            advanced: false,
+        },
+        Setting {
+            key: "gpu_prefill_threshold",
+            group: "batching",
+            label: "Read long prompts on the GPU",
+            help: "Prompts of at least this many tokens pass their experts through the GPU, one layer at a time. 0 turns it off and frees GPU memory.",
+            flag: "--kt-gpu-prefill-token-threshold",
+            kind: Kind::Count {
+                min: 0,
+                max: 16_777_216,
+            },
+            advanced: true,
+        },
+    ]
+    .into_iter()
+    .chain(SGLANG.iter().copied())
+    .collect()
+});
+
 /// The settings an engine adapter manages through its launch arguments.
 pub fn settings(provider: Provider) -> &'static [Setting] {
     match provider {
@@ -755,6 +794,7 @@ pub fn settings(provider: Provider) -> &'static [Setting] {
         Provider::MistralRs => MISTRALRS,
         Provider::ExLlamaV3 => EXLLAMAV3,
         Provider::Sglang => SGLANG,
+        Provider::KTransformers => &KTRANSFORMERS,
         Provider::Strata => STRATA,
         _ => &[],
     }

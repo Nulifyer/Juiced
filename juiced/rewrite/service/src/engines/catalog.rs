@@ -24,6 +24,7 @@ pub enum Engine {
     MistralRs,
     ExLlamaV3,
     Sglang,
+    KTransformers,
     Strata,
     OnnxRuntime,
     // Media engines (catalog/media.rs).
@@ -108,14 +109,16 @@ impl Engine {
     pub fn alternative_to(self) -> Option<Self> {
         match self {
             Self::MistralRs | Self::IkLlamaCpp | Self::Strata => Some(Self::LlamaCpp),
-            Self::Sglang => Some(Self::Vllm),
+            Self::Sglang | Self::KTransformers => Some(Self::Vllm),
             _ => None,
         }
     }
-    /// The only GGUF architectures the engine runs, when it does not run every one.
+    /// The only GGUF architectures or checkpoint classes the engine runs, when it does not run
+    /// every one.
     pub fn architectures(self) -> Option<&'static [&'static str]> {
         match self {
             Self::Strata => Some(&[super::models::STRATA_ARCHITECTURE]),
+            Self::KTransformers => Some(crate::ktransformers::ARCHITECTURES),
             _ => None,
         }
     }

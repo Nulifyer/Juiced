@@ -309,6 +309,7 @@ mod tests {
             dtype: None,
             weights_bytes: 500 << 20,
             weight_files: 1,
+            experts: None,
         };
         assert!(serves(&checkpoint));
         let fp16 = cache_bytes(&checkpoint, 4096, "FP16").unwrap();

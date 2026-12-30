@@ -8,7 +8,7 @@ pub struct Error {
 }
 
 impl Error {
-    pub(crate) fn new(code: &'static str, message: &'static str) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -335,6 +335,7 @@ pub fn validate(adapter: Provider, arguments: &[String]) -> Result<ArgumentTempl
         let (arguments, bindings) = match adapter {
             Provider::Vllm => crate::vllm::validate(arguments)?,
             Provider::Sglang => crate::sglang::validate(arguments)?,
+            Provider::KTransformers => crate::ktransformers::validate(arguments)?,
             _ => crate::exllamav3::validate(arguments)?,
         };
         return Ok(ArgumentTemplate {
@@ -951,6 +952,7 @@ fn validate_selected(
                 Provider::Vllm => crate::vllm::flag_arity(&flag),
                 Provider::ExLlamaV3 => crate::exllamav3::flag_arity(&flag),
                 Provider::Sglang => crate::sglang::flag_arity(&flag),
+                Provider::KTransformers => crate::ktransformers::flag_arity(&flag),
                 Provider::Strata => crate::strata::flag_arity(&flag),
                 Provider::Kokoros | Provider::ExternalHttp | Provider::FastFlowLm => None,
             })
@@ -1085,6 +1087,7 @@ fn forbidden(flag: &str, adapter: Provider) -> bool {
         | Provider::Vllm
         | Provider::ExLlamaV3
         | Provider::Sglang
+        | Provider::KTransformers
         | Provider::Strata
         | Provider::Ds4
         | Provider::MistralRs

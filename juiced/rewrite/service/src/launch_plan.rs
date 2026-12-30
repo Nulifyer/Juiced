@@ -1102,6 +1102,9 @@ impl LaunchPlan {
             )
             .map_err(|error| Error::new(error.code, error.message))?;
         }
+        if profile.adapter == Provider::KTransformers {
+            crate::ktransformers::bind_weights(&mut args);
+        }
         provenance.reconcile(profile.adapter, &args);
         let args = args.into_boxed_slice();
         Ok(Self {

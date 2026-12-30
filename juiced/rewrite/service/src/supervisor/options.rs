@@ -946,7 +946,9 @@ fn cache_bytes(
         crate::config::Provider::ExLlamaV3 => {
             crate::exllamav3::registered_cache_bytes(model_file, args)
         }
-        crate::config::Provider::Sglang => crate::sglang::registered_pool_bytes(model_file, args),
+        crate::config::Provider::Sglang | crate::config::Provider::KTransformers => {
+            crate::sglang::registered_pool_bytes(model_file, args)
+        }
         _ => values["kv_cache_bytes"].as_u64(),
     }
 }

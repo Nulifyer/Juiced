@@ -181,6 +181,8 @@ pub struct RepoSummary {
     /// The hub's GGUF summary: parameter count, architecture and context length.
     pub parameters: Option<u64>,
     pub architecture: Option<String>,
+    /// The Transformers class a checkpoint's `config.json` names.
+    pub model_class: Option<String>,
     pub context_length: Option<u64>,
     /// `false` when the summarised file's attention isn't causal: an encoder.
     pub causal: Option<bool>,
@@ -1066,6 +1068,7 @@ fn summary(item: &Value) -> Option<RepoSummary> {
         created_at: short_text(&item["createdAt"], 40),
         parameters: count(&gguf["total"]),
         architecture: short_text(&gguf["architecture"], 64),
+        model_class: short_text(&item["config"]["architectures"][0], 96),
         context_length: count(&gguf["context_length"]).filter(|length| *length > 0),
         causal: gguf["causal"].as_bool(),
         base_models: item["baseModels"]["models"]

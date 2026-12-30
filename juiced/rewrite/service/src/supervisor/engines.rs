@@ -1389,6 +1389,31 @@ impl Manager {
                 &crate::sglang::family_arguments(&checkpoint.architecture, Some(&hint)),
             );
         }
+        if engine == Engine::KTransformers
+            && let models::ModelFormat::Transformers { checkpoint } = &format
+        {
+            let hint = format!("{id} {}", model_file.display());
+            crate::ktransformers::registration(
+                &mut registration,
+                checkpoint,
+                estimate
+                    .context_tokens
+                    .unwrap_or(models::DEFAULT_CONTEXT_TOKENS),
+                &crate::ktransformers::Host {
+                    gpu_bytes: snapshot
+                        .report
+                        .devices
+                        .gpus
+                        .iter()
+                        .filter(|gpu| gpu.vendor == crate::hardware::GpuVendor::Nvidia)
+                        .filter_map(|gpu| gpu.vram_total_bytes)
+                        .max(),
+                    cores: cpu_threads,
+                    numa_nodes: crate::ktransformers::numa_nodes(),
+                },
+                &crate::sglang::family_arguments(&checkpoint.architecture, Some(&hint)),
+            );
+        }
         if engine == Engine::IkLlamaCpp {
             crate::ik_llama::registration(&mut registration);
         }
@@ -1506,6 +1531,14 @@ fn select_engine(
                 "Strata runs only Qwen3.6-35B-A3B GGUF files (architecture qwen35moe) and their fine-tunes.",
             ))
         }
+        (
+            crate::engines::catalog::Engine::KTransformers,
+            models::ModelFormat::Transformers { .. },
+        ) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "engine_architecture_unsupported",
+            "KTransformers runs only mixture-of-experts checkpoints of Qwen3, Qwen3-Next, Qwen3.5, GLM-4.7, GLM-5.3-Flash, MiniMax-M2 and DeepSeek V3, in BF16, FP8 or GPTQ 4-bit.",
+        )),
         _ => Err(ApiError::new(
             StatusCode::CONFLICT,
             "engine_format_mismatch",

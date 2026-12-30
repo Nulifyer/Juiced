@@ -337,7 +337,7 @@ pub fn launch(
     cache: &Path,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, Error> {
-    for directory in ["vllm", "triton", "inductor", "xdg", "home"] {
+    for directory in ["vllm", "triton", "inductor", "xdg", "home", "kernels"] {
         fs::create_dir_all(cache.join(directory))?;
     }
     let mut variables: Vec<(String, String)> = verified
@@ -366,6 +366,9 @@ pub fn launch(
         ("VLLM_CACHE_ROOT".into(), directory("vllm")),
         ("TRITON_CACHE_DIR".into(), directory("triton")),
         ("TORCHINDUCTOR_CACHE_DIR".into(), directory("inductor")),
+        // KTransformers unpacks its CUDA kernels here on first start; otherwise it tries its own
+        // package folder, which must not change after install.
+        ("SGL_KERNEL_KT_CACHE_DIR".into(), directory("kernels")),
         ("HF_HUB_OFFLINE".into(), "1".into()),
         ("TRANSFORMERS_OFFLINE".into(), "1".into()),
         ("VLLM_NO_USAGE_STATS".into(), "1".into()),
@@ -412,6 +415,7 @@ pub fn reserved_variable(name: &str) -> bool {
     name.starts_with("VLLM_")
         || name.starts_with("SGLANG_")
         || name.starts_with("SGL_")
+        || name.starts_with("KT_")
         || name.starts_with("FLASHINFER_")
         || name.starts_with("PYTHON")
         || name.starts_with("TORCH")

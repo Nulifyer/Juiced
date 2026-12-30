@@ -4122,6 +4122,8 @@ impl Manager {
             configured.max(crate::exllamav3::STARTUP)
         } else if adapter == crate::config::Provider::Sglang {
             configured.max(crate::sglang::STARTUP)
+        } else if adapter == crate::config::Provider::KTransformers {
+            configured.max(crate::ktransformers::STARTUP)
         } else if adapter == crate::config::Provider::Strata {
             configured.max(crate::strata::STARTUP)
         } else {
@@ -4491,6 +4493,7 @@ impl Manager {
                     crate::config::Provider::Vllm
                     | crate::config::Provider::ExLlamaV3
                     | crate::config::Provider::Sglang
+                    | crate::config::Provider::KTransformers
                     | crate::config::Provider::Strata
                     | crate::config::Provider::OnnxRuntime => Some(
                         tempfile::Builder::new()
