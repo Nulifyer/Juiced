@@ -2,14 +2,14 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.19.0 is the latest release: Wan models make video clips as jobs, an alias can hold a thinking level, running models show the memory they hold, and the engine confirms the largest-context advice. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.20.0 is the latest release: KTransformers runs mixture-of-experts checkpoints larger than the GPU on NVIDIA, and SGLang gives Qwen3-Next its own rope base. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Ask the user for a KTransformers smoke test on kdesk, then merge it; see [engine refresh](work/engine-refresh.md).
+Finish the QEngine trial on kdesk; see [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.
