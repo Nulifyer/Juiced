@@ -22,11 +22,11 @@ In: the phases the user accepts from the [design](model-setup/design.md).
 Out: choosing or recommending models; converting or quantizing weights.
 
 ## Current state
-Phase: E (default and saved voices, Wyoming languages) written on main, waits for the Fable review and GitHub checks. A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech, and the settings list in the service, in v0.15.0
+Phase: E (default and saved voices, Wyoming languages) in v0.16.0, reviewed by Fable. A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech, and the settings list in the service, in v0.16.0
 Plan: phase E of the design
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: act on the Fable review of phase E, then release it. G18 (cloning) waits for the user's decision.
+Next action: check v0.16.0 on mage, with Home Assistant. G18 (cloning) waits for the user's decision.
 
 ## Decisions
 | Decision | Reason | Evidence |
