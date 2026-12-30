@@ -12,7 +12,7 @@ v0.14.0 is the latest release: recipes say what backs them and can fill request 
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Phase D of [model setup](work/model-setup.md): one settings schema in the service, then a release with the new checks.
+Release phase D of [model setup](work/model-setup.md) once the GitHub checks pass.
 
 ## Blockers
 - None known.

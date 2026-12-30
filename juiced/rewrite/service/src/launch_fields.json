@@ -1,0 +1,33 @@
+{
+  "llama": [
+    {"key": "temperature", "label": "Temperature", "help": "Higher values give more varied replies.", "kind": "decimal", "min": 0, "max": 100, "step": 0.05, "section": "generation", "tier": "common", "effect": "reload"},
+    {"key": "top_p", "label": "Top P", "help": "Keeps the most likely tokens that add up to this probability.", "kind": "decimal", "min": 0, "max": 1, "step": 0.05, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "top_k", "label": "Top K", "help": "Picks from this many candidate tokens. 0 turns the limit off.", "kind": "count", "min": 0, "max": 2147483647, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "min_p", "label": "Min P", "help": "Drops tokens less likely than this share of the best token.", "kind": "decimal", "min": 0, "max": 1, "step": 0.01, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "repeat_penalty", "label": "Repetition penalty", "help": "1 leaves repetition unchanged. Higher values discourage repeats.", "kind": "decimal", "min": 0, "max": 100, "step": 0.05, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "reasoning_budget", "label": "Reasoning budget", "help": "Tokens a thinking model may spend reasoning. 0 turns thinking off; -1 is unlimited.", "kind": "signed", "min": -1, "max": 2147483647, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "batch_threads", "label": "Prompt threads", "help": "CPU threads used to read the prompt. Empty uses the generation threads.", "kind": "count", "min": 1, "max": 65536, "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "batch_size", "label": "Batch limit", "help": "Most prompt tokens scheduled per step. Prompt batch can't exceed it.", "kind": "count", "min": 1, "max": 1048576, "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "ubatch_size", "label": "Prompt batch", "help": "Prompt tokens read at once. Larger reads prompts faster on a GPU and uses more memory while reading. It can't exceed Batch.", "kind": "count", "min": 1, "max": 1048576, "section": "speed", "tier": "advanced", "effect": "reload"},
+    {"key": "flash_attention", "label": "Flash attention", "help": "Computes attention exactly, in less memory and usually faster. It doesn't change replies. Quantized V caches need it.", "kind": "choice", "choices": ["auto", "on", "off"], "section": "speed", "tier": "advanced", "effect": "reload"},
+    {"key": "cache_type_k", "label": "K cache", "help": "Precision of the key cache. Quantized caches use less memory and may lower quality.", "kind": "choice", "choices": ["f16", "bf16", "f32", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"], "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "cache_type_v", "label": "V cache", "help": "Precision of the value cache. Quantized V caches need flash attention.", "kind": "choice", "choices": ["f16", "bf16", "f32", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"], "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "speculative", "label": "Draft method", "help": "How speculative decoding drafts tokens ahead. none turns it off; empty uses the model's MTP head or attached drafter when it has one.", "kind": "choice", "choices": ["none", "draft-mtp", "draft-dflash", "draft-eagle3", "draft-simple", "ngram-simple", "ngram-mod", "ngram-cache"], "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "devices", "label": "Devices", "help": "The llama.cpp devices the model may use, such as CUDA0 or Vulkan1. Empty uses every device.", "kind": "list", "section": "placement", "tier": "advanced", "effect": "reload"}
+  ],
+  "image": [
+    {"key": "width", "label": "Width", "help": "Pixels, a multiple of 8 from 64 to 2048.", "kind": "count", "min": 64, "max": 2048, "multiple": 8, "section": "generation", "tier": "common", "effect": "reload"},
+    {"key": "height", "label": "Height", "help": "Pixels, a multiple of 8 from 64 to 2048.", "kind": "count", "min": 64, "max": 2048, "multiple": 8, "section": "generation", "tier": "common", "effect": "reload"},
+    {"key": "steps", "label": "Steps", "help": "Denoising steps per image. Turbo models need few.", "kind": "count", "min": 1, "max": 150, "section": "generation", "tier": "common", "effect": "reload"},
+    {"key": "cfg_scale", "label": "CFG scale", "help": "How closely images follow the prompt.", "kind": "decimal", "min": 0, "max": 50, "step": 0.5, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "sampling_method", "label": "Sampler", "help": "Sampler name, such as euler or dpm++2m.", "kind": "name", "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "scheduler", "label": "Scheduler", "help": "Noise schedule, such as karras or simple.", "kind": "name", "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "flow_shift", "label": "Flow shift", "help": "Timestep shift for flow models.", "kind": "decimal", "min": 0, "max": 100, "step": 0.5, "section": "generation", "tier": "advanced", "effect": "reload"},
+    {"key": "seed", "label": "Seed", "help": "-1 picks a new random seed for each image.", "kind": "signed", "min": -1, "max": 4294967295, "section": "generation", "tier": "advanced", "effect": "reload"}
+  ],
+  "asr": [
+    {"key": "threads", "label": "Threads", "help": "CPU threads for transcription.", "kind": "count", "min": 1, "max": 65536, "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "commit", "label": "Commit", "help": "Streaming commit window in frames.", "kind": "count", "min": 1, "max": 65536, "section": "runtime", "tier": "advanced", "effect": "reload"},
+    {"key": "right", "label": "Right context", "help": "Look-ahead frames per streaming step.", "kind": "count", "min": 1, "max": 65536, "section": "runtime", "tier": "advanced", "effect": "reload"}
+  ]
+}

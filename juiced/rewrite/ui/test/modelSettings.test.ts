@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { chosenDevices, conflict, draftToggle, parseDevices, drafts, speedState, enginePatch, engineDraft, fallback, imageFields, joinArgs, sameTuned, splitArgs, tunedDraft, tunedOptions } from "../src/modelSettings";
+import { chosenDevices, conflict, draftToggle, parseDevices, drafts, speedState, enginePatch, engineDraft, fallback, joinArgs, parseLaunchFields, sameTuned, splitArgs, tunedDraft, tunedFields, tunedOptions as optionsFor, type TunedDraft } from "../src/modelSettings";
 import { encodeWav, isSpeechWav, SPEECH_RATE } from "../src/audio16k";
 import { parseUpdates, sortModels } from "../src/Models";
 import { engineGroups, parseEngines } from "../src/engines";
 import type { Model } from "../src/domain";
+import launchFields from "../../service/src/launch_fields.json";
+
+const llamaFields = tunedFields(parseLaunchFields(launchFields.llama)), imageFields = parseLaunchFields(launchFields.image);
+const tunedOptions = (draft: TunedDraft) => optionsFor(draft, llamaFields);
 
 describe("typed model settings", () => {
   test("drafts round-trip saved values and extra arguments", () => {

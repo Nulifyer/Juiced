@@ -210,6 +210,9 @@ pub(super) fn settings_view(
         }
         _ => {}
     }
+    if let Some(fields) = crate::launch_fields::fields(profile.adapter) {
+        view["launch_fields"] = fields.clone();
+    }
     if profile.native_model_id().is_none()
         && !crate::engine_settings::settings(profile.adapter).is_empty()
     {

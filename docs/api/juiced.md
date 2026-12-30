@@ -106,6 +106,13 @@ none of `temperature`, `top_p`, `top_k`, `min_p`, `typical_p`, `repeat_penalty`,
 values, and `"juiced_defaults": false` turns both off.
 
 `GET /v1/models/{model}/options` returns the saved values as `request_defaults`.
+
+It also describes each launch setting the model can save, so a client needs no list
+of its own. llama.cpp, ik_llama.cpp, image and asr4all models have them in
+`launch_fields`; other engines in `engine_settings.schema.fields`. A field has a
+`key`, `label`, `help` and `kind`, its limits or `choices`, a `tier` of `common` or
+`advanced`, and an `effect`, which is `reload` for all of them: the new value needs a
+reload.
 A model that can't use a default answers `400` with
 `thinking_default_unsupported` or `language_default_unsupported`.
 

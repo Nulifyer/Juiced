@@ -22,11 +22,11 @@ In: the phases the user accepts from the [design](model-setup/design.md).
 Out: choosing or recommending models; converting or quantizing weights.
 
 ## Current state
-Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech on main, not released
+Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech, and the settings list in the service, on main, not released
 Plan: phases C to E of the design, in order
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: the image and sound-effect checks, or leave them on request, then the settings schema (G11).
+Next action: release phase D once the GitHub checks pass, then phase E (gaps G12, G14; G18 waits for an engine that takes a reference clip).
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -37,6 +37,7 @@ Next action: the image and sound-effect checks, or leave them on request, then t
 | A recipe's sampler applies only when neither the request nor the saved settings hold a sampler value | Mixing a client's temperature with recipe penalties gives a combination nobody tested | `service/src/model_discovery.rs` |
 | Image recipes match an exact repository and are written when the model is added | D7; sd.cpp reads these values from the model's settings | `service/src/supervisor/engines.rs` |
 | The transcription check uses the English clip Juiced already ships for Barista's test, not a generated one | It needs no second model; D6 assumed no clip shipped | `service/src/barista/tools/check.rs` |
+| Image and sound checks stay on request | An image takes the GPU from other models for much longer than the other checks | user is told in the settings guide |
 
 ## Findings
 | Finding | Evidence | Status |
@@ -56,6 +57,7 @@ Next action: the image and sound-effect checks, or leave them on request, then t
 | `service/src/supervisor/request_defaults.rs`, `ui/src/{modelPage.ts,RequestDefaults.tsx,ModelConnect.tsx,ContextInspector.tsx}` | Phase B: request defaults, ready line, common and advanced tiers, Connect, rerank and classify tests | Process tests in `protocol_parity.rs` and `speech_pipeline.rs`; `e2e/model-settings.spec.ts`, `test-panels.spec.ts` |
 | `service/src/model_recipes.json`, `engines/recipes.rs`, `supervisor/{fit,discovery}.rs`, `model_discovery.rs`, `ui/src/modelDefaults.ts` | Phase C: recipes with evidence, per-backend speed settings, request values and speech facts | Unit tests; `protocol_parity.rs`; `media_pipeline.rs`; `e2e/model-settings.spec.ts` |
 | `service/src/barista/tools/{check,verify}.rs`, `barista.rs`, `supervisor.rs` | Phase D: checks with a known answer per type, run after a start | Unit tests; `api_end_to_end.rs`; the clip and one Kokoro reply tried on mage by hand |
+| `service/src/launch_fields.{rs,json}`, `supervisor/options.rs`, `ui/src/{modelSettings.ts,ContextInspector.tsx}` | Phase D: llama.cpp, image and asr4all settings described by the service with tier and effect; the console has no list of its own | Unit test tries every limit and choice against the service's own validation; `e2e/model-settings.spec.ts` |
 
 ## Risks and unknowns
 - The design's own list of unconfirmed items is under "What I am unsure of".

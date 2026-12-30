@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import type { Model } from "../src/domain";
 import { languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
 import { hiddenSettings } from "../src/ContextInspector";
-import { tunedDraft } from "../src/modelSettings";
+import { parseLaunchFields, tunedDraft, tunedFields } from "../src/modelSettings";
+import launchFields from "../../service/src/launch_fields.json";
 
 const model = (values: Partial<Model>) => ({ id: "m", operations: ["chat/completions"], max_inflight: 1, loaded: true, ...values }) as Model;
 
@@ -38,7 +39,7 @@ test("a saved language the list lacks is still offered", () => {
 
 test("saved settings that only Advanced shows are named", () => {
   const draft = { context: "", threads: "8", gpu: "0", slots: "" };
-  expect(hiddenSettings({ ...tunedDraft({}, []), temperature: "0.5", top_k: "20", cache_type_k: "q8_0", cache_type_v: "q8_0" }, draft, true)).toEqual(["CPU only", "threads", "Top K", "KV cache"]);
+  expect(hiddenSettings({ ...tunedDraft({}, []), temperature: "0.5", top_k: "20", cache_type_k: "q8_0", cache_type_v: "q8_0" }, draft, true, tunedFields(parseLaunchFields(launchFields.llama)))).toEqual(["CPU only", "threads", "Top K", "KV cache"]);
 });
 
 test("a tested thinking level is the default until the model has its own", () => {

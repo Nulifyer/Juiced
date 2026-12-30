@@ -809,7 +809,8 @@ pub fn schema(provider: Provider) -> Value {
         .iter()
         .map(|setting| {
             let mut field = json!({"key": setting.key, "group": setting.group,
-                "label": setting.label, "help": setting.help, "advanced": setting.advanced});
+                "label": setting.label, "help": setting.help, "advanced": setting.advanced,
+                "tier": if setting.advanced { "advanced" } else { "common" }, "effect": "reload"});
             match setting.kind {
                 Kind::Count { min, max } => {
                     field["kind"] = json!("count");
