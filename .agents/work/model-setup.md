@@ -22,11 +22,11 @@ In: the phases the user accepts from the [design](model-setup/design.md).
 Out: choosing or recommending models; converting or quantizing weights.
 
 ## Current state
-Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) written, reviewed by Fable and fixed
+Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0
 Plan: phases C to E of the design, in order
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: settle the Qwen4 sampler comparison on mage, then release phase C as v0.14.0.
+Next action: check phase C on mage after the v0.14.0 deploy, then phase D (gaps G9, G11).
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -43,6 +43,7 @@ Next action: settle the Qwen4 sampler comparison on mage, then release phase C a
 | Embedding GGUFs from Discover registered as chat models | `service/src/engines/models.rs` | Fixed |
 | bge and jina rerankers declare no pooling; only `attention.causal` false and `cls.*` tensors mark them | headers of 12 published GGUFs, 2026-12-29 | Confirmed |
 | Cohere Transcribe 2 Nano ignores a language it doesn't know, so the full language list is safe to offer | `language` `sw`, `jw` and `xx` on mage, v0.12.2 | Confirmed |
+| Qwen4 without thinking does about as well on the model card's sampler as on the file's: 87 against 91 of 96 tool tests, 16 against 14 of 21 agent tasks, 4,654 against 4,203 s | side by side on mage, Q5_K_XL, v0.13.0, 2026-12-29; stopped by a time limit in round 3 of 3 | No clear winner; the card's values stay, labelled Model card |
 | Pooled models need a prompt batch as long as the input unless they pool the last token | bge-m3, bge-reranker-v2-m3, Qwen3-Embedding and Qwen3-Reranker 0.6B on llama.cpp b13800, CPU | Confirmed |
 
 ## Changes
