@@ -15,6 +15,8 @@ Build the binaries before running `juiced-rust-tests` alone; those tests run the
 bun scripts/quick-check.ts --full
 python3 docs/tools/check_docs.py
 ```
+After editing a file listed in `juiced/rewrite/MAIN-SNAPSHOT.json`, such as `docs/guide/maintenance.md`, update its hash there; `bun test scripts/` fails until it matches.
+
 `--real`, `--speech`, `--power` and `--resources` add the opt-in lanes in [the rewrite README](../juiced/rewrite/README.md#quick-verification-and-profiling). [CONTRIBUTING.md](../CONTRIBUTING.md) owns the setup.
 
 ## Environment
