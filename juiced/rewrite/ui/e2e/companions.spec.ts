@@ -87,6 +87,33 @@ test("Discover offers a build's drafters with their sizes and a download sends t
   await noHorizontalOverflow(browser, "Drafter detail");
 });
 
+test("an installed build takes a drafter from its repository", async ({ page: browser }) => {
+  const attached: { url: string; body: any }[] = [];
+  const installed = { ...draftRepo, quants: [{ ...draftRepo.quants[0], local: { present: true } }] };
+  await browser.route("**/v1/juiced/library/local*", (route) => route.fulfill({ json: { total_bytes: 1, removable_bytes: 0, groups: [{
+    id: "hf:fixture-labs/Draft-GGUF", repo: "fixture-labs/Draft-GGUF", name: "Draft-GGUF", storage: ["juiced"], bytes: 1, used_by: [hotModel],
+    files: [{ id: "one", name: "Draft-Q4_K_M.gguf", path: "Draft-Q4_K_M.gguf", quant: "Q4_K_M", bytes: 1, storage: "juiced", used_by: [hotModel] }],
+    quants: [{ label: "Q4_K_M", file: "one", parts: 1, files: ["one"], used_by: [hotModel] }],
+  }] } }));
+  await browser.route("**/v1/juiced/library/search*", (route) => route.fulfill({ json: page([installed]) }));
+  await browser.route("**/v1/models/*/drafter", async (route) => {
+    attached.push({ url: route.request().url(), body: route.request().postDataJSON() });
+    await route.fulfill({ json: { pull: "pull-e2e", state: "downloading", files: [] } });
+  });
+  await open(browser);
+  await modelsView(browser, "Discover");
+  const detail = await openRow(browser, "Draft-GGUF");
+  const section = detail.getByRole("region", { name: "Drafter" });
+  await section.getByRole("combobox", { name: "File" }).selectOption("MTP/mtp-Draft-Q8_0.gguf");
+  await shots(browser, "discover-drafter-attach", async () => { await section.scrollIntoViewIfNeeded(); });
+  await section.getByRole("button", { name: "Attach" }).click();
+  await expect.poll(() => attached.length).toBe(1);
+  expect(attached[0]!.url).toContain(`/v1/models/${encodeURIComponent(hotModel)}/drafter`);
+  expect(attached[0]!.body).toEqual({ repo: "fixture-labs/Draft-GGUF", file: "MTP/mtp-Draft-Q8_0.gguf" });
+  await expect(section.getByRole("status")).toHaveText(`Downloading. It attaches to ${hotModel} when done.`);
+  await noHorizontalOverflow(browser, "Drafter attach");
+});
+
 test("an adapter repository opens as an adapter and attaches to an installed model of its architecture", async ({ page: browser }) => {
   const attached: { url: string; body: any }[] = [];
   await fakeHub(browser);
@@ -155,8 +182,9 @@ test("the model inspector lists its companions, rescales the adapter and detache
   await scale.fill("1.25");
   await group.getByRole("button", { name: "Save scale" }).click();
   await expect(toasts(browser).getByRole("status")).toContainText(`The adapter on ${hotModel} now runs at scale 1.25.`);
-  await group.getByRole("button", { name: "Detach" }).click();
+  await group.getByRole("button", { name: "Detach adapter" }).click();
   await expect(toasts(browser).getByRole("status")).toContainText(`Detached the adapter from ${hotModel}.`);
   expect(changes).toEqual([{ method: "POST", body: { scale: 1.25 } }, { method: "DELETE", body: null }]);
-  await expect(group.getByRole("button", { name: "Detach" })).toHaveCount(0);
+  await expect(group.getByRole("button", { name: "Detach adapter" })).toHaveCount(0);
+  await expect(group.getByRole("button", { name: "Detach drafter" })).toBeVisible();
 });

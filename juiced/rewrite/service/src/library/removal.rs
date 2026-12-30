@@ -32,7 +32,11 @@ impl PullRecord {
             return None;
         }
         let owner = match self.follow_up.as_ref().map(|saved| &saved.then) {
-            Some(FollowUp::Update { model, .. } | FollowUp::Attach { model, .. }) => Some(model),
+            Some(
+                FollowUp::Update { model, .. }
+                | FollowUp::Attach { model, .. }
+                | FollowUp::AttachDrafter { model, .. },
+            ) => Some(model),
             Some(FollowUp::Add { id: Some(id), .. }) => Some(id),
             _ => None,
         };

@@ -101,6 +101,13 @@ impl FlmJobs {
             .map(|job| job.view())
             .collect()
     }
+    pub(super) fn pulling(&self) -> bool {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .any(|job| job.active())
+    }
     fn begin(
         &self,
         checkpoint: &str,

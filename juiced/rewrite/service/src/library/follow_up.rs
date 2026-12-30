@@ -26,6 +26,8 @@ pub enum FollowUp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<f64>,
     },
+    /// Attach the downloaded drafter to the installed model whose file is `artifact`.
+    AttachDrafter { model: String, artifact: String },
 }
 
 /// The public request shape; updates start only through the model update route.

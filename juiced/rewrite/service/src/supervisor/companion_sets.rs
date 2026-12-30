@@ -90,7 +90,7 @@ fn reserve(store: &Arc<ArtifactStore>, digest: &str) -> Result<ArtifactLease, Ap
     store.reserve_lease(digest).map_err(ApiError::from)
 }
 
-fn stored_name(store: &ArtifactStore, digest: &str, fallback: &str) -> String {
+pub(super) fn stored_name(store: &ArtifactStore, digest: &str, fallback: &str) -> String {
     store
         .source_file_name(digest)
         .filter(|name| valid_member_name(name) && name.ends_with(".gguf"))

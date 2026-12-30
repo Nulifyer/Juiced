@@ -22,7 +22,7 @@ const MAX_REPO_FILES: usize = 4096;
 const MAX_REPO_DEPTH: usize = 4;
 const STATE_DIRECTORY: &str = "juiced";
 const STATE_FILE: &str = "state.json";
-const CACHE_INDEX: &str = ".lemonade_registry.json";
+pub(crate) const CACHE_INDEX: &str = ".lemonade_registry.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefusalKind {

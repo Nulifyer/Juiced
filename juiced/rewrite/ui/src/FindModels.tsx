@@ -13,7 +13,7 @@ import { splitPart } from "./localFilesData";
 import { parsePulls, type LocalInventory, type LocalQuant, type PullView } from "./localLibraryData";
 import { plainError, thenFailure } from "./modelErrors";
 import { RemoveModel } from "./RemoveModel";
-import { AdapterAttach } from "./ModelCompanions";
+import { AdapterAttach, DrafterAttach } from "./ModelCompanions";
 import { companionHelp, draftKindNames } from "./companionsData";
 import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { notify } from "./toast";
@@ -521,6 +521,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} baseEngine={quant.engines.length > 1 ? quant.engines[0] : ggufChat(model, quant) ? "llama.cpp" : undefined} preferred={engine} architecture={model.architecture} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
         {!onNpu && /\.gguf$/i.test(quant.file) && <DiscoverCard client={client} repo={model.repo} />}
+        {!onNpu && quant.present && !quant.localPath && users.length > 0 && quant.drafters.length > 0 && <DrafterAttach key={`${model.repo}:${quant.file}`} client={client} online={online} repo={model.repo} revision={quant.revision} drafters={quant.drafters} models={users} />}
         {model.adapters.length > 0 && <AdapterAttach key={model.repo} client={client} online={online} repo={model.repo} adapters={model.adapters} onOpenModel={onOpenModel} />}
       </div>
     </aside>}

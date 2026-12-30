@@ -53,13 +53,13 @@ export function parseLocal(value: unknown): LocalInventory {
 export const roleNames: Record<string, string> = { model: "Model", shard: "Part", projector: "Vision projector", vae: "VAE", text_encoder: "Text encoder", voices: "Voices", tokenizer: "Tokenizer", config: "Config" };
 export type PullFile = { file: string; bytes: number; state: string; downloaded: number; job: string | null; source: string | null };
 /** What the service does once a pull completes: make its files a model, or move a model to them. */
-export type PullThen = { kind: "add" | "update"; model: string | null; policy: string | null; state: "pending" | "done" | "failed"; error: string | null; message: string | null };
+export type PullThen = { kind: "add" | "update" | "attach"; model: string | null; policy: string | null; state: "pending" | "done" | "failed"; error: string | null; message: string | null };
 export type PullView = { id: string; state: string; error: string | null; repo: string; label: string | null; files: PullFile[]; then: PullThen | null };
 
 function pullThen(value: unknown): PullThen | null {
   if (!value || typeof value !== "object") return null;
   const item = value as Record<string, unknown>;
-  const kind = item.kind === "update" ? "update" : item.kind === "add" ? "add" : null;
+  const kind = item.kind === "update" ? "update" : item.kind === "add" ? "add" : item.kind === "attach" || item.kind === "attach_drafter" ? "attach" : null;
   if (!kind) return null;
   const state = item.state === "done" || item.state === "failed" ? item.state : "pending";
   return { kind, model: text(item.model) ?? text(item.id), policy: text(item.policy), state, error: text(item.error), message: text(item.message) };

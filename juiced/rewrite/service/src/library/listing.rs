@@ -176,6 +176,46 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
         .is_some_and(encoder_architecture)
 }
 
+/// Architectures of GGUF video models, which no Juiced engine serves.
+const VIDEO_ARCHITECTURES: &[&str] = &[
+    "wan",
+    "hyvid",
+    "hunyuan_video",
+    "ltxv",
+    "mochi",
+    "cogvideox",
+];
+
+/// Whether the hub's summary describes a model whose answer is not text: a GGUF architecture
+/// with no context length that is a video model's, or whose pipeline names no task Juiced knows.
+pub fn unserved_media(summary: &RepoSummary) -> bool {
+    summary.context_length.is_none()
+        && summary.architecture.as_deref().is_some_and(|architecture| {
+            summary.pipeline_tag.is_some()
+                || VIDEO_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+        })
+}
+
+/// Whether a file's name says it is a text encoder or VAE an image model loads beside its own
+/// weights.
+pub fn names_image_companion(path: &str) -> bool {
+    let name = quant::basename(path)
+        .to_ascii_lowercase()
+        .replace(['-', '.'], "_");
+    [
+        "clip_l_",
+        "clip_g_",
+        "t5xxl_",
+        "t5_xxl_",
+        "umt5_xxl_",
+        "ae_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        || name.split('_').any(|word| word == "vae")
+        || name.contains("text_encoder")
+}
+
 /// Whether a GGUF architecture is a diffusion image model's.
 pub fn image_architecture(architecture: &str) -> bool {
     IMAGE_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
@@ -585,6 +625,37 @@ mod tests {
             "nanonets/Nanonets-OCR-s",
         ] {
             assert_eq!(task(id), Some(Task::Chat), "{id} ships a chat format");
+        }
+    }
+
+    #[test]
+    fn media_summaries_and_image_companions_are_recognized() {
+        let summaries = page(
+            r#"[{"id":"a/Wan","pipeline_tag":"image-to-video","gguf":{"architecture":"wan"}},
+                {"id":"a/Remix","gguf":{"architecture":"wan"}},
+                {"id":"a/Vit","pipeline_tag":"image-feature-extraction","gguf":{"architecture":"vit"}},
+                {"id":"a/Unread","gguf":{"architecture":"qwen3"}},
+                {"id":"a/Chat","pipeline_tag":"reinforcement-learning","gguf":{"architecture":"qwen3","context_length":4096}}]"#,
+        );
+        assert_eq!(
+            summaries.iter().map(unserved_media).collect::<Vec<_>>(),
+            [true, true, true, false, false]
+        );
+        for name in [
+            "clip_l-Q8_0.gguf",
+            "x/t5xxl-F16.gguf",
+            "ae.gguf",
+            "flux-vae-F16.gguf",
+            "qwen_text_encoder.gguf",
+        ] {
+            assert!(names_image_companion(name), "{name}");
+        }
+        for name in [
+            "flux1-dev-Q4_0.gguf",
+            "clip-text-large.gguf",
+            "Aether-7B-Q4_K_M.gguf",
+        ] {
+            assert!(!names_image_companion(name), "{name}");
         }
     }
 

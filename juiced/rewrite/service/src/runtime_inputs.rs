@@ -84,14 +84,8 @@ struct Directory {
 }
 
 enum RetainedCondition {
-    Absent {
-        missing: PathBuf,
-        boundary_stamp: Stamp,
-    },
-    Empty {
-        file: File,
-        stamp: Stamp,
-    },
+    Absent { missing: PathBuf },
+    Empty { file: File, stamp: Stamp },
 }
 
 struct Observation {
@@ -164,7 +158,8 @@ impl ConfigurationInputs {
         &self.fingerprint
     }
 
-    /// An absent boundary also stales on sibling publication; stamps do not enter the fingerprint.
+    /// An absent input stales when its nearest missing folder or file appears; other files in
+    /// that folder don't matter. Stamps do not enter the fingerprint.
     pub fn verify_fresh(&self, deadline: Instant) -> Result<(), Refusal> {
         check(deadline, None)?;
         for observation in &self.observations {
@@ -335,15 +330,11 @@ fn observe(role: Role, path: PathBuf, deadline: Instant) -> Result<Observation, 
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let stamp = Stamp::read(&parent.file).map_err(|_| failed())?;
                 let observation = Observation {
                     role,
                     path,
                     directories,
-                    condition: RetainedCondition::Absent {
-                        missing: child,
-                        boundary_stamp: stamp,
-                    },
+                    condition: RetainedCondition::Absent { missing: child },
                 };
                 observation.verify(deadline)?;
                 return Ok(observation);
@@ -387,18 +378,9 @@ impl Observation {
                     return Err(changed());
                 }
             }
-            RetainedCondition::Absent {
-                missing,
-                boundary_stamp,
-            } => {
+            RetainedCondition::Absent { missing } => {
                 let parent = self.directories.last().ok_or_else(changed)?;
-                if Stamp::read(&parent.file).map_err(|_| changed())? != *boundary_stamp {
-                    return Err(changed());
-                }
                 absent_child(parent, missing).map_err(|_| changed())?;
-                if Stamp::read(&parent.file).map_err(|_| changed())? != *boundary_stamp {
-                    return Err(changed());
-                }
             }
         }
         self.verify_directories(deadline)?;
@@ -792,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_publication_and_transient_publication_invalidate_absence() {
+    fn candidate_publication_invalidates_absence() {
         let (_temporary, root) = fixture();
         let path = root.join("bound/config.ini");
         let inputs = inspect(&path);
@@ -807,7 +789,7 @@ mod tests {
         assert_ne!(inputs.fingerprint(), present.fingerprint());
         drop(present);
         fs::remove_file(&path).unwrap();
-        assert!(inputs.verify_fresh(deadline()).is_err());
+        inputs.verify_fresh(deadline()).unwrap();
         let refreshed = inspect(&path);
         assert_eq!(inputs.fingerprint(), refreshed.fingerprint());
     }
@@ -825,19 +807,16 @@ mod tests {
     }
 
     #[test]
-    fn only_the_nearest_missing_boundary_pins_directory_change_stamps() {
+    fn unrelated_files_beside_a_missing_input_do_not_stale_it() {
         let (_temporary, root) = fixture();
         fs::create_dir(root.join("outside")).unwrap();
         let inputs = inspect(&root.join("bound/config.ini"));
         fs::write(root.join("outside/other"), b"unrelated").unwrap();
         fs::write(root.join("outside-boundary"), b"unrelated").unwrap();
         inputs.verify_fresh(deadline()).unwrap();
-        fs::write(
-            root.join("bound/sibling"),
-            b"unrelated-but-boundary-changed",
-        )
-        .unwrap();
-        assert!(inputs.verify_fresh(deadline()).is_err());
+        fs::write(root.join("bound/sibling"), b"unrelated").unwrap();
+        fs::create_dir(root.join("bound/folder")).unwrap();
+        inputs.verify_fresh(deadline()).unwrap();
     }
 
     #[test]

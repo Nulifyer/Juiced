@@ -23,7 +23,7 @@ use tokio::sync::{Mutex as AsyncMutex, MutexGuard, watch};
 
 mod access;
 mod model_companions;
-pub use model_companions::AdapterChange;
+pub use model_companions::{AdapterChange, DrafterChange};
 mod aliases;
 mod barista;
 pub use aliases::AliasChange;

@@ -9,6 +9,7 @@ const view = {
   categories: [{ id: "models", title: "Model weights", bytes: 40, reclaimable_bytes: 5 }],
   models: [{ model: "a", bytes: 40, files: 2, shared_bytes: 5, read_only_bytes: 0, removal_frees_bytes: 35, shared_with: ["b"] }],
   unreferenced: [row("file:x", "file", 5, true)], partials: [row("partial:p", "partial", 7, false)],
+  npu: [row("npu:used", "npu", 60, false, ["a"]), row("npu:spare", "npu", 20, true)],
   engines: [row("engine:used", "engine", 50, false, ["a"]), row("engine:spare", "engine", 30, true)],
   legacy: [row("legacy:cache", "legacy", 900, true), row("legacy:config", "legacy", 3, false)],
   session_cache: { bytes: 12, session_bytes: 10, budget_bytes: 100, sessions: 2, over_budget: false }, truncated: false,
@@ -19,7 +20,7 @@ describe("storage view", () => {
     const parsed = parseStorage(view);
     expect(parsed.volumes[0]!.low).toBe(true);
     expect(parsed.models[0]!.shared_with).toEqual(["b"]);
-    expect(reclaimRows(parsed).map((item) => item.id)).toEqual(["legacy:cache", "engine:spare", "file:x", "partial:p", "legacy:config"]);
+    expect(reclaimRows(parsed).map((item) => item.id)).toEqual(["legacy:cache", "engine:spare", "npu:spare", "file:x", "partial:p", "legacy:config"]);
   });
   test("mounts that report the same space show once", () => {
     const volume = (path: string, available: number, readOnly = false) => ({ path, paths: [path], roles: [path.slice(1)], total_bytes: 100, available_bytes: available, used_bytes: 100 - available, read_only: readOnly, low: false });

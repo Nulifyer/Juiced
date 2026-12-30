@@ -300,7 +300,8 @@ size. Select (i) beside **Companions** for what each one does.
   `--spec-type` without a draft model, or on an engine other than llama.cpp. A
   llama.cpp build older than b11393 shows **Needs an engine update**. The
   reservation adds the drafter's weights, its own context and a work buffer.
-  Tune or a recipe sets `--spec-draft-n-max`.
+  Tune or a recipe sets `--spec-draft-n-max`. **Detach** removes the drafter from
+  the model. See [Add a drafter](models.md#add-a-drafter-later).
 - **Adapter** shows the attached LoRA adapter. Change **Scale** and select
   **Save scale**, or **Detach** it. See
   [Attach an adapter](models.md#attach-an-adapter).

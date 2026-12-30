@@ -12,6 +12,8 @@ much space each store uses, what is safe to delete, and how much room is left.
 | `/data/artifacts` | Downloaded and imported model weights, and partial downloads | Only unused files you reclaim |
 | `/data/huggingface/hub` | Hugging Face cache Juiced owns | Only unused files you reclaim |
 | `/data/runtime-packages` | Installed engines (often a separate volume) | Only engines no model uses, when you reclaim them |
+| `/data/engine-environments` | Installed Python engines, such as vLLM and ExLlamaV3 | Only engines no model uses, when you reclaim them |
+| `/data/flm/models` | FastFlowLM models for the NPU | Only models you don't use, when you reclaim them |
 | `/data/kv-cache` | Saved sessions and manual snapshots | Saved sessions are evicted to stay within the session budget |
 | `/data/acquisitions.json` | In-flight downloads, so they survive a restart | Entries leave when a download's model exists or the download is removed |
 | `/data/api-keys.json` | Access keys, stored as hashes | Only keys you revoke |
@@ -56,8 +58,8 @@ stop Juiced, delete `/data/file-checksums.json` and start it.
 
 ## Reclaim space
 
-**Reclaim space** lists files that are not models, partial downloads, engines no
-model uses, and v0.9.2 leftovers, largest first. A file that is not a model is a
+**Reclaim space** lists files that are not models, partial downloads, engines and
+NPU models that no model uses, and v0.9.2 leftovers, largest first. A file that is not a model is a
 companion nothing uses (a projector or text encoder), part of an unfinished
 split download, or a file Juiced can't read as a model; its row gives the
 reason.

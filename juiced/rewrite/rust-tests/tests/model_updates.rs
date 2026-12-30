@@ -579,6 +579,77 @@ mod companions {
         );
     }
 
+    #[tokio::test]
+    async fn a_drafter_attaches_to_an_installed_model_and_detaches() {
+        let hub = hub().await;
+        let server = server(&hub).await;
+        let pull = pulled(&server, &[MAIN]).await;
+        registered(&server, "late", &pull, &[]).await;
+        let model = pull["files"][0]["sha256"].clone();
+        let (status, error) = server
+            .post("models/late/drafter", json!({"artifact": model}))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+        assert_eq!(error["error"]["code"], "drafter_invalid");
+
+        let request = json!({"repo": VISION, "file": DRAFTER});
+        let (status, started) = server.post("models/late/drafter", request.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        let settled = settled_follow_up(&server, started["pull"].as_str().unwrap()).await;
+        assert_eq!(settled["then"]["kind"], "attach_drafter", "{settled}");
+        assert_eq!(settled["then"]["state"], "done", "{settled}");
+        let companions = server.get("models/late/options").await["companions"].clone();
+        assert_eq!(companions["drafter"]["name"], DRAFTER, "{companions}");
+        assert_eq!(companions["drafter"]["kind"], "dflash", "{companions}");
+        assert_eq!(
+            saved(&server, "late")["resident_bytes"],
+            16 + drafter().len()
+        );
+
+        for (index, prefix) in support::PREFIXES.iter().enumerate() {
+            let (status, detached) = server
+                .json(
+                    reqwest::Method::DELETE,
+                    &format!("{prefix}/models/late/drafter"),
+                    None,
+                    server.admin_key(),
+                )
+                .await;
+            if index == 0 {
+                assert_eq!(status, StatusCode::OK, "{detached}");
+            } else {
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detached}");
+                assert_eq!(detached["error"]["code"], "drafter_not_attached");
+            }
+        }
+        assert_eq!(saved(&server, "late")["resident_bytes"], 16);
+
+        hub.replace(VISION, MAIN, weights(77));
+        let (status, error) = server.post("models/late/drafter", request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+        assert_eq!(error["error"]["code"], "drafter_mismatch");
+    }
+
+    #[tokio::test]
+    async fn a_change_in_a_later_part_alone_is_an_update() {
+        let hub = hub().await;
+        let server = server(&hub).await;
+        let pull = pulled(&server, &[PART_ONE]).await;
+        let revision = registered(&server, "split", &pull, &[]).await;
+        let (_, checked) = server.post("models/check-updates", json!({})).await;
+        assert_eq!(checked["updates_available"], 0, "{checked}");
+        let two = part(42, 2);
+        hub.replace(VISION, PART_TWO, two.clone());
+        let (_, checked) = server.post("models/check-updates", json!({})).await;
+        assert_eq!(checked["models"], json!(["split"]), "{checked}");
+        updated(&server, "split", revision).await;
+        let members = members(&server, "split").await;
+        assert!(
+            members.iter().any(|member| member.2 == digest(&two)),
+            "{members:?}"
+        );
+    }
+
     async fn listed(server: &Server, artifact: &str) -> bool {
         server.get("juiced/artifacts?limit=64").await["artifacts"]
             .as_array()

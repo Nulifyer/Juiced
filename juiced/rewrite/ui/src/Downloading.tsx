@@ -13,13 +13,13 @@ import { useResource } from "./useResource";
 type Action = "pause" | "resume" | "retry" | "cancel" | "remove";
 type Row = { key: string; title: string; detail: string; state: string; done: number; total: number | null; error: string | null; note?: string | null; jobs: ArtifactJob[]; pull?: PullView; engine?: { engine: string; backend: string }; install?: EngineJob };
 
-const stateNames: Record<string, string> = { installing: "Installing", "not-installed": "Not installed", updating: "Updating", "not-updated": "Not updated", queued: "Queued", downloading: "Downloading", pausing: "Pausing", cancelling: "Cancelling", paused: "Paused", waiting: "Paused", interrupted: "Interrupted", publishing: "Finishing", extracting: "Installing", verifying: "Verifying", failed: "Failed", quarantined: "Failed" };
-const tone = (state: string) => ["failed", "quarantined", "not-installed", "not-updated"].includes(state) ? "bad" : ["paused", "waiting", "interrupted"].includes(state) ? "warning" : "quiet";
-const thenStates = { add: { pending: "installing", failed: "not-installed" }, update: { pending: "updating", failed: "not-updated" } } as const;
+const stateNames: Record<string, string> = { installing: "Installing", "not-installed": "Not installed", updating: "Updating", "not-updated": "Not updated", attaching: "Attaching", "not-attached": "Not attached", queued: "Queued", downloading: "Downloading", pausing: "Pausing", cancelling: "Cancelling", paused: "Paused", waiting: "Paused", interrupted: "Interrupted", publishing: "Finishing", extracting: "Installing", verifying: "Verifying", failed: "Failed", quarantined: "Failed" };
+const tone = (state: string) => ["failed", "quarantined", "not-installed", "not-updated", "not-attached"].includes(state) ? "bad" : ["paused", "waiting", "interrupted"].includes(state) ? "warning" : "quiet";
+const thenStates = { add: { pending: "installing", failed: "not-installed" }, update: { pending: "updating", failed: "not-updated" }, attach: { pending: "attaching", failed: "not-attached" } } as const;
 const actionNames: Record<Action, string> = { pause: "Pause", resume: "Resume", retry: "Retry", cancel: "Cancel", remove: "Remove" };
 const failure = (code: string) => codeMessage(code) ?? `The download failed (${code}).`;
 /** States where the bytes are all here, so a progress bar would only repeat the size. */
-const settledStates = ["installing", "not-installed", "updating", "not-updated"];
+const settledStates = ["installing", "not-installed", "updating", "not-updated", "attaching", "not-attached"];
 
 /** The jobs behind a pull: the ones it names, and a failed part's job found by its source. */
 export function pullJobs(pull: PullView, jobs: ArtifactJob[]): ArtifactJob[] {

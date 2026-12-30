@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Client } from "./api";
 import { bytes } from "./domain";
 import { adapterScale, companionHelp, draftKindNames, drafterStatus, type Companions } from "./companionsData";
-import type { Adapter } from "./libraryData";
+import type { Adapter, Drafter } from "./libraryData";
 import { plainError } from "./modelErrors";
 import { notify } from "./toast";
 import { Button, HelpTip } from "./ui";
@@ -16,7 +16,8 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { setScale(String(current)); }, [current]);
-  const path = `models/${encodeURIComponent(model)}/adapter`;
+  const base = `models/${encodeURIComponent(model)}`;
+  const path = `${base}/adapter`;
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true); setError("");
     try { await action(); notify(done); await onChanged(); }
@@ -37,6 +38,7 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
         <div className="companion-head"><strong>Drafter{drafter.kind ? ` · ${draftKindNames[drafter.kind]}` : ""}</strong><span className="muted numeric">{bytes(drafter.bytes)}</span></div>
         <p className="field-help break-word">{baseName(drafter.name)}</p>
         {drafterNote && <p className={drafter.support === "needs_engine_update" ? "inline-warning" : "field-help"}>{drafterNote}</p>}
+        <div className="companion-actions"><Button variant="danger" aria-label="Detach drafter" disabled={disabled || busy} onClick={() => void run(() => client.remove(`${base}/drafter`), `Detached the drafter from ${model}.`)}>Detach</Button></div>
       </li>}
       {adapter && <li>
         <div className="companion-head"><strong>Adapter</strong><span className="muted numeric">{bytes(adapter.bytes)}</span></div>
@@ -46,13 +48,46 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
           <label className="field-label" htmlFor="adapter-scale">Scale</label>
           <input id="adapter-scale" className="scale-input" inputMode="decimal" value={scale} disabled={disabled || busy} onChange={(event) => setScale(event.target.value)} aria-invalid={parsed === null} />
           <Button type="submit" disabled={disabled || busy || parsed === null || parsed === current}>Save scale</Button>
-          <Button variant="danger" disabled={disabled || busy} onClick={() => void run(() => client.remove(path), `Detached the adapter from ${model}.`)}>Detach</Button>
+          <Button variant="danger" aria-label="Detach adapter" disabled={disabled || busy} onClick={() => void run(() => client.remove(path), `Detached the adapter from ${model}.`)}>Detach</Button>
         </form>
         {parsed === null && <p className="field-help">Use a number from -4 to 4 other than 0.</p>}
       </li>}
     </ul>
     {error && <p className="inline-error" role="alert">{error}</p>}
   </div>;
+}
+
+/** Adds a drafter from a build's repository to an installed model that runs the build. */
+export function DrafterAttach({ client, online, repo, revision, drafters, models }: { client: Client; online: boolean; repo: string; revision: string | null; drafters: Drafter[]; models: string[] }) {
+  const [file, setFile] = useState("");
+  const [target, setTarget] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [started, setStarted] = useState("");
+  const drafter = drafters.find((item) => item.file === file) ?? drafters[0];
+  const model = models.includes(target) ? target : models[0];
+  if (!drafter || !model) return null;
+  async function attach(chosen: Drafter, id: string) {
+    setBusy(true); setError(""); setStarted("");
+    try {
+      await client.request(`models/${encodeURIComponent(id)}/drafter`, { repo, file: chosen.file, ...(revision ? { revision } : {}) });
+      setStarted(id);
+      notify(`Downloading ${baseName(chosen.file)}. It attaches to ${id} when done.`);
+    } catch (failure) { setError(plainError(failure, "The drafter wasn't attached. Retry.")); }
+    finally { setBusy(false); }
+  }
+  return <section className="adapter-attach" aria-label="Drafter">
+    <div className="group-title"><span>Drafter</span><HelpTip label="Drafter">{companionHelp.drafter} It runs on llama.cpp while one request runs at a time, and replaces a drafter the model already has.</HelpTip></div>
+    <form className="adapter-form" aria-label="Attach drafter" onSubmit={(event) => { event.preventDefault(); void attach(drafter, model); }}>
+      <div className="fact-control"><label className="field-label" htmlFor="drafter-file">File</label>
+        <select id="drafter-file" value={drafter.file} onChange={(event) => { setFile(event.target.value); setStarted(""); }}>{drafters.map((item) => <option key={item.file} value={item.file}>{item.label ?? baseName(item.file)} · {draftKindNames[item.kind]} · {bytes(item.bytes)}</option>)}</select></div>
+      {models.length > 1 && <div className="fact-control"><label className="field-label" htmlFor="drafter-target">Attach to</label>
+        <select id="drafter-target" value={model} onChange={(event) => { setTarget(event.target.value); setStarted(""); }}>{models.map((id) => <option key={id} value={id}>{id}</option>)}</select></div>}
+      <div className="action-row"><Button type="submit" disabled={!online || busy || !!started}>Attach</Button></div>
+    </form>
+    {started && <p className="inline-success" role="status">Downloading. It attaches to {started} when done.</p>}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+  </section>;
 }
 
 /** Attaches an adapter from a repository to an installed model of its architecture; the service downloads it first. */

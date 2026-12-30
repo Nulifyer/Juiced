@@ -398,5 +398,5 @@ async fn deleting_a_cache_link_into_a_mounted_library_frees_nothing_and_keeps_th
     assert_eq!(status, StatusCode::OK, "{reply}");
     assert_eq!(reply["freed_bytes"], 0, "{reply}");
     assert!(target.exists(), "the linked file stays");
-    assert!(!snapshot.join("Shared-Q4_K_M.gguf").exists());
+    assert!(!owned.exists(), "the emptied repository folder goes");
 }

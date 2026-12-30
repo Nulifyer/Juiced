@@ -286,7 +286,8 @@ directories, for frequent polling. The full view:
   "models": [{"model": "ID", "id": "model:ID", "bytes": 0, "files": 1, "shared_bytes": 0,
               "read_only_bytes": 0, "removal_frees_bytes": 0, "shared_with": [], "engines": ["package-..."]}],
   "shared": [{"id": "file:PATH", "name": "x.gguf", "bytes": 0, "used_by": ["a", "b"], "quants": [], "read_only": false}],
-  "unreferenced": [ITEM], "partials": [ITEM], "engines": [ITEM], "legacy": [ITEM],
+  "unreferenced": [ITEM], "partials": [ITEM], "engines": [ITEM],
+  "npu": [ITEM], "legacy": [ITEM],
   "leftover_files": [{"filename": "job-....part", "reserved_bytes": 0, "reclaimable": false, "message": "..."}],
   "session_cache": {"path": "/data/kv-cache", "bytes": 0, "session_bytes": 0, "snapshot_bytes": 0,
                     "sessions": 0, "budget_bytes": 0, "over_budget": false},
@@ -295,13 +296,13 @@ directories, for frequent polling. The full view:
 }
 ```
 
-Category IDs are `models`, `library`, `downloads`, `engines`, `session_cache`,
-`config`, `logs`, `legacy` and `other`. Each `ITEM` is
+Category IDs are `models`, `npu`, `library`, `downloads`, `engines`,
+`session_cache`, `config`, `logs`, `legacy` and `other`. Each `ITEM` is
 `{"id", "kind", "title", "path", "bytes", "reclaimable", "refusal", "message", "references"}`.
 Item IDs are `file:<local inventory id>`, `partial:<job>`, `engine:<package>`,
-`legacy:cache`, `legacy:prompt-state`, `legacy:config` and `model:<id>`.
+`npu:<FastFlowLM folder>`, `legacy:cache`, `legacy:prompt-state`, `legacy:config` and `model:<id>`.
 `refusal` is one of `read_only`, `not_owned`, `in_use`, `busy`, `active`,
-`publication_uncertain`, `install_running`, `kept` or `not_found`; `references`
+`publication_uncertain`, `install_running`, `pull_running`, `kept` or `not_found`; `references`
 names the models or downloads involved. Unreferenced files only come from stores
 Juiced owns. Warning codes are `low_space`, `session_cache_over_budget` and
 `acquisition_journal_unwritable`.
@@ -718,6 +719,26 @@ that isn't an adapter GGUF, `adapter_engine_unsupported` for a model on another
 engine, `adapter_model_unsupported` for a model Juiced doesn't store, and
 `model_metadata_unavailable` when the model's header can't be read.
 `DELETE /v1/models/{model}/adapter` detaches it (422 `adapter_not_attached`
+when none is). Both need the admin key when access keys are on.
+
+### Attach a drafter
+
+`POST /v1/models/{model}/drafter` adds a draft model to an installed llama.cpp
+model, or replaces the one it has. Send one of:
+
+- `{"repo": "owner/name", "file": "dflash-Model-Q8_0.gguf"}` to download the
+  drafter first; `revision` and `expected_generation` are optional. The
+  repository must publish the drafter for the exact model file that is
+  installed (422 `drafter_mismatch`). The reply is the library pull, and the
+  drafter attaches when it finishes.
+- `{"artifact": "<sha256>"}` to attach a stored drafter at once. Juiced checks
+  that the file is an MTP, DFlash or EAGLE-3 GGUF (422 `drafter_invalid`), not
+  that it was made for this model.
+
+The model's reservation grows by the drafter's bytes. Other refusals are 422
+`drafter_engine_unsupported` for a model on another engine and
+`drafter_model_unsupported` for a model Juiced doesn't store.
+`DELETE /v1/models/{model}/drafter` detaches it (422 `drafter_not_attached`
 when none is). Both need the admin key when access keys are on.
 
 `GET /v1/models/{model}/options` reports a llama.cpp model's `companions`:

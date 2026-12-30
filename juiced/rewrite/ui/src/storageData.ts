@@ -7,7 +7,7 @@ export type SessionCache = { bytes: number; session_bytes: number | null; budget
 export type StorageSummary = { volumes: Volume[]; warnings: StorageWarning[]; settings: { reserve_bytes: number; low_space_bytes: number } };
 export type StorageView = StorageSummary & {
   revision: string; categories: Category[]; models: ModelUsage[]; unreferenced: Reclaimable[]; partials: Reclaimable[];
-  engines: Reclaimable[]; legacy: Reclaimable[]; session_cache: SessionCache; truncated: boolean;
+  engines: Reclaimable[]; npu: Reclaimable[]; legacy: Reclaimable[]; session_cache: SessionCache; truncated: boolean;
 };
 export type ReclaimPreview = { revision: string; freed_bytes: number; refused: number; items: Reclaimable[] };
 
@@ -64,6 +64,7 @@ export function parseStorage(value: unknown): StorageView {
     unreferenced: list(row.unreferenced, reclaimable),
     partials: list(row.partials, reclaimable),
     engines: list(row.engines, reclaimable),
+    npu: list(row.npu, reclaimable),
     legacy: list(row.legacy, reclaimable),
     session_cache: { bytes: count(cache.bytes), session_bytes: optional(cache.session_bytes), budget_bytes: optional(cache.budget_bytes), sessions: optional(cache.sessions), over_budget: cache.over_budget === true },
     truncated: row.truncated === true,
@@ -78,7 +79,7 @@ export function parsePreview(value: unknown): ReclaimPreview {
 
 /** Everything the operator can choose to reclaim, largest first; refused rows stay visible with their reason. */
 export function reclaimRows(view: StorageView): Reclaimable[] {
-  return [...view.legacy, ...view.unreferenced, ...view.partials, ...view.engines.filter((row) => row.references.length === 0)]
+  return [...view.legacy, ...view.unreferenced, ...view.partials, ...view.npu.filter((row) => row.references.length === 0), ...view.engines.filter((row) => row.references.length === 0)]
     .sort((left, right) => Number(right.reclaimable) - Number(left.reclaimable) || right.bytes - left.bytes);
 }
 
@@ -91,7 +92,7 @@ export function place(path: string | null): string | null {
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path;
 }
 
-export const kindNames: Record<string, string> = { file: "Not a model", partial: "Partial download", engine: "Unused engine", legacy: "v0.9.2 leftover", model: "Model" };
+export const kindNames: Record<string, string> = { file: "Not a model", partial: "Partial download", engine: "Unused engine", npu: "Unused NPU model", legacy: "v0.9.2 leftover", model: "Model" };
 
 export const roleNames: Record<string, string> = { data: "Data", models: "Models", engines: "Engines", session_cache: "Session cache", library: "Library" };
 

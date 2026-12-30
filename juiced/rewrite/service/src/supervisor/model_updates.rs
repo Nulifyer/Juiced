@@ -85,6 +85,27 @@ fn compare(origin: &Origin, revision: Option<&str>, files: &[(String, Option<Str
     }
 }
 
+/// A split model is newer upstream when any of its parts is.
+fn compare_parts(
+    origins: &[Origin],
+    revision: Option<&str>,
+    files: &[(String, Option<String>)],
+) -> Outcome {
+    let mut parts = origins.iter();
+    let first = match parts.next() {
+        Some(main) => compare(main, revision, files),
+        None => Outcome::Failed("digest_unknown"),
+    };
+    match first {
+        Outcome::Current
+            if parts.any(|part| matches!(compare(part, revision, files), Outcome::Newer)) =>
+        {
+            Outcome::Newer
+        }
+        first => first,
+    }
+}
+
 fn managed_origin(
     library: &crate::library::Library,
     sources: &[crate::artifacts::SourceRecord],
@@ -148,7 +169,7 @@ impl Manager {
             .parent()
             .expect("configuration parent")
             .to_owned();
-        let models: Vec<(String, Option<String>, std::path::PathBuf)> = {
+        let models: Vec<(String, Option<String>, Option<String>, std::path::PathBuf)> = {
             let config = self.config.lock().await;
             config
                 .models
@@ -159,20 +180,39 @@ impl Manager {
                     } else {
                         model.model_file.clone()
                     };
-                    (model.id.clone(), model.artifact.clone(), file)
+                    (
+                        model.id.clone(),
+                        model.artifact.clone(),
+                        model.artifact_set.clone(),
+                        file,
+                    )
                 })
                 .collect()
         };
         let sources = self.hub_sources().await;
         let hub = library.clone();
-        let origins: Vec<(String, Option<Origin>)> = tokio::task::spawn_blocking(move || {
+        let store = self.artifacts().ok();
+        let origins: Vec<(String, Vec<Origin>)> = tokio::task::spawn_blocking(move || {
             models
                 .into_iter()
-                .map(|(id, artifact, file)| {
-                    let managed = artifact
+                .map(|(id, artifact, set, file)| {
+                    let Some(main) = artifact
                         .as_deref()
-                        .and_then(|artifact| managed_origin(&hub, &sources, artifact));
-                    (id, managed.or_else(|| cache_origin(&file)))
+                        .and_then(|artifact| managed_origin(&hub, &sources, artifact))
+                    else {
+                        return (id, cache_origin(&file).into_iter().collect());
+                    };
+                    let parts = store
+                        .as_ref()
+                        .zip(set)
+                        .and_then(|(store, set)| store.artifact_set(&set).ok())
+                        .into_iter()
+                        .flat_map(|view| view.specification.members.clone())
+                        .filter(|member| member.role == ArtifactRole::WeightShard)
+                        .filter_map(|member| managed_origin(&hub, &sources, &member.artifact))
+                        .filter(|part| part.repo == main.repo)
+                        .collect::<Vec<_>>();
+                    (id, std::iter::once(main).chain(parts).collect())
                 })
                 .collect()
         })
@@ -180,7 +220,7 @@ impl Manager {
         .unwrap_or_default();
         let mut repositories: Vec<String> = origins
             .iter()
-            .filter_map(|(_, origin)| origin.as_ref().map(|origin| origin.repo.clone()))
+            .filter_map(|(_, origins)| origins.first().map(|origin| origin.repo.clone()))
             .collect();
         repositories.sort();
         repositories.dedup();
@@ -206,15 +246,15 @@ impl Manager {
         let mut failed = serde_json::Map::new();
         let mut determined = BTreeMap::new();
         let mut checked = 0usize;
-        for (id, origin) in origins {
-            let Some(origin) = origin else {
+        for (id, origins) in origins {
+            let Some(origin) = origins.first() else {
                 continue;
             };
             checked += 1;
             let outcome = match upstream.get(&origin.repo) {
                 None => Outcome::Failed("repository_limit"),
                 Some(Err(code)) => Outcome::Failed(code),
-                Some(Ok((revision, files))) => compare(&origin, revision.as_deref(), files),
+                Some(Ok((revision, files))) => compare_parts(&origins, revision.as_deref(), files),
             };
             match outcome {
                 Outcome::Current => {
@@ -473,9 +513,20 @@ impl Manager {
             FollowUp::Add { id, policy, engine } => {
                 self.add_downloaded(first, set, id, policy, engine).await
             }
-            FollowUp::Attach { model, scale, .. } => {
+            then @ (FollowUp::Attach { .. } | FollowUp::AttachDrafter { .. }) => {
+                let (model, part) = match &then {
+                    FollowUp::Attach { model, .. } => (model.clone(), "adapter"),
+                    FollowUp::AttachDrafter { model, .. } => (model.clone(), "drafter"),
+                    _ => unreachable!("only attach follow-ups reach this arm"),
+                };
                 for _ in 0..BUSY_ATTEMPTS {
-                    match self.attach_adapter(&model, &first, scale).await {
+                    let attached = match &then {
+                        FollowUp::Attach { scale, .. } => {
+                            self.attach_adapter(&model, &first, *scale).await
+                        }
+                        _ => self.attach_drafter(&model, &first).await,
+                    };
+                    match attached {
                         Ok(_) => return Some(FollowUpOutcome::done(&model)),
                         Err(error)
                             if matches!(error.code, "worker_busy" | "preparation_pending")
@@ -488,7 +539,9 @@ impl Manager {
                 }
                 FollowUpOutcome::failed(
                     "worker_busy",
-                    "The model stayed busy, so the adapter was downloaded but not attached. Attach it again later.",
+                    format!(
+                        "The model stayed busy, so the {part} was downloaded but not attached. Attach it again later."
+                    ),
                 )
             }
             FollowUp::Update {

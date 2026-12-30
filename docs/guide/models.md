@@ -189,6 +189,21 @@ The model's memory reservation includes the adapter. Its **Settings** tab
 lists it under **Companions**, where you can change the scale or **Detach**
 it. Detaching keeps the file while another model uses it.
 
+### Add a drafter later
+
+Some repositories publish a drafter, a small file that guesses the next few
+tokens so replies come faster. Before a download, **Drafter** picks one. For a
+model you already have:
+
+1. Open the model's repository in Discover and select the installed quant.
+2. Under **Drafter**, choose the file and select **Attach**. When several models
+   use the quant, choose which one under **Attach to**.
+
+Juiced downloads the drafter and restarts the model if it was running. If the
+repository has changed the model's file since you installed it, update the
+model first. To take the drafter off, open the model's **Settings** tab and
+select **Detach** under **Companions**.
+
 ## A download is a model
 
 A model has two actions: download it, or remove it. There is no step in between.

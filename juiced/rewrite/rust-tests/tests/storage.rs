@@ -388,6 +388,21 @@ async fn storage_view_reports_stores_and_reclaim_previews_before_reference_check
     std::fs::write(root.join("cache/llama/bin/llama-server"), [7u8; 1000]).unwrap();
     std::fs::create_dir_all(root.join("prompt-state")).unwrap();
     std::fs::write(root.join("prompt-state/slot.bin"), [1u8; 300]).unwrap();
+    for (folder, bytes) in [("Spare-NPU2", 400), ("Used-NPU2", 500)] {
+        std::fs::create_dir_all(root.join("flm/models").join(folder)).unwrap();
+        std::fs::write(
+            root.join("flm/models").join(folder).join("config.json"),
+            vec![0u8; bytes],
+        )
+        .unwrap();
+    }
+    let used = root.join("flm/models/Used-NPU2/config.json");
+    server.config["models"][0]["model_file"] = json!(used);
+    std::fs::write(
+        &server.config_path,
+        serde_json::to_vec_pretty(&server.config).unwrap(),
+    )
+    .unwrap();
     server.set_environment("JUICED_HUGGINGFACE_URL", &hub.base);
     server.start().await;
     let id = pull(&server).await["pull"].as_str().unwrap().to_owned();
@@ -423,6 +438,7 @@ async fn storage_view_reports_stores_and_reclaim_previews_before_reference_check
         "library",
         "downloads",
         "engines",
+        "npu",
         "session_cache",
         "config",
         "logs",
@@ -480,6 +496,35 @@ async fn storage_view_reports_stores_and_reclaim_previews_before_reference_check
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"]["code"], "storage_item_refused");
+    let npu = |id: &str| {
+        view["npu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} in {}", view["npu"]))
+    };
+    assert_eq!(npu("npu:Used-NPU2")["refusal"], "in_use");
+    assert_eq!(npu("npu:Used-NPU2")["references"], json!(["fixture.one"]));
+    assert_eq!(npu("npu:Spare-NPU2")["bytes"], 400);
+    let spare = json!(["npu:Spare-NPU2"]);
+    let (_, preview) = server
+        .post(
+            "juiced/storage/reclaim",
+            json!({"items": spare, "preview": true}),
+        )
+        .await;
+    let (status, removed) = server
+        .post(
+            "juiced/storage/reclaim",
+            json!({"items": spare, "expected_revision": preview["revision"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["freed_bytes"], 400, "{removed}");
+    assert!(!root.join("flm/models/Spare-NPU2").exists());
+    assert!(used.exists());
     let items = json!([pulled["id"], "legacy:cache"]);
     let (status, missing) = server
         .post("juiced/storage/reclaim", json!({"items": items}))

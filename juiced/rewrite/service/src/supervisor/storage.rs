@@ -37,6 +37,8 @@ const ENGINE_DIRECTORIES: &[&str] = &[
     crate::engines::environments::STORE,
     crate::engines::environments::CACHE,
 ];
+const NPU_STORE: &str = crate::flm::STORE_DIRECTORY;
+const NPU_MODELS: &str = "models";
 const CONFIG_ENTRIES: &[&str] = &[
     "config.json",
     crate::acquisitions::FILENAME,
@@ -121,6 +123,8 @@ struct Scan {
     packages: Value,
     environments: Vec<crate::engines::environments::Record>,
     installing: bool,
+    npu_pulling: bool,
+    npu_folders: Vec<(String, u64)>,
     sessions: Option<Value>,
     import_roots: Vec<PathBuf>,
     artifact_root: Option<PathBuf>,
@@ -140,6 +144,7 @@ fn refusal_message(refusal: &str, references: &[String]) -> String {
                 .into()
         }
         "install_running" => "An engine install is running. Retry when it finishes.".into(),
+        "pull_running" => "An NPU model download is running. Retry when it finishes.".into(),
         "kept" => "Kept for settings import.".into(),
         _ => "Not found. Refresh the storage view.".into(),
     }
@@ -290,6 +295,39 @@ impl Scan {
         })
     }
 
+    fn npu_candidates(&self) -> Vec<Candidate> {
+        let Some(root) = &self.root else {
+            return Vec::new();
+        };
+        self.npu_folders
+            .iter()
+            .map(|(name, bytes)| {
+                let path = npu_folder(root, name).display().to_string();
+                let candidate = Candidate {
+                    id: format!("npu:{name}"),
+                    kind: "npu",
+                    title: name.clone(),
+                    bytes: *bytes,
+                    references: self
+                        .models
+                        .iter()
+                        .filter(|(_, spec, _)| strings_under(spec, &path))
+                        .map(|(model, _, _)| model.clone())
+                        .collect(),
+                    path: Some(path),
+                    ..Candidate::default()
+                };
+                if !candidate.references.is_empty() {
+                    refuse(candidate, "in_use")
+                } else if self.npu_pulling {
+                    refuse(candidate, "pull_running")
+                } else {
+                    candidate
+                }
+            })
+            .collect()
+    }
+
     fn engine_candidates(&self) -> Vec<Candidate> {
         let installed = crate::engines::installed_packages(&self.packages);
         self.packages["packages"]
@@ -431,10 +469,33 @@ impl Scan {
         let mut all = self.file_candidates();
         all.extend(self.partial_candidates());
         all.extend(self.engine_candidates());
+        all.extend(self.npu_candidates());
         all.extend(self.legacy_candidates(walked));
         all.extend(self.model_candidates());
         all
     }
+}
+
+fn npu_folder(root: &Path, name: &str) -> PathBuf {
+    root.join(NPU_STORE).join(NPU_MODELS).join(name)
+}
+
+/// The FastFlowLM model folders, each with its size. FLM names a folder after its model.
+fn npu_folders(root: &Path) -> Vec<(String, u64)> {
+    let deadline = Instant::now() + WALK_DEADLINE;
+    let mut folders: Vec<(String, u64)> = std::fs::read_dir(root.join(NPU_STORE).join(NPU_MODELS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let size = disk::tree_size(&entry.path(), WALK_ENTRIES, deadline);
+            Some((name, size.bytes))
+        })
+        .collect();
+    folders.sort();
+    folders
 }
 
 /// Changes whenever what could be reclaimed, or why not, changes. Partial byte counts are left
@@ -641,8 +702,15 @@ impl Manager {
             .iter()
             .any(|job| !engines::job_finished(job["state"].as_str()));
         let inventory = self.local_library(fresh).await.ok();
+        let root = self.storage_root();
+        let npu_folders = match root.clone() {
+            Some(root) => tokio::task::spawn_blocking(move || npu_folders(&root))
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         Scan {
-            root: self.storage_root(),
+            root,
             settings: config.storage.clone(),
             configuration_generation: config.generation,
             models,
@@ -657,6 +725,8 @@ impl Manager {
             packages,
             environments: self.environment_records().await,
             installing,
+            npu_pulling: self.flm_jobs.pulling(),
+            npu_folders,
             sessions: self.sessions_view().await.ok(),
             import_roots: self.canonical_import_roots().await,
             artifact_root: self.artifacts.as_ref().map(|store| store.root().to_owned()),
@@ -799,6 +869,7 @@ impl Manager {
             })
         };
         let (engine_bytes, engine_truncated) = walked_sum(ENGINE_DIRECTORIES);
+        let (npu_bytes, npu_truncated) = walked_sum(&[NPU_STORE]);
         let (config_bytes, _) = walked_sum(CONFIG_ENTRIES);
         let cache_name = self
             .cache_directory
@@ -828,6 +899,7 @@ impl Manager {
             .iter()
             .chain(CONFIG_ENTRIES)
             .copied()
+            .chain(std::iter::once(NPU_STORE))
             .chain(LEGACY.iter().map(|(name, _, _)| *name))
             .chain(std::iter::once(cache_name.as_str()))
             .collect();
@@ -851,6 +923,7 @@ impl Manager {
         let categories = json!([
             {"id": "models", "title": "Model weights", "bytes": owned + elsewhere, "reclaimable_bytes": reclaimable("file"),
              "detail": {"owned_bytes": owned, "elsewhere_bytes": elsewhere, "library_bytes": library}},
+            {"id": "npu", "title": "NPU models", "bytes": npu_bytes, "truncated": npu_truncated, "reclaimable_bytes": reclaimable("npu")},
             {"id": "library", "title": "Read-only library", "bytes": library, "reclaimable_bytes": 0},
             {"id": "downloads", "title": "Partial downloads", "bytes": partial_bytes, "reclaimable_bytes": reclaimable("partial")},
             {"id": "engines", "title": "Engines", "bytes": engine_bytes, "truncated": engine_truncated, "reclaimable_bytes": reclaimable("engine")},
@@ -941,6 +1014,7 @@ impl Manager {
                 "reclaimable": false, "message": "Left by an interrupted download. Juiced checks it on the next restart.",
             })).collect::<Vec<_>>(),
             "engines": engine_rows,
+            "npu": of("npu").map(Candidate::json).collect::<Vec<_>>(),
             "session_cache": {
                 "path": self.cache_directory, "bytes": cache_size.bytes,
                 "session_bytes": session_bytes,
@@ -1002,6 +1076,7 @@ impl Manager {
                                     "file" => "file",
                                     "partial" => "partial",
                                     "engine" => "engine",
+                                    "npu" => "npu",
                                     "legacy" => "legacy",
                                     "model" => "model",
                                     _ => "unknown",
@@ -1177,17 +1252,32 @@ impl Manager {
                 drop(config);
                 Ok(freed)
             }
-            "legacy" => {
+            "legacy" | "npu" => {
                 let root = self.storage_root().ok_or_else(reclaim_interrupted)?;
                 let config = self.config.lock().await;
-                let path = root.join(key);
+                let path = if item.kind == "npu" {
+                    if self.flm_jobs.pulling() {
+                        return Err(ApiError::new(
+                            StatusCode::CONFLICT,
+                            "flm_pull_busy",
+                            refusal_message("pull_running", &[]),
+                        ));
+                    }
+                    npu_folder(&root, key)
+                } else {
+                    root.join(key)
+                };
                 let prefix = path.display().to_string();
                 if config.models.iter().any(|model| {
                     strings_under(&serde_json::to_value(model).unwrap_or(Value::Null), &prefix)
                 }) {
                     return Err(ApiError::new(
                         StatusCode::CONFLICT,
-                        "legacy_in_use",
+                        if item.kind == "npu" {
+                            "npu_model_in_use"
+                        } else {
+                            "legacy_in_use"
+                        },
                         "A model now uses this folder. Preview again.",
                     ));
                 }
@@ -1204,7 +1294,11 @@ impl Manager {
                 .map_err(|_| {
                     ApiError::new(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        "legacy_delete_failed",
+                        if item.kind == "npu" {
+                            "npu_delete_failed"
+                        } else {
+                            "legacy_delete_failed"
+                        },
                         format!("{prefix} couldn't be fully deleted. Check its permissions."),
                     )
                 })?;

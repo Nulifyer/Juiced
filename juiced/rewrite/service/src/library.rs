@@ -631,7 +631,8 @@ fn no_engine() -> ApiError {
 /// Text-to-speech weights run only in the layouts `known_layouts.json` pins an engine or file
 /// set for; a GGUF or ONNX speech model elsewhere has no Juiced engine. Any other GGUF build
 /// runs where [`gguf_engines`] finds an engine. A file no engine finds whose whole header has
-/// no context length, beside language-model builds by header, is their [`COMPANION`].
+/// no context length, beside language-model builds by header, is their [`COMPANION`], as is an
+/// image model's text encoder or VAE, whose GGUF often declares no architecture.
 fn mark_engineless(
     repo: &str,
     task: Option<Task>,
@@ -646,19 +647,19 @@ fn mark_engineless(
             .as_ref()
             .is_some_and(|header| header.language)
     });
+    let models = variants
+        .iter()
+        .any(|variant| !listing::names_image_companion(&variant.primary));
     for variant in variants {
         if variant.checkpoint.is_some() || !variant.roles.is_empty() {
             continue;
         }
         let engines = gguf_engines(repo, task, summary, variant);
-        if engines.is_empty()
-            && language
-            && variant.unsupported.is_none()
-            && variant
-                .header
-                .as_ref()
-                .is_some_and(|header| !header.language)
-        {
+        let companion = match &variant.header {
+            Some(header) => language && !header.language,
+            None => models && listing::names_image_companion(&variant.primary),
+        };
+        if engines.is_empty() && companion && variant.unsupported.is_none() {
             variant.unsupported = Some(COMPANION);
         } else if speech || engines.is_empty() {
             variant.unsupported.get_or_insert(NO_ENGINE);
@@ -757,7 +758,15 @@ fn gguf_engines(
                 engines
             }
         }
-        None if summary.is_some_and(listing::unserved_encoder) => Vec::new(),
+        None if summary.is_some_and(listing::unserved_encoder)
+            || listing::names_image_companion(&variant.primary) =>
+        {
+            Vec::new()
+        }
+        None if summarised.is_some_and(listing::image_architecture) => {
+            runs_on(Some(Task::Image), None, None, summarised)
+        }
+        None if task.is_none() && summary.is_some_and(listing::unserved_media) => Vec::new(),
         None => runs_on(task, None, None, summarised),
     }
 }
@@ -1908,12 +1917,12 @@ impl Library {
         id: &str,
         started: Vec<(String, String)>,
     ) {
-        let others = self.claimed_by_others(id);
         for (job, digest) in started {
-            if others.contains(&digest) {
-                continue;
-            }
             for _ in 0..REMOVE_ATTEMPTS {
+                // A new download can claim the file between attempts.
+                if self.claimed_by_others(id).contains(&digest) {
+                    break;
+                }
                 let store = store.clone();
                 let (job, digest) = (job.clone(), digest.clone());
                 let settled = tokio::task::spawn_blocking(move || match store.job(&job) {
@@ -2596,6 +2605,13 @@ impl Library {
                 if found.iter().any(|known| known.repo == repo.id) {
                     continue;
                 }
+                // The first page led with the repository the text names.
+                if !first_page
+                    && repo.id.eq_ignore_ascii_case(&text)
+                    && self.hub.cached_info(&text).is_some()
+                {
+                    continue;
+                }
                 // A row an earlier stream also lists and keeps is listed there, so a later
                 // page never repeats it.
                 if lanes[..index].iter().any(|earlier| {
@@ -3270,6 +3286,36 @@ impl Library {
                 complete: true,
                 ..quant::Variant::default()
             });
+        }
+        if let (Some(FollowUp::AttachDrafter { artifact, .. }), [file]) =
+            (&then, requested.as_slice())
+        {
+            let drafter = variants
+                .iter()
+                .filter(|variant| {
+                    variant
+                        .files
+                        .iter()
+                        .any(|known| known.sha256.as_deref() == Some(artifact.as_str()))
+                })
+                .flat_map(|variant| &variant.drafters)
+                .find(|drafter| &drafter.file.path == file)
+                .cloned()
+                .ok_or_else(|| {
+                    library_error(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "drafter_mismatch",
+                        "This repository doesn't publish that drafter for the model's current file. Update the model first, or pick a drafter from its own repository.",
+                    )
+                })?;
+            variants = vec![quant::Variant {
+                label: Some("drafter".into()),
+                primary: file.clone(),
+                files: vec![drafter.file],
+                parts: 1,
+                complete: true,
+                ..quant::Variant::default()
+            }];
         }
         let accepts = |variant: &quant::Variant, file: &String| {
             variant

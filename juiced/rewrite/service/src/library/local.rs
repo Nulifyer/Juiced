@@ -1129,5 +1129,35 @@ pub fn remove_cache_file(file: &LocalFile, roots: &[PathBuf]) -> std::io::Result
         }
         directory = current.parent();
     }
+    remove_empty_repository(repo);
     Ok(())
+}
+
+/// Deletes a cache repository whose last file is gone: only `refs`, empty folders and the old
+/// registry index are left. Anything else, such as a partial blob, keeps it.
+fn remove_empty_repository(repo: &Path) {
+    fn empty(directory: &Path, depth: usize) -> bool {
+        depth < 8
+            && std::fs::read_dir(directory).is_ok_and(|entries| {
+                entries.into_iter().all(|entry| {
+                    entry.is_ok_and(|entry| {
+                        entry.file_type().is_ok_and(|kind| kind.is_dir())
+                            && empty(&entry.path(), depth + 1)
+                    })
+                })
+            })
+    }
+    let Ok(entries) = std::fs::read_dir(repo) else {
+        return;
+    };
+    let hollow = entries.into_iter().all(|entry| {
+        entry.is_ok_and(|entry| match entry.file_name().to_str() {
+            Some("refs" | crate::native_import::CACHE_INDEX) => true,
+            Some("snapshots" | "blobs" | ".no_exist") => empty(&entry.path(), 0),
+            _ => false,
+        })
+    });
+    if hollow {
+        let _ = crate::disk::remove_tree(repo);
+    }
 }
