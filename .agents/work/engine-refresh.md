@@ -22,10 +22,10 @@ Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OG
 
 ## Current state
 Phase: every engine installs from its release or our mirror; hardware checks remain.
-Plan: add KTransformers 0.7.3 (CUDA) as an environment engine on its SGLang fork, after the video release.
+Plan: release KTransformers as v0.20.0, then try QEngine on kdesk outside Juiced and add it only if it clearly beats llama.cpp on time to a finished answer and on quality.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: run `Qwen/Qwen3-30B-A3B-GPTQ-Int4` (17 GB) through the local branch `ktransformers` on kdesk once the user allows it, then merge and release. Until then nothing has loaded a model with it.
+Next action: run the QEngine trial with Qwen4-35B-A3B on kdesk; the user approved it on 2026-12-30.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -40,6 +40,7 @@ Next action: run `Qwen/Qwen3-30B-A3B-GPTQ-Int4` (17 GB) through the local branch
 | Discover's engine filter is driven by per-file `engines` (format, task, GGUF architecture) | User 2026-12-07: search must show only models a chosen backend runs | library.rs runs_on; tests an_engine_search_lists_only_files_that_engine_runs |
 | TabbyAPI source from GitHub's archive of the pinned commit; engine-tabbyapi workflow job removed | No Juiced-hosted engine artifacts; archive bytes stable across downloads | catalog/llm.rs TABBYAPI |
 | vLLM ROCm "latest" means AMD's device-all nightly bundle, as Lemonade pins | lemonade-sdk/vllm-rocm stopped at 0.25.2.dev (Aug) | lemonade backend_versions.json `vllm.rocm` |
+| Juiced computes the KTransformers split again at each launch | The engine has no automatic value, and free memory changes | user question, 2026-12-30; `ktransformers::refit` |
 | Add KTransformers | The user wants it if popular models run on it, and DeepSeek V4 Flash, GLM 5.3 Flash and Qwen3 Coder Next do | user, 2026-12-30 |
 
 ## Findings
@@ -53,7 +54,11 @@ Next action: run `Qwen/Qwen3-30B-A3B-GPTQ-Int4` (17 GB) through the local branch
 | Strata 0.1.97 works on an RTX 5080: load 48 s, about 200 tokens/s, 19,505-token prompt in 33 s and 2.5 s when repeated, tools, streaming, cancel and unload | same run | verified; upstream v0.2.46 keeps this CUDA engine |
 | TheNoise never worked: three size limits, a dropped `python3` link, an identity check that expected the launcher script, and a JSON reply it no longer sends | mage, 2026-12-30: a trial container built from the fix made a 512x512 image in 33 s, then 4 s | fixed in v0.18.1 |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
-| KTransformers 0.7.3 needs NVIDIA plus 56 to 306 GiB of RAM for its popular models; Qwen4 there needs `--trust-remote-code`, which Juiced refuses. Its lock resolves from PyPI alone, without `--torch-backend` | upstream tutorials and a uv resolve, 2026-12-30 | open |
+| KTransformers 0.7.3 needs NVIDIA plus 56 to 306 GiB of RAM for its popular models; Qwen4 there needs `--trust-remote-code`, which Juiced refuses | upstream tutorials, 2026-12-30 | closed |
+| KTransformers gave fluent answers with small mistakes (one bracket too many), because Qwen3 MoE, Qwen3-Next and MiniMax M2 classes miss `rope_theta` under Transformers 5 and use 10000. SGLang 1.0.0 has the same fault for Qwen3-Next only, read in its source and not run | [reference check](engine-refresh/reference_check.py): the checkpoint in plain PyTorch was right; after the fix the engine picked the same token in 357 of 360, 71 of 73, 123 of 127 and 200 of 200 cases, all misses near ties | fixed by `sglang::bind_rope_theta` |
+| Its lock from PyPI alone lacks a CUDA toolkit: without `CUDA_HOME` the expert split never attaches, and without `curand.h` the first sampled reply kills the engine | kdesk, 2026-12-30 | fixed in the lock |
+| KTransformers through Juiced on an RTX 5080 with 8 cores: 35 of 128 experts on the GPU, first load 13 min, later loads 3 min, 5 to 20 tokens/s on a busy machine, a 4,989-token prompt in about 80 s | same run, `Qwen/Qwen3-30B-A3B-GPTQ-Int4` | verified; only this class and format were run |
+| Who plans GPU memory: llama.cpp, mistral.rs, Strata, sd.cpp and TheNoise split by themselves; ik_llama.cpp (`--fit`) and SGLang (`--enable-paged-experts`) can but it is off; KTransformers and ExLlamaV3 need numbers | source review, 2026-12-30, nothing run | open: use `--fit` for ik_llama.cpp MoE models, probe dense models with llama.cpp too, drop mistral.rs `--kv-cache` when a model does not fit; waiting for the user |
 
 ## Changes
 | Path or artifact | Change | Verification |
