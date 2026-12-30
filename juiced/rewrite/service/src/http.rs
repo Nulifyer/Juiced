@@ -35,6 +35,9 @@ use crate::native_api::{
     native_system_info as system_info, native_uninstall, native_unload as unload,
 };
 use crate::storage_api::{storage_reclaim, storage_view};
+use crate::video::{
+    video_cancel, video_content, video_create, video_list, video_read, video_remove,
+};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -353,6 +356,12 @@ define_routes! {
     (post, "/images/edits", image_edit, "inference"),
     (post, "/images/variations", image_variation, "inference"),
     (post, "/images/upscale", image_upscale, "inference"),
+    (post, "/videos", video_create, "inference"),
+    (get, "/videos", video_list, "inference"),
+    (get, "/videos/{id}", video_read, "inference"),
+    (delete, "/videos/{id}", video_remove, "inference"),
+    (get, "/videos/{id}/content", video_content, "inference"),
+    (post, "/videos/{id}/cancel", video_cancel, "inference"),
     (post, "/audio/speech", speech, "inference"),
     (post, "/audio/generations", audio_generation, "inference"),
     (post, "/3d/generations", model_3d_generation, "inference"),
@@ -1880,7 +1889,7 @@ async fn protocols(State(state): State<AppState>) -> Json<Value> {
 
 pub(crate) fn protocol_inventory() -> Value {
     json!([
-        {"id": "openai", "support": "partial", "operations": ["models", "chat/completions", "completions", "responses", "embeddings", "audio/transcriptions", "audio/speech", "images/generations", "images/edits", "images/variations"]},
+        {"id": "openai", "support": "partial", "operations": ["models", "chat/completions", "completions", "responses", "embeddings", "audio/transcriptions", "audio/speech", "images/generations", "images/edits", "images/variations", "videos"]},
         {"id": "anthropic", "support": "partial", "note":"Selected text/tool Messages codecs and engine-native token counts; native usage required; advanced hosted tools unsupported."}, {"id": "ollama", "support": "partial", "note":"Chat, raw generate, embeddings and discovery; unsupported options are rejected."},
         {"id": "mcp", "support": "partial", "note":"Stateless JSON Streamable HTTP, explicit-model inference tools and credential/session-scoped cancellation."}, {"id": "automatic1111", "support": "partial", "note":"sd-models, options, samplers, schedulers, progress and txt2img (up to 4 images) through sd.cpp workers; img2img and interrupt return 501."},
         {"id": "realtime", "support": "partial", "note": "WebSocket transcription only: pcm16 at 24 kHz with server VAD."}, {"id": "wyoming", "support": "partial", "note": "Speech to text and text to speech for Home Assistant on its own TCP port. No authentication: listen on a trusted network only."}

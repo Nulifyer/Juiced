@@ -263,6 +263,8 @@ pub(crate) fn model_type(operations: &[Operation]) -> &'static str {
         "tts"
     } else if operations.contains(&Operation::ImageGeneration) {
         "image"
+    } else if operations.contains(&Operation::VideoGeneration) {
+        "video"
     } else if operations.contains(&Operation::AudioGeneration) {
         "audio-generation"
     } else if operations.contains(&Operation::Model3dGeneration) {
@@ -634,6 +636,7 @@ impl Manager {
             (Operation::Transcription, "transcription"),
             (Operation::Speech, "tts"),
             (Operation::ImageGeneration, "image"),
+            (Operation::VideoGeneration, "video"),
             (Operation::AudioGeneration, "audio-generation"),
             (Operation::Model3dGeneration, "3d"),
         ] {

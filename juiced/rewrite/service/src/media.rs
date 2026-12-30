@@ -1332,7 +1332,7 @@ pub fn validate_speech_response(bytes: &Bytes, format: AudioFormat) -> Result<()
 pub fn upload_route(path: &str) -> bool {
     matches!(
         path,
-        "/images/edits" | "/images/variations" | "/3d/generations"
+        "/images/edits" | "/images/variations" | "/3d/generations" | "/videos"
     )
 }
 

@@ -38,6 +38,16 @@ start a new chat if earlier images fill it.
 Chat results clear when you leave, change models, or reload. Connected clients
 own saved conversations.
 
+## Test video
+
+1. Choose a video model under **Try a model**.
+2. Enter a **Prompt**. **Add first image** starts the clip from a picture.
+3. Select **Generate video**. The clip keeps rendering if you leave the page.
+4. Play the clip when it says **Ready**, and select **Download** to keep it.
+
+Videos disappear after an hour or when Juiced restarts. A smaller size, a shorter
+length or fewer steps finish sooner.
+
 ## Test transcription
 
 1. Choose a speech-to-text model under **Try a model**.

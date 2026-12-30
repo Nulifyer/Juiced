@@ -100,10 +100,11 @@ export class Client {
     return fetch(`${this.base}/v1/${path}`, { method: "POST", headers, signal, cache: "no-store", redirect: "error", body: JSON.stringify(body) });
   }
 
+  /** Reads a file: a POST with `body`, a GET without one. */
   async binary(path: string, body: unknown, signal?: AbortSignal, maximum = 48 * 1024 * 1024): Promise<Blob> {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const headers: Record<string, string> = body === undefined ? {} : { "Content-Type": "application/json" };
     if (this.key) headers.Authorization = `Bearer ${this.key}`;
-    const response = await fetch(`${this.base}/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body), signal, cache: "no-store", redirect: "error" });
+    const response = await fetch(`${this.base}/v1/${path}`, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body), signal, cache: "no-store", redirect: "error" });
     if (!response.ok) {
       let value: { error?: { message?: string; code?: string } } | undefined;
       try { value = await response.json(); } catch { /* Error bodies are optional. */ }

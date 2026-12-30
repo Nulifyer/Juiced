@@ -1353,7 +1353,7 @@ fn listing_rows_classify_tasks_estimate_sizes_and_rank_names() {
     );
     assert_eq!(classify(row("fixture/Adapter-Only")), None);
     let mut tagged = row(SINGLE_REPO).clone();
-    tagged.pipeline_tag = Some("image-to-video".into());
+    tagged.pipeline_tag = Some("video-classification".into());
     assert_eq!(classify(&tagged), None, "a tag Juiced doesn't run decides");
     for (architecture, task) in [
         ("t5encoder", None),

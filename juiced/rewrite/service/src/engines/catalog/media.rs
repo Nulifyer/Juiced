@@ -120,8 +120,8 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         accepts_experimental: false,
         licenses: &["MIT"],
         display: "sd.cpp",
-        purpose: "Images",
-        tasks: &["images"],
+        purpose: "Images and video",
+        tasks: &["images", "videos"],
         formats: &["GGUF", "safetensors"],
         upstream: "https://github.com/leejet/stable-diffusion.cpp",
         note: None,
@@ -265,11 +265,13 @@ pub(super) const ENGINES: &[EngineInfo] = &[
         accepts_experimental: false,
         licenses: &["Apache-2.0"],
         display: "TheNoise",
-        purpose: "Images from split diffusion safetensors",
-        tasks: &["images"],
+        purpose: "Images and video from split diffusion safetensors",
+        tasks: &["images", "videos"],
         formats: &["safetensors folder"],
         upstream: "https://github.com/lemonade-sdk/thenoise",
-        note: Some("The first image after loading is slow while PyTorch compiles kernels."),
+        note: Some(
+            "The first image or video after loading is slow while PyTorch compiles kernels.",
+        ),
     },
 ];
 

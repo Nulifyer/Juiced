@@ -274,7 +274,7 @@ const hasCommonSettings = (value: unknown) => parseEngineSettings(value)?.fields
 const inheritedTemperature = (view: ModelOptions, juiced: ModelDefaults | null | undefined) => resolve("temperature", unsaved(view.effective_launch, view.saved), view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : [])?.value;
 
 function NothingToSet({ type }: { type: ReturnType<typeof pageType> }) {
-  return <p className="field-help">Nothing to set up. {type === "transcription" ? "This engine takes no language setting." : type === "audio" ? "Length, seed and quality are chosen with each request." : type === "3d" ? "Resolution and seed are chosen with each request." : ""}</p>;
+  return <p className="field-help">Nothing to set up. {type === "transcription" ? "This engine takes no language setting." : type === "audio" ? "Length, seed and quality are chosen with each request." : type === "videos" ? "Size, length and steps are chosen with each request." : type === "3d" ? "Resolution and seed are chosen with each request." : ""}</p>;
 }
 
 function TunedInput({ field, draft, onChange, view, juiced, disabled, tip = true }: { field: SettingField; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean; tip?: boolean }) {

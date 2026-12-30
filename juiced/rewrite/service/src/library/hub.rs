@@ -1054,7 +1054,7 @@ fn summary(item: &Value) -> Option<RepoSummary> {
             let has = |name: &str| tags.iter().any(|tag| tag == name);
             Formats {
                 gguf: has("gguf"),
-                safetensors: has("safetensors"),
+                safetensors: has("safetensors") || has(super::SINGLE_FILE_TAG),
                 onnx: has("onnx"),
                 exl3: has("exl3"),
             }

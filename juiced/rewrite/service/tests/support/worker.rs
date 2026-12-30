@@ -1048,6 +1048,96 @@ async fn generation_direct(
     ([("content-type", "model/gltf-binary")], glb).into_response()
 }
 
+struct VideoJob {
+    request: Value,
+    polls: u32,
+    canceled: bool,
+}
+
+fn video_jobs() -> &'static Mutex<Vec<VideoJob>> {
+    static JOBS: Mutex<Vec<VideoJob>> = Mutex::new(Vec::new());
+    &JOBS
+}
+
+/// sd-server's `/sdcpp/v1/vid_gen` and TheNoise's `/jobs/video` both queue a job. A prompt of
+/// `wait` runs until it is canceled, `fail` fails and `refuse` is turned down at once.
+async fn video_job(Json(request): Json<Value>) -> Response {
+    if request["prompt"] == "refuse" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_request", "message": "width is too large"})),
+        )
+            .into_response();
+    }
+    let mut jobs = video_jobs().lock().unwrap();
+    jobs.push(VideoJob {
+        request,
+        polls: 0,
+        canceled: false,
+    });
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"id": format!("job_{}", jobs.len()), "status": "queued"})),
+    )
+        .into_response()
+}
+
+/// A WebM signature followed by the request the worker received.
+fn echo_clip(request: &Value) -> Vec<u8> {
+    let mut clip = vec![0x1a, 0x45, 0xdf, 0xa3];
+    clip.extend(serde_json::to_vec(request).unwrap());
+    clip
+}
+
+async fn video_job_status(uri: axum::http::Uri, Path(id): Path<String>) -> Response {
+    let mut jobs = video_jobs().lock().unwrap();
+    let Some(job) = id
+        .strip_prefix("job_")
+        .and_then(|index| index.parse::<usize>().ok())
+        .and_then(|index| jobs.get_mut(index - 1))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let native = uri.path().starts_with("/sdcpp/");
+    job.polls += 1;
+    let state = if job.canceled {
+        if native { "cancelled" } else { "canceled" }
+    } else if job.polls == 1 || job.request["prompt"] == "wait" {
+        if native { "generating" } else { "running" }
+    } else if job.request["prompt"] == "fail" {
+        "failed"
+    } else {
+        "completed"
+    };
+    let mut reply = json!({"id": id, "status": state,
+        "error": (state == "failed").then_some("out of memory")});
+    if native {
+        reply["progress"] =
+            json!({"stage": "sampling", "completed": 2, "total": 4, "unit": "steps"});
+        reply["error"] = json!((state == "failed").then(|| json!({"message": "out of memory"})));
+        if state == "completed" {
+            reply["result"] =
+                json!({"b64_json": base64(&echo_clip(&job.request)), "fps": 16, "frame_count": 33});
+        }
+    } else {
+        reply["progress"] = json!({"stage": "sampling", "step": 1, "of": 4});
+        reply["resolved"] = json!({"width": 704, "height": 480, "frames": 49, "fps": 24});
+    }
+    Json(reply).into_response()
+}
+
+async fn video_job_content(Path(id): Path<String>) -> Response {
+    let jobs = video_jobs().lock().unwrap();
+    let index: usize = id.trim_start_matches("job_").parse().unwrap();
+    echo_clip(&jobs[index - 1].request).into_response()
+}
+
+async fn video_job_cancel(Path(id): Path<String>) -> Response {
+    let index: usize = id.trim_start_matches("job_").parse().unwrap();
+    video_jobs().lock().unwrap()[index - 1].canceled = true;
+    Json(json!({"id": id})).into_response()
+}
+
 async fn generation_text2image(Json(body): Json<Value>) -> Response {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     png.extend(serde_json::to_vec(&body).unwrap());
@@ -1538,6 +1628,13 @@ async fn main() {
         .route("/generate", post(generation_direct).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/sfx", post(generation_direct))
         .route("/text2image", post(generation_text2image))
+        .route("/sdcpp/v1/vid_gen", post(video_job))
+        .route("/sdcpp/v1/jobs/{id}", get(video_job_status))
+        .route("/sdcpp/v1/jobs/{id}/cancel", post(video_job_cancel))
+        .route("/jobs/video", post(video_job))
+        .route("/jobs/{id}", get(video_job_status))
+        .route("/jobs/{id}/content", get(video_job_content))
+        .route("/jobs/{id}/cancel", post(video_job_cancel))
         .route("/inference", post(transcription).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/audio/transcriptions", post(transcription).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/chat/completions", post(inference))

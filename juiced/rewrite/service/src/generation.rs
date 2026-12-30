@@ -35,7 +35,7 @@ const AUDIO_DEADLINE: Duration = Duration::from_secs(20 * 60);
 const MESH_DEADLINE: Duration = Duration::from_secs(30 * 60);
 const ACE_BOUNDARY: &str = "\r\n--ace-batch-boundary";
 
-fn invalid(message: impl Into<String>) -> ApiError {
+pub(crate) fn invalid(message: impl Into<String>) -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "invalid_generation_request",
@@ -43,14 +43,14 @@ fn invalid(message: impl Into<String>) -> ApiError {
     )
 }
 
-fn object(body: &[u8]) -> Result<Map<String, Value>, ApiError> {
+pub(crate) fn object(body: &[u8]) -> Result<Map<String, Value>, ApiError> {
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(fields)) => Ok(fields),
         _ => Err(invalid("Send one JSON object.")),
     }
 }
 
-fn model(fields: &Map<String, Value>, missing: &str) -> Result<String, ApiError> {
+pub(crate) fn model(fields: &Map<String, Value>, missing: &str) -> Result<String, ApiError> {
     match fields.get("model") {
         Some(Value::String(model))
             if !model.trim().is_empty()
@@ -64,7 +64,7 @@ fn model(fields: &Map<String, Value>, missing: &str) -> Result<String, ApiError>
     }
 }
 
-fn string(
+pub(crate) fn string(
     fields: &Map<String, Value>,
     key: &str,
     limit: usize,
@@ -77,7 +77,7 @@ fn string(
     }
 }
 
-fn number(
+pub(crate) fn number(
     fields: &Map<String, Value>,
     key: &str,
     range: std::ops::RangeInclusive<f64>,
@@ -98,7 +98,7 @@ fn number(
     }
 }
 
-fn integer(
+pub(crate) fn integer(
     fields: &Map<String, Value>,
     key: &str,
     range: std::ops::RangeInclusive<i64>,
@@ -152,7 +152,7 @@ const AUDIO_FIELDS: &[&str] = &[
     "response_format",
 ];
 
-fn reject_unknown(fields: &Map<String, Value>, known: &[&str]) -> Result<(), ApiError> {
+pub(crate) fn reject_unknown(fields: &Map<String, Value>, known: &[&str]) -> Result<(), ApiError> {
     match fields.keys().find(|key| !known.contains(&key.as_str())) {
         Some(key) => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -515,7 +515,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-fn not_applicable(model: &str, kind: &str) -> ApiError {
+pub(crate) fn not_applicable(model: &str, kind: &str) -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "model_not_applicable",
@@ -542,7 +542,7 @@ async fn begin(
         })
 }
 
-fn transfer_error(lease: &mut RequestLease, error: reqwest::Error) -> ApiError {
+pub(crate) fn transfer_error(lease: &mut RequestLease, error: reqwest::Error) -> ApiError {
     let timeout = error.is_timeout();
     lease.finish(if timeout { "timeout" } else { "upstream_error" }, None);
     ApiError::new(
@@ -560,7 +560,7 @@ fn transfer_error(lease: &mut RequestLease, error: reqwest::Error) -> ApiError {
     )
 }
 
-fn rejected(lease: &mut RequestLease, status: StatusCode, detail: &str) -> ApiError {
+pub(crate) fn rejected(lease: &mut RequestLease, status: StatusCode, detail: &str) -> ApiError {
     lease.finish("upstream_error", Some(status.as_u16()));
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -569,7 +569,7 @@ fn rejected(lease: &mut RequestLease, status: StatusCode, detail: &str) -> ApiEr
     )
 }
 
-fn empty_output(lease: &mut RequestLease) -> ApiError {
+pub(crate) fn empty_output(lease: &mut RequestLease) -> ApiError {
     lease.finish("upstream_error", Some(200));
     ApiError::new(
         StatusCode::BAD_GATEWAY,
@@ -578,7 +578,7 @@ fn empty_output(lease: &mut RequestLease) -> ApiError {
     )
 }
 
-async fn read_bounded(
+pub(crate) async fn read_bounded(
     lease: &mut RequestLease,
     mut upstream: reqwest::Response,
     limit: usize,

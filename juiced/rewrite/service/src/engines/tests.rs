@@ -1244,6 +1244,16 @@ fn diffusion_gguf_safetensors_and_kokoro_onnx_select_media_engines() {
     assert_eq!(format.engine(), Engine::StableDiffusionCpp);
     assert!(!format.standalone());
 
+    let wan = directory.path().join("wan.safetensors");
+    let header = br#"{"patch_embedding.weight":{"dtype":"F16","shape":[4],"data_offsets":[0,8]},"blocks.0.modulation":{"dtype":"F16","shape":[2],"data_offsets":[8,12]},"head.modulation":{"dtype":"F16","shape":[1],"data_offsets":[12,14]}}"#;
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header);
+    bytes.extend([0u8; 14]);
+    std::fs::write(&wan, &bytes).unwrap();
+    let (format, _) = models::detect(&wan).unwrap();
+    assert!(format.video(), "{format:?}");
+    assert!(!format.standalone());
+
     let llm = directory.path().join("llm.gguf");
     std::fs::write(
         &llm,

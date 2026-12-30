@@ -350,8 +350,8 @@ published SHA-256.
 | OpenMOSS | Text to speech, sound effects | CUDA, Vulkan | Needs a GPU with 16 GB for MOSS-TTS. |
 | ACE-Step | Music | CUDA, Vulkan | |
 | ThinkSound | Sound effects | CUDA, Vulkan | |
-| sd.cpp | Images | CPU, Vulkan, CUDA, ROCm | |
-| TheNoise | Images | ROCm (gfx1150, gfx1151, gfx1152) | |
+| sd.cpp | Images, video | CPU, Vulkan, CUDA, ROCm | |
+| TheNoise | Images, video | ROCm (gfx1150, gfx1151, gfx1152) | |
 | TRELLIS | Image to 3D mesh | CUDA, Vulkan, ROCm (gfx1150) | |
 
 - **CUDA builds** of OpenMOSS, ACE-Step, ThinkSound and TRELLIS bundle CUDA 13, so

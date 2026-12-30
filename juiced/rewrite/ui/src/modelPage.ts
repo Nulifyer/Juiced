@@ -69,6 +69,7 @@ export function readyLine(model: Model): string | null {
     case "transcription": return `Speech to text${model.speech ? ` in ${plural(model.speech.languages.length, "language")}. Clips can be up to ${model.speech.max_seconds} seconds long.` : "."}${model.default_language ? ` Expects ${languageName(model.default_language)} unless a request names another language.` : ""}`;
     case "speech": return `Text to speech.${model.default_voice ? ` Speaks as ${voiceMeaning(model.default_voice)} unless a request names another voice.` : ""}`;
     case "images": return "Makes images from a prompt.";
+    case "videos": return "Makes short video clips from a prompt, a first image or both.";
     case "audio": return "Makes music or sound from a prompt.";
     case "3d": return "Makes a 3D model from a photo of an object.";
     default: return null;
@@ -94,6 +95,7 @@ export function modelExample(model: Model, origin: string, keyed: boolean): Exam
     case "transcription": return { endpoint: `${origin}/v1/audio/transcriptions`, note: null, text: `curl ${origin}/v1/audio/transcriptions${auth} \\\n  --form-string ${quoted(`model=${model.id}`)} \\\n  -F file=@speech.wav` };
     case "speech": return json("/v1/audio/speech", { input: "Hello from Juiced.", ...(model.default_voice ? { voice: model.default_voice } : {}), response_format: "wav" }, "speech.wav", "Add a voice to choose who speaks. Settings and Test services list this model's voices.");
     case "images": return json("/v1/images/generations", { prompt: "A lighthouse at dusk", response_format: "b64_json" }, "image.json", "The reply holds the image as base64 text in data[0].b64_json. Test services shows the picture itself.");
+    case "videos": return { endpoint: `${origin}/v1/videos`, note: "The reply names a job. Read /v1/videos/ID until its status is completed, then download /v1/videos/ID/content.", text: `curl ${origin}/v1/videos${auth} \\\n  -H 'Content-Type: application/json' \\\n  -d ${quoted(JSON.stringify({ model: model.id, prompt: "A fox walking through snow", seconds: "2" }))}` };
     case "audio": return json("/v1/audio/generations", { prompt: "Rain on a tin roof", duration: 10 }, "clip.wav");
     case "3d": return { endpoint: `${origin}/v1/3d/generations`, note: null, text: `curl ${origin}/v1/3d/generations${auth} \\\n  -H 'Content-Type: application/json' \\\n  -d "{\\"model\\":\\"${model.id}\\",\\"image\\":\\"$(base64 < photo.png | tr -d '\\n')\\"}" \\\n  --output model.glb` };
     default: return null;

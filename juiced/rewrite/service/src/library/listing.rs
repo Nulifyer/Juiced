@@ -176,23 +176,18 @@ pub fn unserved_encoder(summary: &RepoSummary) -> bool {
         .is_some_and(encoder_architecture)
 }
 
-/// Architectures of GGUF video models, which no Juiced engine serves.
-const VIDEO_ARCHITECTURES: &[&str] = &[
-    "wan",
-    "hyvid",
-    "hunyuan_video",
-    "ltxv",
-    "mochi",
-    "cogvideox",
-];
+/// Architectures of GGUF video models no Juiced engine serves with the files Juiced can pair.
+const UNSERVED_VIDEO_ARCHITECTURES: &[&str] =
+    &["hyvid", "hunyuan_video", "ltxv", "mochi", "cogvideox"];
 
 /// Whether the hub's summary describes a model whose answer is not text: a GGUF architecture
 /// with no context length that is a video model's, or whose pipeline names no task Juiced knows.
 pub fn unserved_media(summary: &RepoSummary) -> bool {
     summary.context_length.is_none()
         && summary.architecture.as_deref().is_some_and(|architecture| {
-            summary.pipeline_tag.is_some()
-                || VIDEO_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+            !video_architecture(architecture) && summary.pipeline_tag.is_some()
+                || UNSERVED_VIDEO_ARCHITECTURES
+                    .contains(&architecture.to_ascii_lowercase().as_str())
         })
 }
 
@@ -219,6 +214,34 @@ pub fn names_image_companion(path: &str) -> bool {
 /// Whether a GGUF architecture is a diffusion image model's.
 pub fn image_architecture(architecture: &str) -> bool {
     IMAGE_ARCHITECTURES.contains(&architecture.to_ascii_lowercase().as_str())
+}
+
+/// Whether a GGUF architecture is a video model's that Juiced serves.
+pub fn video_architecture(architecture: &str) -> bool {
+    architecture.eq_ignore_ascii_case("wan")
+}
+
+/// Whether a Wan file's name says it needs an input Juiced doesn't pass: the other half of a
+/// high-noise and low-noise pair, a CLIP vision encoder, an audio encoder or a control clip.
+pub fn names_partial_video(path: &str) -> bool {
+    let name = quant::basename(path)
+        .to_ascii_lowercase()
+        .replace(['-', '.', ' '], "_");
+    [
+        "high_noise",
+        "highnoise",
+        "low_noise",
+        "lownoise",
+        "chrono_edit",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+        || name.split('_').any(|word| {
+            [
+                "i2v", "s2v", "flf2v", "fun", "animate", "vace", "camera", "scail",
+            ]
+            .contains(&word)
+        })
 }
 
 /// Whether a GGUF architecture is an encoder no Juiced engine serves.
@@ -310,6 +333,9 @@ pub fn classify_files<'a>(
         return Some(Task::Chat);
     }
     let architecture = summary.architecture.as_deref()?.to_ascii_lowercase();
+    if video_architecture(&architecture) {
+        return Some(Task::Video);
+    }
     IMAGE_ARCHITECTURES
         .contains(&architecture.as_str())
         .then_some(Task::Image)
@@ -629,17 +655,32 @@ mod tests {
     }
 
     #[test]
+    fn wan_files_that_need_more_than_one_model_are_partial() {
+        for (name, partial) in [
+            ("HighNoise/Wan2.2-T2V-A14B-HighNoise-Q2_K.gguf", true),
+            ("wan2.2_i2v_A14b_low_noise-Q4_0.gguf", true),
+            ("wan2.1-i2v-14b-480p-Q4_0.gguf", true),
+            ("Wan2.2-S2V-14B-Q4_0.gguf", true),
+            ("Wan2.2-TI2V-5B-Q4_K_M.gguf", false),
+            ("wan2.1-t2v-14b-Q4_K_M.gguf", false),
+        ] {
+            assert_eq!(names_partial_video(name), partial, "{name}");
+        }
+    }
+
+    #[test]
     fn media_summaries_and_image_companions_are_recognized() {
         let summaries = page(
             r#"[{"id":"a/Wan","pipeline_tag":"image-to-video","gguf":{"architecture":"wan"}},
                 {"id":"a/Remix","gguf":{"architecture":"wan"}},
+                {"id":"a/Mochi","gguf":{"architecture":"mochi"}},
                 {"id":"a/Vit","pipeline_tag":"image-feature-extraction","gguf":{"architecture":"vit"}},
                 {"id":"a/Unread","gguf":{"architecture":"qwen3"}},
                 {"id":"a/Chat","pipeline_tag":"reinforcement-learning","gguf":{"architecture":"qwen3","context_length":4096}}]"#,
         );
         assert_eq!(
             summaries.iter().map(unserved_media).collect::<Vec<_>>(),
-            [true, true, true, false, false]
+            [false, false, true, true, false, false]
         );
         for name in [
             "clip_l-Q8_0.gguf",

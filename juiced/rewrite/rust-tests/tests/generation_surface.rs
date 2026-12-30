@@ -33,6 +33,19 @@ async fn server(provider: &str, operation: &str, args: Value) -> Server {
     .await
 }
 
+/// The real engine starts from a script that becomes the Python beside it.
+fn thenoise_launcher(model: &mut Value) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let weights = std::path::Path::new(model["model_file"].as_str().unwrap());
+    let engine = weights.parent().unwrap().join("thenoise");
+    std::fs::create_dir(&engine).unwrap();
+    std::fs::copy(model["command"].as_str().unwrap(), engine.join("python3")).unwrap();
+    let launcher = engine.join("juiced-test-worker");
+    std::fs::write(&launcher, "#!/bin/sh\nexec \"${0%/*}/python3\" \"$@\"\n").unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    model["command"] = json!(launcher);
+}
+
 async fn post(server: &Server, path: &str, body: Value) -> (StatusCode, String, Vec<u8>) {
     let response = server
         .client
@@ -289,7 +302,6 @@ async fn trellis_receives_the_decoded_image_and_returns_glb() {
 
 #[tokio::test]
 async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
-    use std::os::unix::fs::PermissionsExt as _;
     let server = Server::configured(true, |config| {
         worker(
             config,
@@ -307,16 +319,7 @@ async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
             "images/generations",
             json!(["serve", "--dit", "{model}", "--port", "{port}"]),
         );
-        // The real engine starts from a script that becomes the Python beside it.
-        let model = &mut config["models"][1];
-        let weights = std::path::Path::new(model["model_file"].as_str().unwrap());
-        let engine = weights.parent().unwrap().join("thenoise");
-        std::fs::create_dir(&engine).unwrap();
-        std::fs::copy(model["command"].as_str().unwrap(), engine.join("python3")).unwrap();
-        let launcher = engine.join("juiced-test-worker");
-        std::fs::write(&launcher, "#!/bin/sh\nexec \"${0%/*}/python3\" \"$@\"\n").unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
-        model["command"] = json!(launcher);
+        thenoise_launcher(&mut config["models"][1]);
     })
     .await;
     let (status, content_type, body) = post(
@@ -378,4 +381,166 @@ async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
         received,
         json!({"prompt": "a lighthouse", "output_format": "png", "width": 768, "height": 512, "steps": 8, "seed": 3})
     );
+}
+
+async fn video(server: &Server, method: Method, path: &str) -> (StatusCode, Value) {
+    server
+        .json(method, &format!("/v1/videos{path}"), None, Some(CLIENT_KEY))
+        .await
+}
+
+async fn submit_video(server: &Server, body: Value) -> String {
+    let (status, _, reply) = post(server, "/v1/videos", body).await;
+    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["object"], "video");
+    reply["id"].as_str().unwrap().to_owned()
+}
+
+async fn video_reaches(server: &Server, id: &str, wanted: &str) -> Value {
+    for _ in 0..200 {
+        let (status, job) = video(server, Method::GET, &format!("/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{job}");
+        if job["status"] == wanted {
+            return job;
+        }
+        assert!(
+            ["queued", "in_progress"].contains(&job["status"].as_str().unwrap()),
+            "{job}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the video never became {wanted}");
+}
+
+async fn clip(server: &Server, id: &str) -> Value {
+    let response = server
+        .client
+        .get(format!("{}/v1/videos/{id}/content", server.base))
+        .bearer_auth(CLIENT_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "video/webm");
+    let clip = response.bytes().await.unwrap();
+    serde_json::from_slice(&clip[4..]).unwrap()
+}
+
+#[tokio::test]
+async fn videos_run_as_jobs_on_both_engines() {
+    let server = Server::configured(true, |config| {
+        worker(
+            config,
+            0,
+            "fixture.one",
+            "stable-diffusion-cpp",
+            "videos",
+            json!(["--diffusion-model", "{model}", "--listen-port", "{port}"]),
+        );
+        worker(
+            config,
+            1,
+            "fixture.two",
+            "thenoise",
+            "videos",
+            json!(["serve", "--dit", "{model}", "--port", "{port}"]),
+        );
+        thenoise_launcher(&mut config["models"][1]);
+    })
+    .await;
+    let native = submit_video(
+        &server,
+        json!({"model": "fixture.one", "prompt": "a fox", "size": "832x480", "seconds": "2"}),
+    )
+    .await;
+    let noise = submit_video(
+        &server,
+        json!({"model": "fixture.two", "prompt": "a fox", "video_frames": 49}),
+    )
+    .await;
+    let (native_job, noise_job) = tokio::join!(
+        video_reaches(&server, &native, "completed"),
+        video_reaches(&server, &noise, "completed")
+    );
+    assert_eq!(native_job["progress"], 100);
+    assert_eq!(native_job["size"], "832x480");
+    assert_eq!(native_job["seconds"], "2.06");
+    assert_eq!(noise_job["size"], "704x480");
+    assert_eq!(noise_job["frame_count"], 49);
+    assert_eq!(
+        clip(&server, &native).await,
+        json!({"prompt": "a fox", "video_frames": 32, "fps": 16, "seed": -1, "width": 832, "height": 480})
+    );
+    assert_eq!(
+        clip(&server, &noise).await,
+        json!({"prompt": "a fox", "output_format": "webm", "frames": 49})
+    );
+
+    let (_, list) = video(&server, Method::GET, "").await;
+    assert_eq!(list["data"].as_array().unwrap().len(), 2);
+    assert_eq!(list["first_id"], json!(noise), "newest first");
+    let (status, _) = video(&server, Method::DELETE, &format!("/{native}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, missing) = video(&server, Method::GET, &format!("/{native}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"]["code"], "video_not_found");
+}
+
+#[tokio::test]
+async fn a_video_can_fail_be_refused_or_be_canceled() {
+    let server = server(
+        "stable-diffusion-cpp",
+        "videos",
+        json!(["--diffusion-model", "{model}", "--listen-port", "{port}"]),
+    )
+    .await;
+    for (prompt, message) in [
+        ("fail", "The engine couldn't make this video: out of memory"),
+        (
+            "refuse",
+            "The engine refused this video: width is too large",
+        ),
+    ] {
+        let id = submit_video(&server, json!({"model": "fixture.one", "prompt": prompt})).await;
+        let job = video_reaches(&server, &id, "failed").await;
+        assert_eq!(job["error"]["message"], message);
+        let (status, reply) = video(&server, Method::GET, &format!("/{id}/content")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(reply["error"]["code"], "video_not_ready");
+    }
+    let running = submit_video(&server, json!({"model": "fixture.one", "prompt": "wait"})).await;
+    video_reaches(&server, &running, "in_progress").await;
+    let waiting = submit_video(&server, json!({"model": "fixture.one", "prompt": "a fox"})).await;
+    let behind = submit_video(&server, json!({"model": "fixture.one", "prompt": "a fox"})).await;
+    for id in [&waiting, &running] {
+        let (status, _) = video(&server, Method::POST, &format!("/{id}/cancel")).await;
+        assert_eq!(status, StatusCode::OK);
+        video_reaches(&server, id, "canceled").await;
+    }
+    video_reaches(&server, &behind, "completed").await;
+
+    for (body, status, code) in [
+        (
+            json!({"model": "fixture.two", "prompt": "x"}),
+            StatusCode::BAD_REQUEST,
+            "model_not_applicable",
+        ),
+        (
+            json!({"model": "missing", "prompt": "x"}),
+            StatusCode::NOT_FOUND,
+            "unknown_model",
+        ),
+        (
+            json!({"model": "fixture.one", "prompt": "x", "output_format": "mp4"}),
+            StatusCode::BAD_REQUEST,
+            "invalid_generation_request",
+        ),
+    ] {
+        let (actual, _, reply) = post(&server, "/v1/videos", body).await;
+        assert_eq!(actual, status);
+        assert_eq!(error(&reply)["code"], code);
+    }
+    let (status, _) = server.json(Method::GET, "/v1/videos", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

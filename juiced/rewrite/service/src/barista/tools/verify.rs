@@ -4,17 +4,19 @@ use std::time::Instant;
 
 const SPEECH_CHECK: &[u8] = include_bytes!("../assets/speech-check.wav");
 const OBJECT_CHECK: &[u8] = include_bytes!("../assets/object-check.png");
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "chat",
     "embed",
     "speech",
     "transcribe",
     "image",
+    "video",
     "rerank",
     "classify",
     "audio",
     "mesh",
 ];
+const VIDEO_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 pub(super) const BENCHMARK_PROFILE: &str = "quick-1";
 const QUICK_PROMPTS: [&str; 3] = [
     "In one sentence, what does a local model server do?",
@@ -27,7 +29,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "juiced_test_model",
         group: Group::Verify,
         title: "Test model",
-        description: "Send one bounded real request through the normal API: chat, embed, speech, transcribe, image, rerank, classify, audio (music or sound effects) or mesh (image to 3D). Returns an excerpt or media, timings and speed. Uses fixed inputs unless input is given.",
+        description: "Send one bounded real request through the normal API: chat, embed, speech, transcribe, image, video (a very short clip), rerank, classify, audio (music or sound effects) or mesh (image to 3D). Returns an excerpt or media, timings and speed. Uses fixed inputs unless input is given.",
         read_only: true,
         destructive: false,
         idempotent: false,
@@ -105,6 +107,7 @@ fn default_kind(model: &Value) -> &'static str {
         "tts" => "speech",
         "transcription" => "transcribe",
         "image" => "image",
+        "video" => "video",
         "reranking" => "rerank",
         "classify" => "classify",
         "audio_generation" => "audio",
@@ -395,6 +398,48 @@ async fn test(context: &Context<'_>, args: Value) -> Result<Outcome> {
                     size(bytes.len() as u64)
                 ),
                 json!({"kind": kind, "bytes": bytes.len(), "media": handle.map(|handle| json!({"handle": handle, "type": "image/png"}))}),
+            )
+        }
+        "video" => {
+            let prompt = test
+                .input
+                .as_deref()
+                .unwrap_or("a small red cube turning on a white table");
+            let mut job = context
+                .post(
+                    "videos",
+                    json!({"model":test.model,"prompt":prompt,"size":"320x320","video_frames":5,"steps":4}),
+                )
+                .await?;
+            let path = format!("videos/{}", job["id"].as_str().unwrap_or(""));
+            let started = Instant::now();
+            while job["status"] == "queued" || job["status"] == "in_progress" {
+                if started.elapsed() > VIDEO_TEST_LIMIT {
+                    context.send(Method::DELETE, &path, None).await?;
+                    return Err(Failure::new(
+                        "test_timeout",
+                        "The test clip took longer than 15 minutes, so it was stopped.",
+                        504,
+                    ));
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                job = context.get(&path).await?;
+            }
+            if job["status"] != "completed" {
+                return Err(Failure::new(
+                    "test_failed",
+                    job["error"]["message"]
+                        .as_str()
+                        .unwrap_or("The test clip was canceled.")
+                        .to_owned(),
+                    502,
+                ));
+            }
+            let bytes = job["bytes"].as_u64().unwrap_or(0);
+            context.send(Method::DELETE, &path, None).await?;
+            (
+                format!("{} rendered a {} clip.", test.model, size(bytes)),
+                json!({"kind": kind, "bytes": bytes, "input": "5 frames of 320x320 at 4 steps"}),
             )
         }
         "classify" => {

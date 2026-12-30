@@ -106,13 +106,17 @@ unknown fields. Request history records `capacity_tokens` as `context_tokens`
 | `POST /v1/images/edits` | Compatible image model, multipart image upload |
 | `POST /v1/images/variations` | Compatible image model, multipart image upload |
 | `POST /v1/images/upscale` | Validated only; Juiced has no upscaling models |
+| `POST /v1/videos` | Compatible video model; starts a job |
+| `GET /v1/videos`, `GET /v1/videos/ID` | The videos your key started |
+| `GET /v1/videos/ID/content` | The finished clip |
+| `POST /v1/videos/ID/cancel`, `DELETE /v1/videos/ID` | Stop a video, or stop and forget it |
 
 Each `GET /v1/models` entry has the OpenAI fields plus `recipe`, `downloaded`,
 `labels`, `context`, `context_length` (tokens one request can use), `vision`,
 `thinking`, `tool_calls` and, when the launch sets `--predict`, `max_output_tokens`
 and `max_completion_tokens`. [Juiced management](juiced.md#discover-models-for-a-client)
 defines them. Aliases appear as their own entries with `aliased_to`.
-`?show_all=true` also lists disabled and missing models, `?service=chat|transcribe|speak|images|embeddings`
+`?show_all=true` also lists disabled and missing models, `?service=chat|transcribe|speak|images|videos|embeddings`
 filters by model type, and an `anthropic-version` header returns the Anthropic model
 list shape with chat models only. Responses carry a weak `ETag`; send `If-None-Match`
 to get `304` when the list is unchanged.
@@ -182,6 +186,42 @@ edits and variations are not available for them.
 
 For music, sound effects and 3D meshes, see
 [audio and 3D generation](lemonade.md#generate-audio-and-3d-meshes).
+
+### Generate a video
+
+A clip takes minutes, so `POST /v1/videos` answers at once with a job:
+
+```bash
+curl --fail-with-body http://localhost:8080/v1/videos \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"your-enabled-video-model-id","prompt":"A fox walking through snow","size":"832x480","seconds":"2"}'
+```
+
+Read `GET /v1/videos/ID` until `status` is `completed`, then download the clip:
+
+```bash
+curl --fail-with-body http://localhost:8080/v1/videos/ID/content --output clip.webm
+```
+
+`status` is `queued`, `in_progress`, `completed`, `failed` or `canceled`, and
+`progress` counts to 100. A failed job says why in `error.message`.
+
+| Field | Meaning |
+| --- | --- |
+| `model`, `prompt` | Required. |
+| `input_reference` | First frame: a PNG or JPEG as base64, a data URL, or `{"image_url": "data:..."}`. The JSON body may be up to 8 MiB. |
+| `size` | `WIDTHxHEIGHT` in multiples of 16. |
+| `seconds` | Length, at most 60. `video_frames` sets the exact number of frames instead. |
+| `fps`, `steps`, `cfg_scale`, `flow_shift`, `seed`, `negative_prompt` | Optional. |
+| `output_format` | `webm`, or `mp4` on TheNoise. |
+
+Fields you leave out use the engine's defaults. sd.cpp models then make 33 frames
+at 16 frames per second. The engine may round the length up, so read `frame_count`
+and `seconds` in the finished job.
+
+One video renders per model at a time, and up to 8 can wait. Juiced keeps finished
+clips in memory for an hour, 32 of them or 512 MiB at most, and forgets them when it
+restarts. Another key can't see your videos; an operator key sees them all.
 
 ### Edit images
 

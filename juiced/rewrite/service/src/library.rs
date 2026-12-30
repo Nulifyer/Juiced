@@ -121,6 +121,7 @@ pub enum Task {
     Transcription,
     Tts,
     Image,
+    Video,
     #[serde(alias = "audio_generation")]
     AudioGeneration,
     #[serde(rename = "3d")]
@@ -135,6 +136,7 @@ impl Task {
             Self::Transcription => Some("automatic-speech-recognition"),
             Self::Tts => Some("text-to-speech"),
             Self::Image => Some("text-to-image"),
+            Self::Video => Some("text-to-video"),
             Self::AudioGeneration => Some("text-to-audio"),
             Self::Model3d => Some("image-to-3d"),
             Self::Classify => Some("text-classification"),
@@ -149,6 +151,7 @@ impl Task {
             "text-to-speech" => Some(Self::Tts),
             "text-to-audio" => Some(Self::AudioGeneration),
             "text-to-image" => Some(Self::Image),
+            "text-to-video" | "image-to-video" => Some(Self::Video),
             "image-to-3d" => Some(Self::Model3d),
             "text-classification" => Some(Self::Classify),
             _ => None,
@@ -163,6 +166,7 @@ impl Task {
             Self::Transcription => &["transcription"],
             Self::Tts => &["speech"],
             Self::Image => &["images"],
+            Self::Video => &["videos"],
             Self::AudioGeneration => &["music", "sound"],
             Self::Model3d => &["3d"],
             Self::Classify => &["classify"],
@@ -178,6 +182,7 @@ impl Task {
             Self::Transcription,
             Self::Tts,
             Self::Image,
+            Self::Video,
             Self::AudioGeneration,
             Self::Model3d,
             Self::Classify,
@@ -204,7 +209,7 @@ fn runs_on(
         .or(catalog_engine)
         .or(match task {
             None | Some(Task::Chat | Task::Embeddings | Task::Rerank) => Some(Engine::LlamaCpp),
-            Some(Task::Image) => Some(Engine::StableDiffusionCpp),
+            Some(Task::Image | Task::Video) => Some(Engine::StableDiffusionCpp),
             Some(_) => None,
         });
     let Some(primary) = primary else {
@@ -251,6 +256,9 @@ fn file_engine(
         _ => None,
     }
 }
+
+/// The hub tag of repositories that hold a model as ComfyUI's split safetensors files.
+const SINGLE_FILE_TAG: &str = "diffusion-single-file";
 
 /// The library tag whisper.cpp model repositories declare on the hub.
 const WHISPER_TAG: &str = "whisper.cpp";
@@ -741,8 +749,12 @@ fn gguf_engines(
             runs_on(task, None, None, Some(architecture))
         }
         Some((architecture, false, _)) => {
-            let task = if listing::image_architecture(architecture) {
+            let task = if listing::video_architecture(architecture) {
+                return video_engines(repo, variant, architecture);
+            } else if listing::image_architecture(architecture) {
                 Some(Task::Image)
+            } else if task == Some(Task::Video) {
+                return Vec::new();
             } else {
                 task
             };
@@ -766,9 +778,25 @@ fn gguf_engines(
         None if summarised.is_some_and(listing::image_architecture) => {
             runs_on(Some(Task::Image), None, None, summarised)
         }
-        None if task.is_none() && summary.is_some_and(listing::unserved_media) => Vec::new(),
+        None if summarised.is_some_and(listing::video_architecture) => {
+            video_engines(repo, variant, summarised.unwrap_or_default())
+        }
+        None if task == Some(Task::Video)
+            || task.is_none() && summary.is_some_and(listing::unserved_media) =>
+        {
+            Vec::new()
+        }
         None => runs_on(task, None, None, summarised),
     }
+}
+
+fn video_engines(repo: &str, variant: &quant::Variant, architecture: &str) -> Vec<Engine> {
+    let named = |text: &str| text.to_ascii_lowercase().contains("wan");
+    // Other models declare Wan's architecture, such as MiniMax-H3, and need other encoders.
+    if !(named(&variant.primary) || named(repo)) || listing::names_partial_video(&variant.primary) {
+        return Vec::new();
+    }
+    runs_on(Some(Task::Video), None, None, Some(architecture))
 }
 
 /// How Discover lists an engine whose format no hub filter selects: the hub stream, the text
@@ -826,6 +854,11 @@ fn engine_listing(engine: Engine) -> Option<EngineListing> {
             hub::Stream::Gguf,
             Some("moss"),
             "OpenMOSS runs a GGUF beside its .extras.gguf sidecar. Hugging Face can't filter by that layout, so Juiced searches GGUF repositories for moss and keeps those laid out that way.",
+        ),
+        Engine::TheNoise => (
+            hub::Stream::Tag(SINGLE_FILE_TAG),
+            None,
+            "TheNoise runs a diffusion model beside its VAE and text encoder. Juiced lists repositories tagged diffusion-single-file on Hugging Face and keeps those laid out that way; search by name for one without the tag.",
         ),
         _ => return None,
     };
@@ -2219,7 +2252,10 @@ impl Library {
                 let kind = variant.checkpoint;
                 (!rows.checkpoints || kind.is_some() && variant.unsupported.is_none())
                     && rows.wanted_kind.is_none_or(|wanted| kind == Some(wanted))
-                    && kind.is_none_or(|kind| rows.task.is_none_or(|task| kind_task(kind) == task))
+                    && kind.is_none_or(|kind| {
+                        rows.task
+                            .is_none_or(|task| kind_task(kind, &variant.primary) == task)
+                    })
             });
             if variants.is_empty() {
                 return None;
@@ -2265,7 +2301,12 @@ impl Library {
             {
                 return None;
             }
-            entry.task = served.or(rows.task).or(entry.task);
+            let checkpoint = entry.variants.iter().flatten().find_map(|variant| {
+                variant
+                    .checkpoint
+                    .map(|kind| kind_task(kind, &variant.primary))
+            });
+            entry.task = served.or(rows.task).or(entry.task).or(checkpoint);
         }
         Some(entry)
     }
@@ -2410,13 +2451,27 @@ impl Library {
             (hub::Stream::Gguf, Some(Task::Image)) if text.is_empty() => {
                 vec![hub::Stream::GgufPipeline("text-to-image")]
             }
+            (hub::Stream::Gguf, Some(Task::Video)) if text.is_empty() => vec![
+                hub::Stream::GgufPipeline("text-to-video"),
+                hub::Stream::GgufPipeline("image-to-video"),
+            ],
+            (hub::Stream::Gguf, None)
+                if text.is_empty() && engine == Some(Engine::StableDiffusionCpp) =>
+            {
+                vec![
+                    hub::Stream::GgufPipeline("text-to-image"),
+                    hub::Stream::GgufPipeline("text-to-video"),
+                    hub::Stream::GgufPipeline("image-to-video"),
+                ]
+            }
             (stream, _) => vec![stream],
         };
         // Hugging Face can't filter a task by the files its task-only engines load, so a
         // browse also reads each such engine's own listing.
         let task_engines: Vec<(Engine, EngineListing)> = match task {
             Some(task) if engine.is_none() && text.is_empty() && exact.is_none() => Engine::all()
-                .filter(|engine| task.served_by(*engine))
+                // TheNoise runs on few GPUs, so its checkpoints show only when asked for.
+                .filter(|engine| task.served_by(*engine) && *engine != Engine::TheNoise)
                 .filter_map(|engine| Some((engine, engine_listing(engine)?)))
                 .collect(),
             _ => Vec::new(),
@@ -3652,10 +3707,11 @@ impl Library {
 }
 
 /// The console task a checkpoint kind serves.
-fn kind_task(kind: checkpoint::Kind) -> Task {
+fn kind_task(kind: checkpoint::Kind, primary: &str) -> Task {
     match kind {
         checkpoint::Kind::Transformers | checkpoint::Kind::Exl3 => Task::Chat,
         checkpoint::Kind::OnnxClassifier => Task::Classify,
+        checkpoint::Kind::TheNoiseDiffusion if checkpoint::names_wan(primary) => Task::Video,
         checkpoint::Kind::TheNoiseDiffusion => Task::Image,
     }
 }

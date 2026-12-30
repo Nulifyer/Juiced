@@ -185,7 +185,7 @@ export function quantNames(quants: Quant[]): Map<Quant, string> {
   return names;
 }
 
-export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["rerank", "Rerank"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
+export const tasks = [["chat", "Chat"], ["embeddings", "Embeddings"], ["rerank", "Rerank"], ["transcription", "Speech to text"], ["tts", "Text to speech"], ["image", "Images"], ["video", "Video"], ["audio-generation", "Audio"], ["3d", "3D"], ["classify", "Classify"]] as const;
 /** Engines Discover can narrow to; the checkpoint engines list original model folders. */
 export const searchEngines = [["llama.cpp", "llama.cpp (GGUF)"], ["vllm", "vLLM"], ["exllamav3", "ExLlamaV3 (EXL3)"], ["onnxruntime", "ONNX Runtime"], ["thenoise", "TheNoise"]] as const;
 

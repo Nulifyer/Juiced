@@ -362,6 +362,27 @@ fn generation_registrations_pass_the_argument_grammar() {
                 "{port}",
             ],
         ),
+        (
+            ModelFormat::TheNoiseDiffusion {
+                architecture: Some("wan".into()),
+            },
+            true,
+            &noise,
+            Operation::VideoGeneration,
+            vec![
+                "serve",
+                "--dit",
+                "{model}",
+                "--vae",
+                "{member:vae.safetensors}",
+                "--text-encoder",
+                "{member:qwen.safetensors}",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "{port}",
+            ],
+        ),
     ] {
         let arguments = models::companion_arguments(&format, companions).unwrap();
         let estimate = models::estimate(&format, 3_000_000_000, None);

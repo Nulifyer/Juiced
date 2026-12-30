@@ -30,7 +30,7 @@ pub const HTTP_PROTOCOLS: [Protocol; 6] = [
     Protocol::Realtime,
 ];
 
-pub const OPENAI_ROUTES: [&str; 11] = [
+pub const OPENAI_ROUTES: [&str; 15] = [
     "/models",
     "/chat/completions",
     "/completions",
@@ -42,6 +42,10 @@ pub const OPENAI_ROUTES: [&str; 11] = [
     "/images/edits",
     "/images/variations",
     "/images/upscale",
+    "/videos",
+    "/videos/{id}",
+    "/videos/{id}/content",
+    "/videos/{id}/cancel",
 ];
 
 const NATIVE_PREFIXES: [&str; 4] = ["/api/v0", "/api/v1", "/v0", "/v1"];
@@ -104,7 +108,8 @@ impl Protocol {
             if native == "/realtime" {
                 return Some(Self::Realtime);
             }
-            return OPENAI_ROUTES.contains(&native).then_some(Self::Openai);
+            return (native.starts_with("/videos/") || OPENAI_ROUTES.contains(&native))
+                .then_some(Self::Openai);
         }
         path.starts_with("/api/").then_some(Self::Ollama)
     }

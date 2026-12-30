@@ -60,6 +60,15 @@ impl Manager {
             .map(|(worker, _)| worker.spec.execution_profile.adapter)
     }
 
+    pub(crate) fn model_serves(
+        &self,
+        requested: &str,
+        operation: crate::config::Operation,
+    ) -> Result<bool, ApiError> {
+        self.resolve_model(requested)
+            .map(|(worker, _)| worker.spec.operations.contains(&operation))
+    }
+
     pub(super) fn resolve_model(
         &self,
         requested: &str,

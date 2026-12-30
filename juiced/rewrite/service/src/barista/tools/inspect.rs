@@ -43,7 +43,7 @@ pub(super) const TOOLS: &[Tool] = &[
         support: Support::Working,
         input: || {
             json!({"type":"object","properties":{
-                "task":{"type":"string","enum":["chat","embeddings","transcription","tts","image","reranking","classify","audio_generation","3d"]},
+                "task":{"type":"string","enum":["chat","embeddings","transcription","tts","image","video","reranking","classify","audio_generation","3d"]},
                 "policy":{"type":"string","enum":["disabled","on-demand","hot"]},
                 "loaded":{"type":"boolean"},
                 "query":{"type":"string","maxLength":100,"description":"Words in the model id."},
@@ -181,6 +181,8 @@ pub(super) fn task_of(model: &Value) -> &'static str {
         "tts"
     } else if has("image") || serves("images/generations") {
         "image"
+    } else if serves("videos") {
+        "video"
     } else if has("reranking") || serves("rerank") {
         "reranking"
     } else if serves("classify") {

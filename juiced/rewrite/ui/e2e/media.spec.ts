@@ -110,3 +110,50 @@ test("Images remembers the size per model, validates fields, generates and clear
     await noHorizontalOverflow(page, "Images test");
   }
 });
+
+test("Video starts a job, follows it, shows the clip and cancels another", async ({ page }) => {
+  const id = "browser.video";
+  await mediaModels(page, [[id, "videos"]]);
+  const sent: any[] = [], canceled: string[] = [];
+  const jobs: any[] = [];
+  const job = (name: string, prompt: string) => ({ id: name, object: "video", model: id, status: "in_progress", progress: 25, stage: "sampling", prompt, size: "832x480", seconds: "2.06", bytes: null, mime_type: null, error: null });
+  await page.route("**/v1/videos**", async (route) => {
+    const path = new URL(route.request().url()).pathname, method = route.request().method();
+    if (path === "/v1/videos" && method === "POST") { const body = route.request().postDataJSON(); sent.push(body); jobs.unshift(job(`video_${sent.length}`, body.prompt)); return route.fulfill({ json: jobs[0] }); }
+    if (path === "/v1/videos") return route.fulfill({ json: { object: "list", data: [...jobs, { ...job("video_other", "Another model's clip"), model: "other" }] } });
+    const target = jobs.find((entry) => path.startsWith(`/v1/videos/${entry.id}`))!;
+    if (path.endsWith("/content")) return route.fulfill({ body: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), contentType: "video/webm" });
+    if (path.endsWith("/cancel")) { canceled.push(target.id); target.status = "canceled"; return route.fulfill({ json: target }); }
+    if (method === "DELETE") { jobs.splice(jobs.indexOf(target), 1); return route.fulfill({ json: { deleted: true } }); }
+    return route.fulfill({ json: target });
+  });
+  await open(page);
+  await navigate(page, "Test services");
+  await tryModel(page, id);
+  const panel = page.getByRole("region", { name: "Video generation test" });
+  const generate = panel.getByRole("button", { name: "Generate video" });
+  await expect(generate).toBeDisabled();
+  await panel.getByLabel("Prompt").fill("A fox in snow");
+  await panel.getByLabel("Length in seconds").fill("90");
+  await expect(panel.getByText("Length must be more than 0 and at most 60 seconds.")).toBeVisible();
+  await panel.getByLabel("Length in seconds").fill("2");
+  await panel.getByLabel("Size").selectOption("832x480");
+  await panel.getByLabel("Add first image").setInputFiles({ name: "first.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await expect(panel.getByText("first.png")).toBeVisible();
+  await generate.click();
+  const clips = panel.getByRole("list", { name: "Videos" }).getByRole("listitem");
+  await expect(clips).toHaveCount(1);
+  await expect(clips.first()).toContainText("Rendering, 25%");
+  expect(sent[0]).toEqual({ model: id, prompt: "A fox in snow", size: "832x480", seconds: 2, input_reference: { image_url: `data:image/png;base64,${png}` } });
+  Object.assign(jobs[0], { status: "completed", progress: 100, bytes: 4, mime_type: "video/webm" });
+  await expect(clips.first()).toContainText("Ready · 832 × 480 · 2.06 s", { timeout: 10000 });
+  await expect(clips.first().getByLabel("Video of A fox in snow")).toBeVisible();
+  await expect(clips.first().getByRole("link", { name: "Download" })).toHaveAttribute("download", "video_1.webm");
+  await generate.click();
+  await clips.first().getByRole("button", { name: "Cancel" }).click();
+  await expect(clips.first()).toContainText("Canceled");
+  expect(canceled).toEqual(["video_2"]);
+  await noHorizontalOverflow(page, "Video test");
+  await clips.first().getByRole("button", { name: "Remove" }).click();
+  await expect(clips).toHaveCount(1);
+});

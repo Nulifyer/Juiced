@@ -121,6 +121,8 @@ fn model_type(operations: &[Operation]) -> &'static str {
         "tts"
     } else if names.iter().any(|name| name.starts_with("images/")) {
         "image"
+    } else if names.contains("videos") {
+        "video"
     } else {
         ""
     }

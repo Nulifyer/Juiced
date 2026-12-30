@@ -19,6 +19,7 @@ pub const DEFAULT_CONTEXT_TOKENS: u64 = 8192;
 pub const UNKNOWN_CONTEXT_TOKENS: u64 = 4096;
 pub const WORKSPACE_ALLOWANCE_BYTES: u64 = 256 * 1024 * 1024;
 pub const DIFFUSION_WORKSPACE_BYTES: u64 = 1024 * 1024 * 1024;
+pub const VIDEO_WORKSPACE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const SPEECH_WORKSPACE_BYTES: u64 = 512 * 1024 * 1024;
 /// Per-request activations the generation engines allocate beyond their weights: ACE-Step's
 /// LM KV cache, DiT and VAE buffers (the 3.05 GiB turbo set held 9.0 GiB on CUDA with
@@ -91,6 +92,11 @@ const DIFFUSION_ARCHITECTURES: &[&str] = &[
     "chroma",
     "z_image",
 ];
+/// Diffusion architectures whose output is a clip rather than an image.
+const VIDEO_ARCHITECTURES: &[&str] = &["ltxv", "hyvid", "wan"];
+const WAN: &str = "wan";
+/// Both names are only in a Wan transformer; its other tensors share theirs with other models.
+const WAN_TENSORS: [&str; 2] = ["patch_embedding.weight", "head.modulation"];
 const DENOISER_PREFIXES: &[&str] = &[
     "model.diffusion_model.",
     "diffusion_model.",
@@ -268,6 +274,22 @@ impl ModelFormat {
                 | Self::MossGguf { .. }
         )
     }
+    /// Whether a diffusion model makes clips.
+    pub fn video(&self) -> bool {
+        matches!(
+            self,
+            Self::Diffusion { architecture: Some(architecture), .. }
+                | Self::TheNoiseDiffusion { architecture: Some(architecture) }
+                if VIDEO_ARCHITECTURES.contains(&architecture.as_str())
+        )
+    }
+    fn renders(&self) -> &'static str {
+        if self.video() {
+            crate::config::Operation::VideoGeneration.path()
+        } else {
+            crate::config::Operation::ImageGeneration.path()
+        }
+    }
     pub fn standalone(&self) -> bool {
         match self {
             Self::Diffusion {
@@ -304,6 +326,7 @@ struct TensorClasses {
     denoiser: bool,
     vae: bool,
     text_encoder: bool,
+    wan: [bool; 2],
 }
 
 impl TensorClasses {
@@ -312,6 +335,13 @@ impl TensorClasses {
         self.denoiser |= has(DENOISER_PREFIXES);
         self.vae |= has(VAE_PREFIXES);
         self.text_encoder |= has(TEXT_ENCODER_PREFIXES);
+        let bare = name
+            .strip_prefix("model.diffusion_model.")
+            .or_else(|| name.strip_prefix("diffusion_model."))
+            .unwrap_or(name);
+        for (seen, tensor) in self.wan.iter_mut().zip(WAN_TENSORS) {
+            *seen |= bare == tensor;
+        }
     }
 }
 
@@ -415,11 +445,12 @@ pub fn detect(path: &Path) -> Result<(ModelFormat, u64), FormatError> {
         let header = u64::from_le_bytes(magic);
         if (2..=MAX_SAFETENSORS_HEADER).contains(&header) && header < bytes {
             let classes = safetensors_classes(&mut file, header)?;
-            if classes.denoiser {
+            let wan = classes.wan == [true; 2];
+            if classes.denoiser || wan {
                 return Ok((
                     ModelFormat::Diffusion {
                         container: Container::Safetensors,
-                        architecture: None,
+                        architecture: wan.then(|| WAN.to_owned()),
                         includes_vae: classes.vae,
                         includes_text_encoder: classes.text_encoder,
                     },
@@ -767,6 +798,7 @@ pub fn estimate_with(
         | ModelFormat::MossGguf { .. }
         | ModelFormat::TheNoiseDiffusion { .. } => {
             let workspace = match format {
+                format if format.video() => VIDEO_WORKSPACE_BYTES,
                 ModelFormat::Diffusion { .. } | ModelFormat::TheNoiseDiffusion { .. } => {
                     DIFFUSION_WORKSPACE_BYTES
                 }
@@ -1190,7 +1222,7 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
                 }
                 _ => {}
             }
-            (json!(args), json!({}), json!(["images/generations"]))
+            (json!(args), json!({}), json!([inputs.format.renders()]))
         }
         ModelFormat::Onnx { .. } => {
             let mut args: Vec<String> = vec!["--model".into(), "{model}".into()];
@@ -1351,7 +1383,7 @@ pub fn registration(inputs: &ProfileInputs<'_>) -> Value {
             let mut args: Vec<String> = vec!["serve".into(), "--dit".into(), "{model}".into()];
             args.extend(inputs.companion_arguments.iter().cloned());
             args.extend(["--host", "127.0.0.1", "--port", "{port}"].map(str::to_owned));
-            (json!(args), json!({}), json!(["images/generations"]))
+            (json!(args), json!({}), json!([inputs.format.renders()]))
         }
     };
     let mut registration = json!({

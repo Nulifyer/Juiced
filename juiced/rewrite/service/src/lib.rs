@@ -78,6 +78,7 @@ pub mod supervisor;
 pub mod system_stats;
 pub mod tensors;
 pub mod variants;
+pub mod video;
 pub mod vllm;
 pub mod voice;
 pub mod writer_identity;

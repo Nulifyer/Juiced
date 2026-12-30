@@ -233,6 +233,8 @@ pub enum Operation {
     AudioGeneration,
     #[serde(rename = "3d/generations")]
     Model3dGeneration,
+    #[serde(rename = "videos")]
+    VideoGeneration,
 }
 
 impl Operation {
@@ -250,6 +252,7 @@ impl Operation {
             Self::Classify => "classify",
             Self::AudioGeneration => "audio/generations",
             Self::Model3dGeneration => "3d/generations",
+            Self::VideoGeneration => "videos",
         }
     }
     pub fn single_slot_media(self) -> bool {
@@ -260,6 +263,7 @@ impl Operation {
                 | Self::ImageGeneration
                 | Self::AudioGeneration
                 | Self::Model3dGeneration
+                | Self::VideoGeneration
         )
     }
 }
@@ -366,7 +370,9 @@ impl Provider {
             Self::WhisperCpp | Self::Parakeet | Self::Moonshine | Self::Asr4all => {
                 &[Operation::Transcription]
             }
-            Self::StableDiffusionCpp | Self::TheNoise => &[Operation::ImageGeneration],
+            Self::StableDiffusionCpp | Self::TheNoise => {
+                &[Operation::ImageGeneration, Operation::VideoGeneration]
+            }
             Self::Kokoros => &[Operation::Speech],
             Self::AceStep | Self::ThinkSound => &[Operation::AudioGeneration],
             Self::Trellis => &[Operation::Model3dGeneration],

@@ -17,12 +17,13 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 pub const IMPLEMENTATION: &str = "rust-experiment";
-const MODEL_TYPES: [&str; 7] = [
+const MODEL_TYPES: [&str; 8] = [
     "llm",
     "embedding",
     "reranking",
     "transcription",
     "image",
+    "video",
     "tts",
     "classification",
 ];
@@ -141,11 +142,12 @@ pub async fn models(
             "transcribe" => Ok("transcription"),
             "speak" => Ok("tts"),
             "images" => Ok("image"),
+            "videos" => Ok("video"),
             "embeddings" => Ok("embedding"),
             _ => Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "unknown_service_filter",
-                "Filter by chat, transcribe, speak, images or embeddings.",
+                "Filter by chat, transcribe, speak, images, videos or embeddings.",
             )),
         })
         .transpose()?;

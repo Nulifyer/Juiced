@@ -10,10 +10,10 @@ import { contextSummary, type ResponseContext } from "./performance";
 import { TranscriptionTest } from "./TranscriptionTest";
 import { ClassifyTest, CompareTest, EmbeddingsTest, RerankTest } from "./TestPanels";
 import { ImagesTest, SpeakTest } from "./MediaTests";
-import { AudioGenerationTest, Model3dTest } from "./GenerationTests";
+import { AudioGenerationTest, Model3dTest, VideoTest } from "./GenerationTests";
 
 export type TestMode = "try" | "compare";
-type Kind = "chat" | "embeddings" | "rerank" | "classify" | "transcription" | "speech" | "images" | "audio" | "3d";
+type Kind = "chat" | "embeddings" | "rerank" | "classify" | "transcription" | "speech" | "images" | "videos" | "audio" | "3d";
 const kinds: [Kind, string, (model: Model) => boolean][] = [
   ["chat", "Chat", (model) => eligible(model)],
   ["embeddings", "Embeddings", (model) => operationEligible(model, "embeddings")],
@@ -22,6 +22,7 @@ const kinds: [Kind, string, (model: Model) => boolean][] = [
   ["transcription", "Speech to text", (model) => speechModels([model]).length > 0],
   ["speech", "Text to speech", (model) => operationEligible(model, "audio/speech")],
   ["images", "Images", (model) => operationEligible(model, "images/generations")],
+  ["videos", "Video", (model) => operationEligible(model, "videos")],
   ["audio", "Audio", (model) => operationEligible(model, "audio/generations")],
   ["3d", "3D", (model) => operationEligible(model, "3d/generations")],
 ];
@@ -66,6 +67,7 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
       : current.kind === "transcription" ? <TranscriptionTest {...props} />
       : current.kind === "speech" ? <SpeakTest {...props} />
       : current.kind === "audio" ? <AudioGenerationTest {...props} />
+      : current.kind === "videos" ? <VideoTest key={current.model.id} {...props} />
       : current.kind === "3d" ? <Model3dTest {...props} />
       : <ImagesTest {...props} />}
   </section>;

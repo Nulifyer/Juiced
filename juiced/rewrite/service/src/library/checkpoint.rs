@@ -44,7 +44,8 @@ impl Kind {
     /// The hub tag that narrows a search to repositories with this kind of weights.
     pub fn hub_filter(self) -> &'static str {
         match self {
-            Self::Transformers | Self::TheNoiseDiffusion => "safetensors",
+            Self::Transformers => "safetensors",
+            Self::TheNoiseDiffusion => super::SINGLE_FILE_TAG,
             Self::OnnxClassifier => "onnx",
             Self::Exl3 => "exl3",
         }
@@ -322,9 +323,15 @@ fn paired<'a>(candidates: &[&'a FileMeta], denoiser: &str) -> Option<&'a FileMet
     }
 }
 
+pub(super) fn names_wan(path: &str) -> bool {
+    let name = quant::basename(path).to_ascii_lowercase();
+    name.starts_with("wan") || name.contains("fastwan")
+}
+
 /// ComfyUI-style split repositories (`diffusion_models/`, `vae/`, `text_encoders/`): one
 /// variant per diffusion model, paired with its VAE and text encoder.
-fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
+fn thenoise(files: &[FileMeta], pipeline: Option<&str>) -> Vec<Variant> {
+    let clips = pipeline.and_then(super::Task::from_pipeline) == Some(super::Task::Video);
     let of = |role| -> Vec<&FileMeta> {
         files
             .iter()
@@ -339,7 +346,24 @@ fn thenoise(files: &[FileMeta]) -> Vec<Variant> {
     denoisers
         .into_iter()
         .filter_map(|denoiser| {
-            let vae = paired(&vaes, &denoiser.path)?;
+            let wan = names_wan(&denoiser.path);
+            let name = quant::basename(&denoiser.path).to_ascii_lowercase();
+            if ["video", "music", "ltx"]
+                .iter()
+                .any(|other| name.contains(other))
+            {
+                return None;
+            }
+            // The only video model TheNoise runs from one transformer is Wan 2.2 TI2V-5B.
+            if (wan || clips) && !(wan && name.contains("ti2v")) {
+                return None;
+            }
+            let codecs: Vec<&FileMeta> = vaes
+                .iter()
+                .filter(|vae| !wan || quant::basename(&vae.path).contains("2.2"))
+                .copied()
+                .collect();
+            let vae = paired(&codecs, &denoiser.path)?;
             let encoder = paired(&encoders, &denoiser.path)?;
             let label = quant::basename(&denoiser.path)
                 .trim_end_matches(".safetensors")
@@ -395,7 +419,7 @@ pub fn variants(files: &[FileMeta], summary: &super::hub::RepoSummary) -> Vec<Va
     if pipeline == Some("text-classification") {
         found.extend(onnx_classifiers(files));
     }
-    found.extend(thenoise(files));
+    found.extend(thenoise(files, pipeline));
     found
 }
 
@@ -617,6 +641,45 @@ mod tests {
                 ArtifactRole::Model,
                 ArtifactRole::Vae,
                 ArtifactRole::Encoder
+            ]
+        );
+        let wan = [
+            file(
+                "split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+                9,
+                true,
+            ),
+            file(
+                "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp16.safetensors",
+                8,
+                true,
+            ),
+            file(
+                "split_files/diffusion_models/wan2.2_fun_control_5B_bf16.safetensors",
+                8,
+                true,
+            ),
+            file("split_files/vae/wan2.2_vae.safetensors", 3, true),
+            file("split_files/vae/wan_2.1_vae.safetensors", 2, true),
+            file(
+                "split_files/text_encoders/umt5_xxl_fp16.safetensors",
+                4,
+                true,
+            ),
+            file(
+                "split_files/text_encoders/umt5_xxl_int8_convrot.safetensors",
+                5,
+                true,
+            ),
+        ];
+        let found = variants(&wan, &summary(None));
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].names,
+            [
+                "wan2.2_ti2v_5B_fp16.safetensors",
+                "wan2.2_vae.safetensors",
+                "umt5_xxl_fp16.safetensors"
             ]
         );
         let ambiguous = [

@@ -280,6 +280,17 @@ is sent; the token file `hf auth login` writes is used only for Hugging Face.
 Files that two models share are stored once. Removing a model deletes only the
 files no other model uses. See [manage storage](storage.md).
 
+## Download a video model
+
+The **Video** type lists Wan models. The simplest to set up is
+`Comfy-Org/Wan-2.2` on **TheNoise**, which downloads Wan 2.2 TI2V-5B with its VAE
+and text encoder. A GGUF Wan model runs on **sd.cpp** and needs its VAE and UMT5
+text encoder [added with it](../api/juiced.md).
+
+Juiced doesn't run Wan 2.2 A14B, which is split into a high-noise and a low-noise
+model, or the Wan variants that need an audio, control or image encoder. It doesn't
+run LTX or HunyuanVideo either.
+
 ## Follow downloads
 
 Open **Models → Downloads**. The tab lists only downloads in progress or failed,

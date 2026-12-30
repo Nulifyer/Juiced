@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Client } from "./api";
 import { bytes, type Model } from "./domain";
 import { Button, HelpTip } from "./ui";
@@ -124,5 +124,105 @@ export function Model3dTest({ model, client, online }: Props) {
     <div className="action-row">{request.busy ? <Button variant="danger" onClick={request.stop}>Stop</Button> : <Button variant="primary" disabled={!image || !online || !seedValid} onClick={() => void generate()}>Generate mesh</Button>}{request.busy && <span className="muted">Reconstructing… this takes minutes.</span>}</div>
     {error && <p className="inline-error" role="alert">{error}</p>}
     {mesh && <div className="audio-result"><span className="muted">Ready in {mesh.seconds.toFixed(0)} s · {bytes(mesh.size)}{mesh.summary?.vertices ? ` · ${mesh.summary.vertices.toLocaleString()} vertices` : ""}</span><a className="button primary" href={mesh.url} download="model.glb">Download .glb</a></div>}
+  </section>;
+}
+
+export type VideoJob = { id: string; model: string; status: "queued" | "in_progress" | "completed" | "failed" | "canceled"; progress: number; stage: string | null; prompt: string; size: string | null; seconds: string | null; bytes: number | null; mime_type: string | null; error: { message: string } | null };
+const running = (job: VideoJob) => job.status === "queued" || job.status === "in_progress";
+
+export function videoState(job: VideoJob): string {
+  if (job.status === "queued") return "Waiting";
+  if (job.status === "in_progress") return job.progress > 0 ? `Rendering, ${job.progress}%` : "Loading the model";
+  if (job.status === "canceled") return "Canceled";
+  if (job.status === "failed") return "Failed";
+  return ["Ready", job.size?.replace("x", " × "), job.seconds ? `${job.seconds} s` : null, job.bytes ? bytes(job.bytes) : null].filter(Boolean).join(" · ");
+}
+
+const videoSizes = [["", "Size: model default"], ["832x480", "832 × 480"], ["480x832", "480 × 832"], ["1280x704", "1280 × 704"], ["704x1280", "704 × 1280"]] as const;
+
+function VideoClip({ job, client }: { job: VideoJob; client: Client }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let made = "";
+    client.binary(`videos/${job.id}/content`, undefined, controller.signal, 512 * 1024 * 1024)
+      .then((blob) => { if (!controller.signal.aborted) { made = URL.createObjectURL(blob); setUrl(made); } })
+      .catch((caught) => { if (!aborted(caught)) setError(failure(caught, "The video couldn't be read.")); });
+    return () => { controller.abort(); if (made) URL.revokeObjectURL(made); };
+  }, [client, job.id]);
+  if (error) return <p className="inline-error" role="alert">{error}</p>;
+  if (!url) return <p className="muted">Reading the video…</p>;
+  return <><video controls loop playsInline src={url} aria-label={`Video of ${job.prompt}`} /><div className="action-row"><a className="button" href={url} download={`${job.id}.${job.mime_type === "video/mp4" ? "mp4" : "webm"}`}>Download</a></div></>;
+}
+
+export function VideoTest({ model, client, online }: Props) {
+  const [prompt, setPrompt] = useState("");
+  const [size, setSize] = useState("");
+  const [seconds, setSeconds] = useState("");
+  const [steps, setSteps] = useState("");
+  const [seed, setSeed] = useState("");
+  const [image, setImage] = useState<{ data: string; name: string } | null>(null);
+  const [jobs, setJobs] = useState<VideoJob[]>([]);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const list = await client.request<{ data: VideoJob[] }>("videos", undefined, signal);
+    setJobs(list.data.filter((job) => job.model === model.id));
+  }, [client, model.id]);
+  const active = jobs.some(running);
+  useEffect(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    const read = () => void refresh(controller.signal).catch(() => { /* The next read shows the state. */ });
+    read();
+    const timer = active ? setInterval(read, 2000) : undefined;
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [refresh, active, online]);
+  const lengthValid = !seconds.trim() || (Number(seconds) > 0 && Number(seconds) <= 60);
+  const stepsValid = wholeNumber(steps, 1, 200);
+  const seedValid = wholeNumber(seed, 0, 4294967295);
+  function pick(file: File | undefined) {
+    setError("");
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) { setError("Choose an image under 6 MiB."); return; }
+    const reader = new FileReader();
+    reader.onload = () => { if (typeof reader.result === "string") setImage({ data: reader.result, name: file.name }); };
+    reader.onerror = () => setError("The image couldn't be read.");
+    reader.readAsDataURL(file);
+  }
+  async function act(work: () => Promise<unknown>, fallback: string) {
+    setError(""); setSending(true);
+    try { await work(); await refresh(); }
+    catch (caught) { setError(failure(caught, fallback)); }
+    finally { setSending(false); }
+  }
+  const generate = () => act(() => client.request("videos", { model: model.id, prompt: prompt.trim(), ...(size ? { size } : {}), ...(seconds.trim() ? { seconds: Number(seconds) } : {}), ...(steps.trim() ? { steps: Number(steps) } : {}), ...(seed.trim() ? { seed: Number(seed) } : {}), ...(image ? { input_reference: { image_url: image.data } } : {}) }), "The video couldn't be started.");
+  const warning = !lengthValid ? "Length must be more than 0 and at most 60 seconds." : !stepsValid ? "Steps must be a whole number from 1 to 200." : !seedValid ? "Seed must be a whole number from 0 to 4294967295." : "";
+  return <section className="test-panel" aria-label="Video generation test">
+    <div className="toolbar media-options">
+      <select aria-label="Size" value={size} onChange={(event) => setSize(event.target.value)}>{videoSizes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+      <label className="inline-field">Length <input className="short-input" inputMode="decimal" aria-label="Length in seconds" placeholder="Default" value={seconds} onChange={(event) => setSeconds(event.target.value)} /> s</label>
+      <label className="inline-field">Steps <input className="short-input" inputMode="numeric" placeholder="Default" value={steps} onChange={(event) => setSteps(event.target.value)} /></label>
+      <label className="inline-field">Seed <input className="short-input" inputMode="numeric" placeholder="Random" value={seed} onChange={(event) => setSeed(event.target.value)} /></label>
+      <HelpTip label="Video generation">A clip can take many minutes. It keeps rendering if you leave this page. Larger, longer clips and more steps take longer; turbo models need about 4 steps. Finished videos stay for an hour, or until Juiced restarts.</HelpTip>
+    </div>
+    <label htmlFor="video-prompt">Prompt</label>
+    <textarea id="video-prompt" rows={2} value={prompt} maxLength={16384} placeholder="A fox walking through snow, camera following" onChange={(event) => setPrompt(event.target.value)} />
+    <div className="action-row wrap">
+      <label className="button">{image ? "Change first image" : "Add first image"}<input type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(event) => { pick(event.target.files?.[0]); event.target.value = ""; }} /></label>
+      {image && <><span className="muted break-word">{image.name}</span><Button variant="ghost" onClick={() => setImage(null)}>Remove</Button></>}
+    </div>
+    {warning && <p className="inline-warning">{warning}</p>}
+    <div className="action-row"><Button variant="primary" disabled={!prompt.trim() || !online || !!warning || sending} onClick={() => void generate()}>Generate video</Button></div>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {jobs.length > 0 && <ul className="video-jobs" aria-label="Videos">{jobs.map((job) => <li key={job.id}>
+      <span className="break-word">{job.prompt}</span>
+      <span className="muted" role="status">{videoState(job)}</span>
+      {job.status === "in_progress" && <progress max={100} value={job.progress || undefined} aria-label="Rendering progress" />}
+      {job.error && <p className="inline-error">{job.error.message}</p>}
+      {job.status === "completed" && <VideoClip job={job} client={client} />}
+      <div className="action-row">{running(job) ? <Button variant="danger" disabled={sending} onClick={() => void act(() => client.request(`videos/${job.id}/cancel`, {}), "The video couldn't be canceled.")}>Cancel</Button> : <Button variant="ghost" disabled={sending} onClick={() => void act(() => client.remove(`videos/${job.id}`), "The video couldn't be removed.")}>Remove</Button>}</div>
+    </li>)}</ul>}
   </section>;
 }
