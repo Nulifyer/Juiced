@@ -23,6 +23,7 @@ export function parseCompanions(value: unknown): Companions | null {
 
 export const draftKindNames: Record<DraftKind, string> = { mtp: "MTP", dflash: "DFlash", eagle3: "EAGLE-3" };
 
+export const drafterNeeds = "Only llama.cpp uses it, and only with Slots set to 1.";
 export const companionHelp = {
   projector: "Lets the model read images.",
   drafter: "Guesses the next few tokens for the model to check, which speeds up replies.",

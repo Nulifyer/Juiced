@@ -119,6 +119,31 @@ test("a split vision model in the server folder is added with its projector", as
   }
 });
 
+test("a split vision model copies into the library with its projector", async ({ page, request }) => {
+  const service = api(request);
+  const id = `browser-split-copy-${test.info().project.name}`;
+  await service.removeModel(id);
+  try {
+    await openMenu(page);
+    await page.getByRole("menuitem", { name: "Pick from the server…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add from the server" });
+    const files = dialog.getByRole("list", { name: "Server files" });
+    await files.getByRole("button").first().click();
+    await files.getByRole("button", { name: "vision" }).click();
+    await dialog.getByRole("radio", { name: "Copy to library" }).click();
+    await files.getByRole("button", { name: /Vision-Q8_0-00001-of-00002\.gguf.*2 parts/ }).click();
+    const detail = page.getByRole("complementary", { name: "Model detail" });
+    await expect(detail).toContainText("Copied to library");
+    await expect(detail.getByLabel("Model name")).toHaveValue("Vision-Q8_0");
+    await expect(detail).toContainText("mmproj-Vision-F16.gguf", { timeout: 15000 });
+    await addFrom(detail, id);
+    const model = (await service.json<{ data: { id: string; vision: boolean }[] }>("/v1/juiced/catalog")).data.find((entry) => entry.id === id);
+    expect(model?.vision).toBe(true);
+  } finally {
+    await service.removeModel(id);
+  }
+});
+
 test("every part of a split model and its projector upload as one model", async ({ page, request }) => {
   const service = api(request);
   const id = `browser-split-upload-${test.info().project.name}`;

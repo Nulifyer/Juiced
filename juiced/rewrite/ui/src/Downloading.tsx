@@ -63,7 +63,7 @@ export function pullRow(pull: PullView, jobs: ArtifactJob[]): Row {
   const present = pull.files.filter((file) => file.state === "present").length;
   const parts = pull.files.length > 1 ? pull.state === "complete" ? `${pull.files.length} parts` : `${present} of ${pull.files.length} parts` : null;
   const cause = owned.find((job) => job.error)?.error ?? pull.error;
-  return { key: `pull:${pull.id}`, pull, title: [name, pull.label].filter(Boolean).join(" "), detail: [pull.repo.split("/")[0], parts].filter(Boolean).join(" · "), state: then ?? pull.state, done: pullBytes(pull, jobs), total: total || null, error: pull.error ? cause : null, note: pull.then?.state === "failed" && !pull.error ? thenFailure(pull.then) : null, jobs: owned };
+  return { key: `pull:${pull.id}`, pull, title: [name, pull.label].filter(Boolean).join(" "), detail: [pull.repo.split("/")[0], parts, pull.then?.kind === "attach" ? `for ${pull.then.model}` : null].filter(Boolean).join(" · "), state: then ?? pull.state, done: pullBytes(pull, jobs), total: total || null, error: pull.error ? cause : null, note: pull.then?.state === "failed" && !pull.error ? thenFailure(pull.then) : null, jobs: owned };
 }
 
 /** What a row offers: a running download pauses or cancels; a stopped one resumes or retries, or is removed. */

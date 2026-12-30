@@ -110,7 +110,7 @@ test("an installed build takes a drafter from its repository", async ({ page: br
   await expect.poll(() => attached.length).toBe(1);
   expect(attached[0]!.url).toContain(`/v1/models/${encodeURIComponent(hotModel)}/drafter`);
   expect(attached[0]!.body).toEqual({ repo: "fixture-labs/Draft-GGUF", file: "MTP/mtp-Draft-Q8_0.gguf" });
-  await expect(section.getByRole("status")).toHaveText(`Downloading. It attaches to ${hotModel} when done.`);
+  await expect(section.getByRole("status")).toHaveText(`Added to Downloads. It attaches to ${hotModel} when done.`);
   await noHorizontalOverflow(browser, "Drafter attach");
 });
 

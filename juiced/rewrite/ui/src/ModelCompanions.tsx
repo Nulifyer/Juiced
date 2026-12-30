@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Client } from "./api";
 import { bytes } from "./domain";
-import { adapterScale, companionHelp, draftKindNames, drafterStatus, type Companions } from "./companionsData";
+import { adapterScale, companionHelp, draftKindNames, drafterNeeds, drafterStatus, type Companions } from "./companionsData";
 import type { Adapter, Drafter } from "./libraryData";
 import { plainError } from "./modelErrors";
 import { notify } from "./toast";
@@ -28,7 +28,7 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
   const parsed = adapterScale(scale);
   const drafterNote = drafter ? drafterStatus(drafter) : null;
   return <div className="setting-group companions" role="group" aria-label="Companions">
-    <div className="group-title"><span>Companions</span><HelpTip label="Companions"><p>Files that run beside the model. A change applies when the engine next starts.</p>{projector && <p><strong>Vision projector.</strong> {companionHelp.projector}</p>}{drafter && <p><strong>Drafter.</strong> {companionHelp.drafter}</p>}{adapter && <p><strong>Adapter.</strong> {companionHelp.adapter} Scale 1 applies it as trained; lower values weaken it.</p>}</HelpTip></div>
+    <div className="group-title"><span>Companions</span><HelpTip label="Companions"><p>Files that run beside the model. A change restarts the model if it is loaded.</p>{projector && <p><strong>Vision projector.</strong> {companionHelp.projector}</p>}{drafter && <p><strong>Drafter.</strong> {companionHelp.drafter}</p>}{adapter && <p><strong>Adapter.</strong> {companionHelp.adapter} Scale 1 applies it as trained; lower values weaken it.</p>}</HelpTip></div>
     <ul className="companion-list">
       {projector && <li>
         <div className="companion-head"><strong>Vision projector</strong><span className="muted numeric">{bytes(projector.bytes)}</span></div>
@@ -58,7 +58,7 @@ export function CompanionList({ client, model, companions, disabled, onChanged }
 }
 
 /** Adds a drafter from a build's repository to an installed model that runs the build. */
-export function DrafterAttach({ client, online, repo, revision, drafters, models }: { client: Client; online: boolean; repo: string; revision: string | null; drafters: Drafter[]; models: string[] }) {
+export function DrafterAttach({ client, online, repo, revision, drafters, models, onOpenModel }: { client: Client; online: boolean; repo: string; revision: string | null; drafters: Drafter[]; models: string[]; onOpenModel: (id: string) => void }) {
   const [file, setFile] = useState("");
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +77,7 @@ export function DrafterAttach({ client, online, repo, revision, drafters, models
     finally { setBusy(false); }
   }
   return <section className="adapter-attach" aria-label="Drafter">
-    <div className="group-title"><span>Drafter</span><HelpTip label="Drafter">{companionHelp.drafter} It runs on llama.cpp while one request runs at a time, and replaces a drafter the model already has.</HelpTip></div>
+    <div className="group-title"><span>Drafter</span><HelpTip label="Drafter">{companionHelp.drafter} {drafterNeeds} It replaces a drafter the model already has, and restarts the model if it is loaded.</HelpTip></div>
     <form className="adapter-form" aria-label="Attach drafter" onSubmit={(event) => { event.preventDefault(); void attach(drafter, model); }}>
       <div className="fact-control"><label className="field-label" htmlFor="drafter-file">File</label>
         <select id="drafter-file" value={drafter.file} onChange={(event) => { setFile(event.target.value); setStarted(""); }}>{drafters.map((item) => <option key={item.file} value={item.file}>{item.label ?? baseName(item.file)} · {draftKindNames[item.kind]} · {bytes(item.bytes)}</option>)}</select></div>
@@ -85,7 +85,7 @@ export function DrafterAttach({ client, online, repo, revision, drafters, models
         <select id="drafter-target" value={model} onChange={(event) => { setTarget(event.target.value); setStarted(""); }}>{models.map((id) => <option key={id} value={id}>{id}</option>)}</select></div>}
       <div className="action-row"><Button type="submit" disabled={!online || busy || !!started}>Attach</Button></div>
     </form>
-    {started && <p className="inline-success" role="status">Downloading. It attaches to {started} when done.</p>}
+    {started && <div className="added"><p className="inline-success" role="status">Added to Downloads. It attaches to {started} when done.</p><div className="action-row"><Button onClick={() => onOpenModel(started)}>Open {started}</Button></div></div>}
     {error && <p className="inline-error" role="alert">{error}</p>}
   </section>;
 }

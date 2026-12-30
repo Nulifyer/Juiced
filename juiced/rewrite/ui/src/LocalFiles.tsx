@@ -15,23 +15,12 @@ type Intake = { artifact?: string; bytes: number; file: string; role?: "model" |
 const projectorAlone = "This is a vision projector (mmproj). Pick its model file; Juiced attaches the projector to it.";
 const stem = (name: string) => splitPart(name)?.prefix ?? name.replace(/\.(gguf|bin|safetensors|onnx)$/i, "");
 const code = (error: unknown) => error instanceof ApiError ? error.code : undefined;
-const failure = (error: unknown, fallback: string) => error instanceof ApiError && error.code === "split_copy_unsupported" ? "Split models can't be copied. Pick it again with Where it is." : error instanceof Error ? error.message : fallback;
+const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 export function useLocalFile(client: Client) {
   const [file, setFile] = useState<LocalFile | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    if (!file?.job || file.artifact || file.error) return;
-    const job = file.job;
-    const timer = setInterval(async () => {
-      try {
-        const view = await client.request<Job>(`juiced/artifacts/jobs/${encodeURIComponent(job)}`);
-        setFile((current) => current?.job !== job ? current : view.state === "complete" && view.artifact ? { ...current, sent: current.bytes, artifact: view.artifact } : ["failed", "cancelled", "quarantined"].includes(view.state) ? { ...current, error: "The copy didn't finish. Pick the file again to retry." } : { ...current, sent: view.downloaded_bytes });
-      } catch { /* The next poll retries. */ }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [client, file?.job, file?.artifact, file?.error]);
   /** Uploads one model, or every part of a split model, plus an optional projector, one file at a time. */
   async function upload(picked: File[]) {
     controller.current?.abort();
@@ -64,16 +53,57 @@ export function useLocalFile(client: Client) {
       setFile((value) => value ? { ...value, error: failure(error, "The upload failed.") + kept, errorCode: code(error) } : value);
     } finally { if (controller.current === current) controller.current = null; }
   }
+  /** Copies one server file into the library and waits for its artifact. */
+  async function copy(path: string, part: number | null, role: "model" | "projector", signal: AbortSignal, progress: (sent: number, job: string) => void): Promise<Intake & { artifact: string }> {
+    const reply = await client.request<Intake>("juiced/library/import-path", { path, mode: "copy", ...(part ? { part } : {}) }, signal);
+    const id = reply.job?.id;
+    if (!id) throw new Error("The copy didn't start.");
+    if (reply.role !== role) throw new Error(projectorAlone);
+    progress(0, id);
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      signal.throwIfAborted();
+      const view = await client.request<Job>(`juiced/artifacts/jobs/${encodeURIComponent(id)}`, undefined, signal).catch((error: unknown) => {
+        if (signal.aborted || error instanceof ApiError && error.status === 404) throw error;
+        return null;
+      });
+      if (view?.state === "complete" && view.artifact) return { ...reply, artifact: view.artifact };
+      if (view && ["failed", "cancelled", "quarantined"].includes(view.state)) throw new Error("The copy didn't finish. Pick the file again to retry.");
+      if (view) progress(view.downloaded_bytes, id);
+    }
+  }
   async function pick(entry: Entry & { parts?: number }, mode: "link" | "copy") {
-    setFile({ name: entry.name, bytes: entry.bytes ?? 0, sent: mode === "copy" ? 0 : null, partCount: entry.parts ?? 1, id: stem(entry.name) });
+    controller.current?.abort();
+    const current = new AbortController(); controller.current = current;
+    const partCount = entry.parts ?? 1;
+    const update = (change: Partial<LocalFile>) => { if (!current.signal.aborted) setFile((value) => value ? { ...value, ...change } : value); };
+    setFile({ name: entry.name, bytes: entry.bytes ?? 0, sent: mode === "copy" ? 0 : null, partCount, id: stem(entry.name) });
     try {
-      const reply = await client.request<Intake>("juiced/library/import-path", { path: entry.path, mode });
-      if (reply.role === "projector") throw new Error(projectorAlone);
-      const id = reply.suggested_id ?? stem(reply.file);
-      const partCount = Math.max(reply.parts?.length ?? 0, 1);
-      const projectors = reply.projectors ?? [];
-      setFile(mode === "link" ? { name: reply.file, bytes: reply.bytes, sent: null, partCount, path: reply.add?.path ?? entry.path, id, projectors, projector: projectors[0] ? { name: projectors[0].name, path: projectors[0].path } : null } : { name: reply.file, bytes: reply.bytes, sent: 0, partCount, job: reply.job?.id, id });
-    } catch (error) { setFile((value) => value ? { ...value, error: failure(error, "The file couldn't be imported."), errorCode: code(error) } : value); }
+      if (mode === "link") {
+        const reply = await client.request<Intake>("juiced/library/import-path", { path: entry.path, mode }, current.signal);
+        if (reply.role === "projector") throw new Error(projectorAlone);
+        const projectors = reply.projectors ?? [];
+        update({ name: reply.file, bytes: reply.bytes, partCount: Math.max(reply.parts?.length ?? 0, 1), path: reply.add?.path ?? entry.path, id: reply.suggested_id ?? stem(reply.file), projectors, projector: projectors[0] ? { name: projectors[0].name, path: projectors[0].path } : null });
+        return;
+      }
+      let done = 0;
+      const copied: string[] = [];
+      let beside: Projector | undefined;
+      for (let part = 1; part <= partCount; part++) {
+        const reply = await copy(entry.path, partCount > 1 ? part : null, "model", current.signal, (sent, job) => update({ sent: done + sent, job }));
+        done += reply.bytes;
+        copied.push(reply.artifact);
+        beside = reply.projectors?.[0];
+        if (part === 1) update({ id: reply.suggested_id ?? stem(reply.file), bytes: (entry.bytes ?? reply.bytes) + (beside?.bytes ?? 0) });
+      }
+      if (beside) {
+        const reply = await copy(beside.path, null, "projector", current.signal, (sent, job) => update({ sent: done + sent, job }));
+        done += reply.bytes;
+        update({ projector: { name: beside.name, artifact: reply.artifact } });
+      }
+      update({ sent: done, ...(partCount > 1 ? { parts: copied } : { artifact: copied[0] }) });
+    } catch (error) { update({ error: failure(error, "The file couldn't be imported."), errorCode: code(error) }); }
+    finally { if (controller.current === current) controller.current = null; }
   }
   function clear() { controller.current?.abort(); controller.current = null; setFile(null); }
   function chooseProjector(path: string) {
@@ -109,7 +139,7 @@ export function ServerFolder({ client, onPick, onClose }: { client: Client; onPi
       {listing && entries.length === 0 && <p className="muted">No model files here.</p>}
       {listing?.truncated && <p className="field-help">Showing the first 1000 entries.</p>}
       <div className="add-policy"><span className="field-label" id="import-mode-label">Keep the file</span><div className="segmented" role="radiogroup" aria-labelledby="import-mode-label">{([["link", "Where it is"], ["copy", "Copy to library"]] as const).map(([value, label]) => <button key={value} role="radio" aria-checked={mode === value} onClick={() => setMode(value)}>{label}</button>)}</div></div>
-      <p className="field-help">{mode === "link" ? "Uses the file in place. Moving or deleting it breaks the model." : "Copies it into Juiced's storage and checks its digest. Split models stay in place."}</p>
+      <p className="field-help">{mode === "link" ? "Uses the file in place. Moving or deleting it breaks the model." : "Copies it into Juiced's storage and checks its digest."}</p>
     </>}
   </Dialog>;
 }

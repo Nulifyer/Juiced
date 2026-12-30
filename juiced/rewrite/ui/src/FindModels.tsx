@@ -14,7 +14,7 @@ import { parsePulls, type LocalInventory, type LocalQuant, type PullView } from 
 import { plainError, thenFailure } from "./modelErrors";
 import { RemoveModel } from "./RemoveModel";
 import { AdapterAttach, DrafterAttach } from "./ModelCompanions";
-import { companionHelp, draftKindNames } from "./companionsData";
+import { companionHelp, draftKindNames, drafterNeeds } from "./companionsData";
 import { QuantList, policyWord, quantWords, type QuantItem } from "./QuantList";
 import { notify } from "./toast";
 import { useResource } from "./useResource";
@@ -489,7 +489,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
               : `${bytes(tableFile.bytes)} · read from disk`}</dd></div>}
           {quant.projectors.length > 0 && !quant.present && <div className="fact-control"><dt>Vision projector</dt>
             <dd><select aria-label="Vision projector" value={projector?.file ?? ""} onChange={(event) => pickCompanion({ projector: event.target.value })}>{quant.projectors.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {bytes(item.bytes)}</option>)}<option value="">None (text only)</option></select></dd></div>}
-          {quant.drafters.length > 0 && !quant.present && <div className="fact-control"><dt>Drafter <HelpTip label="Drafter">{companionHelp.drafter} It runs on llama.cpp while one request runs at a time.{quant.mtp ? " This build already drafts with its own MTP head; a drafter replaces it." : ""}</HelpTip></dt>
+          {quant.drafters.length > 0 && !quant.present && <div className="fact-control"><dt>Drafter <HelpTip label="Drafter">{companionHelp.drafter} {drafterNeeds}{quant.mtp ? " This build already drafts with its own MTP head; a drafter replaces it." : ""}</HelpTip></dt>
             <dd><select aria-label="Drafter" value={drafter?.file ?? ""} onChange={(event) => pickCompanion({ drafter: event.target.value })}>{quant.drafters.map((item) => <option key={item.file} value={item.file}>{companionName(item)} · {draftKindNames[item.kind]} · {bytes(item.bytes)}</option>)}<option value="">None</option></select></dd></div>}
           {downloadBytes !== null && !quant.present && <div><dt>Download</dt><dd>{bytes(downloadBytes)}</dd></div>}
           {(checkpoint || quant.parts > 1) && <div><dt>Files</dt><dd>{checkpoint ? quant.files.length : partial ? `${quantWords.parts(quant.presentFiles, quant.parts)} on disk` : `${quant.parts} parts`}</dd></div>}
@@ -521,7 +521,7 @@ export function FindModels({ client, online, onRegistered, onOpenModel, onDownlo
             : <AddModel client={client} online={online} target={null} id={targetId} ready={false} resetKey={resetKey} downloadLabel={partial ? "Finish download" : undefined} onRegistered={onRegistered} onOpenModel={onOpenModel} download={progress(quant) === null ? { disabled: !quant.pullable || (model.gated && !result?.authenticated), start: (policy, engine) => download(model, quant, policy, { id: targetId, engine: engine ?? (quant.engine === "thenoise" ? "thenoise" : undefined) }, { files: companionFiles, skipProjector: chosen.projector === "" }) } : undefined} baseEngine={quant.engines.length > 1 ? quant.engines[0] : ggufChat(model, quant) ? "llama.cpp" : undefined} preferred={engine} architecture={model.architecture} />)}
         {gatedNote && <p className="field-help">{gatedNote}</p>}
         {!onNpu && /\.gguf$/i.test(quant.file) && <DiscoverCard client={client} repo={model.repo} />}
-        {!onNpu && quant.present && !quant.localPath && users.length > 0 && quant.drafters.length > 0 && <DrafterAttach key={`${model.repo}:${quant.file}`} client={client} online={online} repo={model.repo} revision={quant.revision} drafters={quant.drafters} models={users} />}
+        {!onNpu && quant.present && !quant.localPath && users.length > 0 && quant.drafters.length > 0 && <DrafterAttach key={`${model.repo}:${quant.file}`} client={client} online={online} repo={model.repo} revision={quant.revision} drafters={quant.drafters} models={users} onOpenModel={onOpenModel} />}
         {model.adapters.length > 0 && <AdapterAttach key={model.repo} client={client} online={online} repo={model.repo} adapters={model.adapters} onOpenModel={onOpenModel} />}
       </div>
     </aside>}

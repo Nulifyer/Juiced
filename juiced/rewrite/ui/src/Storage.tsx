@@ -42,7 +42,7 @@ export function Storage({ client, online }: { client: Client; online: boolean })
     <div className="storage-columns">
       <Usage data={data} />
       <section className="panel" aria-label="Reclaim space">
-        <header className="panel-head"><h2>Reclaim space <HelpTip label="Reclaim space">Only files no model, download, running engine or saved session uses: companion files, partial downloads and files that can't be a model. Read-only library folders are never touched. Juiced shows what will be deleted before anything is.</HelpTip></h2>
+        <header className="panel-head"><h2>Reclaim space <HelpTip label="Reclaim space">Only files no model, download, running engine or saved session uses: companion files, partial downloads, engines and NPU models no model uses, and files that can't be a model. Read-only library folders are never touched. Juiced shows what will be deleted before anything is.</HelpTip></h2>
           {rows.length > 0 && <Button variant="danger" disabled={!online || busy || selected.length === 0} onClick={() => void review()}>{selected.length ? `Review ${bytes(selectedBytes)}` : "Review"}</Button>}</header>
         {rows.length === 0 ? <p className="all-clear"><span className="status-dot good" /> Nothing to reclaim.</p> : <ul className="row-list reclaim-list" aria-label="Reclaimable items">
           {rows.map((row) => <ReclaimRow key={row.id} row={row} checked={selected.includes(row.id)} disabled={!online || busy} onToggle={() => toggle(row.id)} />)}

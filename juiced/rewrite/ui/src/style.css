@@ -632,6 +632,7 @@ legend { font-size: .8rem; font-weight: 500; margin-bottom: 8px; }
 .engine-builds p { margin: 4px 0 0; font-size: .78rem; }
 .engine-build-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: .82rem; }
 .engine-builds .action-row { margin-top: 8px; }
+.engine-builds progress { flex: 1; min-width: 80px; }
 .engine-builds .inline-warning { margin-top: 0; }
 .engines-foot .runtime-packages { display: grid; justify-items: end; gap: 6px; }
 @media (max-width: 700px) {

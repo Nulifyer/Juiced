@@ -40,6 +40,8 @@ pub enum ImportMode {
 pub struct ImportPathRequest {
     pub path: String,
     pub mode: ImportMode,
+    /// The part of a split model to copy, counted from 1.
+    pub part: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -865,8 +867,9 @@ impl Manager {
         };
         let raw = request.path.clone();
         let mode = request.mode;
+        let part = request.part;
         let (linked, job, projectors) = tokio::task::spawn_blocking(move || {
-            let (linked, file) = inspect_file(&roots, &raw, None)?;
+            let (mut linked, mut file) = inspect_file(&roots, &raw, None)?;
             let projectors = match (linked.role(), &linked.format, linked.path.parent()) {
                 ("model", models::ModelFormat::Gguf { .. }, Some(directory)) => {
                     projector_candidates(&roots, directory)
@@ -883,12 +886,26 @@ impl Manager {
                     "Transformers checkpoint directories are registered in place. Import with mode link.",
                 ));
             }
-            if !linked.parts.is_empty() {
-                return Err(failure(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "split_copy_unsupported",
-                    "Split GGUF models are registered in place. Import with mode link.",
-                ));
+            let mut wanted = linked.bytes;
+            if part.is_some() || !linked.parts.is_empty() {
+                let count = linked.parts.len();
+                let index = part
+                    .and_then(|part| usize::try_from(part).ok()?.checked_sub(1))
+                    .filter(|index| *index < count)
+                    .ok_or_else(|| {
+                        failure(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "split_part_required",
+                            format!(
+                                "This model has {count} split parts. Copy them one at a time with `part`, from 1."
+                            ),
+                        )
+                    })?;
+                wanted = linked.parts[index..].iter().map(|part| part.bytes).sum();
+                let chosen = &linked.parts[index];
+                let source = canonical_within(&roots, &chosen.path.to_string_lossy())?;
+                (file, linked.bytes) = open_regular(&source)?;
+                linked.name = chosen.name.clone();
             }
             if linked.bytes > maximum {
                 return Err(failure(
@@ -897,7 +914,7 @@ impl Manager {
                     format!("Imports are limited to {maximum} bytes by upload_max_bytes."),
                 ));
             }
-            free_space(&store, linked.bytes)?;
+            free_space(&store, wanted)?;
             let job = store
                 .start_copy(file, linked.name.clone())
                 .map_err(ApiError::from)?;

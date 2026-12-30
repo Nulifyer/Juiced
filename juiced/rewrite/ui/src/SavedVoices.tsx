@@ -57,6 +57,8 @@ export function SpeechVoices({ model, client, disabled, mutate }: { model: Model
   const focusNew = () => setRefocus(true);
   // The button stays disabled until the save and its reload settle, and a disabled button can't take focus.
   useEffect(() => {
+    const active = document.activeElement;
+    if (refocus && active && active !== document.body && !section.current?.contains(active)) { setRefocus(false); return; }
     const button = section.current?.querySelector<HTMLButtonElement>(".saved-voices-head > .button");
     if (refocus && button && !button.disabled) { button.focus(); setRefocus(false); }
   });

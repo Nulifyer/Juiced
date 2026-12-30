@@ -12,16 +12,17 @@ export function Engines({ client, online, initial = null, onOpenModel }: { clien
   const engines = useResource(client, "juiced/engines", parseEngines, 3000);
   const [installing, setInstalling] = useState<Record<string, EngineJob>>({});
   const [error, setError] = useState("");
+  const [cancelled, setCancelled] = useState("");
   const [all, setAll] = useState(false);
   const [selected, setSelected] = useState<string | null>(initial);
   const groups = useMemo(() => engines.data ? engineGroups(engines.data, info.data?.backends ?? [], installing) : [], [engines.data, info.data, installing]);
   const visible = groups.map((group) => ({ ...group, chips: all ? group.chips : group.chips.filter(shownByDefault) })).filter((group) => group.chips.length > 0);
   async function install(chip: BackendChip) {
-    setError("");
+    setError(""); setCancelled("");
     try {
       await installEngine(client, chip.engine, chip.backend, (job) => setInstalling((current) => ({ ...current, [chip.key]: job })));
       await engines.reload();
-    } catch (failure) { if (!(failure instanceof ApiError && failure.code === "cancelled")) setError(failure instanceof Error ? failure.message : "The engine didn't install."); }
+    } catch (failure) { if (failure instanceof ApiError && failure.code === "cancelled") setCancelled(`Cancelled the ${groups.find((group) => group.key === chip.engine)?.name ?? chip.engine} ${chip.label} install. Nothing was kept.`); else setError(failure instanceof Error ? failure.message : "The engine didn't install."); }
     finally { setInstalling((current) => { const next = { ...current }; delete next[chip.key]; return next; }); }
   }
   const failure = info.error || engines.error;
@@ -35,6 +36,7 @@ export function Engines({ client, online, initial = null, onOpenModel }: { clien
     {info.data && info.error && <p className="inline-warning">Showing the last detection. {info.error}</p>}
     {engines.error && <p className="inline-warning">Showing the last engine list. {engines.error}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
+    {cancelled && <p className="muted" role="status">{cancelled}</p>}
     <section aria-label="Engines">
       <div className="toolbar">
         <h2 className="toolbar-title">Engines</h2>
@@ -64,7 +66,7 @@ function Chip({ chip, name, online, busy, onInstall }: { chip: BackendChip; name
   </button>;
   if (chip.state === "installing") {
     const total = chip.job?.total_bytes, done = chip.job?.downloaded_bytes ?? 0;
-    return <span className="engine-chip installing" role="status">{star}{chip.label}<progress aria-label={`Installing ${name} ${chip.label}`} max={total ?? 1} value={total ? done : undefined} /><span className="muted">{total ? `${Math.floor(done / total * 100)}%` : chip.job?.state ?? "queued"}</span></span>;
+    return <span className="engine-chip installing" role="status">{star}{chip.label}<progress aria-label={`Installing ${name} ${chip.label}`} max={total ?? 1} value={total ? done : undefined} /><span className="muted">{chip.job?.state === "cancelling" ? "Cancelling…" : total ? `${Math.floor(done / total * 100)}%` : chip.job?.state ?? "queued"}</span></span>;
   }
   if (chip.state === "installed") return <span className="engine-chip installed" title={chip.models ? `Installed · used by ${chip.models} model${chip.models === 1 ? "" : "s"}` : "Installed · not used by any model yet"}>
     <span aria-hidden="true">✓</span><span className="sr-only">Installed: </span>{star}{chip.label}{version}{chip.models ? <span className="muted">{chip.models} model{chip.models === 1 ? "" : "s"}</span> : null}
