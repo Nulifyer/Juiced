@@ -22,7 +22,7 @@ The critical invariants in [AGENTS.md](../AGENTS.md) apply.
 ## Phases
 1. Replace the C++ service with the Rust and Bun rewrite: done, C++ retired after v0.11.54 (ae5cc5ee).
 2. Every engine current and managed from the console: [engine refresh](work/engine-refresh.md).
-3. New models worth serving, measured on the user's hardware: [Muse Glimmer 1.5](work/muse-glimmer.md) and [Cohere Transcribe 2 Nano](work/cohere-transcribe-nano.md).
+3. New models worth serving, measured on the user's hardware, and [setup by type](work/model-setup.md).
 4. Later platform work follows the R1-R9 order in the rewrite plan.
 
 ## Open planning questions

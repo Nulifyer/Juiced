@@ -11,9 +11,9 @@ Request source: user, 2026-12-06: "Update them all to latest and [add] the missi
 Every engine is current, installs and updates at runtime, and is managed the same way in the console, with one settings vocabulary covering context, KV cache and prompt caching across engines.
 
 ## Acceptance checks
-- [ ] Each catalog pin is the latest upstream release or has a recorded reason.
+- [x] Each catalog pin is the latest upstream release or has a recorded reason ([upkeep](../UPKEEP.md)).
 - [ ] Each new engine has a catalog entry, launch contract, tests and docs, and a smoke test where hardware allows.
-- [ ] The console installs, updates, removes and assigns every engine consistently.
+- [x] The console installs, cancels, removes and assigns every engine the same way; updates come with Juiced.
 - [x] New engines released: mistral.rs, ExLlamaV3, ik_llama.cpp, SGLang, Strata (v0.11.35).
 
 ## Scope
@@ -21,11 +21,11 @@ In: engine catalog, launch and supervisor code for engines, `Nulifyer/engine-bui
 Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OGA.
 
 ## Current state
-Phase: moving the last engines to the mirror and closing console gaps.
-Plan: move ik_llama.cpp to engine-builds; show `<engine>-<tag>` versions in the console; close the gaps under Findings; then KTransformers.
+Phase: every engine installs from its release or our mirror; waiting on hardware checks and the user's pruning decision.
+Plan: run Strata 0.1.97 on an NVIDIA card; prune the mirror once the user agrees; KTransformers only if wanted.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: move ik_llama.cpp to engine-builds; the catalog still installs ikawrakow's images.
+Next action: the user decides on pruning and on a Strata trial on kdesk.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -44,10 +44,11 @@ Next action: move ik_llama.cpp to engine-builds; the catalog still installs ikaw
 ## Findings
 | Finding | Evidence | Status |
 | --- | --- | --- |
-| Console gaps: install cancel (G6), rerank and classify panels (G8), FastFlowLM in the common flows (G9), per-build target notes (G7) | archive/console-engine-ux-audit-2026-12.md | open |
-| Extra arguments are editable only for llama.cpp models; a build kept only for rollback cannot be removed | v0.11.42 notes | open |
-| Engine moves: the console does not show `restart_failed`; `POST /juiced/engines/switch` is synchronous, about 62 s per busy model; setting a model to Hot does not load it | v0.11.44 notes | open |
+| Console gaps G6 to G9 | f0fb4d9e, v0.14.0, fcbed232 | closed |
+| Extra arguments are editable only for llama.cpp models | v0.11.42 notes | open; rollback builds are now removable (f0fb4d9e) |
+| `POST /juiced/engines/switch` is synchronous, about 62 s per busy model | v0.11.44 notes | open; setting a model to Hot now loads it (f0fb4d9e) |
 | ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
+| TheNoise never installed: its 29,049 files need an 8 MB import request, over the 2 MiB request, 4 MiB index and 16 MiB read limits | mage and a local import of the real archive, 2026-12-30 | limits raised; see Changes |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
 
 ## Changes
@@ -58,6 +59,6 @@ Next action: move ik_llama.cpp to engine-builds; the catalog still installs ikaw
 
 ## Risks and unknowns
 - engine-builds keeps every release, about 7 GB a day for llama.cpp alone. Pruning must keep each tag a Juiced release pins; needs the user's decision.
-- Strata and the AMD vLLM bundle have no upstream check, so they update only with a Juiced release.
+- Strata 0.1.97 was checked against its launch contract only, not run on a GPU. The AMD vLLM bundle has no upstream check.
 - mistral.rs refuses split GGUFs, and its KV size setting fails at load on the CPU build.
-- Not served live on mage when last recorded: FastFlowLM, ONNX Runtime, AceStep, Trellis, TheNoise.
+- Served live on mage on 2026-12-30: ONNX Runtime, TRELLIS, ACE-Step and FastFlowLM.

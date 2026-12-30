@@ -1,6 +1,6 @@
 # Cohere Transcribe 2 Nano as the speech-to-text model
 
-Status: active
+Status: complete
 Owner: nulifyer
 Repository: juiced/rewrite
 Base: main at ae5cc5ee (v0.11.54)
@@ -25,7 +25,7 @@ Out: training or converting weights; streaming speech; the 2B sibling unless Nan
 Phase: shipped in v0.11.55 and running on mage; Home Assistant's speech entity `stt.redux` reaches it through the Wyoming route; whisper-large-v3-turbo stays loaded.
 Dependencies: none
 Integration: released in v0.11.55 (79c84f8a); mage runs it hot.
-Next action: the user tries it by voice; close this ledger if they keep it.
+Next action: none
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -47,13 +47,13 @@ Next action: the user tries it by voice; close this ledger if they keep it.
 | mage, 60 read sentences: Nano 0.84% WER at 137 ms, turbo 3.28% at 771 ms; Nano better on 17 clips, worse on none | same run | confirmed |
 | Wyoming on mage, one command end to end: Nano 0.28 to 0.33 s, turbo 0.84 s | Wyoming client, 2026-12-28 | confirmed |
 | Clips over 35 s return 413 `transcription_too_long` | tried on mage with a 40 s clip | confirmed |
-| With `stt_model` unset, Wyoming uses the first enabled speech model by name, so enabling another model can switch Home Assistant silently | service/src/wyoming.rs `resolve_stt`; seen on mage | open |
+| With `stt_model` unset, Wyoming picked the first enabled speech model by name | `service/src/supervisor/wyoming.rs` | fixed: it keeps its choice in `wyoming-defaults.json` |
 
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
 | service/src engines, config, speech, supervisor; docs | llama.cpp runs `cohere_asr_v2` as speech to text (79c84f8a, v0.11.55) | service, integration and browser suites; live on mage |
-| service/src/supervisor.rs | transcription models no longer get the vision label (ff06b4ce) | suites pass; no test of its own; not released |
+| service/src/supervisor.rs | transcription models no longer get the vision label (ff06b4ce) | released in v0.12.0; no test of its own |
 
 ## Risks and unknowns
 - Only English was tested.

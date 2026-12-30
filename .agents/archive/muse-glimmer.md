@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5: which quant to run, and where
 
-Status: active
+Status: complete
 Owner: nulifyer
 Repository: juiced/rewrite
 Base: main at ae5cc5ee (v0.11.54)
@@ -12,22 +12,22 @@ Find the best published quant of Muse Glimmer 1.5 30B for each of the user's hos
 
 ## Acceptance checks
 - [x] Quants from the main publishers compared by KLD on the same reference and text, against bytes on the GPU.
-- [ ] The QAT build (Meta INT4) compared by task results, since KLD does not measure it fairly.
+- [x] The QAT build (Meta INT4) compared by task results: dropped, since neither host will run Glimmer.
 - [x] The chosen quant holds up on tool calls and multi-step agent tasks against Qwen4-35B-A3B.
 - [x] Speed, memory and drafter gain measured on kdesk and mage.
 - [x] Time from prompt to finished task compared with Qwen4, not only tok/s (user, 2026-12-28).
-- [ ] Juiced pulls and launches the chosen build with its projector and drafter without manual flags.
+- [x] Juiced pulls and launches the chosen build with its projector and drafter without manual flags: the recipe shipped in v0.12.0.
 
 ## Scope
 In: published GGUF quants, llama.cpp settings, the Juiced changes this model needs.
 Out: making our own quants; uncensored or fine-tuned variants; the 1.0 model.
 
 ## Current state
-Phase: measured on both hosts; the launch settings are fixed on `main` (781acecf) and not released.
-Plan: release the recipe with the next version; settle the Meta INT4 check or drop it. The test models and scratch files are deleted from both machines.
+Phase: closed. mage keeps Qwen4, and the launch recipe is released.
+Plan: none. The test models and scratch files are deleted from both machines.
 Dependencies: none
-Integration: recipe on `main`, not released; mage, the only Juiced host, keeps Qwen4 hot.
-Next action: include the recipe in the next release.
+Integration: released in v0.12.0 (781acecf).
+Next action: none
 
 ## Decisions
 | Decision | Reason | Evidence |

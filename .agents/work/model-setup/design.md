@@ -112,7 +112,7 @@ Discover's fit should use the same reservation the Settings tab uses, at the def
 | --- | --- | --- | --- | --- |
 | Context per request | 32K, or the trained size if smaller | `DEFAULT_CONTEXT_CAP` at `svc/engines/memory.rs:19`. **Auto** fills the largest that fits | How much conversation and files one request can hold. Bigger reserves more memory even when unused | Agents need 64K to 128K. Only the user knows their workload |
 | Slots | 1 | `svc/engines/models.rs:1053` | How many requests run at once. Each slot holds its own context | Two agents at once need two slots. Juiced cannot know |
-| Thinking | Model's own default | **Proposal.** Choices come from `thinking.effort_levels`. Today only a reasoning budget exists, `ui/modelSettings.ts:14` | How long the model reasons before it answers when the client does not say. Lower is faster and can be less accurate | Largest single lever on time to done. Glimmer at its default `xhigh` used about 15000 tokens where `low` used 4700 for the same tasks. `.agents/work/muse-glimmer.md` |
+| Thinking | Model's own default | **Proposal.** Choices come from `thinking.effort_levels`. Today only a reasoning budget exists, `ui/modelSettings.ts:14` | How long the model reasons before it answers when the client does not say. Lower is faster and can be less accurate | Largest single lever on time to done. Glimmer at its default `xhigh` used about 15000 tokens where `low` used 4700 for the same tasks. `.agents/archive/muse-glimmer.md` |
 | Temperature | Model file, then family default, then engine | `svc/engines/memory.rs:1076-1079`, `res/architecture_defaults.json` | Lower repeats itself more exactly. Higher varies more | The one sampler people do change. The others move to Advanced |
 | Image input | On when a projector is attached | `svc/engine_settings.rs:264-272` | Off frees the projector's memory | Shown only for vision models |
 
@@ -202,7 +202,7 @@ So rerank works only for someone who writes the config by hand. Gap G2.
 
 **Engines today.** whisper.cpp, Parakeet, Moonshine, FUTO transcribe which is English only, and llama.cpp for Cohere Transcribe 2. See `svc/engines/catalog/media.rs:91-188`, `docs/guide/runtimes.md:334-341`.
 
-**Extra files.** Moonshine needs its encoder, decoder, adapter and config files, which Juiced knows as a set, `svc/library/known_layouts.json:22-60`. Cohere Transcribe 2 on llama.cpp is a model plus an audio projector. See `.agents/work/cohere-transcribe-nano.md`.
+**Extra files.** Moonshine needs its encoder, decoder, adapter and config files, which Juiced knows as a set, `svc/library/known_layouts.json:22-60`. Cohere Transcribe 2 on llama.cpp is a model plus an audio projector. See `.agents/archive/cohere-transcribe-nano.md`.
 
 **Limits a user will hit.** 8 MiB per upload, `svc/speech.rs:17`. Cohere Transcribe 2 takes at most 35 seconds per request and returns 413 `transcription_too_long` past that, with `json` or `text` only and no `prompt`. See `docs/api/openai.md:136-139`.
 
@@ -268,7 +268,7 @@ Threads and Beam size move to Advanced. Nobody should have to choose a beam size
 
 - Off by default. Listens on `0.0.0.0:10300`. Settings are `enabled`, `listen`, `stt_model`, `tts_model`, `tts_voice`. See `svc/wyoming.rs:23`, `svc/wyoming.rs:34-45`.
 - No authentication. HTTP keys do not protect it. See `docs/integrations/home-assistant.md`, `docs/guide/access.md:128-130`.
-- With `stt_model` unset, every enabled speech model is advertised and a request that names none gets the first. See `svc/wyoming.rs:316-319`, `svc/wyoming.rs:800-812`. Enabling another model can switch Home Assistant without anyone noticing. Recorded as open in `.agents/work/cohere-transcribe-nano.md`.
+- With `stt_model` unset, every enabled speech model is advertised and a request that names none gets the first. See `svc/wyoming.rs:316-319`, `svc/wyoming.rs:800-812`. Enabling another model can switch Home Assistant without anyone noticing. Recorded as open in `.agents/archive/cohere-transcribe-nano.md`.
 - Only English is advertised, whatever the model supports, `svc/wyoming.rs:269`.
 - Text to speech is Kokoro only, since voices come from `svc/voice.rs:154-166`.
 
@@ -282,7 +282,7 @@ Threads and Beam size move to Advanced. Nobody should have to choose a beam size
 
 **Advanced tier.** Listen address, realtime voice detection defaults, session limits.
 
-**Verify, proposed.** A "Test voice turn" button that sends a recorded phrase through the Wyoming listener and plays the reply, with each stage's time. Measured reference: one command end to end through Wyoming on mage took 0.28 to 0.33 s with Cohere Nano and 0.84 s with whisper-large-v3-turbo. `.agents/work/cohere-transcribe-nano.md`.
+**Verify, proposed.** A "Test voice turn" button that sends a recorded phrase through the Wyoming listener and plays the reply, with each stage's time. Measured reference: one command end to end through Wyoming on mage took 0.28 to 0.33 s with Cohere Nano and 0.84 s with whisper-large-v3-turbo. `.agents/archive/cohere-transcribe-nano.md`.
 
 **Connect.** Home Assistant's Wyoming integration with host and port 10300. Realtime clients use `/v1/realtime`.
 
@@ -446,7 +446,7 @@ Quant is deliberately not a match key for `model` content. A model's sampler doe
 | Block | Holds | Applies | Why separate |
 | --- | --- | --- | --- |
 | `model` | Sampler sets by thinking mode, template arguments, image steps, CFG, sampler, size, flow shift, default voice, whether an image model edits | Everywhere the model runs | These are facts about the model |
-| `speed` | Prompt batch, draft type and depth, KV cache type | Only where `when` matches | Measured facts about one machine class. Qwen4 at prompt batch 2048 on the RTX 5080 passed 5 of 10 tasks against 15 of 15 at 512, though the ledger calls those counts noisy. `.agents/work/muse-glimmer.md` |
+| `speed` | Prompt batch, draft type and depth, KV cache type | Only where `when` matches | Measured facts about one machine class. Qwen4 at prompt batch 2048 on the RTX 5080 passed 5 of 10 tasks against 15 of 15 at 512, though the ledger calls those counts noisy. `.agents/archive/muse-glimmer.md` |
 | `load` | Mapping and tensor placement that do not change answers | Everywhere | Load time only |
 
 A recipe may not set paths, ports, devices, context, slots, or anything in the user's common tier except as the default the user then owns. A recipe never picks the engine or the quant. Those stay with Juiced's hardware logic.
@@ -486,12 +486,12 @@ Each row is a recipe that exists or can be written from material already in the 
 | Qwen4-35B-A3B, llama.cpp | `--spec-type draft-mtp --spec-draft-n-max 2 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. Depth 2 wrote fresh code at 27.4 tok/s against 23.5 at the default depth and 22.4 without drafting. q8_0 KV, prompt batch 1024 and Vulkan were slower | `svc/model_recipes.json:16-18`, measured on Radeon 890M, ROCm, b13032, UD-IQ4_XS | Exists. Applies on every backend today |
 | Qwen4-35B-A3B, sampling | Thinking: 1.0, 0.95, 20. No thinking: 0.7, 0.80, 20, presence_penalty 1.5 | github.com/ChrisTitusTech/qwen4-intelb70-setup, not opened by me | **Proposal, community evidence.** Its template has `low`, `high`, `xhigh` and no `medium`, `.agents/work/inkling-2-mini.md` |
 | Muse Glimmer, llama.cpp | `--spec-draft-n-max 7 --ubatch-size 512`. Depth 7 wrote code at 13.8 tok/s against 12.6 at depth 5. Prompt batch 512 read at 164 tok/s against 132 at 2048 | `svc/model_recipes.json:21-23`, Radeon 890M, ROCm, b13741, UD-Q4_K_XL with DFlash | Exists, matched by architecture |
-| Muse Glimmer, thinking default | Default is `xhigh`. On mage `low` finished five tasks in 561 and 883 s with 13 of 13 right, `medium` in 1000 s, `xhigh` in 2542 s | `.agents/work/muse-glimmer.md` | **Proposal** to carry a default level. See D1 |
+| Muse Glimmer, thinking default | Default is `xhigh`. On mage `low` finished five tasks in 561 and 883 s with 13 of 13 right, `medium` in 1000 s, `xhigh` in 2542 s | `.agents/archive/muse-glimmer.md` | **Proposal** to carry a default level. See D1 |
 | Inkling-2-Mini, llama.cpp | `--spec-type ngram-mod --cache-type-k q8_0 --cache-type-v q8_0 --ubatch-size 1024` | `svc/model_recipes.json:11-13`, Radeon 890M, ROCm, b12870 | Exists and is stale. b13741 found Vulkan, prompt batch 2048, DSpark depth 2 best: read 309, 289, 260 and write 17.8, 17.2, 15.9 tok/s at 4K, 16K, 32K. `.agents/work/inkling-2-mini.md` |
 | Qwen3-Coder-Next, llama.cpp | `--spec-type ngram-simple`. File rewrites 22.8 to 48.9 tok/s, chat unchanged | `svc/model_recipes.json:6-8`, Radeon 890M | Exists |
 | qwen35, qwen35moe family | `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.00 --repeat-penalty 1.0`, template `preserve_thinking: true` | `res/architecture_defaults.json:16-21` | Exists as a family default. Would become `model` blocks |
 | gemma4 family | `--temp 1.0 --top-p 0.95 --top-k 64` | `res/architecture_defaults.json:4-6` | Exists |
-| Cohere Transcribe 2 Nano, llama.cpp | Model plus audio projector, build b13729 or newer, 35 s per request, `json` or `text`. On mage 12.1% WER at 75 ms against whisper-large-v3-turbo's 14.0% at 668 ms on 60 commands | `.agents/work/cohere-transcribe-nano.md`, `docs/guide/runtimes.md:336` | Runs today. A recipe would hold the limits for the ready line. English only was tested |
+| Cohere Transcribe 2 Nano, llama.cpp | Model plus audio projector, build b13729 or newer, 35 s per request, `json` or `text`. On mage 12.1% WER at 75 ms against whisper-large-v3-turbo's 14.0% at 668 ms on 60 commands | `.agents/archive/cohere-transcribe-nano.md`, `docs/guide/runtimes.md:336` | Runs today. A recipe would hold the limits for the ready line. English only was tested |
 | Kokoro v1 | `kokoro-v1.0.onnx` with `voices-v1.0.bin`, default voice `af_heart` | `svc/library/known_layouts.json:5-16`, `svc/voice.rs:169` | Exists in two places. Would become one recipe |
 | SD-Turbo, SDXL-Turbo | 4 steps, CFG 1.0, 512 by 512 | `res/server_models.json:2158` | Registry only. **Proposal** as an image recipe |
 | SD 1.5, SDXL Base | 20 steps, CFG 7.5, 512 and 1024 square | `res/server_models.json:2205`, `res/server_models.json:2221` | Registry only |
