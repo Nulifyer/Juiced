@@ -766,6 +766,7 @@ fn uv(
     // `-L$CUDA_HOME/lib64 -lcudart`, names the wheels' toolkit layout lacks.
     let mut path = format!("{ROOT_PLACEHOLDER}/python/bin");
     let toolkit = format!("python/lib/python{minor}/site-packages/nvidia/cu13");
+    let mut library_directories = Vec::new();
     if root.join(&toolkit).join("bin/nvcc").is_file() {
         #[cfg(unix)]
         {
@@ -782,6 +783,8 @@ fn uv(
         // FlashInfer hands `CC` to nvcc as its host compiler, which must be the system
         // C++ compiler: nvcc rejects zig's clang.
         variables.remove("CC");
+        // Kernels this toolkit links load its CUDA 13 runtime, which a PyTorch for CUDA 12 lacks.
+        library_directories.push(PathBuf::from(&toolkit).join("lib"));
     }
     variables.insert("PATH".into(), path);
     if let Some((tree, source)) = tree {
@@ -814,7 +817,7 @@ fn uv(
     } else {
         variables.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), "0".into());
     }
-    Ok((interpreter, Vec::new(), variables))
+    Ok((interpreter, library_directories, variables))
 }
 
 fn find(root: &Path, name: &str) -> Option<PathBuf> {

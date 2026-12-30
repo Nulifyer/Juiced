@@ -259,6 +259,7 @@ You need:
 
 - An NVIDIA RTX 30, 40 or 50 series GPU, or another with sm_86, sm_89 or sm_120.
 - A CPU with AVX2. AVX-512 is faster, and GLM-5.3-Flash needs it.
+- GCC 15 or older when you run Juiced without its container, which has its own.
 - About as much free RAM as the model is large:
 
 | Checkpoint | Size |
@@ -279,9 +280,13 @@ model's own code. Run their GGUFs on llama.cpp.
 3. Select **Download** or **Install**. Juiced offers to install KTransformers when
    it is missing. It takes about 12 GB.
 
-Juiced picks how many experts go on the GPU from its memory, and uses about nine
-tenths of the physical cores. Change both with **Experts on the GPU** and **CPU
-threads** in the model's settings.
+The first load compiles kernels, and so does the first reply. On an RTX 5080 with an
+8-core CPU, the first load of `Qwen/Qwen3-30B-A3B-GPTQ-Int4` took 13 minutes and the
+first reply two more. Later starts reuse the compiled kernels.
+
+At each start, Juiced picks how many experts go on the GPU from the memory that is
+free then. It uses about nine tenths of the physical cores. Change both with
+**Experts on the GPU** and **CPU threads** in the model's settings.
 
 ## Run a GGUF on ik_llama.cpp
 

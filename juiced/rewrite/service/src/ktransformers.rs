@@ -17,7 +17,7 @@ pub const METHODS: &[&str] = &["BF16", "FP8", "FP8_PERCHANNEL", "GPTQ_INT4", "RA
 /// Checkpoint classes the fork can split without running code from the checkpoint. Kimi K2
 /// and Qwen4 need `--trust-remote-code`, and DeepSeek V4 needs packages newer than the fork's.
 pub const ARCHITECTURES: &[&str] = &[
-    "Qwen3MoeForCausalLM",
+    QWEN3_MOE,
     "Qwen3NextForCausalLM",
     "Qwen3_5MoeForConditionalGeneration",
     "Glm4MoeForCausalLM",
@@ -25,6 +25,7 @@ pub const ARCHITECTURES: &[&str] = &[
     "MiniMaxM2ForCausalLM",
     "DeepseekV3ForCausalLM",
 ];
+const QWEN3_MOE: &str = "Qwen3MoeForCausalLM";
 const GLM5_NEXT: &str = "Glm5NextForConditionalGeneration";
 
 /// SGLang flags this older fork's parser lacks.
@@ -166,6 +167,12 @@ pub fn bind_weights(arguments: &mut Vec<String>) {
     }
 }
 
+/// GPU memory a model can have once Juiced unloads its own models. What a desktop or another
+/// program holds stays taken.
+pub fn usable_vram(total: u64, free: Option<u64>, juiced: u64) -> u64 {
+    free.map_or(total, |free| free.saturating_add(juiced).min(total))
+}
+
 /// How a checkpoint is split between one GPU and the CPU.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Split {
@@ -177,10 +184,13 @@ pub struct Split {
 
 /// The share of the GPU kept outside SGLang's static memory for activations.
 const WORKSPACE_BYTES: u64 = 2 * GIB;
+/// What CUDA itself takes when the engine starts, before it measures what is free.
+const CUDA_BYTES: u64 = 3 * GIB / 4;
 const PREFILL_THRESHOLD: u64 = 2048;
 
 pub fn split(checkpoint: &crate::vllm::Checkpoint, kv_bytes: u64, gpu_bytes: u64) -> Option<Split> {
     let experts = checkpoint.experts.as_ref()?;
+    let gpu_bytes = gpu_bytes.saturating_sub(CUDA_BYTES);
     let layer = experts.bytes.saturating_mul(experts.per_layer);
     let on_cpu = layer.saturating_mul(experts.layers);
     let always_on_gpu = checkpoint
@@ -193,8 +203,23 @@ pub fn split(checkpoint: &crate::vllm::Checkpoint, kv_bytes: u64, gpu_bytes: u64
         .saturating_add(WORKSPACE_BYTES)
         <= gpu_bytes;
     let outside = WORKSPACE_BYTES + if layerwise { layer } else { 0 };
-    let fixed = gpu_bytes.saturating_sub(outside);
-    let per_layer = experts.bytes.saturating_mul(experts.layers).max(1);
+    let memory_fraction =
+        (gpu_bytes.saturating_sub(outside) as f64 / gpu_bytes.max(1) as f64).clamp(0.3, 0.9);
+    // The launch argument has two decimals, so the experts are counted from the rounded value.
+    let memory_fraction = (memory_fraction * 100.0).floor() / 100.0;
+    let fixed = (gpu_bytes as f64 * memory_fraction) as u64;
+    // Loading GPTQ weights reorders them, and this model class's loader never lets go of the
+    // originals, so each expert on the GPU takes its room twice.
+    let copies = if experts.method == "GPTQ_INT4" && checkpoint.architecture == QWEN3_MOE {
+        2
+    } else {
+        1
+    };
+    let per_layer = experts
+        .bytes
+        .saturating_mul(experts.layers)
+        .saturating_mul(copies)
+        .max(1);
     let gpu_experts = if checkpoint.architecture == GLM5_NEXT {
         0
     } else {
@@ -203,8 +228,50 @@ pub fn split(checkpoint: &crate::vllm::Checkpoint, kv_bytes: u64, gpu_bytes: u64
     Some(Split {
         gpu_experts,
         prefill_threshold: if layerwise { PREFILL_THRESHOLD } else { 0 },
-        memory_fraction: (fixed as f64 / gpu_bytes.max(1) as f64).clamp(0.3, 0.9),
+        memory_fraction,
     })
+}
+
+/// Splits the model again for the GPU memory free at this launch. A value the operator changed
+/// since the registration stays.
+pub fn refit(spec: &mut crate::config::ModelSpec, free: u64) {
+    let profile = &mut spec.execution_profile;
+    let Some(origin) = spec.launch_origin.as_mut() else {
+        return;
+    };
+    let Some(checkpoint) = crate::vllm::checkpoint(&spec.model_file) else {
+        return;
+    };
+    let kv_bytes =
+        crate::sglang::registered_pool_bytes(&spec.model_file, &profile.args).unwrap_or(GIB);
+    let Some(split) = split(&checkpoint, kv_bytes, free) else {
+        return;
+    };
+    for (flag, value) in [
+        ("--kt-num-gpu-experts", split.gpu_experts.to_string()),
+        (
+            "--kt-gpu-prefill-token-threshold",
+            split.prefill_threshold.to_string(),
+        ),
+        (
+            "--mem-fraction-static",
+            format!("{:.2}", split.memory_fraction),
+        ),
+    ] {
+        let position = |arguments: &[String]| {
+            arguments
+                .iter()
+                .position(|argument| argument == flag)
+                .map(|position| position + 1)
+                .filter(|position| *position < arguments.len())
+        };
+        if let (Some(saved), Some(first)) = (position(&profile.args), position(&origin.arguments))
+            && profile.args[saved] == origin.arguments[first]
+        {
+            profile.args[saved] = value.clone();
+            origin.arguments[first] = value;
+        }
+    }
 }
 
 /// NUMA nodes with their own CPUs; KTransformers runs one thread pool on each.
@@ -372,6 +439,67 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_on_the_gpu_leaves_fewer_experts_there() {
+        let (total, free) = (16 * GIB, 13 * GIB);
+        assert_eq!(usable_vram(total, None, 0), total);
+        assert_eq!(usable_vram(total, Some(3 * GIB), 10 * GIB), free);
+        assert_eq!(usable_vram(total, Some(free), 5 * GIB), total);
+        let experts = |gpu| split(&gptq(), GIB, gpu).unwrap().gpu_experts;
+        assert!(experts(usable_vram(total, Some(free), 0)) < experts(total));
+    }
+
+    #[test]
+    fn a_launch_splits_again_but_keeps_what_the_operator_set() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("config.json");
+        std::fs::write(
+            &config,
+            r#"{"architectures":["Qwen3MoeForCausalLM"],"num_hidden_layers":48,
+               "num_attention_heads":32,"num_key_value_heads":4,"head_dim":128,
+               "hidden_size":2048,"num_experts":128,"moe_intermediate_size":768,
+               "torch_dtype":"bfloat16","quantization_config":{"quant_method":"gptq","bits":4}}"#,
+        )
+        .unwrap();
+        std::fs::File::create(directory.path().join("model.safetensors"))
+            .unwrap()
+            .set_len(17 * GIB)
+            .unwrap();
+        let crate::config::Registration(mut spec) = serde_json::from_value(json!({
+            "id": "moe", "model_file": config, "resident_bytes": 1, "max_inflight": 1,
+            "operations": ["chat/completions"],
+            "execution_profile": {"schema_version": 1, "adapter": "ktransformers",
+                "implementation_id": "ktransformers", "command": "/opt/python/bin/python3",
+                "args": ["-I", "-B", "-m", "sglang.launch_server", "--model-path", "{model}",
+                    "--port", "{port}", "--served-model-name", "moe", "--max-total-tokens", "8192",
+                    "--kt-num-gpu-experts", "100", "--mem-fraction-static", "0.86"]}
+        }))
+        .unwrap();
+        let saved = |spec: &crate::config::ModelSpec, back: usize| {
+            let args = &spec.execution_profile.args;
+            args[args.len() - back].clone()
+        };
+        let experts = |spec: &crate::config::ModelSpec| saved(spec, 3).parse::<u64>().unwrap();
+        spec.launch_origin = Some(crate::config::LaunchOrigin {
+            arguments: spec.execution_profile.args.clone(),
+        });
+        refit(&mut spec, 14 * GIB);
+        let less = experts(&spec);
+        assert!((1..100).contains(&less), "{less}");
+        assert_eq!(
+            spec.launch_origin.as_ref().unwrap().arguments,
+            spec.execution_profile.args
+        );
+        refit(&mut spec, 12 * GIB);
+        assert!(experts(&spec) < less);
+        let position = spec.execution_profile.args.len() - 3;
+        spec.execution_profile.args[position] = "7".into();
+        let fraction = saved(&spec, 1);
+        refit(&mut spec, 16 * GIB);
+        assert_eq!(experts(&spec), 7);
+        assert_ne!(saved(&spec, 1), fraction);
+    }
+
+    #[test]
     fn a_larger_gpu_holds_more_experts() {
         let checkpoint = gptq();
         let kv = GIB;
@@ -379,11 +507,15 @@ mod tests {
         let large = split(&checkpoint, kv, 16 * GIB).unwrap();
         assert!(small.gpu_experts < large.gpu_experts, "{small:?} {large:?}");
         assert!(large.gpu_experts < 128);
+        let mut once = checkpoint.clone();
+        once.architecture = "Glm4MoeForCausalLM".into();
+        let single = split(&once, kv, 16 * GIB).unwrap();
+        assert!(single.gpu_experts >= 2 * large.gpu_experts, "{single:?}");
         assert_eq!(split(&checkpoint, kv, 48 * GIB).unwrap().gpu_experts, 128);
         assert_eq!(large.prefill_threshold, PREFILL_THRESHOLD);
         let experts = checkpoint.experts.as_ref().unwrap();
         let used = checkpoint.weights_bytes
-            - experts.bytes * experts.layers * (experts.per_layer - large.gpu_experts)
+            - experts.bytes * experts.layers * (experts.per_layer - 2 * large.gpu_experts)
             + kv;
         assert!((used as f64) < large.memory_fraction * (16 * GIB) as f64);
         // A GPU that cannot even hold the rest of the model keeps every expert on the CPU.

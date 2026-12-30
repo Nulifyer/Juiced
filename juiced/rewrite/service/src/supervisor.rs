@@ -4438,7 +4438,12 @@ impl Manager {
                 )
             })?
             .port();
-        let spec = worker.spec.clone();
+        let mut spec = worker.spec.clone();
+        if spec.execution_profile.adapter == crate::config::Provider::KTransformers
+            && let Some(free) = crate::memory_use::nvidia_free().await
+        {
+            crate::ktransformers::refit(&mut spec, free);
+        }
         let placement = fit::moe_placement(&spec, Some(worker)).await;
         let artifact = worker._artifact.clone();
         let config_root = self.config_root.clone();
@@ -4646,6 +4651,7 @@ impl Manager {
         let probe_timeout = worker.spec.execution_profile.adapter.readiness_timeout();
         let ready =
             tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), async {
+                let mut pause = Duration::from_millis(25);
                 loop {
                     if self.shutting_down.load(Ordering::Acquire) {
                         return false;
@@ -4663,7 +4669,8 @@ impl Manager {
                     {
                         return true;
                     }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 11 / 10).min(Duration::from_millis(500));
                 }
             })
             .await

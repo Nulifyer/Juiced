@@ -237,6 +237,38 @@ async fn nvidia_processes(program: &Path) -> HashMap<u32, u64> {
     }
 }
 
+/// The memory free now on the largest NVIDIA GPU.
+pub async fn nvidia_free() -> Option<u64> {
+    let output = tokio::process::Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=memory.total,memory.free",
+            "--format=csv,noheader,nounits",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(NVIDIA_TIMEOUT, output)
+        .await
+        .ok()?
+        .ok()?;
+    largest_free(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn largest_free(listing: &str) -> Option<u64> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (total, free) = line.split_once(',')?;
+            Some((
+                total.trim().parse::<u64>().ok()?,
+                free.trim().parse::<u64>().ok()?,
+            ))
+        })
+        .max_by_key(|(total, _)| *total)
+        .map(|(_, free)| free.saturating_mul(1024 * 1024))
+}
+
 fn finish(group: Group, nvidia: &HashMap<u32, u64>) -> MemoryUse {
     let mut memory = group.memory;
     if !group.nvidia.is_empty() {
@@ -390,6 +422,15 @@ mod tests {
             std::os::unix::fs::symlink(target, directory.join("fd").join(fd.to_string())).unwrap();
             std::fs::write(directory.join("fdinfo").join(fd.to_string()), info).unwrap();
         }
+    }
+
+    #[test]
+    fn the_largest_gpu_answers_for_free_memory() {
+        assert_eq!(
+            largest_free("8192, 8000\n16303, 13959\n"),
+            Some(13959 * MIB)
+        );
+        assert_eq!(largest_free("[N/A], [N/A]\n"), None);
     }
 
     #[test]

@@ -94,7 +94,7 @@ static KTRANSFORMERS_CUDA: Environment = Environment {
         python: "3.12.16",
         torch_backend: "cu128",
         lock: include_str!("locks/ktransformers-0.7.3-cu128.txt"),
-        lock_sha256: "e0f4b039180ff70282762563b774372e215a903c2acc0b9078d7d26902714651",
+        lock_sha256: "be615eb44dfa8fc1c7f0569b742ecc48ac3948b8f23382f36194a0a38ea63012",
         source: None,
         indexes: &["https://pypi.org/simple"],
     },

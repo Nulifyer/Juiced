@@ -1393,6 +1393,12 @@ impl Manager {
             && let models::ModelFormat::Transformers { checkpoint } = &format
         {
             let hint = format!("{id} {}", model_file.display());
+            let juiced_gpu_bytes = self
+                .measured_catalog()
+                .await
+                .iter()
+                .filter_map(|model| model.measured_memory?.gpu_bytes)
+                .sum();
             crate::ktransformers::registration(
                 &mut registration,
                 checkpoint,
@@ -1406,7 +1412,13 @@ impl Manager {
                         .gpus
                         .iter()
                         .filter(|gpu| gpu.vendor == crate::hardware::GpuVendor::Nvidia)
-                        .filter_map(|gpu| gpu.vram_total_bytes)
+                        .filter_map(|gpu| {
+                            Some(crate::ktransformers::usable_vram(
+                                gpu.vram_total_bytes?,
+                                gpu.vram_free_bytes,
+                                juiced_gpu_bytes,
+                            ))
+                        })
                         .max(),
                     cores: cpu_threads,
                     numa_nodes: crate::ktransformers::numa_nodes(),
