@@ -53,7 +53,13 @@ export function SpeechVoices({ model, client, disabled, mutate }: { model: Model
   const usual = described ? null : list.includes("af_heart") ? "af_heart" : list[0];
   const blocked = disabled || busy;
   const problem = voices.error || row?.error || "";
-  const focusNew = () => requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(".saved-voices-head > .button")?.focus());
+  const [refocus, setRefocus] = useState(false);
+  const focusNew = () => setRefocus(true);
+  // The button stays disabled until the save and its reload settle, and a disabled button can't take focus.
+  useEffect(() => {
+    const button = section.current?.querySelector<HTMLButtonElement>(".saved-voices-head > .button");
+    if (refocus && button && !button.disabled) { button.focus(); setRefocus(false); }
+  });
   const save = async (change: { voice?: string | null; voices?: Record<string, string | null> }, success: string) => {
     setBusy(true);
     try { return await mutate(`models/${encodeURIComponent(model.id)}/request-defaults`, change, success); } finally { setBusy(false); }
