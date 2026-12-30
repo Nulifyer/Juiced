@@ -38,7 +38,7 @@ export function Picker({ value, onChange, view: build, placeholder, noun: [one, 
   value: string; onChange: (value: string) => void; view: (query: PickQuery) => PickView; placeholder: string;
   /** Singular and plural, as in "No voice matches" and "No voices to choose from." */
   noun: [string, string]; searchHint?: string; chipsLabel?: string; leading?: [string, string][]; display?: (value: string) => string | undefined;
-  id?: string; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string;
+  id?: string; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string;
 }) {
   const popupId = useId(), listId = useId();
   const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);

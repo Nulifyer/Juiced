@@ -302,12 +302,11 @@ pub fn advertised_voices(resolved: &Resolved, pinned: Option<&str>) -> Vec<(Stri
     voices.sort();
     voices.dedup();
     if voices.is_empty() {
-        voices.extend(
-            resolved
-                .tts_voices
-                .first()
-                .map(|voice| (voice.clone(), FALLBACK_LANGUAGE)),
-        );
+        let voice = resolved.tts_voices.first().cloned();
+        voices.push((
+            voice.unwrap_or_else(|| "default".to_owned()),
+            FALLBACK_LANGUAGE,
+        ));
     }
     voices
 }
@@ -318,6 +317,8 @@ pub struct Resolved {
     /// The speech model a client gets when it names none.
     pub stt_default: Option<String>,
     pub tts_model: Option<String>,
+    /// The voice `tts_model` speaks with unless told otherwise; null when its engine chooses.
+    pub tts_default: Option<String>,
     pub tts_voices: Vec<String>,
     #[serde(skip)]
     pub saved_voices: BTreeMap<String, String>,
@@ -342,6 +343,7 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
     for model in &stt_models {
         stt_languages.insert(model.clone(), manager.transcription_languages(model).await);
     }
+    let mut tts_default = None;
     let mut tts_voices = Vec::new();
     let mut saved_voices = BTreeMap::new();
     if let Some(model) = &tts_model {
@@ -353,13 +355,14 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
             .unwrap_or_default();
         let listed: Vec<String> = serde_json::from_value(row["voices"].clone()).unwrap_or_default();
         saved_voices = serde_json::from_value(row["saved"].clone()).unwrap_or_default();
-        let default = settings
-            .tts_voice
-            .as_deref()
-            .or_else(|| row["default"].as_str())
-            .unwrap_or("default");
-        tts_voices.push(default.to_owned());
-        for voice in saved_voices.keys().cloned().chain(listed) {
+        tts_default = row["default"].as_str().map(str::to_owned);
+        for voice in [&settings.tts_voice, &tts_default]
+            .into_iter()
+            .flatten()
+            .chain(saved_voices.keys())
+            .chain(&listed)
+            .cloned()
+        {
             if !tts_voices.contains(&voice) {
                 tts_voices.push(voice);
             }
@@ -369,6 +372,7 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
         stt_models,
         stt_default,
         tts_model,
+        tts_default,
         tts_voices,
         saved_voices,
         stt_languages,
@@ -918,11 +922,11 @@ async fn synthesize(shared: &Shared, settings: &Settings, event: &Event) -> Vec<
         .get("voice")
         .and_then(|voice| voice.get("name"))
         .and_then(Value::as_str)
-        .filter(|voice| !voice.is_empty())
-        .or(settings.tts_voice.as_deref());
+        .filter(|voice| !voice.is_empty());
+    let wanted = [requested, settings.tts_voice.as_deref()];
     let result = match &model {
         None => Err(no_model("speech")),
-        Some(model) => crate::voice::synthesize(&shared.manager, model, text, requested).await,
+        Some(model) => crate::voice::synthesize(&shared.manager, model, text, &wanted).await,
     };
     let audio_ms = result.as_ref().map_or(0, |decoded| {
         decoded.samples.len() as u64 * 1000 / u64::from(decoded.rate.max(1))
@@ -1098,6 +1102,7 @@ mod tests {
             stt_models: Vec::new(),
             stt_default: None,
             tts_model: Some("kokoro".into()),
+            tts_default: None,
             tts_voices: [
                 "Kitchen",
                 "Oma",
@@ -1137,6 +1142,11 @@ mod tests {
         assert_eq!(
             advertised_voices(&only_default, None),
             listed(&[("af_heart", "en")])
+        );
+        assert_eq!(
+            advertised_voices(&Resolved::default(), None),
+            listed(&[("default", "en")]),
+            "an engine that picks its own voice still offers one"
         );
     }
 

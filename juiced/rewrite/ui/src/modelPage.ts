@@ -85,9 +85,7 @@ export function modelExample(model: Model, origin: string, keyed: boolean): Exam
     case "rerank": return json("/v1/rerank", { query: "How do cats sleep?", documents: ["Cats nap through the day.", "Stock prices fell today."] });
     case "classify": return json("/v1/classify", { input: "Your parcel is waiting, confirm your card" });
     case "transcription": return { endpoint: `${origin}/v1/audio/transcriptions`, note: null, text: `curl ${origin}/v1/audio/transcriptions${auth} \\\n  --form-string ${quoted(`model=${model.id}`)} \\\n  -F file=@speech.wav` };
-    case "speech": return model.engine === "kokoros"
-      ? json("/v1/audio/speech", { input: "Hello from Juiced.", voice: model.default_voice ?? "af_heart", response_format: "wav" }, "speech.wav", "Test services lists this model's voices.")
-      : json("/v1/audio/speech", { input: "Hello from Juiced.", ...(model.default_voice ? { voice: model.default_voice } : {}), response_format: "wav" }, "speech.wav");
+    case "speech": return json("/v1/audio/speech", { input: "Hello from Juiced.", ...(model.default_voice ? { voice: model.default_voice } : {}), response_format: "wav" }, "speech.wav", "Add a voice to choose who speaks. Settings and Test services list this model's voices.");
     case "images": return json("/v1/images/generations", { prompt: "A lighthouse at dusk", response_format: "b64_json" }, "image.json", "The reply holds the image as base64 text in data[0].b64_json. Test services shows the picture itself.");
     case "audio": return json("/v1/audio/generations", { prompt: "Rain on a tin roof", duration: 10 }, "clip.wav");
     case "3d": return { endpoint: `${origin}/v1/3d/generations`, note: null, text: `curl ${origin}/v1/3d/generations${auth} \\\n  -H 'Content-Type: application/json' \\\n  -d "{\\"model\\":\\"${model.id}\\",\\"image\\":\\"$(base64 < photo.png | tr -d '\\n')\\"}" \\\n  --output model.glb` };

@@ -36,7 +36,7 @@ export function voiceAliases(value: unknown): Record<string, string[]> {
   return result;
 }
 
-export function VoiceSelect({ voices, aliases = {}, value, onChange, placeholder, leading, id, disabled, ...naming }: { voices: string[]; aliases?: Record<string, string[]>; value: string; onChange: (voice: string) => void; placeholder: string; leading?: [string, string][]; id?: string; disabled?: boolean; "aria-label"?: string }) {
+export function VoiceSelect({ voices, aliases = {}, value, onChange, placeholder, leading, id, disabled, ...naming }: { voices: string[]; aliases?: Record<string, string[]>; value: string; onChange: (voice: string) => void; placeholder: string; leading?: [string, string][]; id?: string; disabled?: boolean; "aria-label"?: string; "aria-describedby"?: string }) {
   const view = useCallback(({ query }: PickQuery) => voiceView(voices, aliases, query), [voices, aliases]);
   return <Picker value={value} onChange={onChange} view={view} placeholder={placeholder} noun={["voice", "voices"]} searchHint="Search by name or language" leading={leading} id={id} disabled={disabled} {...naming} />;
 }

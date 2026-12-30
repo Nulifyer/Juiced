@@ -63,8 +63,8 @@ offers **Use 8-bit**.
 one. **Detect** lets the model decide, which can go wrong on short clips.
 
 **Voice** is who a text-to-speech model speaks as when a request doesn't name a
-voice, and what Home Assistant hears unless you chose a voice under
-**Connect → Wyoming**. Try voices in [Test services](testing.md#test-speech).
+voice. Home Assistant hears it too, unless it names another voice itself or you
+chose one under **Connect → Wyoming**. Try voices in [Test services](testing.md#test-speech).
 
 **Saved voices** gives a voice a name of your own that any client can send:
 
@@ -73,9 +73,12 @@ voice, and what Home Assistant hears unless you chose a voice under
    blend the two. On an OpenMOSS model, describe the voice in words. How closely
    the model follows a description depends on the model; MOSS-VoiceGen is made
    for it.
-3. Select **Save voice**. It now appears under **Voice**.
+3. Select **Listen** to hear it before you save. This loads the model.
+4. Select **Save voice**. It now appears under **Voice**.
 
-Removing a saved voice that is the model's voice puts the default back.
+**Edit** changes a saved voice and keeps its name. When you remove a voice,
+requests that send its name stop working, and Home Assistant hears the model's
+default instead. **Undo** puts it back for a few seconds.
 
 **Image input** lets a chat model with a vision projector read images. Turn it
 off to run it as text only and save the projector's memory. It saves as soon as

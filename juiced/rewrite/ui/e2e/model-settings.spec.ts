@@ -262,6 +262,7 @@ test("a described voice gets a name, becomes the default and goes when removed",
     await form.getByLabel("Description").fill("A calm older narrator");
     await form.getByRole("button", { name: "Save voice" }).click();
     await expect(voices.getByRole("listitem")).toContainText("A calm older narrator");
+    await expect(voices.getByRole("button", { name: "New voice" })).toBeFocused();
     await expect.poll(saved).toEqual({ voice: null, voices: { Narrator: "A calm older narrator" } });
     const voice = inspector.getByLabel("Voice", { exact: true });
     await voice.click();
@@ -271,6 +272,12 @@ test("a described voice gets a name, becomes the default and goes when removed",
     await voices.getByRole("button", { name: "Remove Narrator" }).click();
     await expect.poll(saved).toEqual({ voice: null, voices: {} });
     await expect(voice).toHaveText("Default");
+    await toasts(page).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(saved).toEqual({ voice: "Narrator", voices: { Narrator: "A calm older narrator" } });
+    await voices.getByRole("button", { name: "Edit Narrator" }).click();
+    await voices.getByLabel("Description").fill("A cheerful host");
+    await voices.getByRole("button", { name: "Save voice" }).click();
+    await expect.poll(saved).toEqual({ voice: "Narrator", voices: { Narrator: "A cheerful host" } });
   } finally {
     await service.remove(id);
   }
@@ -293,11 +300,19 @@ test("two voices mix into a named one", async ({ page }) => {
   const voices = inspector.getByRole("region", { name: "Saved voices" });
   await voices.getByRole("button", { name: "New voice" }).click();
   const form = voices.getByRole("form", { name: "New voice" });
+  await form.getByLabel("Name").fill("AF_heart");
+  await expect(form).toContainText("This model already has a voice with that name.");
   await form.getByLabel("Name").fill("Kitchen");
   const choose = async (label: string, option: RegExp) => { const picker = form.getByLabel(label, { exact: true }); await picker.click(); await pickerPopup(picker).getByRole("option", { name: option }).click(); };
-  await choose("Voice", /bf_emma/);
+  await choose("Base voice", /bf_emma/);
   await choose("Mix with", /am_adam/);
   await form.getByLabel("Share of bf_emma").fill("7");
+  await expect(form).toContainText("bf_emma 70% · am_adam 30%");
+  const heard: any[] = [];
+  await page.route("**/v1/audio/speech", async (route) => { heard.push(route.request().postDataJSON()); await route.fulfill({ body: "RIFF", contentType: "audio/wav" }); });
+  await form.getByRole("button", { name: "Listen" }).click();
+  await expect(form.getByLabel("Voice sample")).toBeVisible();
+  expect(heard.map((body) => body.voice)).toEqual(["bf_emma.7+am_adam.3"]);
   await form.getByRole("button", { name: "Save voice" }).click();
   await expect(form).toHaveCount(0);
   expect(sent).toEqual([{ voices: { Kitchen: "bf_emma.7+am_adam.3" } }]);

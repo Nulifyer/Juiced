@@ -191,13 +191,29 @@ pub fn voice_language(voice: &str) -> Option<&'static str> {
     }
 }
 
-/// `requested` falls back to the model's default when this model doesn't have it, so a client
-/// that kept another model's voice still gets an answer.
+/// The first voice in a selection that a Kokoro model doesn't have. An empty pack rules out none.
+pub fn missing_voice<'a>(pack: &[String], voice: &'a str) -> Option<&'a str> {
+    let blend = voice.contains('+');
+    voice
+        .split('+')
+        .map(|part| part.split('.').next().unwrap_or(part))
+        .find(|name| {
+            !pack.is_empty()
+                && !pack.iter().any(|listed| listed == name)
+                && (blend
+                    || !crate::media::OPENAI_VOICE_ALIASES
+                        .iter()
+                        .any(|(alias, _)| alias == name))
+        })
+}
+
+/// Speaks with the first of `wanted` this model has, else its default, so a client that kept
+/// another model's voice or a removed one still gets an answer.
 pub async fn synthesize(
     manager: &Arc<Manager>,
     model: &str,
     text: &str,
-    requested: Option<&str>,
+    wanted: &[Option<&str>],
 ) -> Result<audio::Decoded, ApiError> {
     if text.trim().is_empty() || text.len() > crate::media::MAX_SPEECH_INPUT_BYTES {
         return Err(ApiError::new(
@@ -208,9 +224,16 @@ pub async fn synthesize(
     }
     let described = manager.model_adapter(model) == Some(Provider::OpenMoss);
     let saved = manager.request_defaults(model);
-    let requested = requested.filter(|voice| {
+    let pack = if described {
+        Vec::new()
+    } else {
+        listed_voices(manager, model).await
+    };
+    let requested = wanted.iter().flatten().copied().find(|voice| {
         saved.saved_voice(voice).is_some()
-            || (!described && crate::media::valid_voice_selection(voice))
+            || (!described
+                && crate::media::valid_voice_selection(voice)
+                && missing_voice(&pack, voice).is_none())
     });
     let voice = manager.request_voice(model, requested).await;
     let body = if described {
@@ -272,6 +295,20 @@ mod tests {
         assert_eq!(super::language(None), "auto");
         assert_eq!(super::language(Some("english")), "auto");
         assert_eq!(super::language(Some("e1")), "auto");
+    }
+
+    #[test]
+    fn a_voice_is_missing_only_when_the_pack_says_so() {
+        let pack = ["af_heart", "am_adam"].map(str::to_owned);
+        for present in ["af_heart", "alloy", "af_heart.4+am_adam.6"] {
+            assert_eq!(super::missing_voice(&pack, present), None);
+        }
+        assert_eq!(super::missing_voice(&pack, "Kitchen"), Some("Kitchen"));
+        assert_eq!(
+            super::missing_voice(&pack, "af_heart.4+alloy.6"),
+            Some("alloy")
+        );
+        assert_eq!(super::missing_voice(&[], "Kitchen"), None);
     }
 
     #[test]

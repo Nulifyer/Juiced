@@ -1033,10 +1033,16 @@ html, body { height: 100%; overflow: hidden; }
 .score-list li > span { min-width: 0; overflow-wrap: anywhere; }
 .saved-voices { padding: 10px 0; border-top: 1px solid var(--divider); }
 .saved-voices-head { display: flex; align-items: center; gap: 2px; }
-.saved-voices-head > .button:last-child { margin-left: auto; }
+.saved-voices-head > .button { margin-left: auto; }
+.saved-voice-actions { display: flex; flex: none; gap: 6px; }
 .saved-voices ul { list-style: none; margin: 4px 0 0; padding: 0; }
 .saved-voices li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .saved-voices li > span { min-width: 0; overflow-wrap: anywhere; }
-.saved-voices form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; margin-top: 8px; }
+.saved-voices form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider); }
 .saved-voices form > div { min-width: 0; }
-.saved-voices .voice-share, .saved-voices form > .action-row { grid-column: 1 / -1; }
+.saved-voices h4 { margin: 0; }
+.saved-voices h4, .voice-share, .voice-listen, .saved-voices form > .action-row { grid-column: 1 / -1; }
+.voice-share { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .8rem; color: var(--muted); }
+.voice-share input { width: 160px; }
+.voice-listen .field-help { margin: 0; }
+.voice-listen audio { display: block; width: 100%; margin-top: 8px; }

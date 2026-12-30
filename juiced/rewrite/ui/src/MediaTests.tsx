@@ -47,7 +47,7 @@ export function SpeakTest({ model, client, online }: Props) {
     if (!model) return;
     const controller = new AbortController();
     client.request(`juiced/voices?model=${encodeURIComponent(model)}`, undefined, controller.signal)
-      .then((value) => setVoices({ model, ...parseVoiceRow(value), error: "" }))
+      .then((value) => setVoices({ model, ...parseVoiceRow(value), error: parseVoiceRow(value).error ?? "" }))
       .catch((caught) => { if (!controller.signal.aborted) setVoices({ model, list: [], saved: [], fallback: null, aliases: {}, error: failure(caught, "Voices unavailable.") }); });
     return () => controller.abort();
   }, [client, choice.selected?.id]);
@@ -62,13 +62,14 @@ export function SpeakTest({ model, client, online }: Props) {
   }
   return <section className="test-panel" aria-label="Speech test">
     <div className="toolbar media-options">
-      <VoiceSelect aria-label="Voice" voices={list} aliases={current?.aliases} value={chosenVoice} disabled={request.busy || list.length + saved.length === 0} leading={saved.map((name): [string, string] => [name, name])} onChange={setVoice} placeholder={choice.selected ? current?.error ? "Voices unavailable" : current ? "Default voice" : "Loading voices…" : "Choose a model first"} />
+      <VoiceSelect aria-label="Voice" voices={list} aliases={current?.aliases} value={chosenVoice} disabled={request.busy || list.length + saved.length === 0} leading={[...(current && !current.fallback && saved.length ? [["", "Default"] as [string, string]] : []), ...saved.map((name): [string, string] => [name, name])]} onChange={setVoice} placeholder={choice.selected ? current?.error ? "Voices unavailable" : current ? "Default voice" : "Loading voices…" : "Choose a model first"} />
       <label className="inline-field">Speed <input type="range" aria-label="Speed" min={0.5} max={2} step={0.05} value={speed} onChange={(event) => setSpeed(Number(event.target.value))} /><span className="numeric">{speed.toFixed(2)}×</span></label>
       <div className="segmented" role="radiogroup" aria-label="Audio format">{(["mp3", "wav"] as const).map((item) => <button key={item} role="radio" aria-checked={format === item} onClick={() => setFormat(item)}>{item.toUpperCase()}</button>)}</div>
     </div>
     <label htmlFor="speech-input">Text</label>
     <textarea id="speech-input" rows={4} value={text} maxLength={16384} placeholder="Type something to hear it spoken." onChange={(event) => setText(event.target.value)} />
     <div className="action-row">{request.busy ? <Button variant="danger" onClick={request.stop}>Stop</Button> : <Button variant="primary" disabled={!choice.selected || !text.trim() || !online} onClick={() => void speak()}>Speak</Button>}{audio && <span className="muted">Ready in {audio.seconds.toFixed(2)} s · {Math.round(audio.size / 1024)} KiB</span>}</div>
+    {current?.error && <p className="inline-error" role="alert">{current.error}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {audio && <div className="audio-result"><audio controls autoPlay src={audio.url} aria-label="Generated speech" /><a className="button" href={audio.url} download={`speech.${format}`}>Download</a></div>}
   </section>;

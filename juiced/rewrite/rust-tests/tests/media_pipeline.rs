@@ -853,7 +853,7 @@ mod engines {
             info.data["tts"][0]["voices"][0]["name"], "Kitchen narrator",
             "a saved voice is offered without restarting the listener"
         );
-        for voice in ["Kitchen narrator", "Another model's voice"] {
+        for voice in ["Kitchen narrator", "Another model's voice", "Narrator"] {
             let (start, pcm, _) = client
                 .synthesize(json!({"text": "Hello.", "voice": {"name": voice}}))
                 .await;

@@ -100,18 +100,7 @@ fn checked_voice(spec: &ModelSpec, pack: &[String], voice: &str) -> Result<Strin
             "Use a voice of this model, or a blend like af_sarah.4+af_nicole.6.",
         ));
     }
-    let known = |name: &str| {
-        pack.iter().any(|listed| listed == name)
-            || (!voice.contains('+')
-                && crate::media::OPENAI_VOICE_ALIASES
-                    .iter()
-                    .any(|(alias, _)| *alias == name))
-    };
-    match voice
-        .split('+')
-        .map(|part| part.split('.').next().unwrap_or(part))
-        .find(|name| !pack.is_empty() && !known(name))
-    {
+    match crate::voice::missing_voice(pack, &voice) {
         Some(missing) => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "voice_unknown",
@@ -140,7 +129,7 @@ fn apply_voices(
         let name = RequestDefaults::voice_name(name).ok_or_else(|| {
             invalid(
                 "invalid_voice_name",
-                "Name a voice with up to 64 letters, digits, spaces, dashes or underscores. The name default is taken.",
+                "Use up to 64 letters, digits, spaces, dashes or underscores. The name \"default\" is reserved.",
             )
         })?;
         let replaced = defaults
@@ -154,7 +143,7 @@ fn apply_voices(
             None if was_default => defaults.voice = None,
             None => {}
             Some(voice) => {
-                if pack.contains(&name) {
+                if pack.iter().any(|listed| listed.eq_ignore_ascii_case(&name)) {
                     return Err(invalid(
                         "voice_name_taken",
                         "This model already has a voice with that name.",

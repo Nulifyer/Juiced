@@ -91,7 +91,7 @@ and never restarts the model. Send only the keys to change; `null` clears one.
 | `thinking` | Chat models on llama.cpp and ik_llama.cpp | A thinking level such as `low`, or `none` for off |
 | `language` | Speech-to-text models on whisper.cpp and llama.cpp | A two- or three-letter code such as `en`, or `auto` |
 | `voice` | Text-to-speech models | A voice of the model, a saved voice, a blend such as `af_sarah.4+af_nicole.6`, or a description on OpenMOSS models |
-| `voices` | Text-to-speech models | Saved voices to add or change as `{"name": "voice"}`; a `null` value removes one and the others stay. Up to 32 |
+| `voices` | Text-to-speech models | Saved voices to add or change as `{"name": "voice"}`; a `null` value removes one and the others stay. Up to 32. A saved name such as `alloy` takes the place of OpenAI's voice of that name |
 
 ```bash
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defaults \
