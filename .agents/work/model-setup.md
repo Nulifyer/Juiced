@@ -22,11 +22,11 @@ In: the phases the user accepts from the [design](model-setup/design.md).
 Out: choosing or recommending models; converting or quantizing weights.
 
 ## Current state
-Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech, and the settings list in the service, on main, not released
-Plan: phases C to E of the design, in order
+Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.14.0; D: checks for embeddings, rerank, transcription and speech, and the settings list in the service, in v0.15.0
+Plan: phase E of the design
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: release phase D once the GitHub checks pass, then phase E (gaps G12, G14; G18 waits for an engine that takes a reference clip).
+Next action: check v0.15.0 on mage, then phase E (gaps G12, G14; G18 waits for an engine that takes a reference clip).
 
 ## Decisions
 | Decision | Reason | Evidence |
