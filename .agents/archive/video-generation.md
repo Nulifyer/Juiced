@@ -1,6 +1,6 @@
 # Video generation
 
-Status: active
+Status: complete
 Owner: Juiced maintainer
 Repository: juiced
 Base: main
@@ -15,18 +15,17 @@ Let clients and the console make short video clips with models Juiced's own engi
 - [x] A Wan 2.2 TI2V-5B model downloads from Discover in one step and is registered as a video model
 - [x] A real clip renders on mage and plays
 - [x] Test services has a video form, reviewed by Fable
-- [ ] Released and deployed
+- [x] Released and deployed (v0.19.0 on mage, 2026-12-30)
 
 ## Scope
 In: Wan models with one transformer (Wan 2.2 TI2V-5B on TheNoise and sd.cpp; Wan 2.1 T2V on sd.cpp).
 Out: Wan 2.2 A14B (two transformers), LTX, HunyuanVideo, MiniMax-H3, and Wan variants that need an audio, control or CLIP vision encoder.
 
 ## Current state
-Phase: verification
-Plan: release, check on mage.
+Phase: done
 Dependencies: none
 Integration: main
-Next action: check the release on mage, then close this ledger.
+Next action: none.
 
 ## Decisions
 | Decision | Reason | Evidence |

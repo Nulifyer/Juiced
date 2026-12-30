@@ -25,7 +25,7 @@ Phase: every engine installs from its release or our mirror; hardware checks rem
 Plan: add KTransformers 0.7.3 (CUDA) as an environment engine on its SGLang fork, after the video release.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: write the KTransformers catalog entry and launch contract on a local branch, then ask the user for a small smoke test on kdesk.
+Next action: run `Qwen/Qwen3-30B-A3B-GPTQ-Int4` (17 GB) through the local branch `ktransformers` on kdesk once the user allows it, then merge and release. Until then nothing has loaded a model with it.
 
 ## Decisions
 | Decision | Reason | Evidence |

@@ -1,6 +1,6 @@
 # Model setup by type
 
-Status: active
+Status: complete
 Owner: nulifyer
 Repository: juiced
 Base: main
@@ -28,7 +28,7 @@ Phase: E (default and saved voices, Wyoming languages) in v0.16.0, reviewed by F
 Plan: phase E of the design
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) is parked by the user (2026-12-30).
+Next action: none. A voice turn through Home Assistant worked (user, 2026-12-30); G18 (cloning) is parked by the user.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -57,7 +57,7 @@ Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) is pa
 ## Changes
 | Path or artifact | Change | Verification |
 | --- | --- | --- |
-| `work/model-setup/design.md` | Design by a Fable delegate | Read in full by the owner; its unsure items are listed at its end |
+| `model-setup/design.md` | Design by a Fable delegate | Read in full by the owner; its unsure items are listed at its end |
 | `service/src/profiles.rs`, `engines/`, `library.rs` | Embedding and rerank GGUFs register for their own endpoints | Unit and process tests, live run on four models |
 | `service/src/wyoming.rs`, `supervisor/wyoming.rs` | Remembered default speech and voice models | Unit and process tests |
 | `service/src/supervisor/request_defaults.rs`, `ui/src/{modelPage.ts,RequestDefaults.tsx,ModelConnect.tsx,ContextInspector.tsx}` | Phase B: request defaults, ready line, common and advanced tiers, Connect, rerank and classify tests | Process tests in `protocol_parity.rs` and `speech_pipeline.rs`; `e2e/model-settings.spec.ts`, `test-panels.spec.ts` |
@@ -67,7 +67,6 @@ Next action: a voice turn through Home Assistant on v0.16.0. G18 (cloning) is pa
 | `service/src/{voice,wyoming}.rs`, `supervisor/{request_defaults,voices}.rs`, `ui/src/{SavedVoices.tsx,voices.ts}` | Phase E: a voice per model, named voices, Wyoming languages and OpenMOSS over Wyoming | Unit tests; `media_pipeline.rs`, `generation_surface.rs`; `e2e/model-settings.spec.ts` |
 
 ## Risks and unknowns
-- Home Assistant's behavior with several advertised languages is not tried yet; check its pipeline on mage after the release.
 - The design's own list of unconfirmed items is under "What I am unsure of".
 - Models added as chat before v0.12.2 stay chat until removed and added again.
 - An untagged reranker converted without its ranking head still lists as chat; nothing in the file says otherwise.

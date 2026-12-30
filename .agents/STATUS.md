@@ -6,12 +6,10 @@ v0.19.0 is the latest release: Wan models make video clips as jobs, an alias can
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
-- [Model setup by type](work/model-setup.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
-- [Video generation](work/video-generation.md), nulifyer, active
 
 ## Next action
-Release video, alias thinking levels and the memory changes, then add KTransformers from [engine refresh](work/engine-refresh.md).
+Ask the user for a KTransformers smoke test on kdesk, then merge it; see [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.
