@@ -57,7 +57,7 @@ Enter **auto** or a language code such as `en` under **Language**.
 4. Select **Speak** and listen to the result.
 5. Select **Download** to keep the audio before you leave.
 
-Available voices depend on the engine. A running worker does not prove that a
+Available voices depend on the engine, and the ones you saved come first. A running worker does not prove that a
 voice produces intelligible audio.
 
 ## Test images

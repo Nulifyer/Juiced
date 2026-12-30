@@ -6,13 +6,22 @@ synthesis through the same managed workers.
 ## Prepare the speech models
 
 1. Download a supported transcription model in Juiced.
-2. Download a Kokoro speech model.
+2. Download a Kokoro or OpenMOSS speech model.
 3. Enable both models and complete Transcribe and Speak tests.
 4. Choose Hot policies if these services should remain ready for voice requests.
 
-The current listener advertises enabled transcription models and Kokoro speech
-models. It provides English PCM speech. Model-specific language or voice support
-still applies.
+Home Assistant sees the languages each model is known to take:
+
+| Model | Languages offered |
+| --- | --- |
+| Multilingual whisper | Every whisper language |
+| Other speech to text | The model's own list where Juiced knows it, or English |
+| Kokoro voices | English, Spanish, French, Italian and Portuguese |
+| OpenMOSS and other saved voices | English |
+
+The language you save under a transcription model's Settings is offered too.
+Kokoro's Japanese and Mandarin voices are left out because the engine misreads
+their text. Its Hindi voices are left out because they are not checked.
 
 When you enable several transcription models, Home Assistant keeps getting the
 one it used first. Another model takes over only while that one is disabled, or
@@ -47,7 +56,8 @@ The HTTP reverse proxy and HTTP API keys do not protect this TCP listener.
 
 Use **Connect → Wyoming** to inspect listener status and advertised support.
 A running helper process does not prove a completed voice turn.
-Voice changes can require a listener restart before Home Assistant sees them.
+Voices you [save](../guide/settings.md#edit-a-model) appear with the others. Reload
+the Wyoming integration in Home Assistant to see new voices and languages.
 
 ## Connect a conversation model separately
 

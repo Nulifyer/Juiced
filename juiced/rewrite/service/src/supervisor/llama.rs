@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::Provider;
 use crate::engine_usage::Observation;
 use serde_json::{Value, json};
 
@@ -391,11 +390,15 @@ impl Manager {
 
     pub async fn audio_voices(&self, model: &str) -> Result<Value, ApiError> {
         let (worker, _) = self.resolve_model(model)?;
-        if worker.spec.execution_profile.adapter != Provider::Kokoros {
+        if !worker
+            .spec
+            .operations
+            .contains(&crate::config::Operation::Speech)
+        {
             return Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
                 "voices_unsupported",
-                "This backend does not expose voice discovery.",
+                "This model is not a text-to-speech model.",
             ));
         }
         let listed = self
@@ -415,8 +418,21 @@ impl Manager {
             .as_array()
             .map(|voices| voices.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        let source = if voices.is_empty() {
+            "saved"
+        } else {
+            "voice-pack"
+        };
+        voices.extend(
+            listed["saved"]
+                .as_object()
+                .into_iter()
+                .flat_map(|saved| saved.keys().map(String::as_str)),
+        );
         voices.sort_unstable();
         voices.dedup();
-        Ok(json!({"model": model, "voices": voices, "source": "voice-pack"}))
+        Ok(
+            json!({"model": model, "voices": voices, "default": listed["default"], "source": source}),
+        )
     }
 }

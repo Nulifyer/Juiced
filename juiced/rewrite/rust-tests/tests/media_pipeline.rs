@@ -809,6 +809,57 @@ mod engines {
         let summary = server.get("juiced/wyoming").await["last_event"].clone();
         assert_eq!(summary["outcome"], "completed");
         assert_eq!(summary["model"], speech_id);
+
+        let spoken = async |body: Value| {
+            let mut request = json!({"model": speech_id, "input": "Hi.", "response_format": "wav"});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            let (status, _, bytes) = speech(&server, "/v1/audio/speech", request).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            wav_payload(&bytes)["voice"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(spoken(json!({})).await, "af_heart");
+        assert_eq!(spoken(json!({"voice": "default"})).await, "af_heart");
+        let defaults = format!("models/{speech_id}/request-defaults");
+        let (status, error) = server.post(&defaults, json!({"voice": "bf_missing"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["code"], "voice_unknown");
+        let blend = "af_heart.4+am_adam.6";
+        let (status, saved) = server
+            .post(
+                &defaults,
+                json!({"voices": {"Kitchen narrator": blend}, "voice": "Kitchen narrator"}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(
+            saved["request_defaults"],
+            json!({"voice": "Kitchen narrator", "voices": {"Kitchen narrator": blend}})
+        );
+        assert_eq!(spoken(json!({})).await, blend);
+        assert_eq!(spoken(json!({"voice": "kitchen narrator"})).await, blend);
+        assert_eq!(spoken(json!({"voice": "am_adam"})).await, "am_adam");
+        let listed = server.get(&format!("audio/voices?model={speech_id}")).await;
+        assert_eq!(
+            listed["voices"],
+            json!(["Kitchen narrator", "af_heart", "am_adam"])
+        );
+        assert_eq!(listed["default"], "Kitchen narrator");
+        client.send("describe", json!({}), &[]).await;
+        let info = client.next(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(
+            info.data["tts"][0]["voices"][0]["name"], "Kitchen narrator",
+            "a saved voice is offered without restarting the listener"
+        );
+        for voice in ["Kitchen narrator", "Another model's voice"] {
+            let (start, pcm, _) = client
+                .synthesize(json!({"text": "Hello.", "voice": {"name": voice}}))
+                .await;
+            assert_eq!(start.kind, "audio-start", "{:?}", start.data);
+            assert!(!pcm.is_empty());
+        }
         support::voice::wyoming(&server, json!({"enabled": false})).await;
 
         let catalog = server.get("juiced/catalog").await;
@@ -820,6 +871,8 @@ mod engines {
             .unwrap()
             .clone();
         assert_eq!(speech_view["implementation_id"], "kokoros");
+        assert_eq!(speech_view["default_voice"], "Kitchen narrator");
+        assert_eq!(speech_view["saved_voices"]["Kitchen narrator"], blend);
         assert_eq!(speech_view["runtime_package"], kokoro_package);
         let (status, _) = server.post("unload", json!({"model":speech_id})).await;
         assert_eq!(status, StatusCode::OK);

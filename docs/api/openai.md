@@ -101,7 +101,7 @@ unknown fields. Request history records `capacity_tokens` as `context_tokens`
 | `POST /v1/embeddings` | Compatible embedding model |
 | `POST /v1/audio/transcriptions` | Compatible transcription model, multipart audio upload |
 | `POST /v1/audio/speech` | Compatible speech model and voice |
-| `GET /v1/audio/voices?model=MODEL_ID` | Voice discovery supported by that speech backend |
+| `GET /v1/audio/voices?model=MODEL_ID` | The model's voices and your saved ones |
 | `POST /v1/images/generations` | Compatible image model |
 | `POST /v1/images/edits` | Compatible image model, multipart image upload |
 | `POST /v1/images/variations` | Compatible image model, multipart image upload |
@@ -145,8 +145,9 @@ model's settings, or detect it when none is saved. `auto` always detects.
 
 ## Generate speech
 
-Choose an enabled speech model and a voice it supports. Replace both example
-values before sending the request:
+Choose an enabled speech model and a voice it supports. Without a `voice`, or with
+`default`, Juiced uses the model's own [voice](../guide/settings.md#edit-a-model).
+Replace both example values before sending the request:
 
 ```bash
 curl --fail-with-body http://localhost:8080/v1/audio/speech \
@@ -156,8 +157,8 @@ curl --fail-with-body http://localhost:8080/v1/audio/speech \
 ```
 
 Check the response status before treating the output file as audio.
-The voice list is available through `GET /v1/audio/voices?model=MODEL_ID` when
-supported by the backend. URL-encode the model ID in that query.
+`GET /v1/audio/voices?model=MODEL_ID` lists the model's voices and the ones you
+saved, with the `default` one. URL-encode the model ID in that query.
 
 OpenMOSS models return `wav` (the default for them) or `pcm` only, and accept
 `instructions`. With MOSS-VoiceGen, `voice` may be a plain description of the

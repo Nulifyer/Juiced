@@ -62,6 +62,8 @@ number. Fields not listed here are operator details and may change.
 | `thinking.recipe` | A tested thinking level for this model, as `level`, `reason` and `evidence`. It applies while `default_level` is `null`; absent when there is none |
 | `speech` | On speech-to-text models with known limits, `max_seconds` (the longest clip) and `languages` (codes it knows); absent otherwise |
 | `default_language` | On speech-to-text models that take a language, the language Juiced uses when a request names none; absent when it is detected |
+| `default_voice` | On text-to-speech models, the voice Juiced uses when a request names none; absent when none is saved |
+| `saved_voices` | On text-to-speech models, the names clients may send as `voice`, with what each stands for; absent when there are none |
 | `embedding_dimensions` | On embedding models, how many numbers a vector has, from the model file; absent when unknown |
 | `tool_calls.supported` | `true`, `false` or `null` |
 | `thinking.source`, `tool_calls.source` | Evidence: `engine_template_caps` or `engine_chat_template` (the loaded engine), `gguf_chat_template` (the weights' chat template), `launch_chat_template`, `launch_arguments` or `operations`; `reason` explains a `null` |
@@ -88,6 +90,8 @@ and never restarts the model. Send only the keys to change; `null` clears one.
 | --- | --- | --- |
 | `thinking` | Chat models on llama.cpp and ik_llama.cpp | A thinking level such as `low`, or `none` for off |
 | `language` | Speech-to-text models on whisper.cpp and llama.cpp | A two- or three-letter code such as `en`, or `auto` |
+| `voice` | Text-to-speech models | A voice of the model, a saved voice, a blend such as `af_sarah.4+af_nicole.6`, or a description on OpenMOSS models |
+| `voices` | Text-to-speech models | Saved voices to add or change as `{"name": "voice"}`; a `null` value removes one and the others stay. Up to 32 |
 
 ```bash
 curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defaults \
@@ -95,7 +99,7 @@ curl --fail-with-body http://localhost:8080/v1/models/your-model-id/request-defa
   -d '{"thinking":"low"}'
 ```
 
-A request that names a level, a thinking switch or a language keeps its own.
+A request that names a level, a thinking switch, a language or a voice keeps its own.
 
 Without a saved level, a model's [recipe](../guide/settings.md#recipes) can supply
 one. A recipe can also add sampler values to a chat or responses request that sets
@@ -114,7 +118,9 @@ of its own. llama.cpp, ik_llama.cpp, image and asr4all models have them in
 `advanced`, and an `effect`, which is `reload` for all of them: the new value needs a
 reload.
 A model that can't use a default answers `400` with
-`thinking_default_unsupported` or `language_default_unsupported`.
+`thinking_default_unsupported`, `language_default_unsupported` or
+`voice_default_unsupported`. A Kokoro voice that isn't in the model's voice pack
+answers `voice_unknown`.
 
 The catalog response carries a top-level `revision` and a weak `ETag`. Both change
 when a model is added or removed, its policy, options or load state change, or an

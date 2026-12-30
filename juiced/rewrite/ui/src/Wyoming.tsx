@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Client } from "./api";
 import type { Model } from "./domain";
-import { parseVoices } from "./MediaTests";
+import { parseVoiceRow } from "./voices";
 import { wyomingHost } from "./connectData";
 import { Button } from "./ui";
 import { ModelSelect } from "./ModelSelect";
@@ -38,7 +38,7 @@ export function WyomingSettings({ client, models, online }: { client: Client; mo
   useEffect(() => {
     if (!ttsTarget || ttsTarget === data?.ttsModel) return;
     const controller = new AbortController();
-    client.request(`juiced/voices?model=${encodeURIComponent(ttsTarget)}`, undefined, controller.signal).then((value) => setVoices({ model: ttsTarget, list: parseVoices(value) })).catch(() => undefined);
+    client.request(`juiced/voices?model=${encodeURIComponent(ttsTarget)}`, undefined, controller.signal).then((value) => { const row = parseVoiceRow(value); setVoices({ model: ttsTarget, list: [...new Set([...(row.fallback ? [row.fallback] : []), ...row.saved.map(([name]) => name), ...row.list])] }); }).catch(() => undefined);
     return () => controller.abort();
   }, [client, ttsTarget, data?.ttsModel]);
   if (!data || !current) return view.error ? <p className="inline-error" role="alert">{view.error}</p> : null;

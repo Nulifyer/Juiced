@@ -209,14 +209,9 @@ pub(super) async fn transcribe_clip(
     Ok(reply["text"].as_str().unwrap_or("").to_owned())
 }
 
-/// Speaks `text` as WAV, with the model's first listed voice when it has a list.
+/// Speaks `text` as WAV, with the model's default voice.
 pub(super) async fn speak(context: &Context<'_>, id: &str, text: &str) -> Result<Vec<u8>> {
-    let mut body = json!({"model": id, "input": text, "response_format": "wav"});
-    if let Ok(listed) = context.get(&format!("juiced/voices?model={id}")).await
-        && let Some(voice) = listed["data"][0]["voices"][0].as_str()
-    {
-        body["voice"] = json!(voice);
-    }
+    let body = json!({"model": id, "input": text, "response_format": "wav"});
     let raw = context.post_raw("audio/speech", body).await?;
     if !(200..300).contains(&raw.status) {
         return Err(failed(&raw));

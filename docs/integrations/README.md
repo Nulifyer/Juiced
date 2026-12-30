@@ -56,7 +56,7 @@ Clients written for llama-server can use these paths under `/v1` (also
 | `GET /v1/slots` | Lists slot progress only. Prompts and sampling settings are withheld. |
 | `POST /v1/slots/{id}?action=save\|restore\|erase` | See [save a slot by filename](../guide/cache.md#save-a-slot-by-filename). |
 | `GET /v1/stats` | Speed and token counts of the last request, and totals since start. |
-| `GET /v1/audio/voices?model=` | Voices of a Kokoro model, read from its voice pack without loading it. |
+| `GET /v1/audio/voices?model=` | A Kokoro model's voices, read from its voice pack without loading it, and the voices you saved on any speech model. |
 
 The Realtime WebSocket also answers on bare `/realtime`.
 

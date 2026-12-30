@@ -1112,7 +1112,7 @@ impl AudioFormat {
 pub struct SpeechRequest {
     pub model: String,
     pub input: String,
-    pub voice: String,
+    pub voice: Option<String>,
     pub format: AudioFormat,
     pub speed: f64,
 }
@@ -1155,14 +1155,7 @@ impl SpeechRequest {
         let input = text(&fields, "input", MAX_SPEECH_INPUT_BYTES, CODE)?
             .filter(|input| !input.trim().is_empty())
             .ok_or_else(|| invalid(CODE, "A nonempty input is required."))?;
-        let voice = text(&fields, "voice", 256, CODE)?
-            .ok_or_else(|| invalid(CODE, "A voice is required."))?;
-        if !valid_voice_selection(&voice) {
-            return Err(invalid(
-                CODE,
-                "voice must name a voice, or a blend like af_sarah.4+af_nicole.6.",
-            ));
-        }
+        let voice = text(&fields, "voice", 256, CODE)?;
         let format = match fields.get("response_format") {
             None | Some(Value::Null) => AudioFormat::Mp3,
             Some(Value::String(format)) => AudioFormat::parse(format)
@@ -1194,16 +1187,22 @@ impl SpeechRequest {
         })
     }
 
-    pub fn upstream(&self) -> Vec<u8> {
-        serde_json::to_vec(&json!({
+    pub fn upstream(&self, voice: &str) -> Result<Vec<u8>, ApiError> {
+        if !valid_voice_selection(voice) {
+            return Err(invalid(
+                "invalid_speech_request",
+                "voice must name a voice, a saved voice, or a blend like af_sarah.4+af_nicole.6.",
+            ));
+        }
+        Ok(serde_json::to_vec(&json!({
             "model": "kokoro",
             "input": self.input,
-            "voice": self.voice,
+            "voice": voice,
             "response_format": self.format.name(),
             "speed": self.speed,
             "stream": false,
         }))
-        .expect("speech request serializes")
+        .expect("speech request serializes"))
     }
 }
 
@@ -1656,7 +1655,9 @@ mod tests {
             br#"{"model":"k","input":"Hello","voice":"af_sarah.4+af_nicole.6","response_format":"wav","speed":1.25}"#,
         )
         .unwrap();
-        let upstream: Value = serde_json::from_slice(&request.upstream()).unwrap();
+        let upstream: Value =
+            serde_json::from_slice(&request.upstream(request.voice.as_deref().unwrap()).unwrap())
+                .unwrap();
         assert_eq!(upstream["voice"], "af_sarah.4+af_nicole.6");
         assert_eq!(upstream["response_format"], "wav");
         assert_eq!(upstream["stream"], false);
@@ -1665,11 +1666,15 @@ mod tests {
             SpeechRequest::parse(br#"{"model":"k","input":"Hi","voice":"alloy"}"#).unwrap();
         assert_eq!(default.format, AudioFormat::Mp3);
         assert_eq!(default.speed, 1.0);
+        for voice in ["../x", "a.b", "Kitchen narrator", ""] {
+            assert_eq!(
+                default.upstream(voice).unwrap_err().code,
+                "invalid_speech_request"
+            );
+        }
         for body in [
-            r#"{"model":"k","input":"Hi"}"#,
             r#"{"model":"k","voice":"alloy"}"#,
-            r#"{"model":"k","input":"Hi","voice":"../x"}"#,
-            r#"{"model":"k","input":"Hi","voice":"a.b"}"#,
+            r#"{"model":"k","input":"Hi","voice":7}"#,
             r#"{"model":"k","input":"Hi","voice":"alloy","response_format":"flac"}"#,
             r#"{"model":"k","input":"Hi","voice":"alloy","speed":5}"#,
             r#"{"model":"k","input":"Hi","voice":"alloy","stream_format":"sse"}"#,

@@ -2,20 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { Client } from "./api";
 import type { Model } from "./domain";
 import { Button } from "./ui";
-import { VoiceSelect, voiceAliases } from "./VoiceSelect";
+import { VoiceSelect } from "./VoiceSelect";
+import { parseVoiceRow, type VoiceRow } from "./voices";
 
 type Props = { model: Model; client: Client; online: boolean };
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 function readLocal(key: string) { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } }
 function writeLocal(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* Storage can be unavailable in private sessions. */ } }
-
-export function parseVoices(value: unknown): string[] {
-  const data = value && typeof value === "object" ? (value as { data?: unknown }).data : undefined;
-  const first = Array.isArray(data) ? data[0] as { voices?: unknown } | undefined : undefined;
-  return Array.isArray(first?.voices) ? first.voices.filter((voice): voice is string => typeof voice === "string").slice(0, 512) : [];
-}
-
 
 function useRequest(client: Client) {
   const controller = useRef<AbortController | null>(null);
@@ -34,7 +28,7 @@ function useRequest(client: Client) {
 
 export function SpeakTest({ model, client, online }: Props) {
   const choice = { selected: model };
-  const [voices, setVoices] = useState<{ model: string; list: string[]; aliases: Record<string, string[]>; error: string } | null>(null);
+  const [voices, setVoices] = useState<VoiceRow & { model: string; error: string } | null>(null);
   const [voice, setVoice] = useState("");
   const [speed, setSpeed] = useState(1);
   const [format, setFormat] = useState<"mp3" | "wav">("mp3");
@@ -44,7 +38,8 @@ export function SpeakTest({ model, client, online }: Props) {
   const request = useRequest(client);
   const current = voices && voices.model === choice.selected?.id ? voices : null;
   const list = current?.list ?? [];
-  const chosenVoice = list.includes(voice) ? voice : list[0] ?? "";
+  const saved = current?.saved.map(([name]) => name) ?? [];
+  const chosenVoice = list.includes(voice) || saved.includes(voice) ? voice : current?.fallback ?? list[0] ?? "";
   useEffect(() => () => { if (audio) URL.revokeObjectURL(audio.url); }, [audio]);
   useEffect(() => {
     setAudio(null); setError("");
@@ -52,8 +47,8 @@ export function SpeakTest({ model, client, online }: Props) {
     if (!model) return;
     const controller = new AbortController();
     client.request(`juiced/voices?model=${encodeURIComponent(model)}`, undefined, controller.signal)
-      .then((value) => setVoices({ model, list: parseVoices(value), aliases: voiceAliases(value), error: "" }))
-      .catch((caught) => { if (!controller.signal.aborted) setVoices({ model, list: [], aliases: {}, error: failure(caught, "Voices unavailable.") }); });
+      .then((value) => setVoices({ model, ...parseVoiceRow(value), error: "" }))
+      .catch((caught) => { if (!controller.signal.aborted) setVoices({ model, list: [], saved: [], fallback: null, aliases: {}, error: failure(caught, "Voices unavailable.") }); });
     return () => controller.abort();
   }, [client, choice.selected?.id]);
   async function speak() {
@@ -67,7 +62,7 @@ export function SpeakTest({ model, client, online }: Props) {
   }
   return <section className="test-panel" aria-label="Speech test">
     <div className="toolbar media-options">
-      <VoiceSelect aria-label="Voice" voices={list} aliases={current?.aliases} value={chosenVoice} disabled={request.busy || list.length === 0} onChange={setVoice} placeholder={choice.selected ? current?.error ? "Voices unavailable" : current ? "Default voice" : "Loading voices…" : "Choose a model first"} />
+      <VoiceSelect aria-label="Voice" voices={list} aliases={current?.aliases} value={chosenVoice} disabled={request.busy || list.length + saved.length === 0} leading={saved.map((name): [string, string] => [name, name])} onChange={setVoice} placeholder={choice.selected ? current?.error ? "Voices unavailable" : current ? "Default voice" : "Loading voices…" : "Choose a model first"} />
       <label className="inline-field">Speed <input type="range" aria-label="Speed" min={0.5} max={2} step={0.05} value={speed} onChange={(event) => setSpeed(Number(event.target.value))} /><span className="numeric">{speed.toFixed(2)}×</span></label>
       <div className="segmented" role="radiogroup" aria-label="Audio format">{(["mp3", "wav"] as const).map((item) => <button key={item} role="radio" aria-checked={format === item} onClick={() => setFormat(item)}>{item.toUpperCase()}</button>)}</div>
     </div>

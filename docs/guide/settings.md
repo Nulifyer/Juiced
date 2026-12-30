@@ -17,9 +17,10 @@ as it is set up now, for example **Chat with images. 32K context per request,
 |---|---|---|
 | Chat on llama.cpp | Context per request, slots, thinking, temperature, image input | Run on, speed and memory, other generation defaults, runtime, extra arguments |
 | Speech to text on whisper.cpp or llama.cpp | Language | Threads, beam size and the engine's other options |
+| Text to speech | Voice, saved voices | The engine's settings, if it has any |
 | Images | Width, height, steps | CFG scale, sampler, scheduler, flow shift, seed |
 | Chat on another engine | Context, parallel requests, KV cache size, temperature | The rest of that engine's settings |
-| Embeddings, rerank, text to speech, audio, 3D | Nothing to set up | The engine's settings, if it has any |
+| Embeddings, rerank, audio, 3D | Nothing to set up | The engine's settings, if it has any |
 
 When a setting that only Advanced shows was saved for the model, Settings names
 it under **Also set for this model**. **Show advanced** opens it.
@@ -61,15 +62,30 @@ offers **Use 8-bit**.
 **Language** is what a speech-to-text model expects when a request doesn't name
 one. **Detect** lets the model decide, which can go wrong on short clips.
 
+**Voice** is who a text-to-speech model speaks as when a request doesn't name a
+voice, and what Home Assistant hears unless you chose a voice under
+**Connect → Wyoming**. Try voices in [Test services](testing.md#test-speech).
+
+**Saved voices** gives a voice a name of your own that any client can send:
+
+1. Select **New voice** and type a name.
+2. On a Kokoro model, choose a voice, and a second one under **Mix with** to
+   blend the two. On an OpenMOSS model, describe the voice in words. How closely
+   the model follows a description depends on the model; MOSS-VoiceGen is made
+   for it.
+3. Select **Save voice**. It now appears under **Voice**.
+
+Removing a saved voice that is the model's voice puts the default back.
+
 **Image input** lets a chat model with a vision projector read images. Turn it
 off to run it as text only and save the projector's memory. It saves as soon as
 you change it and restarts a loaded model.
 
-**Thinking** and **Language** save as soon as you choose them and apply from the
-next request, without a reload. The other settings wait for **Save**. A Juiced
-version without these two settings can't start with a configuration that has them
-saved, so set both back to their first choice before you go back to an older
-version.
+**Thinking**, **Language** and voices save as soon as you choose them and apply
+from the next request, without a reload. The other settings wait for **Save**. A
+Juiced version without one of these settings can't start with a configuration that
+has it saved. Before you go back to an older version, set them to their first
+choice and remove saved voices.
 
 **Speed and memory**, with **Advanced** on, holds the settings that change speed
 and memory most, for llama.cpp models:
@@ -214,7 +230,7 @@ for a model whose file names its publisher's temperature.
 
 ### From a script
 
-Thinking and language have their own route, which needs the admin key when
+Thinking, language and voices have their own route, which needs the admin key when
 access keys are on. It changes only the keys you send, and `null` clears one:
 
 ```bash

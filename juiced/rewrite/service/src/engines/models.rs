@@ -641,6 +641,24 @@ fn safetensors_classes(file: &mut File, header: u64) -> Result<TensorClasses, Fo
     Ok(keys.0)
 }
 
+/// English-only checkpoints have one token fewer than the first multilingual ones.
+pub fn multilingual_whisper(path: &Path) -> bool {
+    const ENGLISH_ONLY: u32 = 51_864;
+    let vocabulary = || {
+        let mut file = File::open(path).ok()?;
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic).ok()?;
+        if u32::from_le_bytes(magic) != WHISPER_MAGIC {
+            return None;
+        }
+        match whisper(&mut file, 0).ok()?.0 {
+            ModelFormat::WhisperGgml { vocabulary, .. } => Some(vocabulary),
+            _ => None,
+        }
+    };
+    vocabulary().is_some_and(|vocabulary| vocabulary > ENGLISH_ONLY)
+}
+
 /// Kokoro voice packs are NumPy `.npz` archives with one `<voice>.npy` entry per voice.
 pub fn voices(path: &Path) -> Result<Vec<String>, FormatError> {
     let file = File::open(path).map_err(|_| FormatError::Unavailable)?;

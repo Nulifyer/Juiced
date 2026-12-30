@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -93,13 +94,12 @@ impl Settings {
                 return Err("Models must be null or bounded registered model IDs.");
             }
         }
-        if self
-            .tts_voice
-            .as_deref()
-            .is_some_and(|voice| !crate::media::valid_voice_selection(voice))
-        {
+        if self.tts_voice.as_deref().is_some_and(|voice| {
+            !crate::media::valid_voice_selection(voice)
+                && crate::config::RequestDefaults::voice_name(voice).is_none()
+        }) {
             return Err(
-                "tts_voice must be null, a voice name, or a blend like af_sarah.4+af_nicole.6.",
+                "tts_voice must be null, a voice, a saved voice, or a blend like af_sarah.4+af_nicole.6.",
             );
         }
         Ok(())
@@ -266,8 +266,7 @@ const PROXY_DESCRIPTION: &str = "OpenAI (Non-Streaming)";
 const PROXY_URL: &str = "https://github.com/roryeckel/wyoming_openai";
 const ATTRIBUTION_PROGRAM: &str = "OpenAI-Compatible Proxy";
 const ATTRIBUTION_MODEL: &str = "OpenAI-Compatible Wyoming Proxy";
-const ADVERTISED_LANGUAGES: &[&str] = &["en"];
-const ADVERTISED_VOICE_PREFIXES: &[&str] = &["af_", "am_", "bf_", "bm_"];
+const FALLBACK_LANGUAGE: &str = "en";
 static HTTP_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
 pub fn set_http_port(port: u16) {
@@ -285,22 +284,30 @@ fn attribution(name: &str, url: &str) -> Value {
     json!({"name": name, "url": url})
 }
 
-pub fn advertised_voices(resolved: &Resolved, pinned: Option<&str>) -> Vec<String> {
-    let mut voices: Vec<String> = resolved
+/// Voices with the language each speaks. The one in use and saved ones stay listed even when
+/// their language isn't known.
+pub fn advertised_voices(resolved: &Resolved, pinned: Option<&str>) -> Vec<(String, &'static str)> {
+    let mut voices: Vec<(String, &'static str)> = resolved
         .tts_voices
         .iter()
-        .filter(|voice| {
-            Some(voice.as_str()) == pinned
-                || ADVERTISED_VOICE_PREFIXES
-                    .iter()
-                    .any(|prefix| voice.starts_with(prefix))
+        .filter_map(|voice| {
+            let saved = resolved.saved_voices.get(voice);
+            let language = crate::voice::voice_language(saved.unwrap_or(voice));
+            let kept = saved.is_some() || Some(voice.as_str()) == pinned;
+            language
+                .or(kept.then_some(FALLBACK_LANGUAGE))
+                .map(|language| (voice.clone(), language))
         })
-        .cloned()
         .collect();
     voices.sort();
     voices.dedup();
     if voices.is_empty() {
-        voices.extend(resolved.tts_voices.first().cloned());
+        voices.extend(
+            resolved
+                .tts_voices
+                .first()
+                .map(|voice| (voice.clone(), FALLBACK_LANGUAGE)),
+        );
     }
     voices
 }
@@ -312,6 +319,10 @@ pub struct Resolved {
     pub stt_default: Option<String>,
     pub tts_model: Option<String>,
     pub tts_voices: Vec<String>,
+    #[serde(skip)]
+    pub saved_voices: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub stt_languages: BTreeMap<String, Vec<String>>,
 }
 
 pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
@@ -327,15 +338,28 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
             default_model(manager, settings, Voice::Tts, &enabled).await
         }
     };
+    let mut stt_languages = BTreeMap::new();
+    for model in &stt_models {
+        stt_languages.insert(model.clone(), manager.transcription_languages(model).await);
+    }
     let mut tts_voices = Vec::new();
+    let mut saved_voices = BTreeMap::new();
     if let Some(model) = &tts_model {
-        let listed = crate::voice::listed_voices(manager, model).await;
+        let row = manager
+            .voices(Some(model))
+            .await
+            .ok()
+            .and_then(|rows| rows.into_iter().next())
+            .unwrap_or_default();
+        let listed: Vec<String> = serde_json::from_value(row["voices"].clone()).unwrap_or_default();
+        saved_voices = serde_json::from_value(row["saved"].clone()).unwrap_or_default();
         let default = settings
             .tts_voice
-            .clone()
-            .unwrap_or_else(|| crate::voice::default_voice(&listed));
-        tts_voices.push(default);
-        for voice in listed {
+            .as_deref()
+            .or_else(|| row["default"].as_str())
+            .unwrap_or("default");
+        tts_voices.push(default.to_owned());
+        for voice in saved_voices.keys().cloned().chain(listed) {
             if !tts_voices.contains(&voice) {
                 tts_voices.push(voice);
             }
@@ -346,6 +370,8 @@ pub async fn resolve(manager: &Manager, settings: &Settings) -> Resolved {
         stt_default,
         tts_model,
         tts_voices,
+        saved_voices,
+        stt_languages,
     }
 }
 
@@ -422,7 +448,7 @@ pub fn info(resolved: &Resolved, pinned_voice: Option<&str>) -> Event {
                 "installed": true,
                 "description": model,
                 "version": null,
-                "languages": ADVERTISED_LANGUAGES,
+                "languages": resolved.stt_languages.get(model).cloned().unwrap_or_else(|| vec![FALLBACK_LANGUAGE.to_owned()]),
             })).collect::<Vec<_>>(),
             "supports_transcript_streaming": false,
             "requires_external_vad": true,
@@ -438,13 +464,13 @@ pub fn info(resolved: &Resolved, pinned_voice: Option<&str>) -> Event {
             "installed": true,
             "description": PROXY_DESCRIPTION,
             "version": PROXY_VERSION,
-            "voices": advertised_voices(resolved, pinned_voice).iter().map(|voice| json!({
+            "voices": advertised_voices(resolved, pinned_voice).iter().map(|(voice, language)| json!({
                 "name": voice,
                 "attribution": attribution(ATTRIBUTION_MODEL, &url),
                 "installed": true,
                 "description": voice,
                 "version": null,
-                "languages": ADVERTISED_LANGUAGES,
+                "languages": [language],
                 "speakers": null,
             })).collect::<Vec<_>>(),
             "supports_synthesize_streaming": false,
@@ -882,31 +908,21 @@ async fn synthesize(shared: &Shared, settings: &Settings, event: &Event) -> Vec<
     };
     let model = match &settings.tts_model {
         Some(model) => Some(model.clone()),
-        None => crate::voice::models(&shared.manager, Operation::Speech)
-            .await
-            .into_iter()
-            .next(),
+        None => {
+            let enabled = crate::voice::models(&shared.manager, Operation::Speech).await;
+            default_model(&shared.manager, settings, Voice::Tts, &enabled).await
+        }
     };
     let requested = event
         .data
         .get("voice")
         .and_then(|voice| voice.get("name"))
         .and_then(Value::as_str)
-        .filter(|voice| crate::media::valid_voice_selection(voice));
+        .filter(|voice| !voice.is_empty())
+        .or(settings.tts_voice.as_deref());
     let result = match &model {
         None => Err(no_model("speech")),
-        Some(model) => {
-            let voice = match requested
-                .map(str::to_owned)
-                .or_else(|| settings.tts_voice.clone())
-            {
-                Some(voice) => voice,
-                None => crate::voice::default_voice(
-                    &crate::voice::listed_voices(&shared.manager, model).await,
-                ),
-            };
-            crate::voice::synthesize(&shared.manager, model, text, &voice).await
-        }
+        Some(model) => crate::voice::synthesize(&shared.manager, model, text, requested).await,
     };
     let audio_ms = result.as_ref().map_or(0, |decoded| {
         decoded.samples.len() as u64 * 1000 / u64::from(decoded.rate.max(1))
@@ -1049,7 +1065,6 @@ mod tests {
             "zf_xiaobei",
             "alloy",
             "bm_george",
-            "ef_dora",
             "am_adam",
         ]
         .into_iter()
@@ -1067,6 +1082,7 @@ mod tests {
             stt_default: None,
             tts_model: Some("kokoro-v1".into()),
             tts_voices: listed,
+            ..Resolved::default()
         };
         let info = info(&resolved, None);
         assert_eq!(info.kind, "info");
@@ -1082,17 +1098,46 @@ mod tests {
             stt_models: Vec::new(),
             stt_default: None,
             tts_model: Some("kokoro".into()),
-            tts_voices: vec!["ef_dora".into(), "bm_george".into(), "jf_alpha".into()],
+            tts_voices: [
+                "Kitchen",
+                "Oma",
+                "bm_george",
+                "ef_dora",
+                "jf_alpha",
+                "zf_xiaobei",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            saved_voices: BTreeMap::from([
+                ("Kitchen".into(), "ff_siwis.5+af_heart.5".into()),
+                ("Oma".into(), "A calm older narrator".into()),
+            ]),
+            stt_languages: BTreeMap::new(),
+        };
+        let listed = |voices: &[(&str, &'static str)]| {
+            voices
+                .iter()
+                .map(|(voice, language)| ((*voice).to_owned(), *language))
+                .collect::<Vec<_>>()
         };
         assert_eq!(
-            advertised_voices(&resolved, Some("ef_dora")),
-            ["bm_george", "ef_dora"]
+            advertised_voices(&resolved, Some("jf_alpha")),
+            listed(&[
+                ("Kitchen", "fr"),
+                ("Oma", "en"),
+                ("bm_george", "en"),
+                ("ef_dora", "es"),
+                ("jf_alpha", "en"),
+            ])
         );
         let only_default = Resolved {
             tts_voices: vec!["af_heart".into()],
             ..resolved
         };
-        assert_eq!(advertised_voices(&only_default, None), ["af_heart"]);
+        assert_eq!(
+            advertised_voices(&only_default, None),
+            listed(&[("af_heart", "en")])
+        );
     }
 
     #[test]

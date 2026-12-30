@@ -1,4 +1,4 @@
-import { api, expect, hotModel, navigate, noHorizontalOverflow, open, openModel, showAllModels, sourceOrigin, speechModel, tab, test, toasts, tryModel } from "./support";
+import { api, expect, hotModel, navigate, noHorizontalOverflow, open, openModel, pickerPopup, showAllModels, sourceOrigin, speechModel, tab, test, toasts, tryModel } from "./support";
 
 const project = () => test.info().project.name;
 
@@ -241,6 +241,66 @@ test("speech models set a language without a reload and keep threads and decodin
   } finally {
     await service.post(`/v1/models/${encodeURIComponent(speechModel)}/request-defaults`, { language: null });
   }
+});
+
+test("a described voice gets a name, becomes the default and goes when removed", async ({ page, request }) => {
+  const service = api(request);
+  const fixture = await service.source();
+  const id = `browser.narrator-${project()}`;
+  await service.remove(id);
+  await service.register({ id, model_file: fixture.model_file, provider: "openmoss", options: {}, command: fixture.command, args: ["--model", "{model}", "--port", "{port}", "--no-webui"], operations: ["audio/speech"], max_inflight: 1 });
+  const saved = async () => (await service.json<{ request_defaults: unknown }>(`/v1/models/${encodeURIComponent(id)}/options`)).request_defaults;
+  try {
+    await open(page);
+    const inspector = await openModel(page, id);
+    await tab(page, "Model sections", "Settings").click();
+    const voices = inspector.getByRole("region", { name: "Saved voices" });
+    await voices.getByRole("button", { name: "New voice" }).click();
+    const form = voices.getByRole("form", { name: "New voice" });
+    await expect(form.getByRole("button", { name: "Save voice" })).toBeDisabled();
+    await form.getByLabel("Name").fill("Narrator");
+    await form.getByLabel("Description").fill("A calm older narrator");
+    await form.getByRole("button", { name: "Save voice" }).click();
+    await expect(voices.getByRole("listitem")).toContainText("A calm older narrator");
+    await expect.poll(saved).toEqual({ voice: null, voices: { Narrator: "A calm older narrator" } });
+    const voice = inspector.getByLabel("Voice", { exact: true });
+    await voice.click();
+    await pickerPopup(voice).getByRole("option", { name: "Narrator" }).click();
+    await expect(inspector.locator(".ready-line")).toContainText("Speaks as Narrator");
+    await noHorizontalOverflow(page, "Voice settings");
+    await voices.getByRole("button", { name: "Remove Narrator" }).click();
+    await expect.poll(saved).toEqual({ voice: null, voices: {} });
+    await expect(voice).toHaveText("Default");
+  } finally {
+    await service.remove(id);
+  }
+});
+
+test("two voices mix into a named one", async ({ page }) => {
+  await page.route("**/v1/juiced/catalog", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const model of body.data) if (model.id === speechModel) Object.assign(model, { operations: ["audio/speech"], engine: "kokoros" });
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/v1/juiced/voices?*", (route) => route.fulfill({ json: { schema_version: 1, data: [{ model: speechModel, voices: ["af_heart", "am_adam", "bf_emma"], error: null, default: "af_heart", saved: {} }], aliases: {} } }));
+  const sent: unknown[] = [];
+  await page.route("**/request-defaults", async (route) => { sent.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+  await open(page);
+  const inspector = await openModel(page, speechModel);
+  await tab(page, "Model sections", "Settings").click();
+  await expect(inspector.getByLabel("Voice", { exact: true })).toHaveText("Default (af_heart)");
+  const voices = inspector.getByRole("region", { name: "Saved voices" });
+  await voices.getByRole("button", { name: "New voice" }).click();
+  const form = voices.getByRole("form", { name: "New voice" });
+  await form.getByLabel("Name").fill("Kitchen");
+  const choose = async (label: string, option: RegExp) => { const picker = form.getByLabel(label, { exact: true }); await picker.click(); await pickerPopup(picker).getByRole("option", { name: option }).click(); };
+  await choose("Voice", /bf_emma/);
+  await choose("Mix with", /am_adam/);
+  await form.getByLabel("Share of bf_emma").fill("7");
+  await form.getByRole("button", { name: "Save voice" }).click();
+  await expect(form).toHaveCount(0);
+  expect(sent).toEqual([{ voices: { Kitchen: "bf_emma.7+am_adam.3" } }]);
 });
 
 test("the model page says what is running and gives a request that names the model", async ({ page }) => {

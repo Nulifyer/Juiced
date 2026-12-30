@@ -37,6 +37,10 @@ export type Model = {
   speech?: { max_seconds: number; languages: string[] };
   /** The language a transcription runs with when the request names none. */
   default_language?: string;
+  /** The voice speech runs with when the request names none. */
+  default_voice?: string;
+  /** Names clients may send as a voice, with what each stands for. */
+  saved_voices?: Record<string, string>;
   /** While loading, when the service started the engine process. */
   loading_started_unix_ms?: number;
   /** How long the last successful load on this engine took. */

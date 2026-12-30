@@ -520,13 +520,18 @@ async fn speech(
         return reply;
     }
     let request = crate::media::SpeechRequest::parse(&body)?;
+    let voice = state
+        .manager
+        .request_voice(&request.model, request.voice.as_deref())
+        .await
+        .unwrap_or_default();
     let (bytes, mut lease) = media_exchange(
         &state.manager,
         &request.model,
         Operation::Speech,
         priority,
         "/v1/audio/speech",
-        request.upstream(),
+        request.upstream(&voice)?,
         crate::media::MAX_SPEECH_RESPONSE_BYTES,
     )
     .await?;

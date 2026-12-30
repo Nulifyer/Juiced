@@ -52,6 +52,18 @@ fn cached_file_facts(path: &Path) -> Option<Arc<FileFacts>> {
         .cloned()
 }
 
+pub(super) fn recipe_languages(path: &Path) -> Vec<String> {
+    read_file_facts(path)
+        .and_then(|file| {
+            crate::engines::recipes::speech(crate::engines::recipes::Names {
+                basename: file.basename.as_deref(),
+                architecture: file.architecture.as_deref(),
+            })
+        })
+        .map(|speech| speech.languages.clone())
+        .unwrap_or_default()
+}
+
 /// The parts of a recipe that apply per request, without those the operator chose at launch.
 #[derive(Default)]
 pub(crate) struct RequestRecipe {
@@ -595,6 +607,12 @@ impl Manager {
         }
         if let Some(language) = defaults.language {
             fields.insert("default_language".into(), json!(language));
+        }
+        if let Some(voice) = defaults.voice {
+            fields.insert("default_voice".into(), json!(voice));
+        }
+        if !defaults.voices.is_empty() {
+            fields.insert("saved_voices".into(), json!(defaults.voices));
         }
         if let Some(speech) = file
             .as_ref()

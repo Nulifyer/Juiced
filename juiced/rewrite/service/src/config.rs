@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -521,9 +521,56 @@ pub struct RequestDefaults {
     /// The language code a transcription runs with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// The voice speech runs with: one of the engine's, a blend, a description, or the name of
+    /// a saved voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// Names clients may send as `voice`, with what each stands for.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub voices: BTreeMap<String, String>,
 }
 
 impl RequestDefaults {
+    pub const MAX_SAVED_VOICES: usize = 32;
+    pub const MAX_VOICE_BYTES: usize = 1024;
+
+    pub fn voice_text(value: &str) -> Option<String> {
+        let voice = value.trim();
+        (!voice.is_empty()
+            && voice.len() <= Self::MAX_VOICE_BYTES
+            && !voice.chars().any(char::is_control))
+        .then(|| voice.to_owned())
+    }
+    /// `default` stays free: clients that must name a voice send it to get the default one.
+    pub fn voice_name(value: &str) -> Option<String> {
+        let name = value.trim();
+        (!name.is_empty()
+            && name.chars().count() <= 64
+            && !name.eq_ignore_ascii_case("default")
+            && name
+                .chars()
+                .all(|character| character.is_alphanumeric() || " -_".contains(character)))
+        .then(|| name.to_owned())
+    }
+    pub fn saved_voice(&self, name: &str) -> Option<(&str, &str)> {
+        let name = name.trim().to_lowercase();
+        self.voices
+            .iter()
+            .find(|(saved, _)| saved.to_lowercase() == name)
+            .map(|(saved, voice)| (saved.as_str(), voice.as_str()))
+    }
+    fn valid_voices(&self) -> bool {
+        self.voices.len() <= Self::MAX_SAVED_VOICES
+            && self
+                .voice
+                .iter()
+                .chain(self.voices.values())
+                .all(|voice| Self::voice_text(voice).as_ref() == Some(voice))
+            && self
+                .voices
+                .keys()
+                .all(|name| Self::voice_name(name).as_ref() == Some(name))
+    }
     pub fn thinking_level(value: &str) -> Option<String> {
         let level = value.trim().to_ascii_lowercase();
         if crate::model_discovery::thinking_off(&level) {
@@ -1026,7 +1073,7 @@ impl Config {
                     RequestDefaults::thinking_level(level).as_ref() != Some(level)
                 }) || defaults.language.as_ref().is_some_and(|language| {
                     RequestDefaults::language_code(language).as_ref() != Some(language)
-                }))
+                }) || !defaults.valid_voices())
             {
                 return Err(format!("{} has an invalid request default", model.id));
             }

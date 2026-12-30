@@ -3,7 +3,7 @@
 
 use crate::{
     ApiError, audio,
-    config::{Operation, Policy},
+    config::{Operation, Policy, Provider},
     supervisor::{Manager, RequestLease},
 };
 use axum::{body::Bytes, http::StatusCode};
@@ -177,11 +177,27 @@ pub fn default_voice(listed: &[String]) -> String {
     }
 }
 
+/// The language a voice speaks well, from Kokoro's naming. Its Japanese and Mandarin voices are
+/// left out: the engine spells their text wrongly.
+pub fn voice_language(voice: &str) -> Option<&'static str> {
+    let (prefix, _) = voice.split_once('_')?;
+    match prefix {
+        "af" | "am" | "bf" | "bm" => Some("en"),
+        "ef" | "em" => Some("es"),
+        "ff" | "fm" => Some("fr"),
+        "if" | "im" => Some("it"),
+        "pf" | "pm" => Some("pt"),
+        _ => None,
+    }
+}
+
+/// `requested` falls back to the model's default when this model doesn't have it, so a client
+/// that kept another model's voice still gets an answer.
 pub async fn synthesize(
     manager: &Arc<Manager>,
     model: &str,
     text: &str,
-    voice: &str,
+    requested: Option<&str>,
 ) -> Result<audio::Decoded, ApiError> {
     if text.trim().is_empty() || text.len() > crate::media::MAX_SPEECH_INPUT_BYTES {
         return Err(ApiError::new(
@@ -190,19 +206,35 @@ pub async fn synthesize(
             "Send nonempty text within the bounded speech input size.",
         ));
     }
-    if !crate::media::valid_voice_selection(voice) {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_speech_request",
-            "voice must name a voice, or a blend like af_sarah.4+af_nicole.6.",
-        ));
-    }
-    let request = crate::media::SpeechRequest {
-        model: model.to_owned(),
-        input: text.to_owned(),
-        voice: voice.to_owned(),
-        format: crate::media::AudioFormat::Wav,
-        speed: 1.0,
+    let described = manager.model_adapter(model) == Some(Provider::OpenMoss);
+    let saved = manager.request_defaults(model);
+    let requested = requested.filter(|voice| {
+        saved.saved_voice(voice).is_some()
+            || (!described && crate::media::valid_voice_selection(voice))
+    });
+    let voice = manager.request_voice(model, requested).await;
+    let body = if described {
+        serde_json::to_vec(
+            &crate::generation::MossSpeech {
+                model: model.to_owned(),
+                input: text.to_owned(),
+                voice,
+                instruction: None,
+                format: "wav",
+                speed: None,
+            }
+            .upstream(),
+        )
+        .expect("speech request serializes")
+    } else {
+        crate::media::SpeechRequest {
+            model: model.to_owned(),
+            input: text.to_owned(),
+            voice: None,
+            format: crate::media::AudioFormat::Wav,
+            speed: 1.0,
+        }
+        .upstream(&voice.unwrap_or_default())?
     };
     let (bytes, mut lease) = crate::http::media_exchange(
         manager,
@@ -210,7 +242,7 @@ pub async fn synthesize(
         Operation::Speech,
         crate::admission::Priority::Interactive,
         "/v1/audio/speech",
-        request.upstream(),
+        body,
         crate::media::MAX_SPEECH_RESPONSE_BYTES,
     )
     .await?;

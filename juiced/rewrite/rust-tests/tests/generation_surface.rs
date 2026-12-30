@@ -320,6 +320,26 @@ async fn openmoss_speech_and_thenoise_images_use_their_native_routes() {
     assert_eq!(received["voice"], "A calm narrator with a deep voice");
     assert_eq!(received["instruction"], "slowly");
     assert_eq!(received["response_format"], "wav");
+    let (status, saved) = server
+        .post(
+            "models/fixture.one/request-defaults",
+            json!({"voices": {"Narrator": "A calm older narrator"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    for (voice, sent) in [
+        (json!("narrator"), json!("A calm older narrator")),
+        (json!("A cheerful host"), json!("A cheerful host")),
+        (json!("default"), Value::Null),
+    ] {
+        let (_, _, body) = post(
+            &server,
+            "/v1/audio/speech",
+            json!({"model": "fixture.one", "input": "hello", "voice": voice}),
+        )
+        .await;
+        assert_eq!(echoed(&body)["voice"], sent, "{voice}");
+    }
     let (status, _, body) = post(
         &server,
         "/v1/audio/speech",

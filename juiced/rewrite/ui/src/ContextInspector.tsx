@@ -13,6 +13,7 @@ import { EngineSettings } from "./EngineSettings";
 import { parseCompanions, type Companions } from "./companionsData";
 import { CompanionList } from "./ModelCompanions";
 import { CommonRow, LanguageRow, ThinkingRow, takesLanguage } from "./RequestDefaults";
+import { SpeechVoices, speaks } from "./SavedVoices";
 import { pageType } from "./modelPage";
 
 const emptyDraft: LaunchDraft = { context: "", threads: "", gpu: "", slots: "" };
@@ -186,7 +187,8 @@ export function ContextInspector({ model, client, online, busy, policyDirty, onD
     {llama && fit?.warnings.map((warning) => <p className="field-help" key={warning}>{warning}</p>)}
     {view && !llama && (view.provider === "stable-diffusion-cpp" || view.provider === "asr4all") && <EngineDefaults advanced={advanced} view={view} model={model} online={online} busy={busy} blockedByOther={policyDirty} onDirty={onDirty} mutate={mutate} />}
     {view && !llama && <LanguageRow model={model} disabled={busy || !online} mutate={mutate} />}
-    {view && !llama && view.provider !== "stable-diffusion-cpp" && (view.provider !== "asr4all" || !advanced) && !takesLanguage(model) && !hasCommonSettings(view.engine_settings) && (!advanced || !settable) && <NothingToSet type={type} />}
+    {view && speaks(model) && <SpeechVoices key={model.id} model={model} client={client} disabled={busy || !online} mutate={mutate} />}
+    {view && !llama && view.provider !== "stable-diffusion-cpp" && (view.provider !== "asr4all" || !advanced) && !takesLanguage(model) && !speaks(model) && !hasCommonSettings(view.engine_settings) && (!advanced || !settable) && <NothingToSet type={type} />}
     {view && llama && <form aria-label="Launch profile" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       {(everyday || imported || advanced) && <CommonRow id="profile-context" label={imported ? "Context" : "Context per request"}
         tip="Auto picks the largest context that fits the memory budget at this slot count; Max uses the size the model was trained for. New models start at 32K or less."
@@ -272,7 +274,7 @@ const hasCommonSettings = (value: unknown) => parseEngineSettings(value)?.fields
 const inheritedTemperature = (view: ModelOptions, juiced: ModelDefaults | null | undefined) => resolve("temperature", unsaved(view.effective_launch, view.saved), view.defaults, juiced?.sampler, juiced?.enabled ? juiced.entries : [])?.value;
 
 function NothingToSet({ type }: { type: ReturnType<typeof pageType> }) {
-  return <p className="field-help">Nothing to set up. {type === "transcription" ? "This engine takes no language setting." : type === "speech" ? "Clients choose the voice with each request." : type === "audio" ? "Length, seed and quality are chosen with each request." : type === "3d" ? "Resolution and seed are chosen with each request." : ""}</p>;
+  return <p className="field-help">Nothing to set up. {type === "transcription" ? "This engine takes no language setting." : type === "audio" ? "Length, seed and quality are chosen with each request." : type === "3d" ? "Resolution and seed are chosen with each request." : ""}</p>;
 }
 
 function TunedInput({ field, draft, onChange, view, juiced, disabled, tip = true }: { field: SettingField; draft: TunedDraft; onChange: (draft: TunedDraft) => void; view: ModelOptions; juiced?: ModelDefaults | null; disabled: boolean; tip?: boolean }) {

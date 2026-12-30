@@ -1020,7 +1020,10 @@ pub async fn openmoss_speech(
     }
     Some(
         async {
-            let request = MossSpeech::parse(body)?;
+            let mut request = MossSpeech::parse(body)?;
+            request.voice = manager
+                .request_voice(&request.model, request.voice.as_deref())
+                .await;
             let (base, mut lease) = manager
                 .begin_queued(&request.model, Operation::Speech, priority)
                 .await?;

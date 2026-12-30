@@ -1,5 +1,6 @@
 import { effortLevels, effortName } from "./api";
 import type { Model } from "./domain";
+import { voiceMeaning } from "./voices";
 import { modelType, type ModelType } from "./modelPicker";
 
 export function pageType(model: Model): ModelType | "classify" | null {
@@ -59,7 +60,7 @@ export function readyLine(model: Model): string | null {
     case "rerank": return `Sorts documents by how well they answer a query.${context ? ` Reads up to ${tokenCount(context)} tokens per query and document.` : ""}`;
     case "classify": return "Scores a text against the model's labels.";
     case "transcription": return `Speech to text${model.speech ? ` in ${plural(model.speech.languages.length, "language")}. Clips can be up to ${model.speech.max_seconds} seconds long.` : "."}${model.default_language ? ` Expects ${languageName(model.default_language)} unless a request names another language.` : ""}`;
-    case "speech": return "Text to speech.";
+    case "speech": return `Text to speech.${model.default_voice ? ` Speaks as ${voiceMeaning(model.default_voice)} unless a request names another voice.` : ""}`;
     case "images": return "Makes images from a prompt.";
     case "audio": return "Makes music or sound from a prompt.";
     case "3d": return "Makes a 3D model from a photo of an object.";
@@ -85,8 +86,8 @@ export function modelExample(model: Model, origin: string, keyed: boolean): Exam
     case "classify": return json("/v1/classify", { input: "Your parcel is waiting, confirm your card" });
     case "transcription": return { endpoint: `${origin}/v1/audio/transcriptions`, note: null, text: `curl ${origin}/v1/audio/transcriptions${auth} \\\n  --form-string ${quoted(`model=${model.id}`)} \\\n  -F file=@speech.wav` };
     case "speech": return model.engine === "kokoros"
-      ? json("/v1/audio/speech", { input: "Hello from Juiced.", voice: "af_heart", response_format: "wav" }, "speech.wav", "Test services lists this model's voices.")
-      : json("/v1/audio/speech", { input: "Hello from Juiced.", response_format: "wav" }, "speech.wav");
+      ? json("/v1/audio/speech", { input: "Hello from Juiced.", voice: model.default_voice ?? "af_heart", response_format: "wav" }, "speech.wav", "Test services lists this model's voices.")
+      : json("/v1/audio/speech", { input: "Hello from Juiced.", ...(model.default_voice ? { voice: model.default_voice } : {}), response_format: "wav" }, "speech.wav");
     case "images": return json("/v1/images/generations", { prompt: "A lighthouse at dusk", response_format: "b64_json" }, "image.json", "The reply holds the image as base64 text in data[0].b64_json. Test services shows the picture itself.");
     case "audio": return json("/v1/audio/generations", { prompt: "Rain on a tin roof", duration: 10 }, "clip.wav");
     case "3d": return { endpoint: `${origin}/v1/3d/generations`, note: null, text: `curl ${origin}/v1/3d/generations${auth} \\\n  -H 'Content-Type: application/json' \\\n  -d "{\\"model\\":\\"${model.id}\\",\\"image\\":\\"$(base64 < photo.png | tr -d '\\n')\\"}" \\\n  --output model.glb` };
