@@ -3,7 +3,7 @@ import type { Client } from "./api";
 import { policyNames, type Model } from "./domain";
 import { Badge, Button, Empty, HelpTip, Icon } from "./ui";
 import { ModelSelect } from "./ModelSelect";
-import { aliasThinkingChoices } from "./modelPage";
+import { aliasThinkingChoices, missingAliasLevel } from "./modelPage";
 import { useOperation, useResource } from "./useResource";
 
 export type Alias = { alias: string; target: string; thinking: string | null; target_state: string | null; target_policy: string | null; available: boolean };
@@ -54,7 +54,7 @@ export function Aliases({ client, models, online, onOpenModel }: { client: Clien
     <form className="alias-create toolbar" aria-label="New alias" onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <input aria-label="Alias name" placeholder="Alias, e.g. default-chat" value={name} disabled={blocked} onChange={(event) => setName(event.target.value)} />
       <ModelSelect aria-label="Alias target" models={models} value={target} disabled={blocked} onChange={(next) => { setTarget(next); setThinking(""); }} />
-      {newChoices && <select aria-label="Alias thinking" value={thinking} disabled={blocked} onChange={(event) => setThinking(event.target.value)}>{newChoices.map(([level, label]) => <option key={level} value={level}>{label}</option>)}</select>}
+      {newChoices && <select aria-label="Alias thinking" value={thinking} disabled={blocked} onChange={(event) => setThinking(event.target.value)}>{newChoices.map(([level, label]) => <option key={level} value={level}>{level ? label : "Thinking: as requested"}</option>)}</select>}
       <Button type="submit" variant="primary" disabled={blocked || !name.trim() || !target || nameTaken || data.aliases.length >= data.maximum}>Add alias</Button>
       <HelpTip label="Aliases">Clients send the alias as the model name. After you change its model, new requests go to the new one and running requests finish on the old one. A thinking level set here applies to every request that uses the alias, even one that asks for another level.</HelpTip>
     </form>
@@ -67,7 +67,7 @@ export function Aliases({ client, models, online, onOpenModel }: { client: Clien
         {data.aliases.map((alias) => { const choices = choicesFor(alias.target, alias.thinking); return <div role="row" className="data-row" key={alias.alias} aria-label={alias.alias}>
           <span role="cell"><code className="break-word">{alias.alias}</code></span>
           <span role="cell"><ModelSelect aria-label={`Target for ${alias.alias}`} models={models} value={alias.target} disabled={blocked} onChange={(next) => void save(alias.alias, next, `${alias.alias} now points to ${next}.`)} /></span>
-          <span role="cell">{choices ? <select aria-label={`Thinking for ${alias.alias}`} value={alias.thinking ?? ""} disabled={blocked} onChange={(event) => { const level = event.target.value; const label = choices.find(([value]) => value === level)?.[1].toLowerCase(); void save(alias.alias, alias.target, level ? `${alias.alias} ${label}.` : `${alias.alias} thinks as each request asks.`, { thinking: level || null }); }}>{choices.map(([level, label]) => <option key={level} value={level}>{label}</option>)}</select> : <span className="muted">Not available</span>}</span>
+          <span role="cell">{choices ? <select aria-label={`Thinking for ${alias.alias}`} value={alias.thinking ?? ""} disabled={blocked} onChange={(event) => { const level = event.target.value; const label = choices.find(([value]) => value === level)?.[1].toLowerCase().replace(/^always /, "always thinks at "); void save(alias.alias, alias.target, level ? `${alias.alias} now ${label}.` : `${alias.alias} thinks as each request asks.`, { thinking: level || null }); }}>{choices.map(([level, label]) => <option key={level} value={level}>{label}</option>)}</select> : <span className="muted">No thinking levels</span>}{missingAliasLevel(models.find((model) => model.id === alias.target), alias.thinking) && <span className="field-help tone-warning">Requests get the nearest level this model has.</span>}</span>
           <span role="cell" className="alias-status">{targetNote(alias)}{alias.target_policy && alias.target_policy !== "disabled" && <span className="muted">{policyNames[alias.target_policy as keyof typeof policyNames] ?? alias.target_policy}</span>}</span>
           <span role="cell" className="row-end"><Button variant="ghost" disabled={!ids.includes(alias.target)} onClick={() => onOpenModel(alias.target)}>Open model</Button><Button variant="ghost" aria-label={`Remove ${alias.alias}`} disabled={blocked} onClick={() => void save(alias.alias, null, `Removed ${alias.alias}.`)}><Icon name="close" size={14} /></Button></span>
         </div>; })}

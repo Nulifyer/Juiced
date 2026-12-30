@@ -43,11 +43,17 @@ export function thinkingChoices(model: Model): ThinkingChoices | null {
   };
 }
 
+/** The alias's level when its running model lacks it. A model that isn't loaded may not list every level. */
+export function missingAliasLevel(model: Model | undefined, saved: string | null): string | null {
+  return saved && model?.loaded && !thinkingChoices(model)?.choices.some(([level]) => level === saved) ? saved : null;
+}
+
 /** What an alias can hold its requests to, or null when its model has no thinking to choose. */
 export function aliasThinkingChoices(model: Model | undefined, saved: string | null): [string, string][] | null {
   const levels = (model && thinkingChoices(model)?.choices.slice(1)) ?? [];
   if (saved && !levels.some(([level]) => level === saved)) levels.push([saved, levelName(saved)]);
-  return levels.length ? [["", "Thinking: as requested"], ...levels.map(([level, label]): [string, string] => [level, level === "none" ? "Never thinks" : `Always ${label}`])] : null;
+  const missing = missingAliasLevel(model, saved);
+  return levels.length ? [["", "As requested"], ...levels.map(([level, label]): [string, string] => [level, `${level === "none" ? "Never thinks" : `Always ${label.toLowerCase()}`}${level === missing ? " (not on this model)" : ""}`])] : null;
 }
 
 const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;

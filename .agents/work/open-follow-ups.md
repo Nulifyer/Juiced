@@ -43,6 +43,7 @@ Next action: release survey items 6 to 8 and check them on mage; the other open 
 | A cold start rehashes every artifact unless `JUICED_REMEMBER_CHECKSUMS=1`, which mage sets; it restarts in about 20 s | mage, 2026-12-30 | closed |
 | An idle ROCm model read as 100% GPU use, because the driver reports idle queues as busy; Juiced now reads the compute units | ffa22cdf | fixed |
 | Lemonade changes since the fork: nine candidates | [survey](open-follow-ups/lemonade-survey.md) | items 1 to 5 released in v0.18.0 (db64b075, 82a4319b); 6 to 8 done in b730f33e, 9a784c7e and 7510644d |
+| Stopping a Whisper transcription leaves the model in `speech_transfer_uncertain`, which the Dashboard calls "Failed to start"; the dashboard e2e spec fails when it runs right after the transcription spec | local e2e run, 2026-12-30 | open; needs clearer wording and a reset between specs |
 | A restart downloaded a deleted model again, because its finished download stayed in the journal | mage, 2026-12-30, after v0.17.0 | fixed in v0.18.0 |
 
 ## Changes

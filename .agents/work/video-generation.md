@@ -14,7 +14,7 @@ Let clients and the console make short video clips with models Juiced's own engi
 - [x] `POST /v1/videos` starts a job in OpenAI's shape on sd.cpp and TheNoise, and the clip downloads
 - [x] A Wan 2.2 TI2V-5B model downloads from Discover in one step and is registered as a video model
 - [x] A real clip renders on mage and plays
-- [ ] Test services has a video form, reviewed by Fable
+- [x] Test services has a video form, reviewed by Fable
 - [ ] Released and deployed
 
 ## Scope
@@ -23,10 +23,10 @@ Out: Wan 2.2 A14B (two transformers), LTX, HunyuanVideo, MiniMax-H3, and Wan var
 
 ## Current state
 Phase: verification
-Plan: console review, release, check on mage.
+Plan: release, check on mage.
 Dependencies: none
 Integration: main
-Next action: apply the console review, then release.
+Next action: check the release on mage, then close this ledger.
 
 ## Decisions
 | Decision | Reason | Evidence |

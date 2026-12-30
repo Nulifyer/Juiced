@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Client } from "./api";
 import { bytes, type Model } from "./domain";
 import { Button, HelpTip } from "./ui";
@@ -132,7 +132,10 @@ const running = (job: VideoJob) => job.status === "queued" || job.status === "in
 
 export function videoState(job: VideoJob): string {
   if (job.status === "queued") return "Waiting";
-  if (job.status === "in_progress") return job.progress > 0 ? `Rendering, ${job.progress}%` : "Loading the model";
+  if (job.status === "in_progress") {
+    if (job.stage === "sampling") return `Rendering, ${job.progress}%`;
+    return job.progress > 0 ? "Finishing" : job.stage && job.stage !== "loading" ? "Preparing" : "Loading the model";
+  }
   if (job.status === "canceled") return "Canceled";
   if (job.status === "failed") return "Failed";
   return ["Ready", job.size?.replace("x", " × "), job.seconds ? `${job.seconds} s` : null, job.bytes ? bytes(job.bytes) : null].filter(Boolean).join(" · ");
@@ -140,7 +143,7 @@ export function videoState(job: VideoJob): string {
 
 const videoSizes = [["", "Size: model default"], ["832x480", "832 × 480"], ["480x832", "480 × 832"], ["1280x704", "1280 × 704"], ["704x1280", "704 × 1280"]] as const;
 
-function VideoClip({ job, client }: { job: VideoJob; client: Client }) {
+function VideoClip({ job, client, children }: { job: VideoJob; client: Client; children: ReactNode }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
@@ -151,9 +154,8 @@ function VideoClip({ job, client }: { job: VideoJob; client: Client }) {
       .catch((caught) => { if (!aborted(caught)) setError(failure(caught, "The video couldn't be read.")); });
     return () => { controller.abort(); if (made) URL.revokeObjectURL(made); };
   }, [client, job.id]);
-  if (error) return <p className="inline-error" role="alert">{error}</p>;
-  if (!url) return <p className="muted">Reading the video…</p>;
-  return <><video controls loop playsInline src={url} aria-label={`Video of ${job.prompt}`} /><div className="action-row"><a className="button" href={url} download={`${job.id}.${job.mime_type === "video/mp4" ? "mp4" : "webm"}`}>Download</a></div></>;
+  if (error || !url) return <>{error ? <p className="inline-error" role="alert">{error}</p> : <p className="muted">Reading the video…</p>}<div className="action-row">{children}</div></>;
+  return <><video controls loop playsInline src={url} aria-label={`Video of ${job.prompt}`} /><div className="action-row"><a className="button" href={url} download={`${job.id}.${job.mime_type === "video/mp4" ? "mp4" : "webm"}`}>Download</a>{children}</div></>;
 }
 
 export function VideoTest({ model, client, online }: Props) {
@@ -165,20 +167,22 @@ export function VideoTest({ model, client, online }: Props) {
   const [image, setImage] = useState<{ data: string; name: string } | null>(null);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [sending, setSending] = useState(false);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const list = await client.request<{ data: VideoJob[] }>("videos", undefined, signal);
+    setReadError("");
     setJobs(list.data.filter((job) => job.model === model.id));
   }, [client, model.id]);
   const active = jobs.some(running);
   useEffect(() => {
     if (!online) return;
     const controller = new AbortController();
-    const read = () => void refresh(controller.signal).catch(() => { /* The next read shows the state. */ });
+    const read = () => void refresh(controller.signal).catch((caught) => { if (!aborted(caught)) setReadError(failure(caught, "The videos couldn't be read.")); });
     read();
-    const timer = active ? setInterval(read, 2000) : undefined;
+    const timer = active || readError ? setInterval(read, 2000) : undefined;
     return () => { controller.abort(); clearInterval(timer); };
-  }, [refresh, active, online]);
+  }, [refresh, active, online, !readError]);
   const lengthValid = !seconds.trim() || (Number(seconds) > 0 && Number(seconds) <= 60);
   const stepsValid = wholeNumber(steps, 1, 200);
   const seedValid = wholeNumber(seed, 0, 4294967295);
@@ -205,7 +209,7 @@ export function VideoTest({ model, client, online }: Props) {
       <label className="inline-field">Length <input className="short-input" inputMode="decimal" aria-label="Length in seconds" placeholder="Default" value={seconds} onChange={(event) => setSeconds(event.target.value)} /> s</label>
       <label className="inline-field">Steps <input className="short-input" inputMode="numeric" placeholder="Default" value={steps} onChange={(event) => setSteps(event.target.value)} /></label>
       <label className="inline-field">Seed <input className="short-input" inputMode="numeric" placeholder="Random" value={seed} onChange={(event) => setSeed(event.target.value)} /></label>
-      <HelpTip label="Video generation">A clip can take many minutes. It keeps rendering if you leave this page. Larger, longer clips and more steps take longer; turbo models need about 4 steps. Finished videos stay for an hour, or until Juiced restarts.</HelpTip>
+      <HelpTip label="Video generation">A clip can take many minutes. It keeps rendering if you leave this page. Larger, longer clips and more steps take longer; turbo models need about 4 steps. Without a length you get about two seconds. A first image is where the clip starts. Finished videos stay for an hour, or until Juiced restarts.</HelpTip>
     </div>
     <label htmlFor="video-prompt">Prompt</label>
     <textarea id="video-prompt" rows={2} value={prompt} maxLength={16384} placeholder="A fox walking through snow, camera following" onChange={(event) => setPrompt(event.target.value)} />
@@ -216,13 +220,16 @@ export function VideoTest({ model, client, online }: Props) {
     {warning && <p className="inline-warning">{warning}</p>}
     <div className="action-row"><Button variant="primary" disabled={!prompt.trim() || !online || !!warning || sending} onClick={() => void generate()}>Generate video</Button></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
-    {jobs.length > 0 && <ul className="video-jobs" aria-label="Videos">{jobs.map((job) => <li key={job.id}>
+    {readError && <p className="inline-warning">{jobs.length ? "Showing the last state. " : ""}{readError}</p>}
+    {jobs.length > 0 && <ul className="video-jobs" aria-label="Videos">{jobs.map((job) => {
+      const remove = <Button variant="ghost" disabled={sending || !online} onClick={() => void act(() => client.remove(`videos/${job.id}`), "The video couldn't be removed.")}>Remove</Button>;
+      return <li key={job.id}>
       <span className="break-word">{job.prompt}</span>
       <span className="muted" role="status">{videoState(job)}</span>
-      {job.status === "in_progress" && <progress max={100} value={job.progress || undefined} aria-label="Rendering progress" />}
+      {job.status === "in_progress" && <progress max={100} value={job.stage === "sampling" ? job.progress : undefined} aria-label="Rendering progress" />}
       {job.error && <p className="inline-error">{job.error.message}</p>}
-      {job.status === "completed" && <VideoClip job={job} client={client} />}
-      <div className="action-row">{running(job) ? <Button variant="danger" disabled={sending} onClick={() => void act(() => client.request(`videos/${job.id}/cancel`, {}), "The video couldn't be canceled.")}>Cancel</Button> : <Button variant="ghost" disabled={sending} onClick={() => void act(() => client.remove(`videos/${job.id}`), "The video couldn't be removed.")}>Remove</Button>}</div>
-    </li>)}</ul>}
+      {job.status === "completed" ? <VideoClip job={job} client={client}>{remove}</VideoClip>
+        : <div className="action-row">{running(job) ? <Button variant="danger" disabled={sending || !online} onClick={() => void act(() => client.request(`videos/${job.id}/cancel`, {}), "The video couldn't be canceled.")}>Cancel</Button> : remove}</div>}
+    </li>; })}</ul>}
   </section>;
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Model } from "../src/domain";
-import { aliasThinkingChoices, languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
+import { aliasThinkingChoices, missingAliasLevel, languageChoices, modelExample, readyLine, thinkingChoices, tokenCount } from "../src/modelPage";
 import { hiddenSettings } from "../src/ContextInspector";
 import { parseLaunchFields, tunedDraft, tunedFields } from "../src/modelSettings";
 import launchFields from "../../service/src/launch_fields.json";
@@ -61,5 +61,9 @@ test("an alias offers a model's levels and keeps a saved one the model lost", ()
   const levels = model({ thinking: thinking as unknown as Model["thinking"] });
   expect(aliasThinkingChoices(levels, null)?.map(([level]) => level)).toEqual(["", "none", "low", "high"]);
   expect(aliasThinkingChoices(undefined, null)).toBeNull();
-  expect(aliasThinkingChoices(undefined, "low")).toEqual([["", "Thinking: as requested"], ["low", "Always Low"]]);
+  expect(aliasThinkingChoices(undefined, "low")).toEqual([["", "As requested"], ["low", "Always low"]]);
+  const running = model({ thinking: levels.thinking, loaded: true });
+  expect(aliasThinkingChoices(running, "xhigh")?.at(-1)).toEqual(["xhigh", "Always extra high (not on this model)"]);
+  expect(missingAliasLevel(running, "low")).toBeNull();
+  expect(missingAliasLevel({ ...running, loaded: false }, "xhigh")).toBeNull();
 });

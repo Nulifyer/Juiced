@@ -353,11 +353,11 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
       <section className="inspector-section"><h3>Worker</h3>
         {model.state === "loading" && <p className="field-help load-line" role="status">Loading<LoadingNote model={model} bar /></p>}
         <dl className="facts"><ModelEngineFact model={model} client={client} onOpen={onOpenEngine} /><div><dt>Requests</dt><dd>{model.active_requests} / {model.max_inflight}</dd></div>
-          {model.loaded && model.measured_memory && <div><dt>Memory in use</dt><dd>{model.measured_memory.total_bytes === null ? "Unknown" : bytes(model.measured_memory.total_bytes)} <HelpTip label="Memory in use">{memoryParts(model.measured_memory)}. Juiced reserved {bytes(model.resident_bytes)} for this model.</HelpTip></dd></div>}
+          {model.loaded && model.measured_memory && <div><dt>Memory in use</dt><dd>{model.measured_memory.total_bytes === null ? "Unknown" : bytes(model.measured_memory.total_bytes)} <HelpTip label="Memory in use">{memoryParts(model.measured_memory) ? `${memoryParts(model.measured_memory)}. ` : ""}Juiced reserved {bytes(model.resident_bytes)} for this model.</HelpTip></dd></div>}
           {advanced && <div><dt>Process</dt><dd>{model.pid ?? "Not running"}</dd></div>}
           {(advanced || !model.downloaded) && <div><dt>Weights</dt><dd className={model.downloaded ? undefined : "tone-bad"}>{model.downloaded ? "Present" : "Missing"}</dd></div>}
           {advanced && typeof model.last_load_ms === "number" && <div><dt>Last load</dt><dd>{seconds(model.last_load_ms)}</dd></div>}</dl>
-        {model.loaded && overReserved(model) && <p className="field-help tone-warning">It uses {bytes(model.measured_memory!.total_bytes!)}, more than the {bytes(model.resident_bytes)} Juiced reserved, so less memory is free than the budget shows.</p>}
+        {model.loaded && overReserved(model) && <p className="inline-warning">It uses {bytes(model.measured_memory!.total_bytes!)}, more than the {bytes(model.resident_bytes)} Juiced reserved, so less memory is free than the budget shows.</p>}
         {(model.uncertain_state_operations ?? 0) > 0 && <p className="inline-warning">A snapshot didn't confirm it finished. Its slot and memory stay held until you retry cleanup.</p>}
         {(model.uncertain_requests ?? 0) > 0 && <p className="inline-warning">The last request didn't confirm it stopped. Retry cleanup to release its slot.</p>}
         <div className="action-row wrap">{model.loaded || cleanupRetry

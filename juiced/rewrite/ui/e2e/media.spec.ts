@@ -144,6 +144,8 @@ test("Video starts a job, follows it, shows the clip and cancels another", async
   const clips = panel.getByRole("list", { name: "Videos" }).getByRole("listitem");
   await expect(clips).toHaveCount(1);
   await expect(clips.first()).toContainText("Rendering, 25%");
+  Object.assign(jobs[0], { stage: "decoding", progress: 99 });
+  await expect(clips.first()).toContainText("Finishing", { timeout: 10000 });
   expect(sent[0]).toEqual({ model: id, prompt: "A fox in snow", size: "832x480", seconds: 2, input_reference: { image_url: `data:image/png;base64,${png}` } });
   Object.assign(jobs[0], { status: "completed", progress: 100, bytes: 4, mime_type: "video/webm" });
   await expect(clips.first()).toContainText("Ready · 832 × 480 · 2.06 s", { timeout: 10000 });

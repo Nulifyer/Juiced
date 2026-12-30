@@ -85,7 +85,7 @@ export function Dashboard({ client, snapshot, stats, onOpenModel, onOpenRequests
         {`of ${slots} ${slots === 1 ? "slot" : "slots"}`}
       </Tile>
       <Tile label="Model memory" value={budget ? pair(resources.reserved_bytes, budget) : memorySize(resources.reserved_bytes)} foot={budget ? <Meter value={share(resources.reserved_bytes, budget)} label="Model memory reserved" /> : null}>
-        {budget ? `${memorySize(Math.max(0, budget - resources.reserved_bytes))} free` : "No memory budget set"}
+        {budget ? <>{memorySize(Math.max(0, budget - resources.reserved_bytes))} free <HelpTip label="Model memory">What Juiced sets aside for running models. Each model below shows what it really holds, so the two can differ.</HelpTip></> : "No memory budget set"}
       </Tile>
       <Tile label="GPU memory" value={gpu ? pair(gpu.memory_used_bytes, gpu.memory_total_bytes) : "—"} foot={gpu ? <Meter plain value={share(gpu.memory_used_bytes, gpu.memory_total_bytes)} label="GPU memory used" /> : null}>
         {gpu ? <>{gpu.gpu_percent == null ? "No busy reading" : `${percent(gpu.gpu_percent)} busy`} · {gpu.shared ? <>shared <HelpTip label="Shared GPU memory">{memorySize(gpu.shared.dedicated_total)} reserved for the GPU plus up to {memorySize(gpu.shared.shared_total)} of system memory. {gpuName(gpu)}.</HelpTip></> : gpuName(gpu)}</> : "No GPU detected"}

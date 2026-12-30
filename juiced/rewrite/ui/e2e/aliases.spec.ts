@@ -112,7 +112,7 @@ test("an alias holds its requests to a thinking level where the model has levels
   await expect(form.getByLabel("Alias thinking")).toHaveCount(0);
   await form.getByLabel("Alias name").fill("quick");
   await pickModel(form.getByLabel("Alias target"), hotModel);
-  await expect(form.getByLabel("Alias thinking").locator("option")).toHaveText(["Thinking: as requested", "Never thinks", "Always Low", "Always High"]);
+  await expect(form.getByLabel("Alias thinking").locator("option")).toHaveText(["Thinking: as requested", "Never thinks", "Always low", "Always high"]);
   await form.getByLabel("Alias thinking").selectOption("low");
   await form.getByRole("button", { name: "Add alias" }).click();
   const thinking = view.getByRole("row", { name: "quick" }).getByLabel("Thinking for quick");

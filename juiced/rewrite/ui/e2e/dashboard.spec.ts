@@ -7,7 +7,7 @@ test("glance tiles and the running model render from service data", async ({ pag
   await expect(glance.getByRole("article", { name: "Requests" })).toContainText(/\d+ active/);
   await expect(glance.getByRole("article", { name: "Requests" })).toContainText(/of \d+ slots?/);
   await expect(glance.getByRole("article", { name: "Model memory" })).toContainText("/ 6.0 GiB");
-  await expect(glance.getByRole("article", { name: "Model memory" })).toContainText(/GiB free$/);
+  await expect(glance.getByRole("article", { name: "Model memory" })).toContainText(/GiB free/);
   await expect(glance.getByRole("article", { name: "Requests" })).not.toContainText("last");
   await expect(glance.getByRole("meter", { name: "Model memory reserved" })).toBeVisible();
   await expect(page.getByRole("img", { name: /over the last two minutes/ }), "resource history lives in Diagnostics").toHaveCount(0);
