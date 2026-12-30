@@ -15,7 +15,7 @@ Every type of model has one short setup path, a few common settings, its advance
 - [x] An embedding model and a reranker added from Discover answer their own endpoints on a real host.
 - [x] Wyoming keeps its speech model when another one is enabled.
 - [x] A model's page says what it does as set up, shows its type's common settings first and gives a working request (phase B).
-- [ ] A recipe says what backs it, stays off a GPU backend it was not measured on, and shows in the request history when it changes a request (phase C).
+- [x] A recipe says what backs it, stays off a GPU backend it was not measured on, and shows in the request history when it changes a request (phase C).
 
 ## Scope
 In: the phases the user accepts from the [design](model-setup/design.md).
@@ -26,7 +26,7 @@ Phase: A released in v0.12.2, B in v0.13.0; C (gaps G6, G7, G8, G13, G17) in v0.
 Plan: phases C to E of the design, in order
 Dependencies: console work needs a Fable design review before release
 Integration: ships with the container release
-Next action: check phase C on mage after the v0.14.0 deploy, then phase D (gaps G9, G11).
+Next action: phase D (gaps G9, G11).
 
 ## Decisions
 | Decision | Reason | Evidence |

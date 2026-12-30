@@ -1091,6 +1091,36 @@ async fn a_model_check_sends_real_requests_and_is_kept_for_its_launch() {
 }
 
 #[tokio::test]
+async fn an_automatic_check_never_reloads_a_model_that_was_just_unloaded() {
+    let mut server = Server::prepare(true, |_| {});
+    server.set_environment("JUICED_AUTOMATIC_MODEL_CHECKS", "1");
+    server.start().await;
+    for _ in 0..10 {
+        let (status, loaded) = server
+            .post("load", json!({"model_name": "fixture.one"}))
+            .await;
+        assert!(status.is_success(), "{loaded}");
+        loop {
+            let (status, reply) = server.post("unload", json!({"model": "fixture.one"})).await;
+            if status.is_success() {
+                break;
+            }
+            assert_eq!(reply["error"]["code"], "worker_busy", "{reply}");
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let catalog = server.get("juiced/catalog").await;
+        let model = catalog["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "fixture.one")
+            .unwrap();
+        assert_eq!(model["loaded"], false, "{model}");
+    }
+}
+
+#[tokio::test]
 async fn an_automatic_check_runs_with_the_openai_api_turned_off_for_clients() {
     let mut server = Server::prepare(true, |_| {});
     server.set_environment("JUICED_AUTOMATIC_MODEL_CHECKS", "1");

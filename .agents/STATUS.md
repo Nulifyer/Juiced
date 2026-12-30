@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.14.0 is the latest release: recipes say what backs them and can fill request values, each model page shows its everyday settings first, and engines update only with Juiced, which releases itself when they change. mage runs v0.13.0. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.14.0 is the latest release: recipes say what backs them and can fill request values, each model page shows its everyday settings first, and engines update only with Juiced, which releases itself when they change. mage runs v0.14.0. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Muse Glimmer 1.5](work/muse-glimmer.md), nulifyer, active

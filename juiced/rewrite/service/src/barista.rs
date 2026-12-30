@@ -10,7 +10,9 @@ mod handles;
 mod skills;
 mod tools;
 
-use crate::{ApiError, auth::RequestContext, extract::ApiJson, http::AppState};
+use crate::{
+    ApiError, auth::RequestContext, extract::ApiJson, http::AppState, supervisor::RunningLaunch,
+};
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -407,7 +409,9 @@ async fn check_once(state: &AppState, id: &str, fingerprint: std::sync::Arc<str>
     let _running = Checking(key);
     // A request that fails is a failed step in the result; an error here means the check
     // could not run at all, so nothing is stored and the next launch retries.
-    if let Ok(result) = model_check(state, id).await {
+    // The same goes for a launch that ended before its check did.
+    let launch = RunningLaunch::scope(fingerprint.clone(), model_check(state, id));
+    if let Some(Ok(result)) = launch.await {
         state.manager.store_model_check(id, fingerprint, result);
     }
 }

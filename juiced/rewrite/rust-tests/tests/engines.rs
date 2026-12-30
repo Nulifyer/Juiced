@@ -2405,6 +2405,19 @@ async fn installed_tags(server: &Server) -> Vec<String> {
         .collect()
 }
 
+/// The automatic model check can hold a worker briefly after it loads.
+async fn post_once_idle(server: &Server, path: &str, body: Value) {
+    for attempt in 0.. {
+        let (status, reply) = server.post(path, body.clone()).await;
+        if status == StatusCode::OK {
+            return;
+        }
+        let busy = reply["error"]["code"] == "worker_busy";
+        assert!(busy && attempt < 100, "{path} {status}: {reply}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
 async fn updating_juiced_installs_its_engine_build_and_moves_the_models() {
     let mut server = engine_server().await;
@@ -2465,15 +2478,13 @@ async fn updating_juiced_installs_its_engine_build_and_moves_the_models() {
     chat(&server, "user.fixture").await;
 
     let fixture = server.get("models/user.fixture/runtime").await;
-    let (status, unloaded) = server.post("unload", json!({"model":"user.fixture"})).await;
-    assert_eq!(status, StatusCode::OK, "{unloaded}");
-    let (status, back) = server
-        .post(
-            "models/user.fixture/runtime",
-            json!({"expected_revision":fixture["revision"],"change":{"action":"rollback"}}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{back}");
+    post_once_idle(&server, "unload", json!({"model":"user.fixture"})).await;
+    post_once_idle(
+        &server,
+        "models/user.fixture/runtime",
+        json!({"expected_revision":fixture["revision"],"change":{"action":"rollback"}}),
+    )
+    .await;
     server.server.restart().await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let fixture = server.get("models/user.fixture/runtime").await;
@@ -2495,10 +2506,22 @@ async fn updating_juiced_installs_its_engine_build_and_moves_the_models() {
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     server.server.start().await;
     for attempt in 0.. {
-        let fixture = server.get("models/user.fixture/runtime").await;
-        if fixture["current"] == newer {
+        // Reading a model while the update moves it answers 409 `model_replaced`.
+        let (status, fixture) = server
+            .json(
+                Method::GET,
+                "/v1/models/user.fixture/runtime",
+                None,
+                Some(ADMIN_KEY),
+            )
+            .await;
+        if status.is_success() && fixture["current"] == newer {
             break;
         }
+        assert!(
+            status.is_success() || fixture["error"]["code"] == "model_replaced",
+            "{status}: {fixture}"
+        );
         assert!(attempt < 200, "{fixture}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

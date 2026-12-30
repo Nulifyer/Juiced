@@ -27,6 +27,7 @@ pub use model_companions::AdapterChange;
 mod aliases;
 mod barista;
 pub use aliases::AliasChange;
+pub(crate) use running_launch::RunningLaunch;
 mod images;
 mod options;
 pub use options::{OptionsApply, OptionsError, SettingsChange};
@@ -35,6 +36,7 @@ mod artifact_inventory;
 mod artifact_revision;
 mod auto_models;
 mod model_removal;
+mod running_launch;
 mod runtime_selection;
 pub use runtime_selection::{RuntimeChange, RuntimeReply};
 mod cache_reply;
@@ -936,6 +938,25 @@ mod tests {
         assert_eq!(manager.startup.snapshot().pending, 0);
         assert_eq!(manager.budget.used.load(Ordering::Acquire), 0);
         assert_eq!(manager.power.snapshot().active, 0);
+    }
+
+    #[tokio::test]
+    async fn a_request_tied_to_an_ended_launch_does_not_load_the_model_again() {
+        let (_directory, manager) = manager();
+        let mut refused = None;
+        let finished = RunningLaunch::scope(Arc::from("ended"), async {
+            refused = manager.begin("one", Operation::Completion).await.err();
+        })
+        .await;
+        assert_eq!(refused.unwrap().code, "launch_ended");
+        assert!(finished.is_none());
+        assert!(manager.running_fingerprint("one").await.is_none());
+        assert_eq!(manager.startup.snapshot().pending, 0);
+        assert!(
+            RunningLaunch::scope(Arc::from("ended"), async {})
+                .await
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -5005,6 +5026,8 @@ impl Manager {
                 "This model does not declare support for the requested operation.",
             ));
         }
+        Self::reap(&mut state);
+        RunningLaunch::admit(state.running.as_ref().map(|run| &run.fingerprint))?;
         state = self
             .ensure_loaded(&worker, state, expected_revision)
             .await?;
