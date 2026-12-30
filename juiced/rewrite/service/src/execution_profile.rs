@@ -3,7 +3,10 @@ use crate::{
     runtime_bundle::BundleSpec,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::SerializeStruct};
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -32,7 +35,15 @@ struct ManagedRuntime {
     current: String,
     previous: Option<String>,
     binding: Option<Arc<crate::runtime_packages::Lease>>,
-    previous_binding: Option<Arc<crate::runtime_packages::Lease>>,
+    rollback: Arc<Rollback>,
+}
+
+/// The hold on the previous package, shared by every copy of a bound profile so that dropping
+/// it releases the package while the model keeps running.
+#[derive(Debug, Default)]
+struct Rollback {
+    dropped: AtomicBool,
+    binding: Mutex<Option<Arc<crate::runtime_packages::Lease>>>,
 }
 
 struct NativeExecutionBinding {
@@ -180,7 +191,7 @@ impl<'de> Deserialize<'de> for ExecutionProfile {
                     current,
                     previous: wire.previous_runtime_package,
                     binding: None,
-                    previous_binding: None,
+                    rollback: Arc::default(),
                 })
             }),
             command: wire.command.unwrap_or_default(),
@@ -226,7 +237,19 @@ impl ExecutionProfile {
     pub fn previous_runtime_package(&self) -> Option<&str> {
         self.managed_runtime
             .as_ref()
+            .filter(|runtime| !runtime.rollback.dropped.load(Ordering::Acquire))
             .and_then(|runtime| runtime.previous.as_deref())
+    }
+    pub(crate) fn drop_rollback(&self) {
+        if let Some(runtime) = &self.managed_runtime {
+            runtime.rollback.dropped.store(true, Ordering::Release);
+            runtime
+                .rollback
+                .binding
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+        }
     }
     pub(crate) fn package_binding(&self) -> Option<&Arc<crate::runtime_packages::Lease>> {
         self.managed_runtime
@@ -248,7 +271,7 @@ impl ExecutionProfile {
             current: id,
             previous,
             binding: None,
-            previous_binding: None,
+            rollback: Arc::default(),
         }));
         self.configured_bundle = None;
         self.command.clear();
@@ -279,7 +302,10 @@ impl ExecutionProfile {
             .to_owned();
         let runtime = Arc::make_mut(self.managed_runtime.as_mut().expect("selected runtime"));
         runtime.binding = Some(held);
-        runtime.previous_binding = previous;
+        runtime.rollback = Arc::new(Rollback {
+            binding: Mutex::new(previous),
+            ..Rollback::default()
+        });
         Ok(())
     }
 

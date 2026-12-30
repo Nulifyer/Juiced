@@ -185,7 +185,7 @@ impl Manager {
         });
         let mut archives = Vec::new();
         for (index, (url, sha256, bytes, target)) in downloads.into_iter().enumerate() {
-            let manager = Arc::downgrade(self);
+            let stopped = job.stopped(self);
             download::fetch(
                 &url,
                 policy,
@@ -197,11 +197,7 @@ impl Manager {
                 } else {
                     &job.runtime_downloaded
                 },
-                move || {
-                    manager
-                        .upgrade()
-                        .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-                },
+                stopped,
             )
             .await
             .map_err(DownloadError::code)?;
@@ -216,17 +212,12 @@ impl Manager {
             status.total_bytes = Some(fetched + environment.installed_bytes);
         });
         let progress = job.clone();
-        let manager = Arc::downgrade(self);
+        let stopped = job.stopped(self);
         let store = self.environment_store();
         let staging = staging.to_owned();
         let logs = self.logs().clone();
         tokio::task::spawn_blocking(move || {
             let cancelled = AtomicBool::new(false);
-            let watcher = || {
-                manager
-                    .upgrade()
-                    .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-            };
             let done = AtomicBool::new(false);
             // Installation writes far more than it downloads, so its progress is the
             // space the staging tree has taken, bounded by the declared installed size.
@@ -242,7 +233,7 @@ impl Manager {
                                 Ordering::Release,
                             );
                         }
-                        if watcher() {
+                        if stopped() {
                             cancelled.store(true, Ordering::Release);
                             return;
                         }

@@ -224,7 +224,7 @@ const changes: Record<string, (args: Record<string, unknown>) => string> = {
   juiced_download: (args) => `Download ${args.quant ? `${quoted(args.quant)} from ` : args.file ? `${quoted(args.file)} from ` : ""}${quoted(args.repo)}`,
   juiced_add_model: (args) => `Add ${args.id ? quoted(args.id) : "a model"}${args.policy ? ` (${policyName(args.policy)})` : ""}`,
   juiced_install_engine: (args) => `Install ${quoted(args.engine)} for ${quoted(args.backend)}`,
-  juiced_cancel_job: () => "Cancel a download",
+  juiced_cancel_job: () => "Cancel a download or install",
   juiced_benchmark: (args) => `Benchmark ${quoted(args.model)}`,
   juiced_remove_model: (args) => `Remove ${quoted(args.model)}${args.delete_files ? " and its files" : ""}`,
   juiced_delete_files: (args) => { const count = Array.isArray(args.items) ? args.items.length : 0; return `Delete ${count} storage item${count === 1 ? "" : "s"}`; },
@@ -301,7 +301,7 @@ export async function readJob(client: Client, id: string, signal?: AbortSignal):
     const job = engines.jobs?.find((entry) => entry.id === native);
     if (!job) return null;
     const total = typeof job.total_bytes === "number" ? job.total_bytes : null;
-    return { id, kind: "engine_install", label: `${job.engine} ${job.backend}`, state: job.state, done: job.state === "complete" || job.state === "failed", progress: total ? (job.downloaded_bytes ?? 0) / total : null, done_bytes: job.downloaded_bytes ?? 0, total_bytes: total, error: job.error ?? null };
+    return { id, kind: "engine_install", label: `${job.engine} ${job.backend}`, state: job.state, done: ["complete", "failed", "cancelled"].includes(job.state), progress: total ? (job.downloaded_bytes ?? 0) / total : null, done_bytes: job.downloaded_bytes ?? 0, total_bytes: total, error: job.error ?? null };
   }
   return null;
 }

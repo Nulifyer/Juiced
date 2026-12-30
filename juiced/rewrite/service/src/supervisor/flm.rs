@@ -623,7 +623,7 @@ impl Manager {
         spec.launch_origin = crate::config::LaunchOrigin::of(&spec.execution_profile);
         let mut view = self.register(spec).await?;
         if let Some(policy) = request.policy.filter(|policy| *policy != Policy::Disabled) {
-            view = self.set_policy(&id, policy, view.revision).await?;
+            view = self.apply_policy(&id, policy, view.revision).await?;
         }
         Ok(json!({
             "schema_version": 1,

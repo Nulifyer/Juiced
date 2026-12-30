@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -44,6 +44,7 @@ struct Release {
 struct FakeGithub {
     base: String,
     downloads: Arc<AtomicUsize>,
+    stalled: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -139,12 +140,15 @@ async fn fake_github(
     let weights = Arc::new(weights);
     let downloads = Arc::new(AtomicUsize::new(0));
     let counter = downloads.clone();
+    let stalled = Arc::new(AtomicBool::new(false));
+    let stall = stalled.clone();
     let task = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let releases = releases.clone();
             let weights = weights.clone();
             let counter = counter.clone();
             let registry = registry.clone();
+            let stall = stall.clone();
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 while request.len() < 16384 && !request.ends_with(b"\r\n\r\n") {
@@ -240,6 +244,10 @@ async fn fake_github(
                 } else {
                     response("404 Not Found", "", b"")
                 };
+                if path.starts_with("/objects/") && stall.load(Ordering::Acquire) {
+                    let _ = socket.write_all(&reply[..reply.len() / 2]).await;
+                    std::future::pending::<()>().await;
+                }
                 let _ = socket.write_all(&reply).await;
             });
         }
@@ -247,6 +255,7 @@ async fn fake_github(
     FakeGithub {
         base,
         downloads,
+        stalled,
         task,
     }
 }
@@ -2523,6 +2532,99 @@ async fn updating_juiced_installs_its_engine_build_and_moves_the_models() {
             "{status}: {fixture}"
         );
         assert!(attempt < 200, "{fixture}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let mut removal = json!({"engine":"llama.cpp","backend":"cpu","package":old});
+    let (status, refused) = server.post("juiced/engines/remove", removal.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"]["code"], "engine_in_use");
+    let hot = server.get("models/user.hot/runtime").await;
+    removal["drop_rollback"] = json!(true);
+    let (status, removed) = server.post("juiced/engines/remove", removal).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["removed_packages"], json!([old]));
+    let kept = server.get("models/user.hot/runtime").await;
+    assert_eq!(kept["previous"], Value::Null);
+    assert_eq!(kept["current"], newer);
+    assert_eq!(kept["worker_in_use"], hot["worker_in_use"], "{kept}");
+    server.server.restart().await;
+    assert_eq!(
+        server.get("models/user.fixture/runtime").await["previous"],
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_engine_install_leaves_nothing_and_can_start_again() {
+    let server = engine_server().await;
+    server.github.stalled.store(true, Ordering::Release);
+    let (status, accepted) = server
+        .post(
+            "juiced/engines/install",
+            json!({"engine":"llama.cpp","backend":"cpu","expected_generation":0}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+    let id = accepted["job"]["id"].as_str().unwrap().to_owned();
+    for attempt in 0.. {
+        let job = engines(&server, "/v1").await["jobs"][0].clone();
+        if job["downloaded_bytes"].as_u64() > Some(0) {
+            assert_eq!(job["cancellable"], true, "{job}");
+            break;
+        }
+        assert!(attempt < 200, "{job}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (status, reply) = server
+        .post("juiced/engines/cancel", json!({"job": id}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    for attempt in 0.. {
+        let job = engines(&server, "/v1").await["jobs"][0].clone();
+        if job["state"] == "cancelled" {
+            assert_eq!(job["error"], Value::Null);
+            break;
+        }
+        assert!(attempt < 100, "{job}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!server.directory.path().join("engine-staging").exists());
+    let (status, reply) = server
+        .post("juiced/engines/cancel", json!({"job": id}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert_eq!(reply["error"]["code"], "engine_install_finishing");
+
+    server.github.stalled.store(false, Ordering::Release);
+    install_llama(&server).await;
+}
+
+#[tokio::test]
+async fn a_model_set_to_hot_loads_without_a_request() {
+    let server = engine_server().await;
+    install_llama(&server).await;
+    let artifact = pull_weights(&server).await;
+    let (status, added) = server
+        .post(
+            "juiced/models/add",
+            json!({"artifact":artifact,"id":"user.fixture"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let (status, changed) = server
+        .post(
+            "juiced/policy",
+            json!({"model":"user.fixture","policy":"hot","expected_revision":added["model"]["revision"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    for attempt in 0.. {
+        let runtime = server.get("models/user.fixture/runtime").await;
+        if runtime["worker_in_use"] == true {
+            break;
+        }
+        assert!(attempt < 100, "{runtime}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

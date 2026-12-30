@@ -588,6 +588,12 @@ impl Manager {
             })?;
             match view["state"].as_str() {
                 Some("complete") => return Ok(()),
+                Some("cancelled") => {
+                    return Err(FollowUpOutcome::failed(
+                        "engine_install_cancelled",
+                        "The engine install was cancelled. Retry.",
+                    ));
+                }
                 Some("failed") => {
                     return Err(FollowUpOutcome::failed(
                         "engine_install_failed",

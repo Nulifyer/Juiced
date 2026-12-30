@@ -12,6 +12,7 @@ const MAX_REDIRECTS: usize = 5;
 const RELEASE_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const TRANSFER_DEADLINE: Duration = Duration::from_secs(2 * 60 * 60);
+const STOP_POLL: Duration = Duration::from_millis(250);
 const USER_AGENT: &str = "juiced-engine-installer";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,10 +327,21 @@ async fn fetch_with(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or(DownloadError::Deadline)?;
-        let chunk = tokio::time::timeout(IDLE_TIMEOUT.min(remaining), response.chunk())
-            .await
-            .map_err(|_| DownloadError::Network)?
-            .map_err(|_| DownloadError::Network)?;
+        let chunk = {
+            let mut chunk = std::pin::pin!(tokio::time::timeout(
+                IDLE_TIMEOUT.min(remaining),
+                response.chunk()
+            ));
+            loop {
+                match tokio::time::timeout(STOP_POLL, chunk.as_mut()).await {
+                    Ok(chunk) => break chunk,
+                    Err(_) if stopped() => return Err(DownloadError::Cancelled),
+                    Err(_) => {}
+                }
+            }
+        }
+        .map_err(|_| DownloadError::Network)?
+        .map_err(|_| DownloadError::Network)?;
         let Some(chunk) = chunk else {
             break;
         };

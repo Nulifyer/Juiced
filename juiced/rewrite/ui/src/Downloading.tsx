@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Client } from "./api";
 import { bytes, bytesPair } from "./domain";
-import { engineName, installError, latestJobs, parseEngines, type EngineDescriptor, type EngineJob, type Installable } from "./engines";
+import { cancelInstall, engineName, installError, latestJobs, parseEngines, type EngineDescriptor, type EngineJob, type Installable } from "./engines";
 import { backendNames } from "./hardware";
 import { parsePulls, type PullView } from "./localLibraryData";
 import { jobActions, parseArtifactInventory, type ArtifactJob } from "./management";
@@ -11,7 +11,7 @@ import { Badge, Button, Empty, HelpTip } from "./ui";
 import { useResource } from "./useResource";
 
 type Action = "pause" | "resume" | "retry" | "cancel" | "remove";
-type Row = { key: string; title: string; detail: string; state: string; done: number; total: number | null; error: string | null; note?: string | null; jobs: ArtifactJob[]; pull?: PullView; engine?: { engine: string; backend: string } };
+type Row = { key: string; title: string; detail: string; state: string; done: number; total: number | null; error: string | null; note?: string | null; jobs: ArtifactJob[]; pull?: PullView; engine?: { engine: string; backend: string }; install?: EngineJob };
 
 const stateNames: Record<string, string> = { installing: "Installing", "not-installed": "Not installed", updating: "Updating", "not-updated": "Not updated", queued: "Queued", downloading: "Downloading", pausing: "Pausing", cancelling: "Cancelling", paused: "Paused", waiting: "Paused", interrupted: "Interrupted", publishing: "Finishing", extracting: "Installing", verifying: "Verifying", failed: "Failed", quarantined: "Failed" };
 const tone = (state: string) => ["failed", "quarantined", "not-installed", "not-updated"].includes(state) ? "bad" : ["paused", "waiting", "interrupted"].includes(state) ? "warning" : "quiet";
@@ -67,8 +67,8 @@ export function pullRow(pull: PullView, jobs: ArtifactJob[]): Row {
 }
 
 /** What a row offers: a running download pauses or cancels; a stopped one resumes or retries, or is removed. */
-export function rowActions(row: Pick<Row, "pull" | "jobs" | "engine"> & { state?: string }): Action[] {
-  if (row.engine) return row.state === "failed" ? ["retry"] : [];
+export function rowActions(row: Pick<Row, "pull" | "jobs" | "engine" | "install"> & { state?: string }): Action[] {
+  if (row.engine) return row.state === "failed" ? ["retry"] : row.install?.cancellable ? ["cancel"] : [];
   const pull = row.pull;
   if (pull?.state === "complete") return pull.then?.state === "failed" ? ["retry", "remove"] : [];
   const available = new Set<string>(row.jobs.flatMap(jobActions));
@@ -80,7 +80,7 @@ export function rowActions(row: Pick<Row, "pull" | "jobs" | "engine"> & { state?
 }
 
 function engineRow(job: EngineJob, descriptors: EngineDescriptor[]): Row {
-  return { key: `engine:${job.id}`, title: `${engineName({ descriptors }, job.engine)} ${backendNames[job.backend] ?? job.backend} engine`, detail: "Engine install", state: job.state, done: job.downloaded_bytes, total: job.total_bytes, error: null, note: job.state === "failed" ? `The install failed: ${installError(job.error ?? "engine_install_failed")}` : null, jobs: [], engine: { engine: job.engine, backend: job.backend } };
+  return { key: `engine:${job.id}`, title: `${engineName({ descriptors }, job.engine)} ${backendNames[job.backend] ?? job.backend} engine`, detail: "Engine install", state: job.state, done: job.downloaded_bytes, total: job.total_bytes, error: null, note: job.state === "failed" ? `The install failed: ${installError(job.error ?? "engine_install_failed")}` : null, jobs: [], engine: { engine: job.engine, backend: job.backend }, install: job };
 }
 
 function jobRow(job: ArtifactJob): Row {
@@ -95,7 +95,7 @@ export function downloadRows(pulls: PullView[], jobs: ArtifactJob[], engines: En
   return [
     ...shown.map((pull) => pullRow(pull, jobs)),
     ...jobs.filter((job) => !pulled.has(job.id) && !["complete", "cancelled"].includes(job.state)).map(jobRow),
-    ...latestJobs(engines).filter((job) => job.state !== "complete" && !installable.some((row) => row.engine === job.engine && row.backend === job.backend && row.installed_package)).map((job) => engineRow(job, descriptors)),
+    ...latestJobs(engines).filter((job) => !["complete", "cancelled"].includes(job.state) && !installable.some((row) => row.engine === job.engine && row.backend === job.backend && row.installed_package)).map((job) => engineRow(job, descriptors)),
   ];
 }
 
@@ -117,6 +117,12 @@ export function Downloading({ client, online, onSearch, onChanged }: { client: C
   async function act(row: Row, action: Action) {
     setBusy(row.key);
     try {
+      if (row.install && action === "cancel") {
+        await cancelInstall(client, row.install);
+        notify(`Cancelling the ${row.title} install.`);
+        await engines.reload();
+        return;
+      }
       if (row.engine) {
         const current = parseEngines(await client.request("juiced/engines"));
         await client.request("juiced/engines/install", { ...row.engine, expected_generation: current.generation });

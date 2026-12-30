@@ -62,13 +62,17 @@ describe("engine groups", () => {
 });
 
 describe("engine builds", () => {
-  const builds = engineBuilds({ ...engines, installed: [...engines.installed, { package: "package-old", engine: "llama.cpp", backend: "rocm", tag: "b1338", models: ["d"] }] }, "llama.cpp");
+  const builds = engineBuilds({ ...engines, installed: [...engines.installed, { package: "package-old", engine: "llama.cpp", backend: "rocm", tag: "b1338", models: ["d"], rollbackFor: ["a"] }] }, "llama.cpp");
   test("an older build moves its models to the current build of the same backend", () => {
     const old = builds.find((build) => build.package === "package-old")!;
     expect(builds.map((build) => [build.package, build.current])).toEqual([["package-rocm", true], ["package-local", false], ["package-old", false]]);
     expect(moveTarget(builds, old)?.package).toBe("package-rocm");
     expect(moveTarget(builds, builds[0])).toBeNull();
     expect(moveTarget(builds, builds[1])).toBeNull();
+  });
+  test("a build kept to go back to is not counted as in use", () => {
+    const parsed = parseEngines({ installed: [{ package: "old", engine: "llama.cpp", models: [{ model: "a", selection: "previous" }, { model: "b", selection: "current" }] }] });
+    expect(parsed.installed[0]).toMatchObject({ models: ["b"], rollbackFor: ["a"] });
   });
   test("a model names the engine build it runs on", () => {
     expect(modelEngine(engines, { id: "a" })).toEqual({ engine: "llama.cpp", display: "llama.cpp", backend: "ROCm", tag: null });

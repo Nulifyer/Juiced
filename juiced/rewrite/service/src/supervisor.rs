@@ -48,7 +48,9 @@ mod engine_support;
 mod engine_updates;
 mod engines;
 mod environments;
-pub use engines::{AddModelError, EngineInstall, EngineRemove, EngineSwitch, ModelAdd};
+pub use engines::{
+    AddModelError, EngineCancel, EngineInstall, EngineRemove, EngineSwitch, ModelAdd,
+};
 pub use model_updates::ModelUpdate;
 mod intake;
 pub use intake::{ImportListQuery, ImportPathRequest, UploadQuery};
@@ -3955,6 +3957,24 @@ impl Manager {
             .await
     }
 
+    /// Saves a policy and, for Hot, starts loading the model without waiting for it.
+    pub async fn apply_policy(
+        self: &Arc<Self>,
+        id: &str,
+        policy: Policy,
+        expected_revision: u64,
+    ) -> Result<ModelView, ApiError> {
+        let view = self.set_policy(id, policy, expected_revision).await?;
+        if policy == Policy::Hot
+            && !self.paused.load(Ordering::Acquire)
+            && let Ok(worker) = self.worker(id)
+        {
+            let manager = self.clone();
+            tokio::spawn(async move { manager.start_if_hot(&worker).await });
+        }
+        Ok(view)
+    }
+
     /// With `removing`, a disable stops new requests without waiting for running ones or a
     /// start in progress, and leaves the unload to the removal.
     async fn change_policy(
@@ -5183,16 +5203,21 @@ impl Manager {
         self.reclaim_sessions().await;
         self.drop_service_sessions().await;
         for worker in self.worker_snapshot() {
-            let state = worker.state.lock().await;
-            if state.policy == Policy::Hot {
-                let revision = state.revision;
-                if let Err(error) = self.ensure_loaded(&worker, state, Some(revision)).await {
-                    let mut state = worker.state.lock().await;
-                    if state.revision == revision {
-                        state.error = Some(error.code);
-                        Self::publish(&worker, &state);
-                    }
-                }
+            self.start_if_hot(&worker).await;
+        }
+    }
+
+    async fn start_if_hot(&self, worker: &Arc<Worker>) {
+        let state = worker.state.lock().await;
+        if state.policy != Policy::Hot {
+            return;
+        }
+        let revision = state.revision;
+        if let Err(error) = self.ensure_loaded(worker, state, Some(revision)).await {
+            let mut state = worker.state.lock().await;
+            if state.revision == revision {
+                state.error = Some(error.code);
+                Self::publish(worker, &state);
             }
         }
     }

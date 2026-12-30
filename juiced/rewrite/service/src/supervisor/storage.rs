@@ -30,7 +30,13 @@ const LEGACY: &[(&str, &str, bool)] = &[
     ("config", "v0.9.2 settings", false),
 ];
 
-const ENGINE_DIRECTORIES: &[&str] = &[PACKAGE_STORE, "engine-staging", "bundled-engines"];
+const ENGINE_DIRECTORIES: &[&str] = &[
+    PACKAGE_STORE,
+    "engine-staging",
+    "bundled-engines",
+    crate::engines::environments::STORE,
+    crate::engines::environments::CACHE,
+];
 const CONFIG_ENTRIES: &[&str] = &[
     "config.json",
     crate::acquisitions::FILENAME,
@@ -113,6 +119,7 @@ struct Scan {
     leftovers: Vec<QuarantinedFileView>,
     pulls: Vec<Value>,
     packages: Value,
+    environments: Vec<crate::engines::environments::Record>,
     installing: bool,
     sessions: Option<Value>,
     import_roots: Vec<PathBuf>,
@@ -244,6 +251,45 @@ impl Scan {
             .collect()
     }
 
+    fn environment_candidates(&self) -> impl Iterator<Item = Candidate> + '_ {
+        self.environments.iter().filter_map(|record| {
+            let path = self
+                .root
+                .as_ref()?
+                .join(crate::engines::environments::STORE)
+                .join(&record.id)
+                .display()
+                .to_string();
+            let users: Vec<String> = self
+                .models
+                .iter()
+                .filter(|(_, spec, _)| strings_under(spec, &path))
+                .map(|(model, _, _)| model.clone())
+                .collect();
+            let candidate = Candidate {
+                id: format!("engine:{}", record.id),
+                kind: "engine",
+                title: format!(
+                    "{} {} {}",
+                    record.engine.name(),
+                    record.version,
+                    record.backend
+                ),
+                path: Some(path),
+                bytes: record.bytes,
+                references: users,
+                ..Candidate::default()
+            };
+            Some(if !candidate.references.is_empty() {
+                refuse(candidate, "in_use")
+            } else if self.installing {
+                refuse(candidate, "install_running")
+            } else {
+                candidate
+            })
+        })
+    }
+
     fn engine_candidates(&self) -> Vec<Candidate> {
         let installed = crate::engines::installed_packages(&self.packages);
         self.packages["packages"]
@@ -292,6 +338,7 @@ impl Scan {
                     candidate
                 })
             })
+            .chain(self.environment_candidates())
             .collect()
     }
 
@@ -592,7 +639,7 @@ impl Manager {
             .engine_jobs
             .views()
             .iter()
-            .any(|job| !matches!(job["state"].as_str(), Some("complete" | "failed")));
+            .any(|job| !engines::job_finished(job["state"].as_str()));
         let inventory = self.local_library(fresh).await.ok();
         Scan {
             root: self.storage_root(),
@@ -608,6 +655,7 @@ impl Manager {
             leftovers,
             pulls,
             packages,
+            environments: self.environment_records().await,
             installing,
             sessions: self.sessions_view().await.ok(),
             import_roots: self.canonical_import_roots().await,
@@ -1067,6 +1115,19 @@ impl Manager {
                 .await
                 .map_err(|_| reclaim_interrupted())?
                 .map_err(ApiError::from)
+            }
+            "engine" if key.starts_with("environment-") => {
+                let record = self
+                    .environment_records()
+                    .await
+                    .into_iter()
+                    .find(|record| record.id == key)
+                    .ok_or_else(reclaim_interrupted)?;
+                let removed = self
+                    .uninstall_environments(record.engine, &record.backend, Some(key))
+                    .await
+                    .ok_or_else(reclaim_interrupted)??;
+                Ok(removed["freed_bytes"].as_u64().unwrap_or(0))
             }
             "engine" => {
                 let store = self.runtime_packages.get().cloned().ok_or_else(|| {

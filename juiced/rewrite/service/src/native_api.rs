@@ -1993,7 +1993,7 @@ pub(crate) async fn native_install(
                             Some("complete") => {
                                 return Some((event("complete", done), (job, last, true)));
                             }
-                            Some("failed") | None => {
+                            Some("failed" | "cancelled") | None => {
                                 let failure = engine_failure(&view);
                                 return Some((
                                     event(
@@ -2038,7 +2038,7 @@ pub(crate) async fn native_install(
             let view = state.manager.engine_job(&id).unwrap_or(Value::Null);
             match view["state"].as_str() {
                 Some("complete") => break,
-                Some("failed") | None => return Err(engine_failure(&view)),
+                Some("failed" | "cancelled") | None => return Err(engine_failure(&view)),
                 _ if Instant::now() >= deadline => {
                     return Err(error(
                         StatusCode::GATEWAY_TIMEOUT,
@@ -2281,7 +2281,9 @@ async fn internal_pin(
             (false, policy) => policy,
         };
         if policy != model.view.policy {
-            manager.set_policy(&id, policy, model.view.revision).await?;
+            manager
+                .apply_policy(&id, policy, model.view.revision)
+                .await?;
         }
         Ok(Json(
             json!({"status": "success", "model_name": name, "pinned": pinned, "policy": policy}),

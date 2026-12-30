@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import type { Client } from "./api";
+import { ApiError, type Client } from "./api";
 import { gpuMemory, parseSystemInfo, type SystemInfo } from "./hardware";
 import { memorySize } from "./live";
 import { downloadSize, engineGroups, installBusy, installEngine, parseEngines, shownByDefault, type BackendChip, type EngineJob } from "./engines";
@@ -21,7 +21,7 @@ export function Engines({ client, online, initial = null, onOpenModel }: { clien
     try {
       await installEngine(client, chip.engine, chip.backend, (job) => setInstalling((current) => ({ ...current, [chip.key]: job })));
       await engines.reload();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "The engine didn't install."); }
+    } catch (failure) { if (!(failure instanceof ApiError && failure.code === "cancelled")) setError(failure instanceof Error ? failure.message : "The engine didn't install."); }
     finally { setInstalling((current) => { const next = { ...current }; delete next[chip.key]; return next; }); }
   }
   const failure = info.error || engines.error;

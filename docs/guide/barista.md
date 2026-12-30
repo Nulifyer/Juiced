@@ -94,8 +94,7 @@ reported settings before it says a job is done.
   every route, must be created from **Connect**.
 
 Barista cannot disable, remove or switch off the protocol for the model it runs
-on, and it cannot change its own permissions. Hot models load when Juiced starts,
-so Barista loads a model it just made Hot if you want it running now.
+on, and it cannot change its own permissions.
 
 Barista works only from the console. Applications that call the OpenAI or MCP
 APIs get ordinary inference, never Barista's tools.

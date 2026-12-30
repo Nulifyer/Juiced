@@ -2,9 +2,10 @@ import { bytes } from "./domain";
 import { ApiError, type Client } from "./api";
 import { backendNames, type BackendRow } from "./hardware";
 
-export type EngineJob = { id: string; engine: string; backend: string; state: string; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null; tag?: string | null; moved?: string[]; stayed?: { model: string; message: string }[]; returned?: { model: string; message: string; restored: boolean }[] };
+export type EngineJob = { id: string; engine: string; backend: string; state: string; cancellable?: boolean; downloaded_bytes: number; total_bytes: number | null; error: string | null; package: string | null; tag?: string | null; moved?: string[]; stayed?: { model: string; message: string }[]; returned?: { model: string; message: string; restored: boolean }[] };
 export type Installable = { engine: string; backend: string; archive_bytes: number | null; availability: string; reasons: string[]; recommended: boolean; installed_package: string | null; tag?: string | null };
-export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[] };
+/** `rollbackFor` are the models that can go back to this build but don't run on it. */
+export type InstalledEngine = { package: string; engine: string | null; backend: string | null; tag: string | null; models: string[]; rollbackFor: string[] };
 export type EngineDescriptor = { engine: string; display: string; purpose: string; tasks: string[]; formats: string[]; upstream: string | null; note: string | null; kind: "binary" | "environment"; recipe: string; backends: string[]; alternativeTo: string | null; architectures: string[] };
 export type Engines = { generation: number; descriptors: EngineDescriptor[]; installable: Installable[]; installed: InstalledEngine[]; jobs: EngineJob[] };
 
@@ -14,14 +15,17 @@ const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): 
 const records = (value: unknown, limit = 128) => Array.isArray(value) ? value.slice(0, limit).filter((item): item is Record<string, any> => !!item && typeof item === "object") : [];
 
 export function parseJob(item: Record<string, any>): EngineJob {
-  return { id: text(item.id) ?? text(item.job) ?? "", engine: text(item.engine) ?? "", backend: text(item.backend) ?? "", state: text(item.state) ?? "queued", downloaded_bytes: number(item.downloaded_bytes) ?? 0, total_bytes: number(item.total_bytes) ?? number(item.expected_bytes), error: text(item.error) ?? text(item.error_code), package: text(item.package), tag: text(item.tag), moved: strings(item.moved_models),
+  return { id: text(item.id) ?? text(item.job) ?? "", engine: text(item.engine) ?? "", backend: text(item.backend) ?? "", state: text(item.state) ?? "queued", cancellable: item.cancellable === true, downloaded_bytes: number(item.downloaded_bytes) ?? 0, total_bytes: number(item.total_bytes) ?? number(item.expected_bytes), error: text(item.error) ?? text(item.error_code), package: text(item.package), tag: text(item.tag), moved: strings(item.moved_models),
     stayed: records(item.skipped_models).filter((entry) => entry.code !== "worker_busy").map((entry) => ({ model: text(entry.model) ?? "", message: text(entry.message) ?? "" })),
     returned: records(item.restart_failed_models).map((entry) => ({ model: text(entry.model) ?? "", message: text(entry.message) ?? "", restored: entry.restored === true })) };
 }
 
 /** What the last finished install of a build did to its models, or null when it touched none. */
 export function updateOutcome(job: EngineJob | undefined): { text: string; problem: boolean } | null {
-  if (job?.state !== "complete") return null;
+  return job?.state === "complete" ? moveOutcome(job) : null;
+}
+
+export function moveOutcome(job: Pick<EngineJob, "moved" | "stayed" | "returned" | "tag">): { text: string; problem: boolean } | null {
   const moved = job.moved?.length ? [`Moved ${job.moved.length} model${job.moved.length === 1 ? "" : "s"} to ${job.tag ?? "this build"}.`] : [];
   const problems = [
     ...(job.returned ?? []).map((entry) => `${entry.model} didn't start on it${entry.restored ? " and went back to its earlier build" : ""}: ${entry.message}`),
@@ -39,6 +43,8 @@ function downloadBytes(build: unknown): number | null {
   return archive === null ? null : archive + (number((build as Record<string, any>).runtime?.archive_bytes) ?? 0);
 }
 
+const usedBy = (value: unknown, selection: string) => records(value).filter((entry) => (text(entry.selection) ?? "current") === selection).map((entry) => text(entry.model) ?? "");
+
 export function parseEngines(value: unknown): Engines {
   if (!value || typeof value !== "object") throw new Error("The service returned an invalid engine list.");
   const item = value as Record<string, any>;
@@ -46,7 +52,7 @@ export function parseEngines(value: unknown): Engines {
     generation: number(item.generation) ?? 0,
     descriptors: records(item.engines, 64).filter((row) => text(row.engine)).map((row) => ({ engine: text(row.engine)!, display: text(row.display) ?? text(row.engine)!, purpose: text(row.purpose) ?? "", tasks: strings(row.tasks), formats: strings(row.formats), upstream: text(row.upstream), note: text(row.note), kind: row.kind === "environment" ? "environment" : "binary", recipe: text(row.recipe) ?? "", backends: strings(row.backends), alternativeTo: text(row.alternative_to), architectures: strings(row.architectures) })),
     installable: records(item.installable).map((row) => ({ engine: text(row.engine) ?? "", backend: text(row.backend) ?? "", archive_bytes: downloadBytes(row.build), availability: text(row.availability) ?? "unknown", reasons: records(row.reasons).map((reason) => text(reason.message) ?? ""), recommended: row.recommended === true, installed_package: text(row.installed_package), tag: text(row.release) ?? text(row.build?.tag) })),
-    installed: records(item.installed).map((row) => ({ package: text(row.package) ?? "", engine: text(row.engine), backend: text(row.backend) ?? text(row.release?.backend), tag: text(row.release?.tag) ?? text(row.tag), models: records(row.models).map((model) => text(model.model) ?? "") })),
+    installed: records(item.installed).map((row) => ({ package: text(row.package) ?? "", engine: text(row.engine), backend: text(row.backend) ?? text(row.release?.backend), tag: text(row.release?.tag) ?? text(row.tag), models: usedBy(row.models, "current"), rollbackFor: usedBy(row.models, "previous") })),
     jobs: records(item.jobs, 32).map(parseJob),
   };
 }
@@ -55,7 +61,7 @@ export function downloadSize(value: number | null): string {
   return value == null ? "" : bytes(value);
 }
 
-export const activeJob = (job: EngineJob) => !["complete", "failed"].includes(job.state);
+export const activeJob = (job: EngineJob) => !["complete", "failed", "cancelled"].includes(job.state);
 /** Whether an engine is installing; the service installs one at a time. */
 export const installBusy = (engines: Pick<Engines, "jobs">) => engines.jobs.some(activeJob);
 
@@ -84,9 +90,12 @@ export async function installEngine(client: Client, engine: string, backend: str
     const job = engines.jobs.find((entry) => entry.id === id) ?? engines.jobs.find((entry) => entry.engine === engine && entry.backend === backend);
     if (job) onProgress(job);
     if (!job || job.state === "complete") return job?.package ?? "";
+    if (job.state === "cancelled") throw new ApiError(`The ${engineName(engines, engine)} ${backendNames[backend] ?? backend} engine install was cancelled.`, 409, "cancelled");
     if (job.state === "failed") throw new ApiError(`The ${engineName(engines, engine)} ${backendNames[backend] ?? backend} engine failed to install${job.error ? `: ${installError(job.error)}` : "."}`, 500, job.error ?? "engine_install_failed");
   }
 }
+
+export const cancelInstall = (client: Client, job: Pick<EngineJob, "id">) => client.request("juiced/engines/cancel", { job: job.id });
 
 const installErrors: Record<string, string> = {
   engine_hash_mismatch: "the download did not match its published checksum.",

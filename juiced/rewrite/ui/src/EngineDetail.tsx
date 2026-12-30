@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { ApiError, type Client } from "./api";
 import { backendNames } from "./hardware";
-import { downloadSize, installBusy, latestJobs, updateOutcome, type BackendChip, type Engines } from "./engines";
+import { cancelInstall, downloadSize, installBusy, latestJobs, moveOutcome, parseJob, updateOutcome, type BackendChip, type Engines } from "./engines";
 import { Button, Icon } from "./ui";
 
-type Build = { package: string; backend: string; tag: string | null; models: string[]; current: boolean };
+type Build = { package: string; backend: string; tag: string | null; models: string[]; rollbackFor: string[]; current: boolean };
 
 /** One engine's builds on this machine, with the actions that manage them. */
 export function engineBuilds(engines: Engines, engine: string): Build[] {
   const current = new Set(engines.installable.filter((row) => row.engine === engine && row.installed_package).map((row) => row.installed_package!));
-  return engines.installed.filter((entry) => entry.engine === engine).map((entry) => ({ package: entry.package, backend: entry.backend ?? "", tag: entry.tag, models: entry.models.filter(Boolean), current: current.has(entry.package) }));
+  return engines.installed.filter((entry) => entry.engine === engine).map((entry) => ({ package: entry.package, backend: entry.backend ?? "", tag: entry.tag, models: entry.models.filter(Boolean), rollbackFor: entry.rollbackFor, current: current.has(entry.package) }));
 }
 
 /** The installed build a stale build's models should move to: the current pin of the same backend. */
@@ -22,6 +22,7 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
   const meta = engines.descriptors.find((entry) => entry.engine === engine);
   const builds = engineBuilds(engines, engine);
   const [busy, setBusy] = useState("");
+  const [confirming, setConfirming] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const label = (backend: string) => backendNames[backend] ?? backend;
   async function run(key: string, action: () => Promise<string>) {
@@ -31,13 +32,24 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
     finally { setBusy(""); }
   }
   const remove = (build: Build) => run(`remove:${build.package}`, async () => {
-    const result = await client.request<{ freed_bytes?: number }>("juiced/engines/remove", { engine, backend: build.backend, package: build.package });
+    setConfirming("");
+    const result = await client.request<{ freed_bytes?: number }>("juiced/engines/remove", { engine, backend: build.backend, package: build.package, drop_rollback: build.rollbackFor.length > 0 });
     return `Removed ${meta?.display ?? engine} ${label(build.backend)}${build.tag ? ` ${build.tag}` : ""}${result.freed_bytes ? `, freeing ${downloadSize(result.freed_bytes)}` : ""}.`;
   });
-  const move = (from: Build, to: Build) => run(`move:${from.package}`, async () => {
-    const result = await client.request<{ moved: string[]; skipped: { model: string; message: string }[] }>("juiced/engines/switch", { from_package: from.package, to_package: to.package });
-    const moved = result.moved.length ? `Moved ${result.moved.length} model${result.moved.length === 1 ? "" : "s"} to ${to.tag ?? "the current build"}.` : "No models moved.";
-    return result.skipped.length ? `${moved} Kept ${result.skipped.map((entry) => `${entry.model} (${entry.message})`).join("; ")}.` : moved;
+  async function move(from: Build, to: Build) {
+    setBusy(`move:${from.package}`); setMessage(null);
+    try {
+      const reply = await client.request<{ moved?: unknown; skipped?: object[]; restart_failed?: unknown }>("juiced/engines/switch", { from_package: from.package, to_package: to.package });
+      const job = parseJob({ moved_models: reply.moved, skipped_models: reply.skipped?.map((entry) => ({ ...entry, code: null })), restart_failed_models: reply.restart_failed });
+      const outcome = moveOutcome({ ...job, tag: to.tag ?? "the current build" });
+      setMessage({ text: outcome?.text ?? "No models moved.", error: outcome?.problem ?? false });
+      await onChanged();
+    } catch (failure) { setMessage({ text: failure instanceof Error ? failure.message : "The models didn't move.", error: true }); }
+    finally { setBusy(""); }
+  }
+  const cancel = (chip: BackendChip) => run(`cancel:${chip.key}`, async () => {
+    await cancelInstall(client, chip.job!);
+    return `Cancelling the ${chip.label} install.`;
   });
   const available = chips.filter((chip) => chip.state === "installable" || chip.state === "installing");
   const installing = installBusy(engines) || chips.some((chip) => chip.state === "installing");
@@ -61,12 +73,16 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
           const outcome = updateOutcome(latestJobs(engines.jobs).find((job) => job.package === build.package));
           return <li key={build.package}>
             <div className="engine-build-head"><strong>{label(build.backend) || "Imported"}</strong>{build.tag && <span className="engine-version">{build.tag}</span>}{build.current ? <span className="muted">current</span> : <span className="inline-warning">older build</span>}</div>
-            <p className="muted">{build.models.length ? <>Used by {build.models.map((id, index) => <span key={id}>{index ? ", " : ""}{onOpenModel ? <button type="button" className="link-button" onClick={() => onOpenModel(id)}>{id}</button> : id}</span>)}</> : "No models use it."}</p>
+            <p className="muted">{build.models.length ? <>Used by {build.models.map((id, index) => <span key={id}>{index ? ", " : ""}{onOpenModel ? <button type="button" className="link-button" onClick={() => onOpenModel(id)}>{id}</button> : id}</span>)}</> : build.rollbackFor.length ? `Kept so ${build.rollbackFor.join(", ")} can go back to it.` : "No models use it."}</p>
             {outcome && <p className={outcome.problem ? "inline-warning" : "muted"}>{outcome.text}</p>}
-            <div className="action-row">
+            {confirming === build.package ? <div className="action-row wrap" role="group" aria-label="Confirm removal">
+              <span className="inline-warning">You won't be able to go back to this build.</span>
+              <Button variant="danger" autoFocus disabled={!online || !!busy} onClick={() => void remove(build)}>Remove build</Button>
+              <Button onClick={() => setConfirming("")}>Keep it</Button>
+            </div> : <div className="action-row">
               {target && <Button variant="primary" disabled={!online || !!busy} onClick={() => void move(build, target)}>{busy === `move:${build.package}` ? "Moving…" : `Move ${build.models.length} model${build.models.length === 1 ? "" : "s"} to ${target.tag ?? "current"}`}</Button>}
-              <Button variant="danger" disabled={!online || !!busy || build.models.length > 0} title={build.models.length ? "Move or remove the models that use it first." : undefined} onClick={() => void remove(build)}>{busy === `remove:${build.package}` ? "Removing…" : "Remove"}</Button>
-            </div>
+              <Button variant="danger" disabled={!online || !!busy || build.models.length > 0} title={build.models.length ? "Move or remove the models that use it first." : undefined} onClick={() => build.rollbackFor.length ? setConfirming(build.package) : void remove(build)}>{busy === `remove:${build.package}` ? "Removing…" : "Remove"}</Button>
+            </div>}
           </li>;
         })}</ul>}
       </section>
@@ -75,7 +91,8 @@ export function EngineDetail({ client, online, engines, engine, chips, onChanged
         <ul className="engine-builds">{available.map((chip) => <li key={chip.key}>
           <div className="engine-build-head"><strong>{chip.label}</strong>{chip.version && <span className="engine-version">{chip.version}</span>}{chip.recommended && <span className="engine-star" aria-label="Recommended">★</span>}{chip.download_bytes ? <span className="muted">{downloadSize(chip.download_bytes)}</span> : null}</div>
           {chip.failure && chip.state === "installable" && <p className="inline-error">The last install failed: {chip.failure}</p>}
-          {chip.state === "installing" ? <progress aria-label={`Installing ${chip.label}`} max={chip.job?.total_bytes ?? 1} value={chip.job?.total_bytes ? chip.job.downloaded_bytes : undefined} />
+          {chip.state === "installing" ? <div className="action-row"><progress aria-label={`Installing ${chip.label}`} max={chip.job?.total_bytes ?? 1} value={chip.job?.total_bytes ? chip.job.downloaded_bytes : undefined} />
+            {chip.job?.state === "cancelling" ? <span className="muted">Cancelling…</span> : chip.job?.cancellable && <Button disabled={!online || !!busy} onClick={() => void cancel(chip)}>Cancel</Button>}</div>
             : <div className="action-row"><Button variant={chip.recommended ? "primary" : undefined} disabled={!online || !!busy || installing} title={installing ? "Another engine is installing. Juiced installs one at a time." : undefined} onClick={() => onInstall(chip)}>{chip.failure ? "Retry" : chip.replaces ? `Update from ${chip.replaces}` : "Install"}</Button></div>}
         </li>)}</ul>
       </section>}

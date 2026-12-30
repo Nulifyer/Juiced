@@ -55,6 +55,15 @@ models cannot be moved between environments. Select **Update** to install the ne
 environment, then remove the models that use the old one and add them again. Remove the
 old environment once nothing uses it.
 
+To stop an install, select **Cancel** beside its progress, in the engine's details or
+under **Models > Downloads**. Juiced deletes what it downloaded. Once it is saving the
+finished build, the install can no longer be cancelled.
+
+To delete an older build, select the engine, then **Remove** on that build. When models
+can still go back to it, Juiced names them and asks first. They keep running on their
+current build. Python environments no model uses are also listed under
+[Reclaim space](storage.md#reclaim-space).
+
 Set `JUICED_ENGINE_UPDATES=manual` to start every engine update yourself: builds
 then show **Update** and nothing downloads until you select it. The offline artifact
 source policy also stops engine downloads.

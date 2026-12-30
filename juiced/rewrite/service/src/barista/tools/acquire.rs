@@ -170,7 +170,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "juiced_cancel_job",
         group: Group::Acquire,
         title: "Cancel job",
-        description: "Cancel a running download. Engine installs cannot be cancelled.",
+        description: "Cancel a running download or engine install.",
         read_only: false,
         destructive: false,
         idempotent: true,
@@ -948,7 +948,7 @@ pub(super) fn engine_job(job: &Value) -> Value {
         "id": format!("engine:{}", job["id"].as_str().unwrap_or("")),
         "kind": "engine_install",
         "label": format!("{} {}", job["engine"].as_str().unwrap_or("engine"), job["backend"].as_str().unwrap_or("")),
-        "state": state, "done": matches!(state, "complete" | "failed"),
+        "state": state, "done": matches!(state, "complete" | "failed" | "cancelled"),
         "progress": total.filter(|total| *total > 0).map(|total| ((done as f64 / total as f64) * 1000.0).round() / 1000.0),
         "done_bytes": done, "total_bytes": total, "error": job["error"], "package": job["package"],
     })
@@ -1305,16 +1305,35 @@ async fn wait(context: &Context<'_>, args: Value) -> Result<Outcome> {
     Ok(Outcome::new(summary, json!({})).job(job).next(next))
 }
 
+async fn cancel_engine(context: &Context<'_>, id: &str, job: Value) -> Result<Outcome> {
+    let label = job["label"].as_str().unwrap_or("the engine").to_owned();
+    if context.preview {
+        return Ok(Outcome::new(
+            format!("Would cancel the {label} install and delete what it downloaded."),
+            json!({}),
+        )
+        .job(job));
+    }
+    context
+        .post(
+            "juiced/engines/cancel",
+            json!({"job": id.trim_start_matches("engine:")}),
+        )
+        .await?;
+    let after = job_view(context, id).await.unwrap_or(job.clone());
+    Ok(
+        Outcome::new(format!("Cancelled the {label} install."), json!({})).change(
+            id,
+            "state",
+            job["state"].clone(),
+            after["state"].clone(),
+        ),
+    )
+}
+
 async fn cancel(context: &Context<'_>, args: Value) -> Result<Outcome> {
     let cancel: CancelArgs = parse(args)?;
     let job = job_view(context, &cancel.id).await?;
-    if job["kind"] == "engine_install" {
-        return Err(Failure::new(
-            "not_supported",
-            "Engine installs cannot be cancelled; wait for them to finish.",
-            501,
-        ));
-    }
     if job["done"] == true {
         return Err(Failure::new(
             "job_finished",
@@ -1324,6 +1343,9 @@ async fn cancel(context: &Context<'_>, args: Value) -> Result<Outcome> {
             ),
             409,
         ));
+    }
+    if job["kind"] == "engine_install" {
+        return cancel_engine(context, &cancel.id, job).await;
     }
     let native = cancel.id.trim_start_matches("pull:");
     let pull = context

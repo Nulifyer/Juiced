@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseJob } from "../src/engines";
 import { downloadRows, listed, pullBytes, rowActions } from "../src/Downloading";
 import type { ArtifactJob } from "../src/management";
 import type { PullView } from "../src/localLibraryData";
@@ -27,6 +28,9 @@ test("a row offers one way forward and one way out, never Dismiss", () => {
   expect(rowActions({ jobs: [job("paused", "paused")] })).toEqual(["resume", "remove"]);
   expect(rowActions({ jobs: [job("pausing", "pausing", true)] })).toEqual(["cancel"]);
   expect(rowActions({ jobs: [], engine: { engine: "llama.cpp", backend: "cpu" }, state: "downloading" })).toEqual([]);
+  const install = parseJob({ id: "1", engine: "llama.cpp", backend: "cpu", state: "downloading", cancellable: true });
+  expect(rowActions({ jobs: [], engine: install, install, state: "downloading" })).toEqual(["cancel"]);
+  expect(downloadRows([], [], [{ ...install, state: "cancelled" }])).toEqual([]);
   expect(rowActions({ jobs: [], engine: { engine: "llama.cpp", backend: "cpu" }, state: "failed" })).toEqual(["retry"]);
 });
 

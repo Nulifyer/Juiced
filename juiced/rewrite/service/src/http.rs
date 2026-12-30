@@ -282,6 +282,7 @@ define_routes! {
     (get, "/juiced/runtime-packages", runtime_packages, "operator"),
     (get, "/juiced/engines", engines, "operator"),
     (post, "/juiced/engines/install", engine_install, "operator"),
+    (post, "/juiced/engines/cancel", engine_cancel, "operator"),
     (post, "/juiced/engines/remove", engine_remove, "operator"),
     (post, "/juiced/engines/switch", engine_switch, "operator"),
     (post, "/juiced/models/add", model_add, "operator"),
@@ -1385,9 +1386,20 @@ async fn engine_remove(
     })?;
     state
         .manager
-        .remove_engine_builds(engine, &request.backend, request.package.as_deref())
+        .remove_engine_builds(
+            engine,
+            &request.backend,
+            request.package.as_deref(),
+            request.drop_rollback,
+        )
         .await
         .map(Json)
+}
+async fn engine_cancel(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<crate::supervisor::EngineCancel>,
+) -> Result<Json<Value>, ApiError> {
+    state.manager.cancel_engine_install(&request.job).map(Json)
 }
 async fn engine_switch(
     State(state): State<AppState>,
@@ -1875,7 +1887,7 @@ async fn policy(
     tokio::spawn(async move {
         state
             .manager
-            .set_policy(&change.model, change.policy, change.expected_revision)
+            .apply_policy(&change.model, change.policy, change.expected_revision)
             .await
             .map(|model| Json(json!(model)))
     })

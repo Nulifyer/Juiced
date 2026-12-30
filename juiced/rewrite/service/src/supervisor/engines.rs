@@ -31,6 +31,8 @@ pub(super) struct JobStatus {
     /// Models that did not start on the new build, with the reason and whether they went
     /// back to the build before.
     restart_failed_models: Vec<Value>,
+    /// The build is being saved, so the install can no longer be cancelled.
+    saving: bool,
 }
 
 pub(super) struct EngineJob {
@@ -40,6 +42,11 @@ pub(super) struct EngineJob {
     pub(super) downloaded: AtomicU64,
     pub(super) runtime_downloaded: AtomicU64,
     status: Mutex<JobStatus>,
+    pub(super) cancelled: AtomicBool,
+}
+
+pub(super) fn job_finished(state: Option<&str>) -> bool {
+    matches!(state, Some("complete" | "failed" | "cancelled"))
 }
 
 impl EngineJob {
@@ -50,16 +57,61 @@ impl EngineJob {
             .unwrap_or_else(|error| error.into_inner());
         change(&mut status);
     }
+    /// Whether the install was cancelled or the service is stopping.
+    pub(super) fn stopped(
+        self: &Arc<Self>,
+        manager: &Arc<Manager>,
+    ) -> impl Fn() -> bool + Send + Sync + use<> {
+        let job = self.clone();
+        let manager = Arc::downgrade(manager);
+        move || {
+            job.cancelled.load(Ordering::Acquire)
+                || manager
+                    .upgrade()
+                    .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
+        }
+    }
+    /// Closes the window for cancelling.
+    pub(super) fn begin_saving(&self) -> Result<(), &'static str> {
+        let mut status = self
+            .status
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        status.saving = true;
+        Ok(())
+    }
+    fn cancel(&self) -> bool {
+        let status = self
+            .status
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if status.saving || job_finished(Some(status.state)) {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::Release);
+        true
+    }
     fn view(&self) -> Value {
         let status = self
             .status
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
+        let finished = job_finished(Some(status.state));
+        let cancelled = self.cancelled.load(Ordering::Acquire);
+        let state = if cancelled && !finished {
+            "cancelling"
+        } else {
+            status.state
+        };
         json!({
             "id": self.id, "engine": self.build.engine, "backend": self.build.backend,
             "gpu_target": self.build.gpu_target, "repository": self.build.repository,
-            "tag": catalog::release_tag(&self.build), "asset": self.build.asset, "state": status.state,
+            "tag": catalog::release_tag(&self.build), "asset": self.build.asset, "state": state,
+            "cancellable": !finished && !cancelled && !status.saving,
             "runtime": self.build.runtime.map(|runtime| json!({
                 "name": runtime.name, "version": runtime.version, "asset": runtime.asset,
                 "archive_bytes": runtime.archive_bytes, "archive_sha256": runtime.sha256,
@@ -79,13 +131,12 @@ impl EngineJob {
         })
     }
     fn active(&self) -> bool {
-        !matches!(
+        !job_finished(Some(
             self.status
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .state,
-            "complete" | "failed"
-        )
+        ))
     }
 }
 
@@ -102,6 +153,14 @@ impl EngineJobs {
             .iter()
             .map(|job| job.view())
             .collect()
+    }
+    fn find(&self, id: &str) -> Option<Arc<EngineJob>> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
     }
     fn begin(&self, build: Build) -> Result<Arc<EngineJob>, ApiError> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
@@ -145,7 +204,9 @@ impl EngineJobs {
                 moved_models: Vec::new(),
                 skipped_models: Vec::new(),
                 restart_failed_models: Vec::new(),
+                saving: false,
             }),
+            cancelled: AtomicBool::new(false),
         });
         while jobs.len() >= RETAINED_JOBS {
             jobs.pop_front();
@@ -191,6 +252,15 @@ pub struct EngineRemove {
     /// One installed build; every build of the backend when omitted.
     #[serde(default)]
     pub package: Option<String>,
+    /// Also removes a build that models keep only so they can go back to it.
+    #[serde(default)]
+    pub drop_rollback: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineCancel {
+    pub job: String,
 }
 
 #[derive(Deserialize)]
@@ -484,6 +554,8 @@ impl Manager {
         tokio::spawn(async move {
             let result = manager.run_install(&running, policy, expected).await;
             if let Ok(package) = &result {
+                running.update(|status| status.saving = true);
+                running.cancelled.store(false, Ordering::Release);
                 manager.engine_updated(running.build.engine, running.build.backend);
                 let mut moved = Vec::new();
                 let mut skipped = Vec::new();
@@ -527,6 +599,7 @@ impl Manager {
                         status.state = "complete";
                         status.package = Some(package);
                     }
+                    Err("cancelled") => status.state = "cancelled",
                     Err(code) => {
                         status.state = "failed";
                         status.error = Some(code);
@@ -682,7 +755,7 @@ impl Manager {
                 .await;
         }
         let archive_path = staging.join("archive");
-        let manager = Arc::downgrade(self);
+        let stopped = job.stopped(self);
         download::fetch(
             &self.engine_releases.archive_url(&build),
             policy,
@@ -690,11 +763,7 @@ impl Manager {
             bytes,
             &archive_path,
             &job.downloaded,
-            move || {
-                manager
-                    .upgrade()
-                    .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-            },
+            stopped,
         )
         .await
         .map_err(DownloadError::code)?;
@@ -703,7 +772,7 @@ impl Manager {
             if runtime.archive_bytes > MAX_ARCHIVE_BYTES {
                 return Err("engine_size_limit");
             }
-            let manager = Arc::downgrade(self);
+            let stopped = job.stopped(self);
             download::fetch(
                 &self.engine_releases.runtime_url(runtime),
                 policy,
@@ -711,11 +780,7 @@ impl Manager {
                 runtime.archive_bytes,
                 &runtime_path,
                 &job.runtime_downloaded,
-                move || {
-                    manager
-                        .upgrade()
-                        .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-                },
+                stopped,
             )
             .await
             .map_err(DownloadError::code)?;
@@ -744,19 +809,21 @@ impl Manager {
                     archive_bytes: runtime.archive_bytes,
                 }),
         };
-        let manager = Arc::downgrade(self);
+        let stopped = job.stopped(self);
         let job_state = job.clone();
         let described = tokio::task::spawn_blocking(move || {
-            let stop = AtomicBool::new(false);
-            if manager
-                .upgrade()
-                .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-            {
-                stop.store(true, Ordering::Release);
+            if stopped() {
+                return Err("cancelled");
             }
             let runtime_archive = build.runtime.map(|_| runtime_path.as_path());
-            let described = archive::assemble(&build, &archive_path, runtime_archive, &tree, &stop)
-                .map_err(archive_failure);
+            let described = archive::assemble(
+                &build,
+                &archive_path,
+                runtime_archive,
+                &tree,
+                &job_state.cancelled,
+            )
+            .map_err(archive_failure);
             let _ = std::fs::remove_file(&archive_path);
             let _ = std::fs::remove_file(&runtime_path);
             job_state.update(|status| status.state = "verifying");
@@ -809,7 +876,7 @@ impl Manager {
                 return Err("engine_size_limit");
             }
             let path = staging.join(format!("layer-{}.tar.gz", layer.position));
-            let manager = Arc::downgrade(self);
+            let stopped = job.stopped(self);
             download::fetch_layer(
                 (&registry, &token),
                 &image.blob_url(&registry, layer.sha256),
@@ -817,11 +884,7 @@ impl Manager {
                 (layer.sha256, layer.bytes),
                 &path,
                 &job.downloaded,
-                move || {
-                    manager
-                        .upgrade()
-                        .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-                },
+                stopped,
             )
             .await
             .map_err(DownloadError::code)?;
@@ -844,18 +907,14 @@ impl Manager {
             digest_source: source.into(),
             runtime: None,
         };
-        let manager = Arc::downgrade(self);
+        let stopped = job.stopped(self);
         let job_state = job.clone();
         let described = tokio::task::spawn_blocking(move || {
-            let stop = AtomicBool::new(false);
-            if manager
-                .upgrade()
-                .is_none_or(|manager| manager.shutting_down.load(Ordering::Acquire))
-            {
-                stop.store(true, Ordering::Release);
+            if stopped() {
+                return Err("cancelled");
             }
-            let described =
-                archive::assemble_layers(&build, &layers, &tree, &stop).map_err(archive_failure);
+            let described = archive::assemble_layers(&build, &layers, &tree, &job_state.cancelled)
+                .map_err(archive_failure);
             job_state.update(|status| status.state = "verifying");
             described
         })
@@ -915,6 +974,7 @@ impl Manager {
         })
         .await
         .map_err(|_| "engine_install_interrupted")??;
+        job.begin_saving()?;
         job.update(|status| status.state = "installing");
         let reply = self
             .import_runtime(specification.to_owned(), expected_generation)
@@ -1506,7 +1566,7 @@ impl Manager {
         }
         let mut view = self.register(spec).await?;
         if let Some(policy) = request.policy.filter(|policy| *policy != Policy::Disabled) {
-            view = self.set_policy(&id, policy, view.revision).await?;
+            view = self.apply_policy(&id, policy, view.revision).await?;
         }
         Ok(json!({
             "schema_version": 1,
@@ -1723,23 +1783,30 @@ impl Manager {
     }
 
     /// Removes every installed package of one engine backend that no registration uses.
-    pub async fn uninstall_engine(&self, engine: Engine, backend: &str) -> Result<Value, ApiError> {
-        self.remove_engine_builds(engine, backend, None).await
+    pub async fn uninstall_engine(
+        self: &Arc<Self>,
+        engine: Engine,
+        backend: &str,
+    ) -> Result<Value, ApiError> {
+        self.remove_engine_builds(engine, backend, None, false)
+            .await
     }
 
     /// Removes the installed builds of one engine backend, or only `package` when given. Builds
-    /// a model still uses are refused with `engine_in_use`.
+    /// a model still uses are refused with `engine_in_use`, as are builds a model can go back to
+    /// unless `drop_rollback` is set.
     pub async fn remove_engine_builds(
-        &self,
+        self: &Arc<Self>,
         engine: Engine,
         backend: &str,
         only: Option<&str>,
+        drop_rollback: bool,
     ) -> Result<Value, ApiError> {
         if self
             .engine_jobs
             .views()
             .iter()
-            .any(|job| !matches!(job["state"].as_str(), Some("complete" | "failed")))
+            .any(|job| !job_finished(job["state"].as_str()))
         {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -1767,24 +1834,20 @@ impl Manager {
                 format!("{} {backend} is not installed.", engine.recipe()),
             ));
         }
-        let users: Vec<String> = self
-            .config
-            .lock()
-            .await
-            .models
-            .iter()
-            .filter(|model| {
-                let profile = &model.execution_profile;
-                [
-                    profile.runtime_package(),
-                    profile.previous_runtime_package(),
-                ]
-                .into_iter()
-                .flatten()
-                .any(|package| targets.iter().any(|target| target == package))
-            })
-            .map(|model| model.id.clone())
-            .collect();
+        let config = self.config.clone().lock_owned().await;
+        let users_of =
+            |package: fn(&crate::execution_profile::ExecutionProfile) -> Option<&str>| {
+                config
+                    .models
+                    .iter()
+                    .filter(|model| {
+                        package(&model.execution_profile)
+                            .is_some_and(|package| targets.iter().any(|target| target == package))
+                    })
+                    .map(|model| model.id.clone())
+                    .collect::<Vec<String>>()
+            };
+        let users = users_of(crate::execution_profile::ExecutionProfile::runtime_package);
         if !users.is_empty() {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -1794,6 +1857,23 @@ impl Manager {
                     users.join(", ")
                 ),
             ));
+        }
+        let rollbacks =
+            users_of(crate::execution_profile::ExecutionProfile::previous_runtime_package);
+        if !rollbacks.is_empty() && !drop_rollback {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "engine_in_use",
+                format!(
+                    "Kept so these models can go back to it: {}. Set drop_rollback to remove it anyway.",
+                    rollbacks.join(", ")
+                ),
+            ));
+        }
+        if rollbacks.is_empty() {
+            drop(config);
+        } else {
+            self.drop_rollbacks(config, &rollbacks).await?;
         }
         let store = self.runtime_packages.get().cloned().ok_or_else(|| {
             ApiError::new(
@@ -1845,6 +1925,64 @@ impl Manager {
                 ),
             )),
         }
+    }
+
+    /// Forgets the previous build of `models`, whether they are loaded or not.
+    async fn drop_rollbacks(
+        self: &Arc<Self>,
+        config: tokio::sync::OwnedMutexGuard<Config>,
+        models: &[String],
+    ) -> Result<(), ApiError> {
+        let mut next = config.clone();
+        next.generation = next.generation.checked_add(1).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "revision_exhausted",
+                "The configuration generation cannot advance.",
+            )
+        })?;
+        for model in &mut next.models {
+            if models.contains(&model.id)
+                && let Some(current) = model.execution_profile.runtime_package().map(str::to_owned)
+            {
+                model
+                    .execution_profile
+                    .select_runtime_package(current, None)
+                    .map_err(|message| {
+                        ApiError::new(StatusCode::CONFLICT, "invalid_runtime_revision", message)
+                    })?;
+            }
+        }
+        let outcome = self
+            .publish_configuration(config, next, publication::Effect::ConfigOnly)
+            .await?;
+        for id in models {
+            if let Ok(worker) = self.worker(id) {
+                worker.spec.execution_profile.drop_rollback();
+            }
+        }
+        if outcome.warning {
+            self.verify_storage().await?;
+        }
+        Ok(())
+    }
+
+    pub fn cancel_engine_install(&self, id: &str) -> Result<Value, ApiError> {
+        let job = self.engine_jobs.find(id).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "engine_job_not_found",
+                "This engine install is no longer listed.",
+            )
+        })?;
+        if !job.cancel() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "engine_install_finishing",
+                "This engine install has finished or is saving its files, so it can't be cancelled.",
+            ));
+        }
+        Ok(json!({"job": job.view()}))
     }
 
     /// Moves every model that runs on `from_package` to `to_package`. A loaded or Hot model

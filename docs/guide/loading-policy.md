@@ -5,7 +5,7 @@ discover it.
 
 | Policy | Behavior | Use it for |
 | --- | --- | --- |
-| Hot | Loads at startup and stays loaded | Services you want ready without a first-request load |
+| Hot | Loads at once and at every startup, and stays loaded | Services you want ready without a first-request load |
 | On demand | Loads on the first request and can unload when idle | Models you use occasionally |
 | Disabled | Unloads the model and hides it from apps | Stored weights you are not serving |
 

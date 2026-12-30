@@ -163,6 +163,7 @@ impl Manager {
                 .ok_or_else(|| "engine_install_interrupted".to_owned())?;
             match job["state"].as_str() {
                 Some("complete") => return Ok(()),
+                Some("cancelled") => return Err("cancelled".to_owned()),
                 Some("failed") => {
                     return Err(job["error"].as_str().unwrap_or("engine_install").to_owned());
                 }
@@ -213,7 +214,7 @@ impl Manager {
             // A build that a model runs on, or ran on before, is refused here and stays.
             for old in &older {
                 let _ = self
-                    .remove_engine_builds(build.engine, build.backend, Some(old))
+                    .remove_engine_builds(build.engine, build.backend, Some(old), false)
                     .await;
             }
         }
