@@ -832,6 +832,14 @@ impl LaunchPlan {
             })?;
             adapter_environment.extend(crate::flm::runtime_environment(&root.root));
             adapter_environment.push(flm_store(bindings.model.path())?);
+            if let Some(maximum) = bindings
+                .model
+                .path()
+                .parent()
+                .and_then(crate::flm::maximum_context)
+            {
+                crate::flm::limit_context(&mut adapter_arguments, maximum);
+            }
         }
         if profile.adapter.python_environment() {
             let workspace = bindings.workspace.as_ref().ok_or_else(|| {

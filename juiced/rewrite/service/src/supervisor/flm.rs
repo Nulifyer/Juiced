@@ -581,7 +581,7 @@ impl Manager {
         })?;
         let config = crate::flm::config_path(&store, &directory);
         let footprint = model.footprint_gb;
-        let (config, resident_bytes) = tokio::task::spawn_blocking(move || {
+        let (config, resident_bytes, maximum) = tokio::task::spawn_blocking(move || {
             let metadata = std::fs::symlink_metadata(&config).ok()?;
             if !metadata.is_file() {
                 return None;
@@ -590,7 +590,8 @@ impl Manager {
                 Some(gigabytes) if gigabytes > 0.0 => (gigabytes * 1024f64.powi(3)).ceil() as u64,
                 _ => directory_bytes(config.parent()?)?,
             };
-            Some((config, bytes.max(1)))
+            let maximum = config.parent().and_then(crate::flm::maximum_context);
+            Some((config, bytes.max(1), maximum))
         })
         .await
         .map_err(|_| helper_failed("flm_helper_interrupted"))?
@@ -601,6 +602,17 @@ impl Manager {
                 "The pulled checkpoint has no config.json in the FLM store. Pull it again.",
             )
         })?;
+        if let Some(maximum) = maximum
+            && request
+                .context_tokens
+                .is_some_and(|context| u64::from(context) > maximum)
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_launch_options",
+                format!("This model takes a context of at most {maximum} tokens."),
+            ));
+        }
         let arguments = crate::flm::serve_arguments(&request.checkpoint, request.context_tokens);
         let registration = json!({
             "id": id,

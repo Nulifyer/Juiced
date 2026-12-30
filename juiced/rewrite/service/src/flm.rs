@@ -15,6 +15,7 @@ pub const STORE_DIRECTORY: &str = "flm";
 const MAX_CHECKPOINT: usize = 128;
 const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MODELS: usize = 1024;
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 pub fn valid_checkpoint(value: &str) -> bool {
     let token = |part: &str| {
@@ -184,6 +185,38 @@ pub fn config_path(store: &Path, repo_directory: &str) -> PathBuf {
         .join("config.json")
 }
 
+/// The longest context `flm serve` accepts for the checkpoint in this directory; 1.0.18 fails
+/// the load above it. `None` when its files name no limit.
+pub fn maximum_context(directory: &Path) -> Option<u64> {
+    let document = |name: &str| {
+        let file = std::fs::File::open(directory.join(name)).ok()?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(file, MAX_CONFIG_BYTES), &mut text)
+            .ok()?;
+        serde_json::from_str::<Value>(&text).ok()
+    };
+    let positive = |value: &Value| value.as_u64().filter(|value| *value > 0);
+    let config = document("config.json").and_then(|config| {
+        positive(&config["max_position_embeddings"])
+            .or_else(|| positive(&config["text_config"]["max_position_embeddings"]))
+    });
+    let genai = document("genai_config.json")
+        .and_then(|config| positive(&config["model"]["context_length"]));
+    config.into_iter().chain(genai).min()
+}
+
+pub fn limit_context(arguments: &mut [String], maximum: u64) {
+    for index in 1..arguments.len() {
+        if arguments[index - 1] == "--ctx-len"
+            && arguments[index]
+                .parse::<u64>()
+                .is_ok_and(|context| context > maximum)
+        {
+            arguments[index] = maximum.to_string();
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Validation {
     pub ready: Option<bool>,
@@ -287,6 +320,28 @@ mod tests {
             argument("--model-path", Some("/x")),
             Err("unsupported_runtime_argument")
         );
+    }
+
+    #[test]
+    fn a_context_above_the_model_limit_is_lowered_to_it() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(maximum_context(root.path()), None);
+        let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+        write(
+            "config.json",
+            r#"{"text_config":{"max_position_embeddings":131072}}"#,
+        );
+        assert_eq!(maximum_context(root.path()), Some(131_072));
+        write("config.json", r#"{"max_position_embeddings":32768}"#);
+        assert_eq!(maximum_context(root.path()), Some(32_768));
+        write("genai_config.json", r#"{"model":{"context_length":4096}}"#);
+        assert_eq!(maximum_context(root.path()), Some(4096));
+
+        let mut arguments = serve_arguments("gemma3:4b", Some(65_536));
+        limit_context(&mut arguments, 32_768);
+        assert_eq!(arguments, serve_arguments("gemma3:4b", Some(32_768)));
+        limit_context(&mut arguments, 131_072);
+        assert_eq!(arguments, serve_arguments("gemma3:4b", Some(32_768)));
     }
 
     #[test]
