@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.17.0 is the latest release: engine installs can be cancelled, drafters attach to installed models, split models copy from the server, Storage finds unused engine environments and FastFlowLM weights, TheNoise installs, and ik_llama.cpp and Strata come from the shared mirror. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.17.0 is the latest release: engine installs can be cancelled, drafters attach to installed models, split models copy from the server, Storage finds unused engine environments and FastFlowLM weights, and ik_llama.cpp and Strata come from the shared mirror. mage runs it. It serves chat, embeddings, rerank, speech, images, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active

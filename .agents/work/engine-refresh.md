@@ -48,7 +48,7 @@ Next action: the user decides on pruning and on a Strata trial on kdesk.
 | Extra arguments are editable only for llama.cpp models | v0.11.42 notes | open; rollback builds are now removable (f0fb4d9e) |
 | `POST /juiced/engines/switch` is synchronous, about 62 s per busy model | v0.11.44 notes | open; setting a model to Hot now loads it (f0fb4d9e) |
 | ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
-| TheNoise never installed: its 29,049 files need an 8 MB import request, over the 2 MiB request, 4 MiB index and 16 MiB read limits | mage and a local import of the real archive, 2026-12-30 | limits raised; see Changes |
+| TheNoise never worked: its file list passed three size limits, and the unpacker dropped the `python3` link its launcher calls | mage, 2026-12-30: install 101 s on v0.17.0; with the link restored by hand, the first image took 25 s and the next 8 s | limits fixed in v0.17.0, link in the next release |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
 
 ## Changes

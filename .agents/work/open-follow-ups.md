@@ -40,6 +40,8 @@ Next action: the user confirms dropping the Whisper item; the other two wait for
 | Release checks deferred on 2026-11-15: council review, full browser inspection, flame-graph profiling, artifact-controller ownership | archive/rewrite-release.md | deferred by the user |
 | A cold start rehashes every artifact unless `JUICED_REMEMBER_CHECKSUMS=1`, which mage sets; it restarts in about 20 s | mage, 2026-12-30 | closed |
 | An idle ROCm model read as 100% GPU use, because the driver reports idle queues as busy; Juiced now reads the compute units | ffa22cdf | fixed |
+| Lemonade changes since the fork: nine candidates | [survey](open-follow-ups/lemonade-survey.md) | waiting for the user's choice |
+| A restart downloaded a deleted model again, because its finished download stayed in the journal | mage, 2026-12-30, after v0.17.0 | fixed on `main` |
 
 ## Changes
 | Path or artifact | Change | Verification |
