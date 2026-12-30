@@ -22,10 +22,10 @@ Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OG
 
 ## Current state
 Phase: every engine installs from its release or our mirror; hardware checks remain.
-Plan: KTransformers only if wanted.
+Plan: add KTransformers 0.7.3 (CUDA) as an environment engine on its SGLang fork, after the video release.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: the user says whether KTransformers is wanted; if not, close this ledger.
+Next action: write the KTransformers catalog entry and launch contract on a local branch, then ask the user for a small smoke test on kdesk.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -40,6 +40,7 @@ Next action: the user says whether KTransformers is wanted; if not, close this l
 | Discover's engine filter is driven by per-file `engines` (format, task, GGUF architecture) | User 2026-12-07: search must show only models a chosen backend runs | library.rs runs_on; tests an_engine_search_lists_only_files_that_engine_runs |
 | TabbyAPI source from GitHub's archive of the pinned commit; engine-tabbyapi workflow job removed | No Juiced-hosted engine artifacts; archive bytes stable across downloads | catalog/llm.rs TABBYAPI |
 | vLLM ROCm "latest" means AMD's device-all nightly bundle, as Lemonade pins | lemonade-sdk/vllm-rocm stopped at 0.25.2.dev (Aug) | lemonade backend_versions.json `vllm.rocm` |
+| Add KTransformers | The user wants it if popular models run on it, and DeepSeek V4 Flash, GLM 5.3 Flash and Qwen3 Coder Next do | user, 2026-12-30 |
 
 ## Findings
 | Finding | Evidence | Status |
@@ -52,6 +53,7 @@ Next action: the user says whether KTransformers is wanted; if not, close this l
 | Strata 0.1.97 works on an RTX 5080: load 48 s, about 200 tokens/s, 19,505-token prompt in 33 s and 2.5 s when repeated, tools, streaming, cancel and unload | same run | verified; upstream v0.2.46 keeps this CUDA engine |
 | TheNoise never worked: three size limits, a dropped `python3` link, an identity check that expected the launcher script, and a JSON reply it no longer sends | mage, 2026-12-30: a trial container built from the fix made a 512x512 image in 33 s, then 4 s | fixed in v0.18.1 |
 | TheRock 10.x needs `.kpack` device code bundled beside rocBLAS and rocSOLVER | engine-builds build script | fixed in engine-builds |
+| KTransformers 0.7.3 needs NVIDIA plus 56 to 306 GiB of RAM for its popular models; Qwen4 there needs `--trust-remote-code`, which Juiced refuses. Its lock resolves from PyPI alone, without `--torch-backend` | upstream tutorials and a uv resolve, 2026-12-30 | open |
 
 ## Changes
 | Path or artifact | Change | Verification |

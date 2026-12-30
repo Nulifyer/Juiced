@@ -210,7 +210,7 @@ curl --fail-with-body http://localhost:8080/v1/videos/ID/content --output clip.w
 | --- | --- |
 | `model`, `prompt` | Required. |
 | `input_reference` | First frame: a PNG or JPEG as base64, a data URL, or `{"image_url": "data:..."}`. The JSON body may be up to 8 MiB. |
-| `size` | `WIDTHxHEIGHT` in multiples of 16. |
+| `size` | `WIDTHxHEIGHT` in multiples of 16. Sizes far below the model's own give noise: Wan 2.2 5B works at `704x480` and fails at `480x320`. |
 | `seconds` | Length, at most 60. `video_frames` sets the exact number of frames instead. |
 | `fps`, `steps`, `cfg_scale`, `flow_shift`, `seed`, `negative_prompt` | Optional. |
 | `output_format` | `webm`, or `mp4` on TheNoise. |

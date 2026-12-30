@@ -378,8 +378,10 @@ impl Job {
             .size
             .map(|(width, height)| (width as i64, height as i64))
             .or(self.request.size);
-        let length = facts
+        let frames = facts
             .frames
+            .or(self.request.frames.map(|frames| frames as u64));
+        let length = frames
             .zip(facts.fps)
             .filter(|(_, fps)| *fps > 0.0)
             .map(|(frames, fps)| frames as f64 / fps)
@@ -390,7 +392,7 @@ impl Job {
             "prompt": self.request.prompt,
             "size": size.map(|(width, height)| format!("{width}x{height}")),
             "seconds": length.map(|seconds| ((seconds * 100.0).round() / 100.0).to_string()),
-            "frame_count": facts.frames, "fps": facts.fps,
+            "frame_count": frames, "fps": facts.fps,
             "mime_type": progress.clip.as_ref().map(|(container, _)| container.mime()),
             "bytes": progress.clip.as_ref().map(|(_, clip)| clip.len()),
             "created_at": self.created, "started_at": progress.started,

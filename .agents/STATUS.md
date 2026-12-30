@@ -8,9 +8,10 @@ v0.18.1 is the latest release: Ollama generate chats through the template, earli
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
 - [Model setup by type](work/model-setup.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
+- [Video generation](work/video-generation.md), nulifyer, active
 
 ## Next action
-The user tries a voice turn with Home Assistant and answers the open questions in [open follow-ups](work/open-follow-ups.md) and [engine refresh](work/engine-refresh.md).
+Release video, alias thinking levels and the memory changes, then add KTransformers from [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.

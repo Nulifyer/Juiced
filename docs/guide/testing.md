@@ -46,7 +46,8 @@ own saved conversations.
 4. Play the clip when it says **Ready**, and select **Download** to keep it.
 
 Videos disappear after an hour or when Juiced restarts. A smaller size, a shorter
-length or fewer steps finish sooner.
+length or fewer steps finish sooner, but a size far below the model's own shows only
+colored noise. Wan 2.2 5B works at 704 × 480 and up.
 
 ## Test transcription
 

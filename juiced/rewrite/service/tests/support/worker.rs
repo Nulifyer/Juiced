@@ -1121,7 +1121,7 @@ async fn video_job_status(uri: axum::http::Uri, Path(id): Path<String>) -> Respo
         }
     } else {
         reply["progress"] = json!({"stage": "sampling", "step": 1, "of": 4});
-        reply["resolved"] = json!({"width": 704, "height": 480, "frames": 49, "fps": 24});
+        reply["resolved"] = json!({"width": 704, "height": 480, "fps": 24});
     }
     Json(reply).into_response()
 }

@@ -13,7 +13,7 @@ Let clients and the console make short video clips with models Juiced's own engi
 ## Acceptance checks
 - [x] `POST /v1/videos` starts a job in OpenAI's shape on sd.cpp and TheNoise, and the clip downloads
 - [x] A Wan 2.2 TI2V-5B model downloads from Discover in one step and is registered as a video model
-- [ ] A real clip renders on mage and plays
+- [x] A real clip renders on mage and plays
 - [ ] Test services has a video form, reviewed by Fable
 - [ ] Released and deployed
 
@@ -23,10 +23,10 @@ Out: Wan 2.2 A14B (two transformers), LTX, HunyuanVideo, MiniMax-H3, and Wan var
 
 ## Current state
 Phase: verification
-Plan: live test, console review, release.
+Plan: console review, release, check on mage.
 Dependencies: none
 Integration: main
-Next action: read the live test on mage.
+Next action: apply the console review, then release.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -39,6 +39,8 @@ Next action: read the live test on mage.
 | Finding | Evidence | Status |
 | --- | --- | --- |
 | TheNoise's Discover list was empty because it scanned every safetensors repository; the hub tag `diffusion-single-file` finds them | Live search on mage, 2026-12-30 | fixed |
+| Wan 2.2 TI2V-5B on mage: 704x480, 33 frames, 12 steps gives a good clip in 139 s with 30.9 GB of GPU memory at the peak; 480x320 gives noise | Live test on mage, 2026-12-30 | documented |
+| TheNoise's job report omits the frame count | Live test on mage, 2026-12-30 | fixed: Juiced reports the requested count |
 
 ## Changes
 | Path or artifact | Change | Verification |

@@ -20,6 +20,7 @@
 - 2026-12-29-recipes-by-evidence: Measured speed settings apply only on the backend they were measured on; publisher and community values are labelled as such; per-request samplers apply only to requests that set none. Evidence: user accepted D1, D3, D5, D7 and D8, 2026-12-29; service/src/model_recipes.json.
 - 2026-12-29-mage-keeps-qwen4: mage's main model stays Qwen4-35B-A3B UD-Q5_K_XL (rejected: Inkling 2 Mini, level on time at low effort and slower on routine tasks). Evidence: user, 2026-12-29; archive/inkling-2-mini.md. Revisit when: llama.cpp #35361 speeds up AMD.
 - 2026-12-30-prune-engine-builds: `Nulifyer/engine-builds` keeps the newest five releases per engine and every build a Juiced release installs; its Daily workflow deletes the rest. Evidence: user, 2026-12-30; engine-builds scripts/prune.sh.
+- 2026-12-30-alias-thinking-level: An alias may hold one thinking level, which replaces whatever the client asks for, so a client that cannot set a level still gets it. Evidence: user, 2026-12-30; cc6b8aff.
 
 ## Open decisions
 None.
