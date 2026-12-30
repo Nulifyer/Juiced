@@ -1215,6 +1215,10 @@ impl LaunchPlan {
         let mut command = tokio::process::Command::new(self.executable.path());
         command.args(&self.args);
         self.environment.apply(&mut command);
+        if self.adapter.llama_server() {
+            // Its default lets any web page the user opens read replies from the worker's port.
+            command.env("LLAMA_ARG_CORS_ORIGINS", "localhost");
+        }
         for (key, value) in &self.adapter_environment {
             let mut value = OsString::from(value);
             if (key == "LD_LIBRARY_PATH" || key == "PATH")
