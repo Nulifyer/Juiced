@@ -12,8 +12,11 @@ use std::{
 
 const STORE: &str = "runtime-packages";
 const MANIFEST: &str = "packages.json";
-const MAX_INPUT: u64 = 2 * 1024 * 1024;
-const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
+/// TheNoise's 30,000 files take about 10 MiB, and the index holds two builds of it during a move.
+const MAX_INPUT: u64 = 16 * 1024 * 1024;
+const MAX_MANIFEST: u64 = 40 * 1024 * 1024;
+const _: () = assert!(MAX_MANIFEST <= crate::storage::MAXIMUM_READ_BYTES);
+const IMPORT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 const MAX_PACKAGES: usize = 32;
 const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
@@ -306,7 +309,7 @@ pub(super) fn import_online(
         return Err(Error::new("manifest_revision_conflict"));
     }
     let operation = Operation {
-        deadline: Instant::now() + Duration::from_secs(300),
+        deadline: Instant::now() + IMPORT_DEADLINE,
         cancelled,
     };
     let input = prepare_input(input, &operation)?;
@@ -373,7 +376,7 @@ fn import_checked(
     checkpoint: impl FnMut(Point),
 ) -> Result<ImportReceipt> {
     let operation = Operation {
-        deadline: Instant::now() + Duration::from_secs(300),
+        deadline: Instant::now() + IMPORT_DEADLINE,
         cancelled,
     };
     let input = prepare_input(input, &operation)?;

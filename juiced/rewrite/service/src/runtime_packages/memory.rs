@@ -15,12 +15,12 @@ pub(crate) struct Bounds {
 impl Bounds {
     pub(crate) const fn selected() -> Self {
         Self {
-            metadata_bytes: 32 * 1024 * 1024,
-            bootstrap_bytes: 48 * 1024 * 1024,
-            import_bytes: 64 * 1024 * 1024,
+            metadata_bytes: 96 * 1024 * 1024,
+            bootstrap_bytes: 160 * 1024 * 1024,
+            import_bytes: 256 * 1024 * 1024,
             response_work_bytes: 8 * 1024 * 1024,
             response_bytes: 4 * 1024 * 1024,
-            binding_work_bytes: 24 * 1024 * 1024,
+            binding_work_bytes: 64 * 1024 * 1024,
         }
     }
 }

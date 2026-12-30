@@ -307,7 +307,6 @@ impl<'a> Writer<'a> {
                 if remaining != 0 {
                     return Err(ArchiveError::Corrupt);
                 }
-                file.sync_all()?;
                 self.files.insert(path);
                 self.extracted.bytes = total;
                 Ok(())

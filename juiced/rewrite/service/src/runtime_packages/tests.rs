@@ -658,7 +658,9 @@ fn import_metadata_bootstrap_refusal_preserves_absence_before_payload_source_ins
     fs::remove_file(fixture.source.path().join("engine")).unwrap();
     let binding = ConfigurationBinding::claim(fixture.configuration.clone()).unwrap();
     let scope = LiveRoots::single(binding.root.clone()).unwrap();
-    let (admission, control) = protected_runtime_control(80 * 1024 * 1024);
+    let (admission, control) = protected_runtime_control(
+        crate::runtime_packages::memory::Bounds::selected().import_bytes + 16 * 1024 * 1024,
+    );
     let work = control.import().unwrap();
     let before = files(fixture.directory.path());
     let slot = std::sync::OnceLock::new();
@@ -687,7 +689,9 @@ fn protected_runtime_metadata_and_binding_charges_follow_their_final_actual_owne
     let receipt = run(&fixture).unwrap();
     let binding = ConfigurationBinding::claim(fixture.configuration.clone()).unwrap();
     let scope = LiveRoots::single(binding.root.clone()).unwrap();
-    let (admission, control) = protected_runtime_control(128 * 1024 * 1024);
+    let (admission, control) = protected_runtime_control(
+        2 * crate::runtime_packages::memory::Bounds::selected().bootstrap_bytes,
+    );
     let store = super::managed::Store::open_optional_accounted(
         binding.root.clone(),
         scope,
@@ -1191,4 +1195,29 @@ fn declared_target_aliases_compare_without_rewriting_recorded_labels_or_claiming
         .unwrap()
         .verify()
         .unwrap();
+}
+
+#[test]
+fn an_engine_with_thirty_thousand_files_fits_the_import_and_index_limits() {
+    let fixture = fixture();
+    let mut request = spec(&fixture);
+    request.bundle.implementation_id = "thenoise".into();
+    let folder = "lib/python3.13/site-packages/torch/include/ATen/ops".to_owned() + &"x".repeat(50);
+    for index in 0..30_000 {
+        let path = PathBuf::from(format!("{folder}/{index:06}.h"));
+        request
+            .bundle
+            .files
+            .push(crate::runtime_bundle::BundleFile {
+                path: path.clone(),
+                sha256: hash(b""),
+                role: FileRole::Resource,
+            });
+        request.files.push(MemberBytes { path, bytes: 1000 });
+    }
+    request.canonicalize();
+    request.validate().unwrap();
+    let size = serde_json::to_vec(&request).unwrap().len() as u64;
+    assert!(size <= MAX_INPUT, "{size}");
+    assert!(size * 2 <= MAX_MANIFEST, "{size}");
 }

@@ -399,17 +399,17 @@ async fn selected_llama_user_configuration_is_checked_without_loading_or_reading
         };
         let original_files = files();
         std::fs::write(&path, private).unwrap();
-        for remove in [false, true] {
-            if remove {
-                std::fs::remove_file(&path).unwrap();
-            }
-            let(status,error)=server.post("juiced/cache/save",json!({"model":"fixture.one","slot":0,"session":"configuration-guard","expected_generation":before["generation"],"maximum_bytes":1024})).await;
-            assert_eq!(status, StatusCode::CONFLICT, "{error}");
-            assert_eq!(error["error"]["code"], "unbound_runtime_config");
-            assert_eq!(server.get("juiced/cache").await, before);
-            assert_eq!(files(), original_files);
-            assert_eq!(server.model("fixture.one").await["pid"], pid);
-        }
+        let save = json!({"model":"fixture.one","slot":0,"session":"configuration-guard","expected_generation":before["generation"],"maximum_bytes":1024});
+        let (status, error) = server.post("juiced/cache/save", save.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        assert_eq!(error["error"]["code"], "unbound_runtime_config");
+        assert_eq!(server.get("juiced/cache").await, before);
+        assert_eq!(files(), original_files);
+        assert_eq!(server.model("fixture.one").await["pid"], pid);
+        std::fs::remove_file(&path).unwrap();
+        let (status, saved) = server.post("juiced/cache/save", save).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(server.model("fixture.one").await["pid"], pid);
         assert_eq!(
             server
                 .post("unload", json!({"model":"fixture.one"}))

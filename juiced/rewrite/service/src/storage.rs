@@ -15,7 +15,7 @@ use std::{
 };
 
 pub(crate) const CONTROL_FILE: &str = ".juiced-store.lock";
-const MAXIMUM_READ_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAXIMUM_READ_BYTES: u64 = 40 * 1024 * 1024;
 const MAXIMUM_LIVE_ROOTS: usize = 64;
 
 pub fn generated_id() -> io::Result<String> {
@@ -243,7 +243,7 @@ fn read_child_checked(
     if maximum == 0 || maximum > MAXIMUM_READ_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Managed reads require a limit between 1 byte and 16 MiB",
+            "Managed reads require a limit between 1 byte and 40 MiB",
         ));
     }
     validate_filename(filename)?;

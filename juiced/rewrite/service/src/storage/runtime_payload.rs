@@ -307,7 +307,6 @@ impl RuntimePayload {
             return Err(read_changed());
         }
         if !reused {
-            output.sync_all()?;
             let written_stamp = ReadStamp::read(&output)?;
             output.rewind()?;
             let mut target_hash = Sha256::new();

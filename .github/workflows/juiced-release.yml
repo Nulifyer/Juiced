@@ -40,7 +40,7 @@ jobs:
       - name: Service contracts
         run: cargo test -p juiced-service --features test-fixture --locked
       - name: Process and socket API pipelines
-        run: cargo test -p juiced-rust-tests --locked
+        run: cargo test -p juiced-rust-tests --locked --no-fail-fast
       - name: Formatting and lint
         run: |
           cargo fmt --all --check
