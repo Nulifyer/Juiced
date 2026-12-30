@@ -498,7 +498,8 @@ impl Manager {
         let all: Vec<(String, ArtifactRole, u64)> = members.into_iter().chain(in_place).collect();
         let find = |wanted: ArtifactRole| all.iter().find(|(_, role, _)| *role == wanted);
         let projector = find(ArtifactRole::Projector).map(|(name, _, bytes)| {
-            json!({"name": name, "bytes": bytes, "in_use": !launch.drop_projector})
+            json!({"name": name, "bytes": bytes, "in_use": !launch.drop_projector
+                && spec.execution_profile.adapter != crate::config::Provider::Strata})
         });
         let slots = options
             .as_ref()

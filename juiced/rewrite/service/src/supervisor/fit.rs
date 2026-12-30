@@ -151,7 +151,9 @@ fn companion_bytes(
 }
 
 fn projector_bytes(spec: &ModelSpec, worker: Option<&Worker>, saved: &[String]) -> u64 {
-    if crate::companions::text_only(saved) {
+    if crate::companions::text_only(saved)
+        || spec.execution_profile.adapter == crate::config::Provider::Strata
+    {
         return 0;
     }
     companion_bytes(spec, worker, crate::artifacts::ArtifactRole::Projector)

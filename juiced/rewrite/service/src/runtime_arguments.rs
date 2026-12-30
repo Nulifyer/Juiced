@@ -711,6 +711,9 @@ impl ArgumentTemplate {
             {
                 continue;
             }
+            if self.adapter == Provider::Strata && role == ArtifactRole::Projector {
+                continue;
+            }
             if available.insert(name, role).is_some() {
                 return Err(mismatch());
             }

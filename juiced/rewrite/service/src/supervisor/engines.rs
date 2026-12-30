@@ -1228,6 +1228,11 @@ impl Manager {
                     )
                 })?,
         };
+        let projector_bytes = if engine == Engine::Strata {
+            0
+        } else {
+            projector_bytes
+        };
         if engine != Engine::LlamaCpp && companion_arguments.iter().any(|flag| flag == "--ple") {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,

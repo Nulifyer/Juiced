@@ -267,7 +267,13 @@ mod tests {
                 "2"
             ]
         );
-        crate::runtime_arguments::validate(crate::config::Provider::Strata, &args).unwrap();
+        let strata = crate::config::Provider::Strata;
+        let template = crate::runtime_arguments::validate(strata, &args).unwrap();
+        assert!(strata.holds_companion_sets());
+        let projector = ("mmproj.gguf", crate::artifacts::ArtifactRole::Projector);
+        template.verify_members([projector]).unwrap();
+        let shard = ("part-2.gguf", crate::artifacts::ArtifactRole::WeightShard);
+        assert!(template.verify_members([projector, shard]).is_err());
         super::registration(&mut registration, 8192, false);
         assert!(!strings(&registration["execution_profile"]["args"]).contains(&"--mtp".into()));
     }

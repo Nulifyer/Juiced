@@ -139,7 +139,11 @@ mod tests {
                 .map(|arg| arg.as_str().unwrap().to_owned())
                 .collect::<Vec<_>>(),
         );
-        assert!(template.is_ok(), "{template:?}");
+        assert!(crate::config::Provider::MistralRs.holds_companion_sets());
+        template
+            .unwrap()
+            .verify_members([("mmproj.gguf", crate::artifacts::ArtifactRole::Projector)])
+            .unwrap();
     }
 
     #[test]

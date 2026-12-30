@@ -440,10 +440,13 @@ impl Provider {
                 | Self::OnnxRuntime
         )
     }
-    /// Adapters whose managed artifact sets may carry companions: llama.cpp binds a projector
-    /// through `--mmproj` and reads split parts beside the first one.
+    /// Adapters whose managed artifact sets may carry companions: llama.cpp and mistral.rs
+    /// bind a projector through `--mmproj`, llama.cpp reads split parts beside the first one,
+    /// and Strata leaves the projector unused.
     pub fn holds_companion_sets(self) -> bool {
-        self.accepts_companions() || self.llama_server()
+        self.accepts_companions()
+            || self.llama_server()
+            || matches!(self, Self::MistralRs | Self::Strata)
     }
     /// llama.cpp and its ik_llama.cpp fork run `llama-server` with the same HTTP API, slots,
     /// session files and launch options.

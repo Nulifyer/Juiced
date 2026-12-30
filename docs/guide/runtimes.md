@@ -296,7 +296,9 @@ Ornith-1.5-35B-A3B, from GGUF files that carry the MTP layer. It keeps the
 experts that do not fit in VRAM in RAM and uses the MTP layer to draft tokens.
 The 4-bit file is about 23 GB, so plan for that much RAM beside the GPU. Juiced
 never picks Strata on its own, and Discover hides it for GGUFs of other
-architectures. Adding another GGUF on Strata is refused.
+architectures. Adding another GGUF on Strata is refused. It chats in text only:
+a vision projector downloaded with the model stays unused, and images need
+llama.cpp.
 
 1. In **Models → Discover**, search for `Qwen3.6-35B-A3B-MTP-GGUF` and select a
    quant, or pick a `.gguf` file from the server.
