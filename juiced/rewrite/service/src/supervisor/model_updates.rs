@@ -511,6 +511,13 @@ impl Manager {
             .to_owned();
         Some(match then {
             FollowUp::Add { id, policy, engine } => {
+                // sd.cpp reads the same files, so detection alone would pick it.
+                let engine = engine.or_else(|| {
+                    view["engine"]
+                        .as_str()
+                        .filter(|name| *name == "thenoise")
+                        .map(str::to_owned)
+                });
                 self.add_downloaded(first, set, id, policy, engine).await
             }
             then @ (FollowUp::Attach { .. } | FollowUp::AttachDrafter { .. }) => {
