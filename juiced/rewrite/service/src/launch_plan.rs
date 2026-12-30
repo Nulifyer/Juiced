@@ -1102,6 +1102,9 @@ impl LaunchPlan {
             )
             .map_err(|error| Error::new(error.code, error.message))?;
         }
+        if matches!(profile.adapter, Provider::Sglang | Provider::KTransformers) {
+            crate::sglang::bind_rope_theta(&mut args);
+        }
         if profile.adapter == Provider::KTransformers {
             crate::ktransformers::bind_weights(&mut args);
         }

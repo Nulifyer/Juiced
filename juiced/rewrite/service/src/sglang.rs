@@ -274,6 +274,57 @@ pub fn registered_pool_bytes(model_file: &std::path::Path, args: &[String]) -> O
     )
 }
 
+/// Model classes that read `rope_theta` from the root of the config in SGLang 1.0.0 or in the
+/// KTransformers fork. Transformers 5 keeps it only in `rope_parameters`, so they fall back to
+/// 10000 without an error and the model answers slightly wrong.
+const ROOT_ROPE_THETA: &[&str] = &[
+    "Qwen3MoeForCausalLM",
+    "Qwen3NextForCausalLM",
+    "MiniMaxM2ForCausalLM",
+];
+
+/// Gives those classes the checkpoint's own `rope_theta` at launch.
+pub fn bind_rope_theta(arguments: &mut Vec<String>) {
+    const FLAG: &str = "--json-model-override-args";
+    let position = |flag: &str| {
+        arguments
+            .iter()
+            .position(|argument| argument == flag)
+            .map(|position| position + 1)
+            .filter(|position| *position < arguments.len())
+    };
+    let Some(config) = position("--model-path")
+        .map(|position| std::path::Path::new(&arguments[position]).join("config.json"))
+        .and_then(|path| crate::vllm::read_config(&path))
+    else {
+        return;
+    };
+    if !config["architectures"][0]
+        .as_str()
+        .is_some_and(|name| ROOT_ROPE_THETA.contains(&name))
+    {
+        return;
+    }
+    let Some(theta) = [
+        &config["rope_theta"],
+        &config["rope_parameters"]["rope_theta"],
+    ]
+    .into_iter()
+    .find(|value| value.is_number()) else {
+        return;
+    };
+    let Some(existing) = position(FLAG) else {
+        arguments.extend([FLAG.to_owned(), json!({ "rope_theta": theta }).to_string()]);
+        return;
+    };
+    if let Ok(Value::Object(mut overrides)) = serde_json::from_str(&arguments[existing]) {
+        overrides
+            .entry("rope_theta")
+            .or_insert_with(|| theta.clone());
+        arguments[existing] = Value::Object(overrides).to_string();
+    }
+}
+
 /// SGLang's names for the reasoning parsers vLLM's family table picks.
 fn reasoning_parser(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -510,5 +561,42 @@ mod tests {
         };
         assert_eq!(pool_bytes(&checkpoint, 1000, "auto"), Some(114_688_000));
         assert_eq!(pool_bytes(&checkpoint, 1000, "fp8_e4m3"), Some(57_344_000));
+    }
+
+    #[test]
+    fn the_rope_base_of_a_checkpoint_reaches_classes_that_would_miss_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let bound = |config: &str, extra: &[&str]| {
+            std::fs::write(directory.path().join("config.json"), config).unwrap();
+            let mut arguments = vec![
+                "--model-path".to_owned(),
+                directory.path().to_str().unwrap().to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            super::bind_rope_theta(&mut arguments);
+            arguments
+                .iter()
+                .position(|argument| argument == "--json-model-override-args")
+                .map(|position| serde_json::from_str::<Value>(&arguments[position + 1]).unwrap())
+        };
+        let root = r#"{"architectures":["Qwen3MoeForCausalLM"],"rope_theta":1000000.0}"#;
+        let nested = r#"{"architectures":["Qwen3NextForCausalLM"],
+            "rope_parameters":{"rope_theta":10000000,"rope_type":"default"}}"#;
+        assert_eq!(bound(root, &[]), Some(json!({"rope_theta": 1000000.0})));
+        assert_eq!(bound(nested, &[]), Some(json!({"rope_theta": 10000000})));
+        assert_eq!(
+            bound(root, &["--json-model-override-args", r#"{"a":1}"#]),
+            Some(json!({"a": 1, "rope_theta": 1000000.0}))
+        );
+        assert_eq!(
+            bound(root, &["--json-model-override-args", r#"{"rope_theta":5}"#]),
+            Some(json!({"rope_theta": 5}))
+        );
+        let other = r#"{"architectures":["LlamaForCausalLM"],"rope_theta":500000.0}"#;
+        assert_eq!(bound(other, &[]), None);
+        assert_eq!(
+            bound(r#"{"architectures":["Qwen3MoeForCausalLM"]}"#, &[]),
+            None
+        );
     }
 }

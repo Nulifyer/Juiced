@@ -265,15 +265,20 @@ fn field(config: &Value, name: &str) -> Option<u64> {
         .and_then(Value::as_u64)
 }
 
+/// A checkpoint's `config.json`, unless it is unreasonably large.
+pub(crate) fn read_config(path: &Path) -> Option<Value> {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_CONFIG_BYTES {
+        return None;
+    }
+    serde_json::from_reader(std::io::BufReader::new(file)).ok()
+}
+
 /// Reads a checkpoint directory: a bounded `config.json` that names an architecture, and
 /// at least one safetensors weight file beside it.
 pub fn checkpoint(config_path: &Path) -> Option<Checkpoint> {
     let directory = config_path.parent()?;
-    let file = std::fs::File::open(config_path).ok()?;
-    if file.metadata().ok()?.len() > MAX_CONFIG_BYTES {
-        return None;
-    }
-    let config: Value = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+    let config = read_config(config_path)?;
     let architecture = config
         .get("architectures")?
         .as_array()?
