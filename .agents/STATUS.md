@@ -2,14 +2,14 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.20.0 is the latest release: KTransformers runs mixture-of-experts checkpoints larger than the GPU on NVIDIA, and SGLang gives Qwen3-Next its own rope base. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.21.0 is the latest release: a model larger than the GPU runs partly from system memory on llama.cpp, ik_llama.cpp and mistral.rs, not only mixture-of-experts models on llama.cpp. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Release the memory-planning batch as v0.21.0; see [engine refresh](work/engine-refresh.md).
+None waiting; the open items are in [open follow-ups](work/open-follow-ups.md).
 
 ## Blockers
 - None known.

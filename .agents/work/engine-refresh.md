@@ -25,7 +25,7 @@ Phase: every engine installs from its release or our mirror; models larger than 
 Plan: none beyond the next action.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: release the memory-planning batch as v0.21.0 and check mage.
+Next action: none waiting; take the next open row in Findings when the user asks.
 
 ## Decisions
 | Decision | Reason | Evidence |
