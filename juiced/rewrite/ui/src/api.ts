@@ -14,7 +14,7 @@ export function chatTokenCeiling(model: Pick<Model, "request_limits">): number |
 }
 
 const effortNames: Record<string, string> = { none: "Off", on: "On", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-export const effortName = (level: string) => effortNames[level] ?? level;
+export const effortName = (level: string) => effortNames[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
 
 /** Thinking spends reply tokens before the answer starts, so a thinking reply gets a larger default. */
 export function chatTestTokenLimit(model: Pick<Model, "request_limits">, thinking = false): number {

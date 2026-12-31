@@ -21,6 +21,7 @@
 - 2026-12-29-mage-keeps-qwen4: mage's main model stays Qwen4-35B-A3B UD-Q5_K_XL (rejected: Inkling 2 Mini, level on time at low effort and slower on routine tasks). Evidence: user, 2026-12-29; archive/inkling-2-mini.md. Revisit when: llama.cpp #35361 speeds up AMD.
 - 2026-12-30-prune-engine-builds: `Nulifyer/engine-builds` keeps the newest five releases per engine and every build a Juiced release installs; its Daily workflow deletes the rest. Evidence: user, 2026-12-30; engine-builds scripts/prune.sh.
 - 2026-12-30-alias-thinking-level: An alias may hold one thinking level, which replaces whatever the client asks for, so a client that cannot set a level still gets it. Evidence: user, 2026-12-30; cc6b8aff.
+- 2026-12-31-one-thinking-list: Juiced publishes one list of thinking choices per model, with the request fields for each. Levels come from the engine, then its last saved answer for the same chat template, then a template check that refuses every other level; otherwise they are unknown until the first load (rejected: rendering chat templates inside `lemond`, which would run untrusted templates and still miss the lists llama.cpp hard-codes; guessing levels). Evidence: user, 2026-12-31; service/src/supervisor/thinking_levels.rs.
 
 ## Open decisions
 None.

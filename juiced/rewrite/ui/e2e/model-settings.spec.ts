@@ -512,6 +512,10 @@ test("a model with thinking levels offers them in the chat test", async ({ page 
   const level = page.getByRole("combobox", { name: "Thinking" });
   await expect(level.locator("option")).toHaveText(["Off", "Low", "High (default)", "Extra high"]);
   await expect(level).toHaveValue("high");
+  await level.selectOption("none");
+  await tryModel(page, speechModel);
+  await tryModel(page, hotModel);
+  await expect(level).toHaveValue("high");
   await level.selectOption("xhigh");
   const chat = page.getByRole("region", { name: "Chat test" });
   await chat.getByLabel("Prompt").fill("Think hard");

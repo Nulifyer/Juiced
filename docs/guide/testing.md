@@ -17,7 +17,8 @@ for the chosen model's service.
 **Thinking** lists what the model can do, such as **Off**, **Low** and **High**, and
 marks the default. Some models only turn thinking on or off, and models with nothing
 to choose show no control. A model that has never been loaded shows its levels after
-the first load.
+the first load. If the engine doesn't report what the model can do, you get a plain
+on/off switch.
 
 Under each reply, the token count and speed are followed by the reply's context
 numbers when the engine reports them, for example **1,650 prompt · 1,631 cached

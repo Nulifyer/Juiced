@@ -32,8 +32,8 @@ export function ThinkingRow({ model, disabled, mutate }: Props) {
   if (!view) return null;
   return <CommonRow id="default-thinking" label="Thinking"
     tip={`Applies when a request doesn't choose a level or turn thinking on or off itself. Clients that send their own level keep it. It applies from the next request, without a reload.${recipe ? ` ${recipe.reason} ${evidenceNote(recipe.evidence, null)}` : ""}`}
-    control={<select id="default-thinking" aria-describedby="default-thinking-note" value={picked ?? view.value} disabled={disabled || picked !== null} onChange={(event) => { const level = event.target.value; void save(level, { thinking: level || null }, level ? `Saved the default thinking for ${model.id}.` : recipe ? `${model.id} thinks at the tested level.` : `${model.id} thinks as its own default says.`); }}>{view.choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>}
-    origin={view.value ? "Set for this model." : recipe ? "From a tested recipe." : "Chosen by the model."}
+    control={<select id="default-thinking" aria-describedby="default-thinking-note" value={picked ?? view.value} disabled={disabled || picked !== null || view.choices.length < 2} onChange={(event) => { const level = event.target.value; void save(level, { thinking: level || null }, level ? `Saved the default thinking for ${model.id}.` : recipe ? `${model.id} thinks at the tested level.` : `${model.id} thinks as its own default says.`); }}>{view.choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>}
+    origin={view.value ? "Set for this model." : recipe ? "From a tested recipe." : model.thinking?.default === "off" ? "Turned off in the launch settings." : "Chosen by the model."}
     effect={<>How long it reasons before answering. Less is faster and can be less accurate.{view.note && ` ${view.note}`} Saves as you choose.</>} />;
 }
 

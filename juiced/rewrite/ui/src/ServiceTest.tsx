@@ -4,6 +4,7 @@ import { eligible, operationEligible, type Model } from "./domain";
 import { speechModels } from "./speech";
 import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
 import { ModelSelect } from "./ModelSelect";
+import { thinkingChoices } from "./modelPage";
 import { AssistantBody, Composer, UserBody, thinkingClock, useAttachments } from "./ChatParts";
 import { withImages } from "./chatImages";
 import { contextSummary, type ResponseContext } from "./performance";
@@ -54,14 +55,14 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
   const fields = unknown ? thinking ? undefined : { chat_template_kwargs: { enable_thinking: false } } : ways.find((choice) => choice.value === way && way !== own)?.request;
   return <section className="service-tests" aria-label="Try a model">
     <div className="toolbar test-toolbar">
-      <ModelSelect aria-label="Model" models={choices.map((choice) => choice.model)} value={current.model.id} onChange={(next) => { setId(next); writeLocal("juiced.rewrite.testModel", next); }} />
+      <ModelSelect aria-label="Model" models={choices.map((choice) => choice.model)} value={current.model.id} onChange={(next) => { setId(next); setPicked(""); writeLocal("juiced.rewrite.testModel", next); }} />
       <Badge>{current.label}</Badge>
       <span className="muted">{current.model.loaded ? "Loaded" : "Loads on first use"}{current.kind === "chat" && current.model.vision ? " · accepts images" : ""}</span>
       {current.kind === "chat" && <span className="chat-options">
         <label className="inline-field">Max reply <input className="short-input" inputMode="numeric" aria-label="Max tokens per reply" value={maxTokens} placeholder={String(chatTestTokenLimit(current.model, thinking))} onChange={(event) => setMaxTokens(event.target.value.replace(/\D/g, ""))} /> tokens</label>
         {unknown && <Switch checked={thinking} label="Thinking" onChange={(on) => setPicked(on ? "" : "none")}>Thinking</Switch>}
-        {ways.length > 0 && <label className="inline-field">Thinking <select aria-label="Thinking" value={way} onChange={(event) => setPicked(event.target.value)}>{!own && <option value="">Default</option>}{ways.map(({ value }) => <option key={value} value={value}>{effortName(value)}{value === own ? " (default)" : ""}</option>)}</select></label>}
-        <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}.{unknown ? " Turning thinking off asks a reasoning model to answer directly; other models ignore it." : ways.length > 0 ? " Thinking sets how much the model reasons before it answers. More takes longer." : ""}</HelpTip>
+        {ways.length > 0 && <label className="inline-field">Thinking <select aria-label="Thinking" value={way} onChange={(event) => setPicked(event.target.value === own ? "" : event.target.value)}>{!own && <option value="">Default</option>}{ways.map(({ value }) => <option key={value} value={value}>{effortName(value)}{value === own ? " (default)" : ""}</option>)}</select></label>}
+        <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}.{unknown ? " Turning thinking off asks a reasoning model to answer directly; other models ignore it." : ways.length > 0 ? " Thinking sets how much the model reasons before it answers. More thinking takes longer." : ""}{thinkingChoices(current.model)?.note && ` ${thinkingChoices(current.model)?.note}`}</HelpTip>
       </span>}
     </div>
     {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(ceiling ?? Infinity, Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model, thinking)))} thinking={fields} />
