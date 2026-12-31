@@ -48,7 +48,7 @@ static STRATA_CONTROL: Runtime = Runtime {
     ],
 };
 const IK: &str = super::ENGINE_BUILDS;
-const IK_TAG: &str = "ik_llama.cpp-b5604";
+const IK_TAG: &str = "ik_llama.cpp-b5613";
 const UV: &str = "astral-sh/uv";
 const UV_TAG: &str = "0.13.13";
 
@@ -258,7 +258,7 @@ macro_rules! ik_cuda {
             Some($target),
             (IK, IK_TAG),
             (
-                concat!("ik-llama-b5604-linux-cuda-", $target, ".tar.gz"),
+                concat!("ik-llama-b5613-linux-cuda-", $target, ".tar.gz"),
                 $bytes,
                 $sha,
             ),
@@ -708,51 +708,51 @@ pub(super) const BUILDS: &[Build] = &[
         None,
         (IK, IK_TAG),
         (
-            "ik-llama-b5604-linux-cpu-avx2.tar.gz",
-            17717366,
-            "b20b3b97ed463ba8f56978827d7b0df8bdb5c80bcdd21a01231d32f4ce149621",
+            "ik-llama-b5613-linux-cpu-avx2.tar.gz",
+            17719293,
+            "9e278fe7d859c764e02d81028ba149b5afa01fe149bfd54ce06b3deb5da3dc27",
         ),
         ArchiveFormat::TarGz,
     ),
     ik_cuda!(
         "sm_75",
-        729070511,
-        "22864cafd34d7475fdb009bf1f801c3175d58d803a1533ad56f619d88c3735c3"
+        729066313,
+        "40262e308822bad1e1fbd89e73059c5d17c661e13eb9372e9081ec7c647dd88a"
     ),
     ik_cuda!(
         "sm_80",
-        724341568,
-        "68b4fec044ebdb5278119f600442748582c4fa708ecee9b2c1718ab084739b51"
+        724353246,
+        "e9797c8647ae6c6ba37aa7745d1251cf25efc99c90a3c3848b775dfba82adcd1"
     ),
     ik_cuda!(
         "sm_86",
-        709951373,
-        "22763851bf471480151188bc73743d5b094f5a001a3ed11a76131c13b46a0edc"
+        709975287,
+        "bf2b7a2aa77014642e5b2b4e84111b75698437c8f87fbec86f25f9b0a817d485"
     ),
     ik_cuda!(
         "sm_89",
-        709512457,
-        "c9aa39a6175176e50848e4760a3752bccd0916625ee2ada169abe05cba9d81dd"
+        709512863,
+        "6d35666eb8b93014332f56b72d9c655cedbd5e73fff97dca03435f1d62f19256"
     ),
     ik_cuda!(
         "sm_90",
-        723111209,
-        "522531be0ba98a812dce9699e3c5a641015c3c6d038c964f9d4ff6335e45c319"
+        723125651,
+        "ecd9916eb7954fc9e21f4db703aa8736585d184a977972a6aa804e7ba5e00e76"
     ),
     ik_cuda!(
         "sm_100",
-        759864199,
-        "0311d2abf99a8ca0c22575cf6117d8ff30b0d4f6ff70a629173015dee78e4b54"
+        759848311,
+        "b68376a3f655106fda7ad202c901739c211fa921f62e39ef54ecf263f065d69d"
     ),
     ik_cuda!(
         "sm_120",
-        754354615,
-        "070460518b99de808c2ed36caa1fa37319d4f0f65f79c74f9ade7b30d9e8a85a"
+        754356984,
+        "521dcd69a93a7945eb81dfb75b6dde4ea35eb714450d2201b48cccc3be445f28"
     ),
     ik_cuda!(
         "sm_121",
-        754351056,
-        "4a96cc84cbc45ec1fe21760ca0b7568ce0c09d48394b889fb189981772ac1b3e"
+        754357782,
+        "ea6960f4b5a664ac2ebf781ac7f4f1c1c552896d89240b9c1baa11dce7ae082d"
     ),
     // Each upstream tarball holds the single `mistralrs` binary; CUDA ones bundle the CUDA
     // 13.0 runtime libraries.
