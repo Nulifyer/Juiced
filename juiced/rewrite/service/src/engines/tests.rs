@@ -1521,14 +1521,51 @@ fn krackan_host() -> HostReport {
     report(&tree)
 }
 
+/// An AMD GPU backend is offered exactly when a pinned build resolves for the GPU.
+#[test]
+fn amd_backends_are_offered_only_for_gpus_with_a_build() {
+    for version in [
+        90008, 90010, 90402, 100300, 100303, 100305, 110000, 110003, 110500, 110501, 110502, 120001,
+    ] {
+        let tree = strix_host(true);
+        tree.file(
+            "sys/class/kfd/kfd/topology/nodes/1/properties",
+            format!("cpu_cores_count 0\nsimd_count 16\ngfx_target_version {version}\nvendor_id 4098\ndevice_id 5390\ndrm_render_minor 128\n"),
+        );
+        let host = report(&tree);
+        let inventory = inventory(&host);
+        for (engine, recipe) in [
+            (Engine::LlamaCpp, "llamacpp"),
+            (Engine::WhisperCpp, "whispercpp"),
+            (Engine::StableDiffusionCpp, "sd-cpp"),
+        ] {
+            let offered = inventory
+                .backends
+                .iter()
+                .find(|variant| variant.recipe == recipe && variant.backend == "rocm")
+                .unwrap()
+                .state
+                == crate::hardware::Availability::Available;
+            assert_eq!(
+                offered,
+                resolve(engine, "rocm", &host).is_ok(),
+                "{recipe} on {version}"
+            );
+        }
+    }
+}
+
 #[test]
 fn unpublished_recommendations_fall_to_the_best_published_backend() {
     let host = krackan_host();
-    let inventory = inventory(&host);
+    let mut inventory = inventory(&host);
     assert_eq!(
         inventory.recommendations["llamacpp"].as_deref(),
-        Some("rocm")
+        Some("vulkan")
     );
+    inventory
+        .recommendations
+        .insert("llamacpp".into(), Some("rocm".into()));
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
         Unresolved::NoMatchingGpu

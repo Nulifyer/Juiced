@@ -76,6 +76,10 @@ enum Outcome {
 }
 
 fn family_matches(pattern: &str, actual: &str) -> bool {
+    if pattern.starts_with("gfx") {
+        return crate::engines::catalog::rocm_asset_family(actual).eq_ignore_ascii_case(pattern)
+            || pattern.eq_ignore_ascii_case(actual);
+    }
     match pattern.strip_suffix('X') {
         Some(prefix) => {
             actual.len() == pattern.len()
@@ -578,6 +582,27 @@ fn juiced_recipes(
         .collect()
 }
 
+/// Names the AMD GPU targets Juiced ships builds for. The native catalog's own lists include
+/// targets without a build and miss some that have one.
+fn with_published_targets(recipe: &str, mut row: NativeSupportRow) -> NativeSupportRow {
+    use crate::engines::catalog;
+    let targets: Option<std::collections::BTreeSet<&str>> = catalog::builds()
+        .filter(|build| {
+            build.backend == row.backend
+                && catalog::recipe_of(build.engine, build.backend) == recipe
+        })
+        .map(|build| build.gpu_target)
+        .collect();
+    if let Some(targets) = targets.filter(|targets| !targets.is_empty())
+        && row.device_declaration.starts_with("amd_gpu (")
+        && !row.device_declaration.contains(';')
+    {
+        let targets: Vec<&str> = targets.into_iter().collect();
+        row.device_declaration = format!("amd_gpu ({})", targets.join(", "));
+    }
+    row
+}
+
 /// The native catalog still names the NPU and ROCm llama.cpp build that Juiced dropped.
 const RETIRED_BACKEND: &str = "hybrid-rocm";
 
@@ -614,6 +639,7 @@ pub fn project(catalog: &Catalog, host: &HostReport) -> Inventory {
                 .iter()
                 .chain(&supplemental)
                 .filter(|row| &row.backend == label)
+                .map(|row| with_published_targets(&migration.legacy_recipe, row.clone()))
                 .collect();
             let implementation_id = migration
                 .profile_overrides

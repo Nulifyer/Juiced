@@ -50,7 +50,7 @@ Next action: none waiting; take the next open row in Findings when the user asks
 | Console gaps G6 to G9 | f0fb4d9e, v0.14.0, fcbed232 | closed |
 | Extra arguments are editable only for llama.cpp models | v0.11.42 notes | open; rollback builds are now removable (f0fb4d9e) |
 | `POST /juiced/engines/switch` is synchronous, about 62 s per busy model | v0.11.44 notes | open; setting a model to Hot now loads it (f0fb4d9e) |
-| ROCm: some sd.cpp and whisper.cpp targets resolve but report `backend_unavailable`; gfx1103 and gfx1033/1035/1036 have no build though `family_matches` still marks gfx1103 available | hardware/backends.rs, 2026-12-11 review | open |
+| ROCm support comes from the published builds, so an AMD GPU is offered a backend exactly when a build resolves for it | hardware/backends.rs, test `amd_backends_are_offered_only_for_gpus_with_a_build` | fixed in v0.21.1 |
 | Strata refused every download that carried a vision projector, so the documented path failed; mistral.rs had the same fault | kdesk, 2026-12-30, Unsloth Q2_K_XL through Juiced | fixed in v0.18.0 |
 | Strata 0.1.97 works on an RTX 5080: load 48 s, about 200 tokens/s, 19,505-token prompt in 33 s and 2.5 s when repeated, tools, streaming, cancel and unload | same run | verified; upstream v0.2.46 keeps this CUDA engine |
 | TheNoise never worked: three size limits, a dropped `python3` link, an identity check that expected the launcher script, and a JSON reply it no longer sends | mage, 2026-12-30: a trial container built from the fix made a 512x512 image in 33 s, then 4 s | fixed in v0.18.1 |
