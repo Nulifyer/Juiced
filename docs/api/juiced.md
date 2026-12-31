@@ -1020,7 +1020,7 @@ system memory:
 | `applied` | Juiced passes `context`, `gpu_layers`, `tensor_split` and `overrides` from `llama-fit-params` as `-ngl`, `-ts` and `-ot`, with `--fit off` |
 | `engine` | ik_llama.cpp places the layers itself: Juiced passes `--fit` and `--fit-margin` with `margin_mib` |
 | `kept` | `source` (`operator`, `tune` or `recipe`) set the placement, so Juiced leaves it |
-| `unavailable` | `code` is `fit_params_unavailable`, `fit_params_failed` or `fit_params_path_encoding`; the model starts with every layer on the GPU |
+| `unavailable` | `code` is `fit_params_unavailable`, `fit_params_failed` or `fit_params_path_encoding`; the model starts with every layer on the GPU. In a fit answer the `code` can also be `model_running` |
 
 Each of the other statuses carries a `reason`. `llama-fit-params` sizes the model alone, so
 Juiced raises its `--fit-target` margin (1024 MiB per device by default, or 256 MiB
@@ -1033,6 +1033,9 @@ with it. Its `devices` lists each device's `model_bytes`, `context_bytes` and
 `compute_bytes` as `llama-fit-params` reports them. The query takes
 `context_tokens`, `gpu_layers`, `kv_cache_type`, `parallel_slots` and `devices`
 to estimate a draft before saving it; an empty `devices` means every device.
+While the model is loaded, the answer reports the placement it is running with. A
+draft for a loaded model gets `unavailable` with the code `model_running`, because
+the running model holds the memory that the draft would use.
 
 `GET /v1/models/{model}/devices` lists the devices the model's llama.cpp build
 can offload to, from its `--list-devices`: `name` (such as `CUDA0` or

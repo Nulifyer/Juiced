@@ -1156,7 +1156,16 @@ impl Manager {
 
     pub async fn model_fit(&self, id: &str, query: FitQuery) -> Result<Value, ApiError> {
         let worker = self.worker(id)?;
-        let revision = worker.state.lock().await.revision;
+        let (revision, running_placement) = {
+            let state = worker.state.lock().await;
+            (
+                state.revision,
+                state
+                    .running
+                    .as_ref()
+                    .map(|run| run.plan.weight_placement().clone()),
+            )
+        };
         self.ensure_registered(&worker)?;
         let spec = &worker.spec;
         let invalid = |code: &'static str, message: &str| {
@@ -1243,6 +1252,15 @@ impl Manager {
             spec.execution_profile.runtime_bundle(),
         ) {
             _ if query.gpu_layers.is_some() => Placement::NotApplicable,
+            (PlacementPlan::Probe { .. }, _) if running_placement.is_some() => {
+                match running_placement {
+                    Some(placement) if !query.is_draft() => placement,
+                    _ => Placement::Unavailable {
+                        code: "model_running".into(),
+                        reason: "The running model holds the memory these settings would use, so Juiced places the layers when the model restarts.".into(),
+                    },
+                }
+            }
             (PlacementPlan::Skip(placement), _) => placement,
             (
                 PlacementPlan::Probe {
