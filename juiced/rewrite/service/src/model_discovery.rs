@@ -445,13 +445,16 @@ pub fn thinking_choices(facts: &TemplateFacts, levels: &[String]) -> Vec<Value> 
     let switch = facts.thinking_control == Some("chat_template_kwargs.enable_thinking");
     let turn = |on: bool| json!({"chat_template_kwargs": {"enable_thinking": on}});
     let choice = |value: &str, request: Value| json!({"value": value, "request": request});
+    // Some engines count "none" as a level.
+    let off = levels.iter().find(|level| thinking_off(level));
+    let levels: Vec<&String> = levels.iter().filter(|level| !thinking_off(level)).collect();
     if switch && levels.len() < 2 {
         return vec![choice("none", turn(false)), choice("on", turn(true))];
     }
     let mut choices = Vec::new();
     if switch {
         choices.push(choice("none", turn(false)));
-    } else if let Some(word) = &facts.effort_off {
+    } else if let Some(word) = off.or(facts.effort_off.as_ref()) {
         choices.push(choice("none", json!({"reasoning_effort": word})));
     }
     choices.extend(levels.iter().map(|level| {
@@ -1102,6 +1105,15 @@ mod tests {
         assert_eq!(
             thinking_choices(&off, &three)[0],
             json!({"value": "none", "request": {"reasoning_effort": "none"}})
+        );
+        let counted = words(&["none", "low", "high"]);
+        assert_eq!(
+            values(&thinking_choices(&gpt, &counted)),
+            ["none", "low", "high"]
+        );
+        assert_eq!(
+            values(&thinking_choices(&qwen, &counted)),
+            ["none", "low", "high"]
         );
         assert!(thinking_choices(&template_facts("plain"), &[]).is_empty());
     }
