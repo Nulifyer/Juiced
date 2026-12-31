@@ -1552,7 +1552,10 @@ async fn model_detail(
             )
         })?;
     let mut entry = match state.manager.discovered_model(lookup).await {
-        Some(discovered) => discovered.openai(&id, target.as_deref()),
+        Some(discovered) if target.is_some() => {
+            discovered.alias(&id, state.manager.alias_thinking(&id).as_deref())
+        }
+        Some(discovered) => discovered.openai(&id, None),
         None => json!({"id":id,"object":"model","created":0,"owned_by":"juiced"}),
     };
     if let Some(target) = target {

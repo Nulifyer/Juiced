@@ -339,7 +339,7 @@ test("a saved thinking level is offered where the model has levels", async ({ pa
   await page.route("**/v1/juiced/catalog", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], default_level: saved };
+    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], choices: ["none", "low", "high"].map((value) => ({ value, request: {} })), default_choice: saved, default_level: saved };
     await route.fulfill({ response, json: body });
   });
   const sent: unknown[] = [];
@@ -374,7 +374,7 @@ test("a recipe names its evidence, its request values and settings measured else
   await page.route("**/v1/juiced/catalog", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "reasoning_effort", default: null, effort_levels: ["low", "xhigh"], default_level: null, recipe: { level: "low", reason: "Low finished sooner." } };
+    for (const model of body.data) if (model.id === id) model.thinking = { supported: true, request_control: "reasoning_effort", default: null, effort_levels: ["low", "xhigh"], choices: ["low", "xhigh"].map((value) => ({ value, request: { reasoning_effort: value } })), default_choice: "low", default_level: null, recipe: { level: "low", reason: "Low finished sooner." } };
     await route.fulfill({ response, json: body });
   });
   await page.route(`**/v1/models/${encodeURIComponent(id)}/options`, async (route) => {
@@ -502,22 +502,31 @@ test("a model with thinking levels offers them in the chat test", async ({ page 
   await page.route("**/v1/juiced/catalog", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    for (const model of body.data) if (model.id === hotModel) model.thinking = { effort_levels: ["low", "high", "xhigh"] };
+    for (const model of body.data) if (model.id === hotModel) model.thinking = { supported: true, effort_levels: ["low", "high", "xhigh"], default_choice: "high", choices: [{ value: "none", request: { chat_template_kwargs: { enable_thinking: false } } }, ...["low", "high", "xhigh"].map((value) => ({ value, request: { reasoning_effort: value } }))] };
     await route.fulfill({ response, json: body });
   });
   await open(page);
   await navigate(page, "Test services");
   await tryModel(page, hotModel);
-  const level = page.getByLabel("Thinking level");
-  await expect(level.locator("option")).toHaveText(["Default", "Low", "High", "Extra high"]);
+  await expect(page.getByRole("switch", { name: "Thinking" })).toHaveCount(0);
+  const level = page.getByRole("combobox", { name: "Thinking" });
+  await expect(level.locator("option")).toHaveText(["Off", "Low", "High (default)", "Extra high"]);
+  await expect(level).toHaveValue("high");
   await level.selectOption("xhigh");
   const chat = page.getByRole("region", { name: "Chat test" });
   await chat.getByLabel("Prompt").fill("Think hard");
-  const sent = page.waitForRequest((outgoing) => outgoing.method() === "POST" && new URL(outgoing.url()).pathname === "/v1/chat/completions");
+  const request = () => page.waitForRequest((outgoing) => outgoing.method() === "POST" && new URL(outgoing.url()).pathname === "/v1/chat/completions");
+  const sent = request();
   await chat.getByRole("button", { name: "Send" }).click();
   expect((await sent).postDataJSON()).toMatchObject({ reasoning_effort: "xhigh" });
-  await page.getByRole("switch", { name: "Thinking" }).click();
-  await expect(level).toBeDisabled();
+  await level.selectOption("none");
+  await expect(chat.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 20000 });
+  await chat.getByLabel("Prompt").fill("Answer directly");
+  const off = request();
+  await chat.getByRole("button", { name: "Send" }).click();
+  const body = (await off).postDataJSON();
+  expect(body).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
+  expect(body).not.toHaveProperty("reasoning_effort");
 });
 
 test("chat tests send max tokens and the thinking switch", async ({ page }) => {

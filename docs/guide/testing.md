@@ -13,10 +13,11 @@ for the chosen model's service.
 3. Send a short prompt and check that the answer completes.
 4. Use **Stop** to cancel the request. **New chat** clears the conversation.
 
-**Max reply** caps each reply in tokens, up to the model's output limit. Turn
-**Thinking** off to ask a reasoning model to answer directly. Other models
-ignore it. Once a model with thinking levels is loaded, **Level** sets how much it
-thinks.
+**Max reply** caps each reply in tokens, up to the model's output limit.
+**Thinking** lists what the model can do, such as **Off**, **Low** and **High**, and
+marks the default. Some models only turn thinking on or off, and models with nothing
+to choose show no control. A model that has never been loaded shows its levels after
+the first load.
 
 Under each reply, the token count and speed are followed by the reply's context
 numbers when the engine reports them, for example **1,650 prompt · 1,631 cached

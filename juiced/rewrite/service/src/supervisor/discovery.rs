@@ -2,8 +2,8 @@ use super::{Manager, ModelView, Worker};
 use crate::{
     config::{Operation, Policy, Provider},
     model_discovery::{
-        ContextPlan, EngineFacts, LaunchFacts, TemplateFacts, context_plan, engine_facts,
-        template_facts,
+        ContextPlan, EngineFacts, LaunchFacts, LevelSource, TemplateFacts, context_plan,
+        default_choice, engine_facts, nearest_choice, template_facts, thinking_choices,
     },
 };
 use serde_json::{Map, Value, json};
@@ -176,6 +176,15 @@ impl Discovered {
         entry
     }
 
+    /// The entry of an alias. One that holds its requests to a level leaves a client no choice.
+    pub fn alias(&self, alias: &str, held: Option<&str>) -> Value {
+        let mut entry = self.openai(alias, Some(&self.view.id));
+        if let Some(level) = held {
+            hold_thinking(&mut entry["thinking"], level);
+        }
+        entry
+    }
+
     pub fn chat(&self) -> bool {
         self.view.operations.contains(&Operation::Chat)
     }
@@ -201,14 +210,17 @@ impl Discovered {
     }
 }
 
-pub(crate) fn revision(models: &[Discovered], aliases: &[(String, String)]) -> String {
+pub(crate) fn revision(
+    models: &[Discovered],
+    aliases: &[(String, String, Option<String>)],
+) -> String {
     let mut hash = Sha256::new();
     for model in models {
         hash.update(model.fingerprint().to_string().as_bytes());
         hash.update(b"\n");
     }
-    for (alias, target) in aliases {
-        hash.update(format!("alias {alias} {target}\n").as_bytes());
+    for (alias, target, thinking) in aliases {
+        hash.update(format!("alias {alias} {target} {thinking:?}\n").as_bytes());
     }
     let digest = hash.finalize();
     digest[..8]
@@ -352,8 +364,41 @@ impl Manager {
         if !lease.adapter().llama_server() {
             return None;
         }
-        self.engine_facts_for(lease.model_id(), base, lease.pid?, lease.generation)
-            .await
+        let facts = self
+            .engine_facts_for(lease.model_id(), base, lease.pid?, lease.generation)
+            .await?;
+        if let Some(levels) = &facts.effort_levels {
+            let spec = &lease.worker.spec;
+            if let Some(file) = self.lease_file(spec).await {
+                self.remember_levels(spec, &spec_launch(spec), &file, levels);
+            }
+        }
+        Some(facts)
+    }
+
+    async fn lease_file(&self, spec: &crate::config::ModelSpec) -> Option<Arc<FileFacts>> {
+        let path = spec.model_file.clone();
+        match cached_file_facts(&path) {
+            Some(facts) => Some(facts),
+            None => tokio::task::spawn_blocking(move || read_file_facts(&path))
+                .await
+                .ok()
+                .flatten(),
+        }
+    }
+
+    fn remember_levels(
+        &self,
+        spec: &crate::config::ModelSpec,
+        launch: &LaunchFacts,
+        file: &FileFacts,
+        levels: &[String],
+    ) {
+        self.thinking_levels.store(
+            self.config_root.as_ref(),
+            &levels_key(spec, launch, file),
+            levels,
+        );
     }
 
     /// What the model's recipe adds to one of this lease's chat requests.
@@ -362,17 +407,11 @@ impl Manager {
         if !spec.execution_profile.adapter.llama_server() {
             return RequestRecipe::default();
         }
-        let path = spec.model_file.clone();
-        let file = match cached_file_facts(&path) {
-            Some(facts) => Some(facts),
-            None => tokio::task::spawn_blocking(move || read_file_facts(&path))
-                .await
-                .ok()
-                .flatten(),
-        };
-        file.map_or_else(RequestRecipe::default, |file| {
-            RequestRecipe::read(spec, &file)
-        })
+        self.lease_file(spec)
+            .await
+            .map_or_else(RequestRecipe::default, |file| {
+                RequestRecipe::read(spec, &file)
+            })
     }
 
     fn running_facts(worker: &Worker) -> Option<RunningFacts> {
@@ -585,7 +624,8 @@ impl Manager {
         {
             fields.insert("embedding_dimensions".into(), json!(size));
         }
-        let (mut thinking, tools) = if !chat {
+        let defaults = self.request_defaults(&view.id);
+        let (thinking, tools) = if !chat {
             (
                 support(Some(false), Some("operations"), None),
                 support(Some(false), Some("operations"), None),
@@ -596,18 +636,42 @@ impl Manager {
                 support(None, None, Some("provider_unobserved")),
             )
         } else {
-            chat_support(file.as_deref(), launch, engine.as_deref(), view.downloaded)
-        };
-        let defaults = self.request_defaults(&view.id);
-        if llama && chat {
-            thinking["default_level"] = json!(defaults.thinking);
-            if let Some(recipe) = file
+            let reported = engine
                 .as_ref()
-                .and_then(|file| RequestRecipe::read(&worker.spec, file).thinking)
-            {
+                .and_then(|engine| engine.effort_levels.clone());
+            let levels = match (reported, &file) {
+                (Some(levels), file) => {
+                    if let Some(file) = file {
+                        self.remember_levels(&worker.spec, launch, file, &levels);
+                    }
+                    Some((levels, LevelSource::Engine))
+                }
+                (None, Some(file)) => self
+                    .thinking_levels
+                    .get(&levels_key(&worker.spec, launch, file))
+                    .map(|levels| (levels, LevelSource::Remembered)),
+                (None, None) => None,
+            };
+            let recipe = file
+                .as_ref()
+                .and_then(|file| RequestRecipe::read(&worker.spec, file).thinking);
+            let (mut thinking, tools) = chat_support(
+                file.as_deref(),
+                launch,
+                engine.as_deref(),
+                view.downloaded,
+                levels,
+                defaults
+                    .thinking
+                    .as_deref()
+                    .or(recipe.map(|recipe| recipe.level.as_str())),
+            );
+            thinking["default_level"] = json!(defaults.thinking);
+            if let Some(recipe) = recipe {
                 thinking["recipe"] = json!(recipe);
             }
-        }
+            (thinking, tools)
+        };
         if let Some(language) = defaults.language {
             fields.insert("default_language".into(), json!(language));
         }
@@ -748,13 +812,62 @@ fn context_view(
     })
 }
 
+fn spec_launch(spec: &crate::config::ModelSpec) -> LaunchFacts {
+    spec.execution_profile
+        .resolved_arguments()
+        .map(|(template, _)| LaunchFacts::read(template.arguments()))
+        .unwrap_or_default()
+}
+
+fn levels_key(spec: &crate::config::ModelSpec, launch: &LaunchFacts, file: &FileFacts) -> String {
+    let template = file.template.as_ref().map(|facts| facts.digest.as_str());
+    super::thinking_levels::key(spec, launch, template)
+}
+
+fn hold_thinking(thinking: &mut Value, level: &str) {
+    let Some(choices) = thinking["choices"].as_array() else {
+        return;
+    };
+    let listed: Vec<String> = choices
+        .iter()
+        .filter_map(|choice| choice["value"].as_str().map(str::to_owned))
+        .collect();
+    thinking["default_choice"] = json!(nearest_choice(&listed, level));
+    thinking["choices"] = json!([]);
+}
+
+/// `reported` is what an engine said of this template, now or before. `saved` is the level Juiced
+/// adds to a request that says nothing about thinking.
 fn chat_support(
     file: Option<&FileFacts>,
     launch: &LaunchFacts,
     engine: Option<&EngineFacts>,
     downloaded: bool,
+    reported: Option<(Vec<String>, LevelSource)>,
+    saved: Option<&str>,
 ) -> (Value, Value) {
-    let thinking_view = |facts: &TemplateFacts, source: &str, levels: Option<&Vec<String>>| {
+    let no_levels = |mut value: Value, reason: Option<&str>| {
+        let known = value["supported"] == false;
+        for (field, content) in [
+            ("effort_levels", known.then(|| json!([]))),
+            ("effort_levels_source", None),
+            ("choices", known.then(|| json!([]))),
+            ("default_choice", None),
+        ] {
+            value[field] = content.unwrap_or(Value::Null);
+        }
+        if !known {
+            value["effort_levels_reason"] = json!(reason);
+        }
+        value
+    };
+    let thinking_view = |facts: &TemplateFacts, source: &str| {
+        let levels = reported.clone().or_else(|| {
+            facts
+                .effort_levels
+                .clone()
+                .map(|levels| (levels, LevelSource::Template))
+        });
         let mut value = if facts.thinking {
             support(Some(true), Some(source), None)
         } else if facts.renders_reasoning {
@@ -766,10 +879,26 @@ fn chat_support(
         value["request_control"] = json!(control);
         value["request_values"] = match control {
             Some("chat_template_kwargs.enable_thinking") => json!([false, true]),
-            Some(_) => json!(levels),
+            Some(_) => json!(
+                levels
+                    .as_ref()
+                    .map(|(levels, _)| levels)
+                    .filter(|levels| !levels.is_empty())
+            ),
             None => Value::Null,
         };
-        value["effort_levels"] = json!(levels.filter(|_| facts.thinking));
+        if !facts.thinking {
+            value["request_values"] = Value::Null;
+            return no_levels(value, None);
+        }
+        value["effort_levels"] = json!(levels.as_ref().map(|(levels, _)| levels));
+        value["effort_levels_source"] = json!(levels.as_ref().map(|(_, source)| source.name()));
+        if levels.is_none() {
+            value["effort_levels_reason"] = json!("never_loaded");
+        }
+        let known = levels.map(|(levels, _)| levels).unwrap_or_default();
+        value["choices"] = json!(thinking_choices(facts, &known));
+        value["default_choice"] = json!(default_choice(facts, &known, launch, saved));
         // llama-server enables thinking unless a request or launch setting turns it off.
         let engine_default = match control {
             Some("chat_template_kwargs.enable_thinking") => Some("on"),
@@ -787,7 +916,7 @@ fn chat_support(
     if !launch.jinja {
         let reason = Some("jinja_disabled");
         return (
-            support(Some(false), Some("launch_arguments"), reason),
+            no_levels(support(Some(false), Some("launch_arguments"), reason), None),
             support(Some(false), Some("launch_arguments"), reason),
         );
     }
@@ -803,21 +932,17 @@ fn chat_support(
             }),
             None,
         );
-        return (
-            thinking_view(
-                template,
-                "engine_chat_template",
-                engine.effort_levels.as_ref(),
-            ),
-            tools,
-        );
+        return (thinking_view(template, "engine_chat_template"), tools);
     }
     let template = if launch.template_override {
         match launch.inline_template.as_deref() {
             Some(inline) => Some((template_facts(inline), "launch_chat_template")),
             None => {
                 let reason = Some("chat_template_overridden");
-                return (support(None, None, reason), support(None, None, reason));
+                return (
+                    no_levels(support(None, None, reason), reason),
+                    support(None, None, reason),
+                );
             }
         }
     } else {
@@ -827,7 +952,7 @@ fn chat_support(
     match template {
         Some((facts, source)) => {
             let tools = support(Some(facts.tools), Some(source), None);
-            (thinking_view(&facts, source, None), tools)
+            (thinking_view(&facts, source), tools)
         }
         None => {
             let reason = Some(match file {
@@ -835,7 +960,10 @@ fn chat_support(
                 None if downloaded => "metadata_unreadable",
                 None => "weights_missing",
             });
-            (support(None, None, reason), support(None, None, reason))
+            (
+                no_levels(support(None, None, reason), reason),
+                support(None, None, reason),
+            )
         }
     }
 }

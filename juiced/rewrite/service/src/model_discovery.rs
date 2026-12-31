@@ -2,7 +2,7 @@
 //! features its template supports. Every value names its evidence; nothing is guessed.
 
 use crate::protocols::label;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Version of the discovery fields on catalog, model list and capability entries.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -25,7 +25,7 @@ const REASONING_MARKERS: [&str; 10] = [
 /// Opening tags that, written after `add_generation_prompt`, start the reply in reasoning.
 const REASONING_OPENERS: [&str; 4] = ["<think>", "[THINK]", "<|START_THINKING|>", "<seed:think>"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TemplateFacts {
     /// The template has a reasoning switch or starts the reply in reasoning.
     pub thinking: bool,
@@ -35,6 +35,79 @@ pub struct TemplateFacts {
     pub opens_reasoning: bool,
     pub thinking_control: Option<&'static str>,
     pub tools: bool,
+    /// The levels the template names in a check that refuses every other word.
+    pub effort_levels: Option<Vec<String>>,
+    /// The level the template uses when a request names none.
+    pub effort_default: Option<String>,
+    /// The `reasoning_effort` word that turns thinking off.
+    pub effort_off: Option<String>,
+    pub digest: String,
+}
+
+fn quoted_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(['\'', '"']) {
+        let quote = rest.as_bytes()[start] as char;
+        let Some(length) = rest[start + 1..].find(quote) else {
+            break;
+        };
+        words.push(rest[start + 1..start + 1 + length].to_owned());
+        rest = &rest[start + length + 2..];
+    }
+    words
+}
+
+/// The words of a `reasoning_effort not in (...)` check whose branch raises an error. Any other
+/// mention of a word does not show that it is a level.
+fn declared_efforts(template: &str) -> Vec<String> {
+    const CHECK: &str = "reasoning_effort not in ";
+    template
+        .match_indices(CHECK)
+        .find_map(|(at, _)| {
+            let rest = &template[at + CHECK.len()..];
+            let close = match rest.chars().next()? {
+                '(' => ')',
+                '[' => ']',
+                _ => return None,
+            };
+            let end = rest.find(close)?;
+            let branch = &rest[end..];
+            let branch = &branch[..branch.find("endif").unwrap_or(branch.len())];
+            branch
+                .contains("raise_exception")
+                .then(|| quoted_words(&rest[1..end]))
+        })
+        .unwrap_or_default()
+}
+
+fn declared_default(template: &str) -> Option<String> {
+    [
+        "reasoning_effort if reasoning_effort is not none else ",
+        "reasoning_effort if reasoning_effort is defined else ",
+        "reasoning_effort if reasoning_effort else ",
+        "reasoning_effort | default(",
+        "reasoning_effort|default(",
+        "set reasoning_effort = ",
+    ]
+    .iter()
+    .find_map(|form| {
+        template.match_indices(form).find_map(|(at, _)| {
+            let rest = &template[at + form.len()..];
+            rest.starts_with(['\'', '"'])
+                .then(|| quoted_words(rest).into_iter().next())
+                .flatten()
+                .filter(|word| EFFORT_SCALE.contains(&word.as_str()))
+        })
+    })
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn template_facts(template: &str) -> TemplateFacts {
@@ -52,7 +125,25 @@ pub fn template_facts(template: &str) -> TemplateFacts {
     } else {
         None
     };
+    let declared = declared_efforts(template);
+    let levels: Vec<String> = EFFORT_SCALE
+        .iter()
+        .filter(|level| declared.iter().any(|word| word == *level))
+        .map(|level| (*level).to_owned())
+        .collect();
+    let compares = |word: &str| {
+        ["'", "\""]
+            .iter()
+            .any(|quote| template.contains(&format!("reasoning_effort == {quote}{word}{quote}")))
+    };
     TemplateFacts {
+        effort_levels: (!levels.is_empty()).then_some(levels),
+        effort_default: declared_default(template),
+        effort_off: ["none", "off"]
+            .into_iter()
+            .find(|word| declared.iter().any(|declared| declared == word) || compares(word))
+            .map(str::to_owned),
+        digest: digest(template.as_bytes()),
         thinking: thinking_control.is_some()
             || opens_reasoning
             || template.contains("thinking_budget"),
@@ -73,8 +164,11 @@ pub struct LaunchFacts {
     pub predict: Option<u64>,
     pub template_override: bool,
     pub inline_template: Option<String>,
+    /// The value of the last `--chat-template` or `--chat-template-file`.
+    pub template_source: Option<String>,
     pub jinja: bool,
     pub thinking: Option<&'static str>,
+    pub effort: Option<String>,
 }
 
 const VALUE_FLAGS: [&str; 16] = [
@@ -136,11 +230,13 @@ impl LaunchFacts {
                 "-n" | "--predict" | "--n-predict" => facts.predict = positive(value),
                 "--chat-template" => {
                     facts.template_override = true;
+                    facts.template_source = Some(value.to_owned());
                     facts.inline_template =
                         (value.contains("{%") || value.contains("{{")).then(|| value.to_owned());
                 }
                 "--chat-template-file" => {
                     facts.template_override = true;
+                    facts.template_source = Some(value.to_owned());
                     facts.inline_template = None;
                 }
                 "-rea" | "--reasoning" => {
@@ -152,10 +248,11 @@ impl LaunchFacts {
                 }
                 "--reasoning-budget" => budget_off = value == "0",
                 "--chat-template-kwargs" => {
-                    kwargs_thinking = serde_json::from_str::<Value>(value)
-                        .ok()
-                        .and_then(|kwargs| kwargs.get("enable_thinking").and_then(Value::as_bool))
+                    let kwargs = serde_json::from_str::<Value>(value).unwrap_or_default();
+                    kwargs_thinking = kwargs["enable_thinking"]
+                        .as_bool()
                         .map(|enabled| if enabled { "on" } else { "off" });
+                    facts.effort = kwargs["reasoning_effort"].as_str().map(str::to_owned);
                 }
                 _ => {}
             }
@@ -218,7 +315,8 @@ pub struct EngineFacts {
     pub template: Option<TemplateFacts>,
     pub tools: Option<bool>,
     pub vision: Option<bool>,
-    /// Effort values the template renders distinctly, from `chat_template_caps`.
+    /// Effort values the template renders distinctly, from `chat_template_caps`. Empty when the
+    /// engine found none, `None` when it does not report them.
     pub effort_levels: Option<Vec<String>>,
     pub effort_policy: Option<EffortPolicy>,
 }
@@ -251,8 +349,7 @@ pub fn engine_facts(props: &Value) -> EngineFacts {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect::<Vec<_>>()
-            })
-            .filter(|levels| !levels.is_empty()),
+            }),
         effort_policy: caps.and_then(|caps| effort_policy(caps, props)),
     }
 }
@@ -323,6 +420,97 @@ impl EffortPolicy {
             })
             .map(str::to_owned)
     }
+}
+
+/// Where a model's levels are known from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelSource {
+    Engine,
+    Remembered,
+    Template,
+}
+
+impl LevelSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Engine => "engine",
+            Self::Remembered => "remembered",
+            Self::Template => "template",
+        }
+    }
+}
+
+/// Every way a client can ask this model to think, each with the request fields that ask for it.
+pub fn thinking_choices(facts: &TemplateFacts, levels: &[String]) -> Vec<Value> {
+    let switch = facts.thinking_control == Some("chat_template_kwargs.enable_thinking");
+    let turn = |on: bool| json!({"chat_template_kwargs": {"enable_thinking": on}});
+    let choice = |value: &str, request: Value| json!({"value": value, "request": request});
+    if switch && levels.len() < 2 {
+        return vec![choice("none", turn(false)), choice("on", turn(true))];
+    }
+    let mut choices = Vec::new();
+    if switch {
+        choices.push(choice("none", turn(false)));
+    } else if let Some(word) = &facts.effort_off {
+        choices.push(choice("none", json!({"reasoning_effort": word})));
+    }
+    choices.extend(levels.iter().map(|level| {
+        // A launch can turn thinking off, and a level alone does not turn it back on.
+        let mut request = if switch { turn(true) } else { json!({}) };
+        request["reasoning_effort"] = json!(level);
+        choice(level, request)
+    }));
+    if choices.len() > 1 {
+        choices
+    } else {
+        Vec::new()
+    }
+}
+
+/// The listed choice a level comes to, by the rule that maps a request's level.
+pub fn nearest_choice(listed: &[String], level: &str) -> Option<String> {
+    let has = |value: &str| listed.iter().any(|choice| choice == value);
+    if thinking_off(level) {
+        return has("none").then(|| "none".to_owned());
+    }
+    if has("on") {
+        return Some("on".to_owned());
+    }
+    let policy = EffortPolicy {
+        levels: listed
+            .iter()
+            .filter(|choice| *choice != "none")
+            .cloned()
+            .collect(),
+        strict_template: None,
+    };
+    policy.resolve(level).filter(|level| has(level))
+}
+
+/// The choice a request gets when it says nothing about thinking, or `None` when nothing says.
+/// `saved` is the level Juiced adds to such a request.
+pub fn default_choice(
+    facts: &TemplateFacts,
+    levels: &[String],
+    launch: &LaunchFacts,
+    saved: Option<&str>,
+) -> Option<String> {
+    let listed: Vec<String> = thinking_choices(facts, levels)
+        .iter()
+        .filter_map(|choice| choice["value"].as_str().map(str::to_owned))
+        .collect();
+    let level = saved.or(match launch.thinking {
+        Some("off") => Some("none"),
+        _ => launch.effort.as_deref(),
+    });
+    if let Some(level) = level {
+        return nearest_choice(&listed, level);
+    }
+    let own = facts.effort_default.as_deref().unwrap_or("on");
+    listed
+        .iter()
+        .find(|choice| *choice == own || *choice == "on")
+        .cloned()
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -821,11 +1009,8 @@ mod tests {
         assert_eq!(
             template_facts(plain),
             TemplateFacts {
-                thinking: false,
-                renders_reasoning: false,
-                opens_reasoning: false,
-                thinking_control: None,
-                tools: false
+                digest: digest(plain.as_bytes()),
+                ..TemplateFacts::default()
             }
         );
         assert_eq!(
@@ -856,7 +1041,99 @@ mod tests {
             Some(vec!["low".into(), "medium".into(), "high".into()])
         );
         let none = engine_facts(&json!({"chat_template_caps": {"reasoning_effort_levels": []}}));
-        assert_eq!(none.effort_levels, None);
+        assert_eq!(none.effort_levels, Some(vec![]));
+        assert_eq!(engine_facts(&json!({})).effort_levels, None);
+    }
+
+    const QWEN4: &str = "{%- if reasoning_effort is defined and reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') %}{{ raise_exception('bad') }}{%- endif %}{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' %}{%- if enable_thinking is false %}{%- set effort = 'off' %}{%- endif %}<think>";
+
+    fn values(choices: &[Value]) -> Vec<&str> {
+        choices
+            .iter()
+            .map(|choice| choice["value"].as_str().unwrap())
+            .collect()
+    }
+
+    fn words(levels: &[&str]) -> Vec<String> {
+        levels.iter().map(|level| (*level).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_template_that_refuses_other_words_names_its_levels() {
+        let facts = template_facts(QWEN4);
+        assert_eq!(facts.effort_levels, Some(words(&["low", "high", "xhigh"])));
+        assert_eq!(facts.effort_default.as_deref(), Some("high"));
+        for silent in [
+            "{{ reasoning_effort }}{% if reasoning_effort == 'high' %}{% endif %}",
+            "{% if reasoning_effort not in ('low', 'high') %}{% set reasoning_effort = 'low' %}{% endif %}",
+            "{% if reasoning_effort not in allowed %}{{ raise_exception('bad') }}{% endif %}",
+            "{% if reasoning_effort not in (",
+        ] {
+            assert_eq!(template_facts(silent).effort_levels, None, "{silent}");
+        }
+    }
+
+    #[test]
+    fn thinking_is_one_list_of_choices() {
+        let qwen = template_facts(QWEN4);
+        let levels = qwen.effort_levels.clone().unwrap();
+        let choices = thinking_choices(&qwen, &levels);
+        assert_eq!(values(&choices), ["none", "low", "high", "xhigh"]);
+        assert_eq!(
+            choices[0]["request"],
+            json!({"chat_template_kwargs": {"enable_thinking": false}})
+        );
+        assert_eq!(
+            choices[1]["request"],
+            json!({"chat_template_kwargs": {"enable_thinking": true}, "reasoning_effort": "low"})
+        );
+        for few in [words(&[]), words(&["high"])] {
+            assert_eq!(values(&thinking_choices(&qwen, &few)), ["none", "on"]);
+        }
+
+        let gpt = template_facts("{{ reasoning_effort }}<|channel|>analysis");
+        let three = words(&["low", "medium", "high"]);
+        assert_eq!(
+            values(&thinking_choices(&gpt, &three)),
+            ["low", "medium", "high"]
+        );
+        assert!(thinking_choices(&gpt, &[]).is_empty());
+        let off = template_facts("{% if reasoning_effort == 'none' %}{% endif %}<think>");
+        assert_eq!(
+            thinking_choices(&off, &three)[0],
+            json!({"value": "none", "request": {"reasoning_effort": "none"}})
+        );
+        assert!(thinking_choices(&template_facts("plain"), &[]).is_empty());
+    }
+
+    #[test]
+    fn the_default_choice_is_what_a_silent_request_gets() {
+        let qwen = template_facts(QWEN4);
+        let levels = qwen.effort_levels.clone().unwrap();
+        let of = |flags: &[&str], saved| {
+            default_choice(&qwen, &levels, &LaunchFacts::read(&args(flags)), saved)
+        };
+        assert_eq!(of(&[], None).as_deref(), Some("high"));
+        assert_eq!(of(&[], Some("medium")).as_deref(), Some("high"));
+        assert_eq!(of(&[], Some("off")).as_deref(), Some("none"));
+        assert_eq!(of(&["--reasoning", "off"], None).as_deref(), Some("none"));
+        assert_eq!(
+            of(&["--reasoning", "off"], Some("low")).as_deref(),
+            Some("low")
+        );
+        let kwargs = ["--chat-template-kwargs", r#"{"reasoning_effort":"low"}"#];
+        assert_eq!(of(&kwargs, None).as_deref(), Some("low"));
+
+        let launch = LaunchFacts::read(&[]);
+        assert_eq!(
+            default_choice(&qwen, &[], &launch, Some("low")).as_deref(),
+            Some("on")
+        );
+        let gpt = template_facts("{{ reasoning_effort }}<|channel|>analysis");
+        assert_eq!(
+            default_choice(&gpt, &words(&["low", "high"]), &launch, None),
+            None
+        );
     }
 
     #[test]

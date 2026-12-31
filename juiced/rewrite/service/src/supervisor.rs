@@ -90,6 +90,7 @@ pub use residency::{KeepAlive, ResidencyChange, ResidencyView, UnloadReason, par
 mod sessions;
 mod state;
 mod storage;
+mod thinking_levels;
 mod voices;
 mod wyoming;
 pub use cache_reply::CacheReply;
@@ -2066,6 +2067,7 @@ pub struct Manager {
     releases: Arc<crate::releases::Releases>,
     /// The last model check per model, with the launch fingerprint it ran against.
     checks: Mutex<std::collections::HashMap<String, (Arc<str>, serde_json::Value)>>,
+    thinking_levels: thinking_levels::ThinkingLevels,
     wyoming_defaults: Mutex<crate::wyoming::Defaults>,
     ready_events: tokio::sync::broadcast::Sender<(String, Arc<str>)>,
     /// The latest Tune job per model: `{state: running|done|failed, ...}`.
@@ -2566,6 +2568,7 @@ impl Manager {
             protocol_gate: Arc::new(crate::protocol_access::Gate::new(&config.protocols)),
             releases: Arc::new(crate::releases::Releases::new(config.release_check)),
             checks: Mutex::new(load_model_checks(config_root.as_ref())),
+            thinking_levels: thinking_levels::ThinkingLevels::load(config_root.as_ref()),
             wyoming_defaults: Mutex::new(wyoming::load_defaults(config_root.as_ref())),
             ready_events: tokio::sync::broadcast::channel(64).0,
             tunes: Mutex::default(),

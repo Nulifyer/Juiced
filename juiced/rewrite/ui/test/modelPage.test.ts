@@ -5,6 +5,7 @@ import { hiddenSettings } from "../src/ContextInspector";
 import { parseLaunchFields, tunedDraft, tunedFields } from "../src/modelSettings";
 import launchFields from "../../service/src/launch_fields.json";
 
+const ways = (...values: string[]) => values.map((value) => ({ value, request: {} }));
 const model = (values: Partial<Model>) => ({ id: "m", operations: ["chat/completions"], max_inflight: 1, loaded: true, ...values }) as Model;
 
 test("the ready line says what a chat model does as it is set up", () => {
@@ -18,9 +19,11 @@ test("Thinking is offered only when the model has something to choose", () => {
   const thinking = (values: object) => model({ thinking: { supported: true, request_control: null, default: "on", default_level: null, effort_levels: [], ...values } as unknown as Model["thinking"] });
   expect(thinkingChoices(model({}))).toBeNull();
   expect(thinkingChoices(thinking({}))).toBeNull();
-  expect(thinkingChoices(thinking({ supported: false, effort_levels: ["low"] }))).toBeNull();
-  expect(thinkingChoices(thinking({ effort_levels: ["low", "high"] }))?.choices.map(([value]) => value)).toEqual(["", "none", "low", "high"]);
-  expect(thinkingChoices(thinking({ default_level: "medium", effort_levels: ["low"] }))).toMatchObject({ value: "medium" });
+  expect(thinkingChoices(thinking({ supported: false, choices: ways("low", "high") }))).toBeNull();
+  expect(thinkingChoices(thinking({ choices: ways("none", "low", "high"), default_choice: "high" }))).toMatchObject({ choices: [["", "Model default (High)"], ["none", "Off"], ["low", "Low"], ["high", "High"]], note: null });
+  expect(thinkingChoices(thinking({ effort_levels: null, request_control: "chat_template_kwargs.enable_thinking", choices: ways("none", "on"), default_choice: "on" }))).toMatchObject({ choices: [["", "Model default (On)"], ["none", "Off"]], note: expect.stringContaining("Load the model once") });
+  expect(thinkingChoices(thinking({ effort_levels: null, request_control: "reasoning_effort", choices: [], default: null }))).toMatchObject({ choices: [["", "Model default"]], note: expect.stringContaining("Load the model once") });
+  expect(thinkingChoices(thinking({ default_level: "medium", choices: ways("none", "low", "high") }))).toMatchObject({ value: "medium" });
 });
 
 test("example requests quote the model ID and mention a key only when one is needed", () => {
@@ -43,7 +46,7 @@ test("saved settings that only Advanced shows are named", () => {
 });
 
 test("a tested thinking level is the default until the model has its own", () => {
-  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "xhigh"], recipe: { level: "low", reason: "Faster." } };
+  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "xhigh"], choices: ways("low", "xhigh"), default_choice: "low", recipe: { level: "low", reason: "Faster." } };
   const tested = model({ thinking: thinking as unknown as Model["thinking"] });
   expect(thinkingChoices(tested)?.choices[0]).toEqual(["", "Tested default (Low)"]);
   expect(readyLine(tested)).toContain("Thinks at Low by default.");
@@ -57,7 +60,7 @@ test("a speech model says its longest clip and offers only its languages", () =>
 });
 
 test("an alias offers a model's levels and keeps a saved one the model lost", () => {
-  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "high"] };
+  const thinking = { supported: true, request_control: "reasoning_effort", default: null, default_level: null, effort_levels: ["low", "high"], choices: ways("none", "low", "high") };
   const levels = model({ thinking: thinking as unknown as Model["thinking"] });
   expect(aliasThinkingChoices(levels, null)?.map(([level]) => level)).toEqual(["", "none", "low", "high"]);
   expect(aliasThinkingChoices(undefined, null)).toBeNull();
@@ -65,5 +68,5 @@ test("an alias offers a model's levels and keeps a saved one the model lost", ()
   const running = model({ thinking: levels.thinking, loaded: true });
   expect(aliasThinkingChoices(running, "xhigh")?.at(-1)).toEqual(["xhigh", "Always extra high (not on this model)"]);
   expect(missingAliasLevel(running, "low")).toBeNull();
-  expect(missingAliasLevel({ ...running, loaded: false }, "xhigh")).toBeNull();
+  expect(missingAliasLevel(model({ thinking: { ...thinking, effort_levels: null } as unknown as Model["thinking"] }), "xhigh")).toBeNull();
 });

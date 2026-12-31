@@ -37,8 +37,10 @@ fields are refused.
 ## Choose how much a model thinks
 
 Send `reasoning_effort` on `/v1/chat/completions` or `reasoning.effort` on
-`/v1/responses`. `thinking.effort_levels` in the model's catalog entry lists the levels
-a loaded llama.cpp model has.
+`/v1/responses`. `thinking.choices` in the model's catalog entry lists what a llama.cpp
+model can do, with the request fields for each choice. Juiced remembers the levels, so
+they stay listed while the model is unloaded. A model that has never run can list only
+on and off until its first load.
 
 - `minimal`, `low`, `medium`, `high`, `xhigh` and `max` always work. When the model
   lacks the one you send, Juiced uses the nearest level it has, the higher of two

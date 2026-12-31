@@ -4,6 +4,7 @@ import { parseRelease, type ReleaseNotice } from "./release";
 
 export type Policy = "disabled" | "on-demand" | "hot";
 export const policyNames: Record<Policy, string> = { disabled: "Disabled", "on-demand": "On demand", hot: "Hot" };
+export type ThinkingChoice = { value: string; request: Record<string, unknown> };
 export type Model = {
   id: string;
   artifact_set?: string;
@@ -27,8 +28,8 @@ export type Model = {
   residency?: Residency;
   /** The worker binds a vision projector, so chat messages may include images. */
   vision?: boolean;
-  /** `effort_levels` are the reasoning levels the loaded engine's template has. */
-  thinking?: { effort_levels?: string[] | null; supported?: boolean | null; request_control?: string | null; default?: string | null; default_level?: string | null; recipe?: { level: string; reason: string; evidence?: Evidence | null } | null } | null;
+  /** `choices` are the ways to ask the model to think, each with the request fields that do it. `effort_levels` is null until the engine has reported them. */
+  thinking?: { choices?: ThinkingChoice[] | null; default_choice?: string | null; effort_levels?: string[] | null; supported?: boolean | null; request_control?: string | null; default?: string | null; default_level?: string | null; recipe?: { level: string; reason: string; evidence?: Evidence | null } | null } | null;
   engine?: string | null;
   context?: { per_request_tokens?: number | null } | null;
   /** Numbers in one vector of an embedding model. */

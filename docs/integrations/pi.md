@@ -24,8 +24,9 @@ support, and the evidence behind each value. It is the route a client that
 registers models should use. A Juiced-aware integration reads
 `context.per_request_tokens` instead of dividing a launch total by slots, and
 switches thinking with the field `thinking.request_control` names, using a value
-from `thinking.request_values`. `thinking.effort_levels` lists the
-`reasoning_effort` levels a loaded model has. Send `If-None-Match` with the last `ETag` to
+from `thinking.request_values`. To offer a thinking menu, show `thinking.choices`,
+mark `thinking.default_choice`, and add the chosen entry's `request` fields to the
+request. Send `If-None-Match` with the last `ETag` to
 refresh cheaply. It should preserve public model IDs and treat `null` as unknown.
 `/.well-known/juiced.json` says whether each authority needs a key and what the
 key you send grants, so a setup script can check a key before keys are required.

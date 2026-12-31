@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { chatTestTokenLimit, chatTokenCeiling, Client, effortLevels, replyLimitNote } from "../src/api";
+import { chatTestTokenLimit, chatTokenCeiling, Client, replyLimitNote } from "../src/api";
 
 let fetchSpy: ReturnType<typeof spyOn> | undefined;
 afterEach(() => fetchSpy?.mockRestore());
@@ -94,21 +94,17 @@ test("a streamed chat keeps the context numbers of its final chunk", async () =>
   expect(final.context).toEqual({ capacity_tokens: 4096, prompt_tokens: 12, cached_tokens: 8, evaluated_tokens: 4, generated_tokens: 1 });
 });
 
-test("a chosen thinking level is sent and offered only when there is a choice", async () => {
+test("a chosen way to think is sent with the request", async () => {
   const bodies: Record<string, unknown>[] = [];
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_: Parameters<typeof fetch>[0], options?: Parameters<typeof fetch>[1]) => {
     bodies.push(JSON.parse(String(options?.body)));
     return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
   }, { preconnect: fetch.preconnect }));
   const client = new Client("", "");
-  await client.streamChat("one", [], 16, () => {}, undefined, undefined, "xhigh");
+  await client.streamChat("one", [], 16, () => {}, undefined, { reasoning_effort: "xhigh" });
   await client.streamChat("one", [], 16, () => {});
   expect(bodies[0].reasoning_effort).toBe("xhigh");
   expect(bodies[1]).not.toHaveProperty("reasoning_effort");
-  expect(effortLevels({ thinking: { effort_levels: ["low", "high"] } })).toEqual(["low", "high"]);
-  expect(effortLevels({ thinking: { effort_levels: ["low"] } })).toEqual([]);
-  expect(effortLevels({ thinking: { effort_levels: null } })).toEqual([]);
-  expect(effortLevels({})).toEqual([]);
 });
 
 test("a thinking reply gets a larger default and no service limit means no ceiling", () => {

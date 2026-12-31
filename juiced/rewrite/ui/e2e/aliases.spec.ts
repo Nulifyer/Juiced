@@ -92,7 +92,7 @@ test("an alias holds its requests to a thinking level where the model has levels
   await page.route("**/v1/juiced/catalog", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    for (const model of body.data) if (model.id === hotModel) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], default_level: null };
+    for (const model of body.data) if (model.id === hotModel) model.thinking = { supported: true, request_control: "chat_template_kwargs.enable_thinking", default: "on", effort_levels: ["low", "high"], choices: ["none", "low", "high"].map((value) => ({ value, request: {} })), default_choice: "high", default_level: null };
     await route.fulfill({ response, json: body });
   });
   await page.route("**/v1/juiced/aliases", async (route) => {

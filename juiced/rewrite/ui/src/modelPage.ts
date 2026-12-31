@@ -1,4 +1,4 @@
-import { effortLevels, effortName } from "./api";
+import { effortName } from "./api";
 import type { Model } from "./domain";
 import { voiceMeaning } from "./voices";
 import { modelType, type ModelType } from "./modelPicker";
@@ -21,37 +21,35 @@ export function languageChoices(saved: string | null, known: string[] = whisperC
   return [...new Set([...known, ...(saved ? [saved] : [])])].map((code): [string, string] => [code, languageName(code)]).sort((left, right) => left[1].localeCompare(right[1]));
 }
 
-const levelName = (level: string) => level === "none" ? "Off" : effortName(level);
-
 export type ThinkingChoices = { value: string; choices: [string, string][]; note: string | null };
 
 /** What the Thinking row offers, or null when the model has nothing to choose. */
-export function thinkingChoices(model: Model): ThinkingChoices | null {
-  const thinking = model.thinking;
+export function thinkingChoices(model: Model | null): ThinkingChoices | null {
+  const thinking = model?.thinking;
   if (!thinking || thinking.default_level === undefined || thinking.supported !== true) return null;
   const saved = thinking.default_level;
-  const levels = effortLevels(model);
-  const known = levels.length > 0 || typeof thinking.request_control === "string";
-  if (!known && !saved) return null;
-  const tested = thinking.recipe ? levelName(thinking.recipe.level) : null;
-  const listed = [...(known ? ["none"] : []), ...levels];
+  // "On" can't be saved: it is what a model without levels does when nothing is.
+  const listed = (thinking.choices ?? []).map((choice) => choice.value).filter((value) => value !== "on");
+  const waiting = !Array.isArray(thinking.effort_levels) && typeof thinking.request_control === "string";
+  if (listed.length === 0 && !saved && !waiting) return null;
   if (saved && !listed.includes(saved)) listed.push(saved);
+  const own = saved ? null : thinking.default_choice;
   return {
     value: saved ?? "",
-    choices: [["", tested ? `Tested default (${tested})` : thinking.default === "off" ? "Model default (off)" : "Model default"], ...listed.map((level): [string, string] => [level, levelName(level)])],
-    note: model.loaded ? null : "Load the model to see all its levels.",
+    choices: [["", thinking.recipe ? `Tested default (${effortName(thinking.recipe.level)})` : `Model default${own ? ` (${effortName(own)})` : ""}`], ...listed.map((level): [string, string] => [level, effortName(level)])],
+    note: waiting ? "Load the model once to see whether it has levels." : null,
   };
 }
 
-/** The alias's level when its running model lacks it. A model that isn't loaded may not list every level. */
+/** The alias's level when its model lacks it. A model that never loaded may not list every level. */
 export function missingAliasLevel(model: Model | undefined, saved: string | null): string | null {
-  return saved && model?.loaded && !thinkingChoices(model)?.choices.some(([level]) => level === saved) ? saved : null;
+  return saved && Array.isArray(model?.thinking?.effort_levels) && !thinkingChoices(model)?.choices.some(([level]) => level === saved) ? saved : null;
 }
 
 /** What an alias can hold its requests to, or null when its model has no thinking to choose. */
 export function aliasThinkingChoices(model: Model | undefined, saved: string | null): [string, string][] | null {
   const levels = (model && thinkingChoices(model)?.choices.slice(1)) ?? [];
-  if (saved && !levels.some(([level]) => level === saved)) levels.push([saved, levelName(saved)]);
+  if (saved && !levels.some(([level]) => level === saved)) levels.push([saved, effortName(saved)]);
   const missing = missingAliasLevel(model, saved);
   return levels.length ? [["", "As requested"], ...levels.map(([level, label]): [string, string] => [level, `${level === "none" ? "Never thinks" : `Always ${label.toLowerCase()}`}${level === missing ? " (not on this model)" : ""}`])] : null;
 }

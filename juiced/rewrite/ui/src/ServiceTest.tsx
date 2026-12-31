@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatTestTokenLimit, chatTokenCeiling, effortLevels, effortName, replyLimitNote, type Client } from "./api";
+import { chatTestTokenLimit, chatTokenCeiling, effortName, replyLimitNote, type Client } from "./api";
 import { eligible, operationEligible, type Model } from "./domain";
 import { speechModels } from "./speech";
 import { Badge, Button, Empty, HelpTip, Switch } from "./ui";
@@ -41,13 +41,17 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
   const choices = groups.flatMap((group) => group.list.map((model) => ({ model, kind: group.kind, label: group.label })));
   const current = choices.find((choice) => choice.model.id === id) ?? choices.find((choice) => choice.kind === "chat" && choice.model.loaded) ?? choices[0];
   const [maxTokens, setMaxTokens] = useState("");
-  const [thinking, setThinking] = useState(true);
-  const [effort, setEffort] = useState("");
+  const [picked, setPicked] = useState("");
   if (!current) return <section className="service-tests"><Empty title="Nothing to try yet">Set a model to Hot or On demand in Loading policy, then pick it here.</Empty></section>;
   const props = { model: current.model, client, online };
   const ceiling = chatTokenCeiling(current.model);
-  const levels = effortLevels(current.model);
-  const level = thinking && levels.includes(effort) ? effort : "";
+  const ways = current.model.thinking?.choices ?? [];
+  const own = current.model.thinking?.default_choice ?? "";
+  // A model whose engine doesn't say what it can do still gets a switch.
+  const unknown = ways.length === 0 && typeof current.model.thinking?.supported !== "boolean";
+  const way = ways.some((choice) => choice.value === picked) ? picked : own;
+  const thinking = (unknown ? picked : way) !== "none";
+  const fields = unknown ? thinking ? undefined : { chat_template_kwargs: { enable_thinking: false } } : ways.find((choice) => choice.value === way && way !== own)?.request;
   return <section className="service-tests" aria-label="Try a model">
     <div className="toolbar test-toolbar">
       <ModelSelect aria-label="Model" models={choices.map((choice) => choice.model)} value={current.model.id} onChange={(next) => { setId(next); writeLocal("juiced.rewrite.testModel", next); }} />
@@ -55,12 +59,12 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
       <span className="muted">{current.model.loaded ? "Loaded" : "Loads on first use"}{current.kind === "chat" && current.model.vision ? " · accepts images" : ""}</span>
       {current.kind === "chat" && <span className="chat-options">
         <label className="inline-field">Max reply <input className="short-input" inputMode="numeric" aria-label="Max tokens per reply" value={maxTokens} placeholder={String(chatTestTokenLimit(current.model, thinking))} onChange={(event) => setMaxTokens(event.target.value.replace(/\D/g, ""))} /> tokens</label>
-        <Switch checked={thinking} label="Thinking" onChange={setThinking}>Thinking</Switch>
-        {levels.length > 0 && <label className="inline-field">Level <select aria-label="Thinking level" value={level} disabled={!thinking} onChange={(event) => setEffort(event.target.value)}><option value="">Default</option>{levels.map((name) => <option key={name} value={name}>{effortName(name)}</option>)}</select></label>}
-        <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}. Turning thinking off asks a reasoning model to answer directly; other models ignore it.{levels.length > 0 ? " Level sets how much this model thinks." : ""}</HelpTip>
+        {unknown && <Switch checked={thinking} label="Thinking" onChange={(on) => setPicked(on ? "" : "none")}>Thinking</Switch>}
+        {ways.length > 0 && <label className="inline-field">Thinking <select aria-label="Thinking" value={way} onChange={(event) => setPicked(event.target.value)}>{!own && <option value="">Default</option>}{ways.map(({ value }) => <option key={value} value={value}>{effortName(value)}{value === own ? " (default)" : ""}</option>)}</select></label>}
+        <HelpTip label="Chat test options">Max reply caps each reply, thinking included{ceiling ? `, up to ${ceiling.toLocaleString()} tokens` : ""}.{unknown ? " Turning thinking off asks a reasoning model to answer directly; other models ignore it." : ways.length > 0 ? " Thinking sets how much the model reasons before it answers. More takes longer." : ""}</HelpTip>
       </span>}
     </div>
-    {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(ceiling ?? Infinity, Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model, thinking)))} thinking={thinking ? undefined : false} effort={level || undefined} />
+    {current.kind === "chat" ? <ChatTest {...props} maxTokens={Math.min(ceiling ?? Infinity, Math.max(1, Number(maxTokens) || chatTestTokenLimit(current.model, thinking)))} thinking={fields} />
       : current.kind === "embeddings" ? <EmbeddingsTest {...props} />
       : current.kind === "rerank" ? <RerankTest key={current.model.id} {...props} />
       : current.kind === "classify" ? <ClassifyTest key={current.model.id} {...props} />
@@ -75,7 +79,7 @@ function TryModel({ models, client, online }: { models: Model[]; client: Client;
 
 type Turn = { role: "user" | "assistant"; content: string; images?: string[]; reasoning?: string; since?: number; thoughtMs?: number; tokens?: number | null; rate?: number | null; context?: ResponseContext | null; error?: string; note?: string | null; streaming?: boolean };
 
-function ChatTest({ model: selected, client, online, maxTokens, thinking, effort }: { model: Model; client: Client; online: boolean; maxTokens: number; thinking?: boolean; effort?: string }) {
+function ChatTest({ model: selected, client, online, maxTokens, thinking }: { model: Model; client: Client; online: boolean; maxTokens: number; thinking?: Record<string, unknown> }) {
   const [prompt, setPrompt] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -96,7 +100,7 @@ function ChatTest({ model: selected, client, online, maxTokens, thinking, effort
     const clock = thinkingClock();
     const update = (patch: Partial<Turn>) => setTurns((current) => current.map((turn, index) => index === current.length - 1 ? { ...turn, ...patch } : turn));
     try {
-      const final = await client.streamChat(selected.id, history, maxTokens, (state) => update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }), controller.signal, thinking, effort);
+      const final = await client.streamChat(selected.id, history, maxTokens, (state) => update({ content: state.content, reasoning: state.reasoning, ...clock.observe(state.reasoning, !!state.content) }), controller.signal, thinking);
       const note = replyLimitNote(final, maxTokens);
       update({ content: final.content || (note ? "" : "The model returned no text."), note, reasoning: final.reasoning, thoughtMs: clock.finish(), tokens: final.outputTokens, rate: final.decodeRate, context: final.context, streaming: false });
     } catch (error) {

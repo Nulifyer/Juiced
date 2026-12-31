@@ -32,12 +32,15 @@ fn listed(model: &Discovered) -> bool {
     model.view.policy != Policy::Disabled && model.view.downloaded
 }
 
-fn aliases(manager: &Manager, models: &[Discovered]) -> Vec<(String, String)> {
+fn aliases(manager: &Manager, models: &[Discovered]) -> Vec<(String, String, Option<String>)> {
     let views: Vec<_> = models.iter().map(|model| model.view.clone()).collect();
     manager
         .aliased_views(&views)
         .into_iter()
-        .map(|(alias, view)| (alias, view.id))
+        .map(|(alias, view)| {
+            let thinking = manager.alias_thinking(&alias);
+            (alias, view.id, thinking)
+        })
         .collect()
 }
 
@@ -175,12 +178,12 @@ pub async fn models(
         entry["update_available"] = json!(update);
     }
     if service.is_none() && !anthropic {
-        for (alias, target) in &alias_targets {
+        for (alias, target, thinking) in &alias_targets {
             if let Some(model) = models
                 .iter()
                 .find(|model| model.view.id == *target && included(model))
             {
-                data.push(model.openai(alias, Some(target)));
+                data.push(model.alias(alias, thinking.as_deref()));
             }
         }
     }

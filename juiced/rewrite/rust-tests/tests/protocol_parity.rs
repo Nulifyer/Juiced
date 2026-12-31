@@ -870,3 +870,97 @@ async fn a_recipe_fills_thinking_and_sampler_values_and_the_history_says_so() {
         server.get("models/saved/options").await["model_defaults"]["request_sampling"].clone();
     assert_eq!(sampling["state"], "overridden");
 }
+
+#[tokio::test]
+async fn thinking_choices_outlive_the_engine_that_reported_them() {
+    let mut server = Server::configured(true, |config| {
+        let model = &mut config["models"][0];
+        model["policy"] = json!("on-demand");
+        model["provider"] = json!("llama-cpp");
+        model["options"] = json!({"parallel_slots": 2, "context_tokens": 512});
+        model["args"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("--strict-effort"));
+        let template = "{% if enable_thinking %}<think>{% endif %}{{ reasoning_effort }}";
+        let entries = [
+            ("general.architecture", support::gguf::Entry::Text("llama")),
+            (
+                "tokenizer.chat_template",
+                support::gguf::Entry::Text(template),
+            ),
+        ];
+        std::fs::write(
+            model["model_file"].as_str().unwrap(),
+            support::gguf::build(&entries),
+        )
+        .unwrap();
+    })
+    .await;
+    let values = |thinking: &Value| -> Vec<String> {
+        thinking["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let before = server.model("fixture.one").await["thinking"].clone();
+    assert_eq!(before["effort_levels"], Value::Null, "{before}");
+    assert_eq!(before["effort_levels_reason"], "never_loaded");
+    assert_eq!(values(&before), ["none", "on"]);
+
+    let talk = json!({"model":"fixture.one","messages":[{"role":"user","content":"hi"}]});
+    let response = post(&server, "/v1/chat/completions", talk).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.bytes().await.unwrap();
+    let loaded = server.model("fixture.one").await["thinking"].clone();
+    assert_eq!(loaded["effort_levels_source"], "engine", "{loaded}");
+    assert_eq!(values(&loaded), ["none", "low", "high", "xhigh"]);
+
+    server.restart().await;
+    let after = server.model("fixture.one").await;
+    assert_eq!(after["loaded"], false);
+    let after = after["thinking"].clone();
+    assert_eq!(after["effort_levels_source"], "remembered", "{after}");
+    assert_eq!(after["effort_levels"], json!(["low", "high", "xhigh"]));
+    assert_eq!(after["choices"], loaded["choices"]);
+
+    let list = async || {
+        let response = server
+            .request(Method::GET, "/v1/models", None, server.read_key())
+            .await
+            .unwrap();
+        let tag = response.headers()["etag"].to_str().unwrap().to_owned();
+        let body: Value = response.json().await.unwrap();
+        let entry = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "quick")
+            .map(|model| model["thinking"].clone());
+        (tag, entry.unwrap_or_default())
+    };
+    let hold = async |thinking: Value| {
+        let revision = server.get("juiced/aliases").await["revision"].clone();
+        let change = json!({"alias":"quick","target":"fixture.one","thinking":thinking,"expected_revision":revision});
+        let response = server
+            .request(
+                Method::POST,
+                "/v1/juiced/aliases",
+                Some(change),
+                server.admin_key(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    };
+    hold(Value::Null).await;
+    let (free_tag, free) = list().await;
+    assert_eq!(free["choices"], loaded["choices"]);
+    hold(json!("medium")).await;
+    let (held_tag, held) = list().await;
+    assert_eq!(held["choices"], json!([]));
+    assert_eq!(held["default_choice"], "high");
+    assert_ne!(free_tag, held_tag);
+}
