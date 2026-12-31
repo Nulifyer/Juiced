@@ -113,17 +113,17 @@ static TABBYAPI: SourceTree = SourceTree {
 
 /// ExLlamaV3 with PyTorch 2.11 for CUDA 13.0, served by TabbyAPI.
 static EXLLAMAV3_CUDA: Environment = Environment {
-    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (CUDA 13.0)",
+    version: "exllamav3 1.7.6 + TabbyAPI 5a9afb16 (CUDA 13.0)",
     source: EnvironmentSource::Uv {
         python: "3.12.16",
         torch_backend: "cu130",
-        lock: include_str!("locks/exllamav3-1.7.0-cu130.txt"),
-        lock_sha256: "b38da90797408bf2f40b1d6ea67fda25a156b5632adb3ff4983a25dd38c07d1f",
+        lock: include_str!("locks/exllamav3-1.7.6-cu130.txt"),
+        lock_sha256: "bea20e8d818de4ff09d0ae113088dfba3361655ff086ff6b846a550449d097c8",
         source: Some(&TABBYAPI),
         indexes: &[],
     },
     installed_bytes: 10 * GIB,
-    release: Some("v1.7.0"),
+    release: Some("v1.7.6"),
 };
 
 /// AMD publishes PyTorch for ROCm, with one device package per GPU target, on its own indexes.
@@ -135,30 +135,30 @@ const AMD_INDEXES: &[&str] = &[
 
 /// ExLlamaV3 with PyTorch 2.13 for ROCm 10.0, served by TabbyAPI.
 static EXLLAMAV3_ROCM_GFX1150: Environment = Environment {
-    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
+    version: "exllamav3 1.7.6 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1150)",
     source: EnvironmentSource::Uv {
         python: "3.12.16",
         torch_backend: "rocm10.0",
-        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1150.txt"),
-        lock_sha256: "c7608f491808436782f68679639778b5900263dab4f9452095fab86f857ce177",
+        lock: include_str!("locks/exllamav3-1.7.6-rocm10.0-gfx1150.txt"),
+        lock_sha256: "70ec6690120ea40b87717b0313b325fae6fcb086187cae8c8cc9f13c6bb7706f",
         source: Some(&TABBYAPI),
         indexes: AMD_INDEXES,
     },
     installed_bytes: 7 * GIB,
-    release: Some("v1.7.0"),
+    release: Some("v1.7.6"),
 };
 static EXLLAMAV3_ROCM_GFX1151: Environment = Environment {
-    version: "exllamav3 1.7.0 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
+    version: "exllamav3 1.7.6 + TabbyAPI 5a9afb16 (ROCm 10.0, gfx1151)",
     source: EnvironmentSource::Uv {
         python: "3.12.16",
         torch_backend: "rocm10.0",
-        lock: include_str!("locks/exllamav3-1.7.0-rocm10.0-gfx1151.txt"),
-        lock_sha256: "4eedaf4a80724b74b2b5bed4c8bb08455965f03b35a42171b822e31dc4c95e50",
+        lock: include_str!("locks/exllamav3-1.7.6-rocm10.0-gfx1151.txt"),
+        lock_sha256: "b7a523f9c95fd54c27cd805388089c4489ad14a8d3111000315aa69e7fbfd041",
         source: Some(&TABBYAPI),
         indexes: AMD_INDEXES,
     },
     installed_bytes: 7 * GIB,
-    release: Some("v1.7.0"),
+    release: Some("v1.7.6"),
 };
 macro_rules! exllamav3_rocm {
     ($target:literal, $environment:expr) => {

@@ -1,7 +1,7 @@
 # Generated with uv 0.13.13 for the ExLlamaV3 ROCm gfx1150 engine environment, which runs TabbyAPI
 # (theroyallab/tabbyAPI 5a9afb16) from its pinned source release:
 #   req.in = torch==2.13.0+rocm10.0.0, amd-torch-device-gfx1150==2.13.0+rocm10.0.0, the exllamav3
-#     1.7.0 rocm10.0/torch2.13.0 cp312 wheel by URL, flash-linear-attention>=0.5.0,
+#     1.7.6 rocm10.0/torch2.13.0 cp312 wheel by URL, flash-linear-attention>=0.5.0,
 #     TabbyAPI's Linux dependencies and ziglang==0.17.1
 #   uv pip compile req.in --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
 #     --index-url https://stable.repo.amd.com/rocm/pytorch/whl-next/ \
@@ -379,8 +379,8 @@ click==8.5.1 \
 einops==0.8.2 \
     --hash=sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193 \
     --hash=sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827
-exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.0/exllamav3-1.7.0%2Brocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl \
-    --hash=sha256:344348d18252ef881b37024e994b361102c79b29596815910430c110c3deb48b
+exllamav3 @ https://github.com/turboderp-org/exllamav3/releases/download/v1.7.6/exllamav3-1.7.6%2Brocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl \
+    --hash=sha256:31bfe57d11128ab2102162f8298b149880fa9760bef6dbda0105192edc7c40d6
 fastapi==0.165.2 \
     --hash=sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1 \
     --hash=sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16
