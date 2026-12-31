@@ -151,7 +151,15 @@ test("Transcribe uploads a WAV with a language and supports error, retry and sto
   await aborted;
   await expect(panel.getByRole("alert")).toContainText("Stopped.");
   await expect(panel).not.toContainText("Fixture speech λ");
+  await expect.poll(async () => (await api(request).model(speechModel))?.state, { timeout: 20000 }).toBe("failed");
+  await navigate(page, "Dashboard");
+  await expect(page.getByText("Failed to start")).toHaveCount(0);
 
-  await expect(run).toBeEnabled();
+  await navigate(page, "Test services");
+  await tryModel(page, speechModel);
+  await panel.getByLabel("Audio file").setInputFiles({ name: "existing.wav", mimeType: "audio/wav", buffer: audio });
+  await run.click();
+  await expect(output).toContainText("Fixture speech λ", { timeout: 20000 });
+  expect((await api(request).model(speechModel))?.error).toBeNull();
   expect(await storedText(page)).not.toContain("existing.wav");
 });

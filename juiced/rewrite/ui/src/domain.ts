@@ -153,9 +153,14 @@ export function workerReady(model: Model): boolean {
   return model.loaded && model.state === "ready";
 }
 
+/** Stopping a transcription stops its engine; the next request starts it again, so nothing failed. */
+export function transcriptionStopped(model: Model): boolean {
+  return model.state === "failed" && model.error === "speech_transfer_uncertain";
+}
+
 export function workerTone(model: Model): "good" | "warning" | "bad" | "quiet" {
   if (model.state === "cleanup-pending" || model.state === "stopping") return "warning";
-  return workerReady(model) ? "good" : model.error ? "bad" : "quiet";
+  return workerReady(model) ? "good" : model.error && !transcriptionStopped(model) ? "bad" : "quiet";
 }
 
 export function workerState(model: Model): string {
@@ -166,6 +171,7 @@ const stateNames: Record<Model["state"], string> = { ready: "Loaded", loading: "
 
 /** A model's state in the console's words: "Loaded", "Not loaded", "Weights missing". */
 export function stateLabel(model: Model): string {
+  if (transcriptionStopped(model)) return "Stopped";
   return model.startup_waiting ? "Waiting to start" : stateNames[model.state] ?? model.state;
 }
 

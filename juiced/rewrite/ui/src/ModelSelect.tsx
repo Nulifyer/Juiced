@@ -1,9 +1,10 @@
 import { useCallback } from "react";
-import { bytes, type Model } from "./domain";
+import { bytes, transcriptionStopped, type Model } from "./domain";
 import { modelState, modelType, pickerView, typeLabel, type ModelType } from "./modelPicker";
 import { Picker, type PickItem, type PickQuery, type PickView } from "./Picker";
 
 function fact(model: Model): Pick<PickItem, "fact" | "tone"> {
+  if (transcriptionStopped(model)) return { fact: "Stopped" };
   if (model.state === "failed") return { fact: "Failed", tone: "bad" };
   if (model.downloaded === false || model.state === "missing-weights") return { fact: "Files missing", tone: "warning" };
   if (model.state === "loading") return { fact: "Loading" };

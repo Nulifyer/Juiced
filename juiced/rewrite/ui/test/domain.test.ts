@@ -57,6 +57,13 @@ describe("model eligibility and lifecycle guards", () => {
     expect(stateLabel({ ...model, state: "missing-weights" })).toBe("Weights missing");
     expect(stateLabel(queued)).toBe("Waiting to start");
   });
+  test("a stopped transcription is not a failure", () => {
+    const stopped: Model = { ...model, state: "failed", error: "speech_transfer_uncertain" };
+    expect(stateLabel(stopped)).toBe("Stopped");
+    expect(workerTone(stopped)).toBe("quiet");
+    expect(stateLabel({ ...stopped, error: "worker_exited" })).toBe("Failed");
+    expect(workerTone({ ...stopped, error: "worker_exited" })).toBe("bad");
+  });
   test("server-authorized cleanup can settle retained Hot work without enabling ordinary busy unload", () => {
     const pending: Model = { ...model, state: "cleanup-pending", policy: "hot", loaded: true, active_requests: 1, cleanup_retry_available: true };
     expect(unloadReason(pending)).toBeUndefined();

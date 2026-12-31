@@ -21,7 +21,7 @@ Out: engine work, which [engine-refresh](engine-refresh.md) holds.
 Phase: backlog; nothing in progress. Every item was checked against the code on 2026-12-30.
 Dependencies: none
 Integration: not applicable
-Next action: fix the Whisper Stop wording and the e2e reset; the other open items wait for a wanted model and for the deferred release checks.
+Next action: none; the open items wait for a wanted model and for the deferred release checks.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -43,8 +43,8 @@ Next action: fix the Whisper Stop wording and the e2e reset; the other open item
 | A cold start rehashes every artifact unless `JUICED_REMEMBER_CHECKSUMS=1`, which mage sets; it restarts in about 20 s | mage, 2026-12-30 | closed |
 | An idle ROCm model read as 100% GPU use, because the driver reports idle queues as busy; Juiced now reads the compute units | ffa22cdf | fixed |
 | Lemonade changes since the fork: nine candidates | [survey](open-follow-ups/lemonade-survey.md) | items 1 to 5 released in v0.18.0 (db64b075, 82a4319b); 6 to 9 in v0.19.0 (b730f33e, 9a784c7e, 7510644d, archive/video-generation.md) |
-| The fit answer for a model that is already loaded describes a split as if it had to start beside itself ("6 of 42 layers on the GPU" for Qwen4, which runs with about 55 GB on the GPU) | `/v1/models/{id}/fit` on mage, v0.19.0 | open; the running command is not affected |
-| Stopping a Whisper transcription leaves the model in `speech_transfer_uncertain`, which the Dashboard calls "Failed to start"; the dashboard e2e spec fails when it runs right after the transcription spec | local e2e run, 2026-12-30 | open; needs clearer wording and a reset between specs |
+| The fit answer for a model that is already loaded describes a split as if it had to start beside itself ("6 of 42 layers on the GPU" for Qwen4, which runs with about 55 GB on the GPU) | `/v1/models/{id}/fit` on mage, v0.19.0 | fixed in v0.21.1: a loaded model reports the placement it runs with |
+| Stopping a Whisper transcription leaves the model in `speech_transfer_uncertain`, which the Dashboard calls "Failed to start"; the dashboard e2e spec fails when it runs right after the transcription spec | local e2e run, 2026-12-30 | fixed in v0.21.1: the console says Stopped, and the spec transcribes again after stopping |
 | A restart downloaded a deleted model again, because its finished download stayed in the journal | mage, 2026-12-30, after v0.17.0 | fixed in v0.18.0 |
 
 ## Changes

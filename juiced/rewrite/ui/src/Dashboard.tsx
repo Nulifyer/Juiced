@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Client } from "./api";
 import { Meter } from "./charts";
 import { ago, parseAccess, parseHealth, summary } from "./connectData";
-import { bytesPair, policyNames, workerState, workerTone, type Model, type Snapshot } from "./domain";
+import { bytesPair, policyNames, transcriptionStopped, workerState, workerTone, type Model, type Snapshot } from "./domain";
 import { memorySize, gpuName, percent, type SystemStats } from "./live";
 import { failed } from "./performance";
 import { remaining } from "./Residency";
@@ -16,7 +16,7 @@ type Issue = { key: string; title: string; detail: string; tone: "warning" | "ba
 const RECENT_FAILURE_MS = 60 * 60_000;
 
 function attention(model: Model): string | null {
-  if (model.state === "failed") return "Failed to start";
+  if (model.state === "failed" && !transcriptionStopped(model)) return "Failed to start";
   if (model.state === "cleanup-pending") return "Needs cleanup";
   if (model.state === "missing-weights" && model.policy !== "disabled") return "Weights missing";
   if ((model.uncertain_requests ?? 0) > 0 || (model.uncertain_state_operations ?? 0) > 0) return "Unconfirmed work";

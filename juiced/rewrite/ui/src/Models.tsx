@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { matchingModels } from "./modelPicker";
 import { wordsMatch } from "./search";
-import { bytes, bytesPair, hotFit, hotFitNote, hotOption, loadReason, memoryParts, offers, overReserved, policyNames, services, stateLabel, taskNames, unloadReason, workerTone, type Model, type Policy, type Resources, type Service } from "./domain";
+import { bytes, bytesPair, hotFit, hotFitNote, hotOption, loadReason, memoryParts, offers, overReserved, policyNames, services, stateLabel, taskNames, transcriptionStopped, unloadReason, workerTone, type Model, type Policy, type Resources, type Service } from "./domain";
 import { Badge, Button, Empty, HelpTip, Icon, Switch } from "./ui";
 import { Client } from "./api";
 import { ContextInspector } from "./ContextInspector";
@@ -31,7 +31,7 @@ function workerFailure(code: string): string {
   if (code === "storage_root_unavailable") return "A claimed storage folder is unavailable. Restore its original location before retrying. On demand workers can still be unloaded.";
   if (code === "state_termination_unconfirmed") return "The last snapshot operation did not confirm engine completion.";
   if (code === "request_termination_unconfirmed") return "The last request did not confirm engine completion.";
-  if (code === "speech_transfer_uncertain") return "The speech transfer did not confirm completion. Its worker was stopped; retrying starts a fresh worker.";
+  if (code === "speech_transfer_uncertain") return "The last transcription was stopped before it finished, which also stopped the engine. The next request starts it again.";
   if (code === "startup_queue_full") return "The startup queue is full. Wait for another model to finish starting, then retry.";
   if (code === "startup_queue_timeout") return "This worker waited too long to start. Retry when startup capacity is available.";
   if (code === "startup_completion_timeout") return "The startup attempt has not settled. Refresh its state before retrying.";
@@ -274,7 +274,7 @@ export function ModelList({ models, selected, onSelect, mode, mutate, busy, onli
       <div className="data-head" role="row"><SortHeader label="Model" id="name" sort={sort} onSort={onSort} pick={<label className="pick-hit"><input type="checkbox" className="pick" aria-label="Select all shown models" checked={allChosen} onChange={() => setChosen(allChosen ? new Set() : new Set(visible.map((model) => model.id)))} /></label>} /><SortHeader label="State" id="state" sort={sort} onSort={onSort} /><span role="columnheader">Policy</span><SortHeader label="Memory" id="memory" sort={sort} onSort={onSort} numeric /><SortHeader label="Disk" id="disk" sort={sort} onSort={onSort} numeric /><span role="columnheader"><span className="sr-only">Action</span></span></div>
       {visible.map((model) => <div className={`data-row model-row ${selected === model.id ? "selected" : ""} ${chosen.has(model.id) ? "chosen" : ""}`} role="row" key={model.id} onClick={() => onSelect(model.id)}>
         <div role="cell" className="model-identity picked"><label className="pick-hit" onClick={(event) => event.stopPropagation()}><input type="checkbox" className="pick" aria-label={`Select ${model.id}`} checked={chosen.has(model.id)} onChange={() => toggle(model.id)} /></label><div className="identity-text"><button className="model-name" data-model={model.id} aria-pressed={selected === model.id} onClick={(event) => { event.stopPropagation(); onSelect(model.id); }}><ModelName name={model.id} /></button><span className="model-meta"><span className="row-state"><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}</span>{[...taskNames(model), quants.get(model.id)].filter(Boolean).join(" · ")}{disk.has(model.id) && <span className="disk-meta"> · {bytes(disk.get(model.id)!)} on disk</span>}{updates.has(model.id) && <> · {client ? <ModelUpdate client={client} model={model} online={online} available compact onDone={() => { setChecked(null); void listed.reload(); }} /> : <span className="update-note">update available</span>}</>}</span></div></div>
-        <div role="cell" className={`model-state ${model.error || !model.downloaded ? "tone-bad" : ""}`} title={residencyNote(model) ?? undefined}><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}{model.loaded && model.active_requests > 0 ? <span className="muted"> · {model.active_requests}/{model.max_inflight} busy</span> : null}<LoadingNote model={model} /></div>
+        <div role="cell" className={`model-state ${(model.error && !transcriptionStopped(model)) || !model.downloaded ? "tone-bad" : ""}`} title={residencyNote(model) ?? undefined}><span className={`status-dot ${workerTone(model)}`} />{stateLabel(model)}{model.loaded && model.active_requests > 0 ? <span className="muted"> · {model.active_requests}/{model.max_inflight} busy</span> : null}<LoadingNote model={model} /></div>
         <div role="cell" onChange={() => keep(model.id)}><PolicySelect model={model} models={models} resources={resources} mutate={mutate} disabled={locked} client={client} /></div>
         <div role="cell" className={`numeric ${model.loaded ? "" : "muted"}`}>{bytes(model.resident_bytes)}</div>
         <div role="cell" className="numeric muted">{disk.has(model.id) ? bytes(disk.get(model.id)!) : "—"}</div>
@@ -341,7 +341,7 @@ export function Inspector({ model, models = [], resources, busy, online, onClose
         <Switch checked={advanced} label="Show advanced settings" onChange={changeAdvanced}>Advanced</Switch></div>
       {model.engine_support && !model.loaded ? <EngineSupportNotice model={model} support={model.engine_support} client={client} online={online} busy={busy || dirty} mutate={mutate} onChanged={onChanged} onOpenEngine={onOpenEngine} />
         : model.error === "resident_budget" ? <MemoryRefusal model={model} online={online} busy={busy || dirty} mutate={mutate} message={workerFailure(model.error)} />
-        : model.error && <p className={["request_termination_unconfirmed", "state_termination_unconfirmed"].includes(model.error) ? "inline-warning" : "inline-error"} role="alert">{workerFailure(model.error)}</p>}
+        : model.error && <p className={["request_termination_unconfirmed", "state_termination_unconfirmed", "speech_transfer_uncertain"].includes(model.error) ? "inline-warning" : "inline-error"} role="alert">{workerFailure(model.error)}</p>}
       {forcedNote(model) && <p className="inline-warning">{forcedNote(model)}</p>}
       <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" hidden={tab !== "overview"}>
       <section className="inspector-section"><span className="field-label" id="policy-label">Loading policy</span>
