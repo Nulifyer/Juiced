@@ -167,7 +167,8 @@ export function Picker({ value, onChange, view: build, placeholder, noun: [one, 
     <button ref={trigger} id={id} type="button" className="model-select" role="combobox" aria-haspopup="dialog" aria-expanded={open} aria-controls={popupId} disabled={disabled} popoverTarget={popupId} title={label || undefined} onKeyDown={triggerKeys} onBlur={(event) => { const next = event.relatedTarget as Node | null; if (open && next && !popup.current?.contains(next)) close(false); }} {...naming}>
       <span className="model-select-value" data-empty={label ? undefined : true}>{label || placeholder}</span><Icon name="chevron" size={14} />
     </button>
-    <div ref={popup} id={popupId} popover="auto" className="model-popup" role="dialog" aria-label="Choices"
+    {/* Focusable, or a touch would focus the page behind it, which reads as leaving and closes the popup before the tap lands. */}
+    <div ref={popup} id={popupId} popover="auto" tabIndex={-1} className="model-popup" role="dialog" aria-label="Choices"
       onToggle={(event) => {
         const opening = (event as unknown as ToggleEvent).newState === "open";
         if (opening) { setQuery(seed.current); setChip(null); setExpanded(false); setActive(null); setOpened((count) => count + 1); } else { seed.current = ""; delete event.currentTarget.dataset.ready; }
