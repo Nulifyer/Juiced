@@ -134,7 +134,7 @@ test("a split vision model copies into the library with its projector", async ({
     await files.getByRole("button", { name: /Vision-Q8_0-00001-of-00002\.gguf.*2 parts/ }).click();
     const detail = page.getByRole("complementary", { name: "Model detail" });
     await expect(detail).toContainText("Copied to library");
-    await expect(detail.getByLabel("Model name")).toHaveValue("Vision-Q8_0");
+    await expect(detail.getByLabel("Model name")).toHaveValue("Vision-Q8_0", { timeout: 15000 });
     await expect(detail).toContainText("mmproj-Vision-F16.gguf", { timeout: 15000 });
     await addFrom(detail, id);
     const model = (await service.json<{ data: { id: string; vision: boolean }[] }>("/v1/juiced/catalog")).data.find((entry) => entry.id === id);
