@@ -21,11 +21,11 @@ In: engine catalog, launch and supervisor code for engines, `Nulifyer/engine-bui
 Out: Apple, Intel and NVIDIA-datacenter engines, llama.cpp wrappers, Ryzen AI OGA.
 
 ## Current state
-Phase: every engine installs from its release or our mirror; KTransformers released in v0.20.0; the QEngine trial is done.
+Phase: every engine installs from its release or our mirror; models larger than the GPU split on llama.cpp, ik_llama.cpp, mistral.rs and KTransformers.
 Plan: none beyond the next action.
 Dependencies: none
 Integration: work lands on main; releases through `v*` tags and stack 83.
-Next action: the user decides whether to add QEngine and whether to do the three open GPU-planning changes in Findings.
+Next action: release the memory-planning batch as v0.21.0 and check mage.
 
 ## Decisions
 | Decision | Reason | Evidence |
@@ -37,6 +37,7 @@ Next action: the user decides whether to add QEngine and whether to do the three
 | One repo, Nulifyer/engine-builds, mirrors every engine: `engines/<name>.json` says build (scripts/build-cmake.sh per CPU/Vulkan/CUDA sm/ROCm target, libraries bundled, rpath $ORIGIN) and/or copy (upstream assets unmodified, digest-checked); releases tagged `<engine>-<upstream tag>`; Daily workflow builds each engine's newest release; index.json on the `index` branch lists the newest 5 per engine in GitHub's listing shape | User 2026-12-07: "would it be better to just one nulifyer/engine-builds repo?" and "I want all the target engines in there, even if they are raw binaries … I can worry about licencing myself" | github.com/Nulifyer/engine-builds; upstream.rs engine_builds_releases_are_followed_through_its_index_per_engine |
 | engine-builds copies an upstream asset only from the exact release unless the config sets copy_from_earlier (Strata) | parakeet v0.6.0 has no assets; copying v0.5.0 files under a v0.6.0 tag would mislabel them | scripts/copy-assets.sh EARLIER |
 | Copy engines whose files are identical move to engine-builds in the catalog (same assets and digests, new repository and `<engine>-<tag>` tag) | One index for update checks; mirrored files survive upstream deletions | digests in index.json match catalog pins (checked 2026-12-07) |
+| QEngine stays out for now | User 2026-12-30: only kdesk could use it; look again if Juiced serves from an NVIDIA machine | QEngine row in Findings |
 | Discover's engine filter is driven by per-file `engines` (format, task, GGUF architecture) | User 2026-12-07: search must show only models a chosen backend runs | library.rs runs_on; tests an_engine_search_lists_only_files_that_engine_runs |
 | TabbyAPI source from GitHub's archive of the pinned commit; engine-tabbyapi workflow job removed | No Juiced-hosted engine artifacts; archive bytes stable across downloads | catalog/llm.rs TABBYAPI |
 | vLLM ROCm "latest" means AMD's device-all nightly bundle, as Lemonade pins | lemonade-sdk/vllm-rocm stopped at 0.25.2.dev (Aug) | lemonade backend_versions.json `vllm.rocm` |
@@ -59,7 +60,10 @@ Next action: the user decides whether to add QEngine and whether to do the three
 | Its lock from PyPI alone lacks a CUDA toolkit: without `CUDA_HOME` the expert split never attaches, and without `curand.h` the first sampled reply kills the engine | kdesk, 2026-12-30 | fixed in the lock |
 | KTransformers through Juiced on an RTX 5080 with 8 cores: 35 of 128 experts on the GPU, first load 13 min, later loads 3 min, 5 to 20 tokens/s on a busy machine, a 4,989-token prompt in about 80 s | same run, `Qwen/Qwen3-30B-A3B-GPTQ-Int4` | verified; only this class and format were run |
 | QEngine 2.7.3 against llama.cpp (`server-cuda` of 2026-12-30, UD-IQ4_XS, MTP depth 2, ubatch 2048), Qwen4-35B-A3B on an RTX 5080 with other jobs running, prompt to finished answer: a 400-word story 10 s against 21 s, a 1,200-token file edit 13 s against 36 s, a question on 13,600 tokens 3.6 s against 9.7 s, ten coding tasks 31 s against 48 s, ten thinking problems 249 s against 317 s. Right answers: coding 9 of 10 against 10 of 10, the rest equal | kdesk, alternating runs, two each. In one calm run llama.cpp finished the thinking problems in 183 s, faster than any QEngine run | done; QEngine needs its own weight files, an RTX 3000 to 5000 card and covers nine models, and is two months old with near-daily releases |
-| Who plans GPU memory: llama.cpp, mistral.rs, Strata, sd.cpp and TheNoise split by themselves; ik_llama.cpp (`--fit`) and SGLang (`--enable-paged-experts`) can but it is off; KTransformers and ExLlamaV3 need numbers | source review, 2026-12-30, nothing run | open: use `--fit` for ik_llama.cpp MoE models, probe dense models with llama.cpp too, drop mistral.rs `--kv-cache` when a model does not fit; waiting for the user |
+| Who plans GPU memory: llama.cpp (Juiced asks `llama-fit-params` for every GPU model), ik_llama.cpp (`--fit`), mistral.rs, Strata, sd.cpp and TheNoise split by themselves; SGLang (`--enable-paged-experts`) can but it is off; KTransformers and ExLlamaV3 need numbers | source review, 2026-12-30 | settled |
+| Larger than an RTX 5080 (13.9 GB free), 32K context, other jobs running, one run each: Qwen3-14B Q8 writes 6.2 tok/s on llama.cpp (25 of 41 layers), 6.7 on ik_llama.cpp, 3.5 on mistral.rs (it places only 14 of 40 layers); Qwen3-30B-A3B Q4_K_M writes 27 on llama.cpp and 52 on ik_llama.cpp. Before, ik ran out of GPU memory on the 14B, and mistral.rs refuses such a start (read in its source) | kdesk through the Juiced container | done |
+| For a dense split, ubatch 512 with 34 layers on the GPU writes 12.5 tok/s against 7.8 for ubatch 2048 with 31; prompts 1,610 against 2,085 tok/s | llama-bench, Qwen3-14B Q8, kdesk, one run | a dense model takes the larger batch only when it costs no layers |
+| A start reused a placement measured while another model filled the GPU (10 layers instead of 25), and ik_llama.cpp CUDA builds counted as CPU builds, so they missed the GPU defaults | seen on kdesk | fixed |
 
 ## Changes
 | Path or artifact | Change | Verification |

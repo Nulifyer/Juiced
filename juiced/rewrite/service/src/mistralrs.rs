@@ -97,9 +97,95 @@ pub fn registration(registration: &mut Value, context: Option<u64>, kv_bytes: u6
     profile["options"] = json!({});
 }
 
+/// GPU memory mistral.rs keeps free plus what it reserves for one prompt chunk.
+const WORKSPACE_BYTES: u64 = 2 << 30;
+
+/// Leaves out Juiced's own `--kv-cache` when the model and that cache do not fit in the free GPU
+/// memory. mistral.rs refuses to start with a fixed cache it cannot hold, and without one it
+/// keeps the layers that do not fit in system memory. A size the operator chose stays.
+pub fn refit(spec: &mut crate::config::ModelSpec, model_bytes: u64, free_bytes: u64) {
+    const FLAG: &str = "--kv-cache";
+    let Some(origin) = spec.launch_origin.as_mut() else {
+        return;
+    };
+    let args = &mut spec.execution_profile.args;
+    let position = |arguments: &[String]| {
+        arguments
+            .iter()
+            .position(|argument| argument == FLAG)
+            .filter(|position| position + 1 < arguments.len())
+    };
+    let (Some(saved), Some(first)) = (position(args), position(&origin.arguments)) else {
+        return;
+    };
+    if args[saved + 1] != origin.arguments[first + 1] {
+        return;
+    }
+    let Some(mebibytes) = args[saved + 1]
+        .strip_suffix("MiB")
+        .and_then(|value| value.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let needed = model_bytes
+        .saturating_add(mebibytes.saturating_mul(1 << 20))
+        .saturating_add(WORKSPACE_BYTES);
+    if needed > free_bytes {
+        args.drain(saved..saved + 2);
+        origin.arguments.drain(first..first + 2);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_larger_than_the_free_gpu_memory_starts_without_juiced_s_kv_cache_size() {
+        const GIB: u64 = 1 << 30;
+        let spec = |kv_cache: &str| {
+            let mut registration = json!({
+                "id": "large", "model_file": "/models/large.gguf", "resident_bytes": 1,
+                "max_inflight": 1, "operations": ["chat/completions"],
+                "execution_profile": {"schema_version": 1, "command": "/opt/mistralrs",
+                    "args": []},
+            });
+            super::registration(&mut registration, Some(8192), GIB, "cuda");
+            let crate::config::Registration(mut spec) =
+                serde_json::from_value(registration).unwrap();
+            spec.launch_origin = crate::config::LaunchOrigin::of(&spec.execution_profile);
+            let position = spec
+                .execution_profile
+                .args
+                .iter()
+                .position(|argument| argument == "--kv-cache")
+                .unwrap();
+            spec.execution_profile.args[position + 1] = kv_cache.into();
+            spec
+        };
+        let has = |spec: &crate::config::ModelSpec| {
+            spec.execution_profile
+                .args
+                .iter()
+                .any(|argument| argument == "--kv-cache")
+        };
+        let mut large = spec("1024MiB");
+        refit(&mut large, 12 * GIB, 14 * GIB);
+        assert!(!has(&large));
+        assert!(
+            large
+                .execution_profile
+                .args
+                .iter()
+                .any(|argument| argument == "--max-model-len")
+        );
+        let mut small = spec("1024MiB");
+        refit(&mut small, 11 * GIB, 14 * GIB);
+        assert!(has(&small));
+        let mut chosen = spec("2048MiB");
+        refit(&mut chosen, 12 * GIB, 14 * GIB);
+        assert!(has(&chosen), "the operator's size stays");
+    }
 
     #[test]
     fn a_gguf_registration_becomes_a_mistralrs_launch_and_keeps_its_projector() {

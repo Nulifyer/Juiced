@@ -69,7 +69,7 @@ impl Manager {
     pub async fn launch_view(&self, id: &str) -> Result<Value, ApiError> {
         let worker = self.worker(id)?;
         self.ensure_registered(&worker)?;
-        let spec = worker.spec.clone();
+        let mut spec = worker.spec.clone();
         let revision = worker.state.lock().await.revision;
         let running = {
             let state = worker.state.lock().await;
@@ -83,7 +83,8 @@ impl Manager {
         let (provenance, placement, source) = match running {
             Some((provenance, placement)) => (provenance, placement, "running"),
             None => {
-                let placement = fit::moe_placement(&spec, Some(&worker)).await;
+                fit::refit(&mut spec, &worker).await;
+                let placement = fit::weight_placement(&spec, Some(&worker), false).await;
                 let companions = spec
                     .execution_profile
                     .resolved_arguments()
@@ -193,7 +194,7 @@ mod tests {
         spec
     }
 
-    fn moe(experts: Option<u64>) -> (DeclaredContext, ModelShape) {
+    fn shape(experts: Option<u64>) -> (DeclaredContext, ModelShape) {
         (
             DeclaredContext {
                 source: "gguf:metadata",
@@ -217,28 +218,28 @@ mod tests {
     }
 
     #[test]
-    fn only_gpu_mixture_of_experts_launches_ask_for_a_placement() {
+    fn only_gpu_launches_with_juiced_defaults_ask_for_a_placement() {
         let registered = spec(&[], 25, Some(25));
         assert!(matches!(
-            placement_plan(&registered, None, &moe(Some(32)), true),
+            placement_plan(&registered, None, &shape(Some(32)), true),
             PlacementPlan::Probe {
                 layers: Some(24),
                 ..
             }
         ));
+        assert!(matches!(
+            placement_plan(&registered, None, &shape(None), true),
+            PlacementPlan::Probe { .. }
+        ));
         assert_eq!(
-            skipped(placement_plan(&registered, None, &moe(None), true)),
-            Placement::NotApplicable
-        );
-        assert_eq!(
-            skipped(placement_plan(&registered, None, &moe(Some(32)), false)),
+            skipped(placement_plan(&registered, None, &shape(Some(32)), false)),
             Placement::NotApplicable
         );
         assert_eq!(
             skipped(placement_plan(
                 &spec(&[], 0, Some(0)),
                 None,
-                &moe(Some(32)),
+                &shape(Some(32)),
                 true
             )),
             Placement::NotApplicable
@@ -246,9 +247,62 @@ mod tests {
         let mut off = registered.clone();
         off.juiced_defaults = false;
         assert_eq!(
-            skipped(placement_plan(&off, None, &moe(Some(32)), true)),
+            skipped(placement_plan(&off, None, &shape(Some(32)), true)),
             Placement::NotApplicable
         );
+    }
+
+    #[test]
+    fn ik_llama_places_the_layers_itself_unless_another_layer_chose() {
+        let on_ik = |extra: &[&str], layers| {
+            let mut spec = spec(extra, layers, Some(25));
+            spec.execution_profile.adapter = crate::config::Provider::IkLlamaCpp;
+            spec.execution_profile.args.retain(|arg| arg != "--slots");
+            spec
+        };
+        let plain = on_ik(&[], 25);
+        for experts in [Some(32), None] {
+            assert!(matches!(
+                skipped(placement_plan(&plain, None, &shape(experts), true)),
+                Placement::Engine {
+                    margin_mib: 1024,
+                    ..
+                }
+            ));
+        }
+        let placement = skipped(placement_plan(&plain, None, &shape(None), true));
+        let rows = crate::profiles::preview(&plain, &placement, &Default::default()).unwrap();
+        assert_eq!(rows.find("--fit").unwrap().value, None);
+        assert_eq!(
+            rows.find("--fit-margin").unwrap().value.as_deref(),
+            Some("1024")
+        );
+        for chosen in [on_ik(&["--n-cpu-moe", "6"], 25), on_ik(&[], 12)] {
+            assert!(matches!(
+                skipped(placement_plan(&chosen, None, &shape(Some(32)), true)),
+                Placement::Kept { .. }
+            ));
+        }
+        let mut fitted = plain.clone();
+        fitted.execution_profile.args.push("--fit".into());
+        assert_eq!(
+            skipped(placement_plan(&fitted, None, &shape(None), true)),
+            Placement::NotApplicable
+        );
+        assert_eq!(
+            skipped(placement_plan(&plain, None, &shape(None), false)),
+            Placement::NotApplicable
+        );
+    }
+
+    #[test]
+    fn a_dense_split_names_the_layers_left_in_system_memory() {
+        let dense = parse_fit_placement("-c 8192 -ngl 31").unwrap();
+        let Placement::Applied { reason, .. } = placement_outcome(Ok(dense), Some(40)) else {
+            panic!("expected an applied placement");
+        };
+        assert!(reason.contains("31 of 41 layers"), "{reason}");
+        assert!(!reason.contains("expert"), "{reason}");
     }
 
     #[test]
@@ -256,7 +310,7 @@ mod tests {
         let changed = skipped(placement_plan(
             &spec(&[], 12, Some(25)),
             None,
-            &moe(Some(32)),
+            &shape(Some(32)),
             true,
         ));
         assert!(matches!(
@@ -269,7 +323,7 @@ mod tests {
         let extra = skipped(placement_plan(
             &spec(&["--n-cpu-moe", "6"], 25, Some(25)),
             None,
-            &moe(Some(32)),
+            &shape(Some(32)),
             true,
         ));
         assert!(matches!(
@@ -284,14 +338,14 @@ mod tests {
     #[test]
     fn registrations_older_than_the_record_still_get_a_placement_for_all_layers() {
         assert!(matches!(
-            placement_plan(&spec(&[], 25, None), None, &moe(Some(32)), true),
+            placement_plan(&spec(&[], 25, None), None, &shape(Some(32)), true),
             PlacementPlan::Probe { .. }
         ));
         assert!(matches!(
             skipped(placement_plan(
                 &spec(&[], 10, None),
                 None,
-                &moe(Some(32)),
+                &shape(Some(32)),
                 true
             )),
             Placement::Kept {
@@ -311,7 +365,7 @@ mod tests {
             measurements: Value::Null,
         });
         assert!(matches!(
-            skipped(placement_plan(&tuned, None, &moe(Some(32)), true)),
+            skipped(placement_plan(&tuned, None, &shape(Some(32)), true)),
             Placement::Kept {
                 source: Source::Tune,
                 ..
@@ -320,7 +374,7 @@ mod tests {
         tuned.tuned.as_mut().unwrap().arguments =
             vec!["-ot".into(), "per_layer_token_embd=CPU".into()];
         assert!(matches!(
-            placement_plan(&tuned, None, &moe(Some(32)), true),
+            placement_plan(&tuned, None, &shape(Some(32)), true),
             PlacementPlan::Probe { .. }
         ));
     }

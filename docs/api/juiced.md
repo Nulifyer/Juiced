@@ -1010,19 +1010,21 @@ replaces it; `--lora` and `--lora-scaled` (shown as `NAME:SCALE`) are
 `operator`; and with the `vision` setting off, `--no-mmproj` is `operator` with
 the left-out `--mmproj` in `overridden`.
 
-`placement` reports how a llama.cpp mixture-of-experts model is split between
-GPU and system memory:
+`placement` reports how a llama.cpp or ik_llama.cpp model is split between GPU and
+system memory:
 
 | `status` | Meaning |
 |---|---|
-| `not_applicable` | Not a mixture-of-experts model on a GPU build of llama.cpp, or Juiced defaults are off |
+| `not_applicable` | Not a GPU build of llama.cpp or ik_llama.cpp, or Juiced defaults are off |
 | `fits` | `llama-fit-params` found room for every layer on the GPU; the launch is unchanged |
 | `applied` | Juiced passes `context`, `gpu_layers`, `tensor_split` and `overrides` from `llama-fit-params` as `-ngl`, `-ts` and `-ot`, with `--fit off` |
+| `engine` | ik_llama.cpp places the layers itself: Juiced passes `--fit` and `--fit-margin` with `margin_mib` |
 | `kept` | `source` (`operator`, `tune` or `recipe`) set the placement, so Juiced leaves it |
 | `unavailable` | `code` is `fit_params_unavailable`, `fit_params_failed` or `fit_params_path_encoding`; the model starts with every layer on the GPU |
 
-Each status carries a `reason`. `llama-fit-params` sizes the model alone, so
-Juiced raises its `--fit-target` margin (1024 MiB per device by default) by the
+Each of the other statuses carries a `reason`. `llama-fit-params` sizes the model alone, so
+Juiced raises its `--fit-target` margin (1024 MiB per device by default, or 256 MiB
+when that keeps every layer of a model without experts on the GPU) by the
 bytes of the drafter, the adapter and, unless `vision` is off, the projector.
 It passes a `--ple` table at its stored path and leaves out the launch's own `-ot`
 patterns, which `llama-fit-params` refuses when it places layers.

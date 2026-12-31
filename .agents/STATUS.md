@@ -9,7 +9,7 @@ v0.20.0 is the latest release: KTransformers runs mixture-of-experts checkpoints
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-The user decides on QEngine and the open GPU-planning changes; see [engine refresh](work/engine-refresh.md).
+Release the memory-planning batch as v0.21.0; see [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.

@@ -4439,12 +4439,8 @@ impl Manager {
             })?
             .port();
         let mut spec = worker.spec.clone();
-        if spec.execution_profile.adapter == crate::config::Provider::KTransformers
-            && let Some(free) = crate::memory_use::nvidia_free().await
-        {
-            crate::ktransformers::refit(&mut spec, free);
-        }
-        let placement = fit::moe_placement(&spec, Some(worker)).await;
+        fit::refit(&mut spec, worker).await;
+        let placement = fit::weight_placement(&spec, Some(worker), true).await;
         let artifact = worker._artifact.clone();
         let config_root = self.config_root.clone();
         let live_roots = self.live_roots.clone();

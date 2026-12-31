@@ -24,15 +24,20 @@ use std::{
 
 const FIT_EXECUTABLE: &str = "llama-fit-params";
 const FIT_TIMEOUT: Duration = Duration::from_secs(20);
+/// A start waits longer than a view: without an answer it puts every layer on the GPU, and the
+/// tool searches longest when little memory is free.
+const START_FIT_TIMEOUT: Duration = Duration::from_secs(60);
 const FIT_OUTPUT_LIMIT: usize = 64 * 1024;
 const MAX_FIT_SLOTS: u64 = 256;
 const FIT_CACHE_ENTRIES: usize = 256;
 /// The library that marks each GPU backend's build, and the backend's name in the engine catalog.
-const GPU_LIBRARIES: [(&str, &str); 4] = [
+/// ik_llama.cpp compiles CUDA into `libggml.so`, so only the runtime it ships names the backend.
+const GPU_LIBRARIES: [(&str, &str); 5] = [
     ("libggml-vulkan", "vulkan"),
     ("libggml-hip", "rocm"),
     ("libggml-cuda", "cuda"),
     ("libggml-metal", "metal"),
+    ("libcudart", "cuda"),
 ];
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -178,6 +183,8 @@ fn managed_companions(worker: Option<&Worker>) -> Vec<(String, ArtifactRole, Pat
 pub(super) struct ProbeModel {
     stored: PathBuf,
     opened: PathBuf,
+    /// Set for a real start: another model may have been unloaded since the last measurement.
+    measure_again: bool,
     _links: Option<tempfile::TempDir>,
 }
 
@@ -186,6 +193,7 @@ impl ProbeModel {
         Self {
             stored: path.to_owned(),
             opened: path.to_owned(),
+            measure_again: false,
             _links: None,
         }
     }
@@ -465,7 +473,11 @@ fn fit_executable(bundle: &BundleSpec) -> Option<(PathBuf, String)> {
 }
 
 /// Runs the bundle's `llama-fit-params` with `args` and returns its standard output.
-async fn run_fit_params(bundle: &BundleSpec, args: &[String]) -> Result<String, &'static str> {
+async fn run_fit_params(
+    bundle: &BundleSpec,
+    args: &[String],
+    limit: Duration,
+) -> Result<String, &'static str> {
     let (executable, sha256) = fit_executable(bundle).ok_or("fit_params_unavailable")?;
     let _permit = fit_gate()
         .acquire()
@@ -531,7 +543,7 @@ async fn run_fit_params(bundle: &BundleSpec, args: &[String]) -> Result<String, 
         }
         child.wait().await.ok()?.success().then_some(output)
     };
-    let output = tokio::time::timeout(FIT_TIMEOUT, read)
+    let output = tokio::time::timeout(limit, read)
         .await
         .map_err(|_| "fit_params_timeout")?
         .ok_or("fit_params_failed")?;
@@ -591,7 +603,9 @@ pub(crate) async fn backend_devices(
     {
         return Ok(devices);
     }
-    let devices = parse_device_list(&run_fit_params(bundle, &["--list-devices".to_owned()]).await?);
+    let devices = parse_device_list(
+        &run_fit_params(bundle, &["--list-devices".to_owned()], FIT_TIMEOUT).await?,
+    );
     if let Ok(mut cache) = device_cache().lock() {
         cache.insert(bundle.root.clone(), (Instant::now(), devices.clone()));
     }
@@ -622,7 +636,7 @@ pub(super) async fn fit_probe(
     {
         return Ok(devices.clone());
     }
-    let output = run_fit_params(bundle, &args).await?;
+    let output = run_fit_params(bundle, &args, FIT_TIMEOUT).await?;
     let devices = memory::parse_fit_print(&output).ok_or("fit_params_failed")?;
     let mut cache = fit_cache()
         .lock()
@@ -634,7 +648,8 @@ pub(super) async fn fit_probe(
     Ok(devices)
 }
 
-/// A placement depends on the memory free when it is measured, so it is reused only briefly.
+/// A placement depends on the memory free when it is measured, so views reuse it only briefly
+/// and a start never does.
 const PLACEMENT_TTL: Duration = Duration::from_secs(30);
 
 type PlacementCache = Mutex<HashMap<String, (Instant, memory::FitPlacement)>>;
@@ -651,23 +666,40 @@ pub(super) async fn placement_probe(
     model: &ProbeModel,
     launch_args: &[String],
     companion_bytes: u64,
+    spare_mib: u64,
 ) -> Result<memory::FitPlacement, &'static str> {
     fit_executable(bundle).ok_or("fit_params_unavailable")?;
     let key = fit_key(
         bundle,
         &model.stored,
-        &memory::placement_arguments(launch_args, path_text(&model.stored)?, companion_bytes),
+        &memory::placement_arguments(
+            launch_args,
+            path_text(&model.stored)?,
+            companion_bytes,
+            spare_mib,
+        ),
     );
-    let args = memory::placement_arguments(launch_args, path_text(&model.opened)?, companion_bytes);
-    if let Some((stored, placement)) = placement_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&key)
+    let args = memory::placement_arguments(
+        launch_args,
+        path_text(&model.opened)?,
+        companion_bytes,
+        spare_mib,
+    );
+    if !model.measure_again
+        && let Some((stored, placement)) = placement_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
         && stored.elapsed() < PLACEMENT_TTL
     {
         return Ok(placement.clone());
     }
-    let output = run_fit_params(bundle, &args).await?;
+    let limit = if model.measure_again {
+        START_FIT_TIMEOUT
+    } else {
+        FIT_TIMEOUT
+    };
+    let output = run_fit_params(bundle, &args, limit).await?;
     let placement = memory::parse_fit_placement(&output).ok_or("fit_params_failed")?;
     let mut cache = placement_cache()
         .lock()
@@ -692,6 +724,9 @@ fn juiced_batch(spec: &ModelSpec, template: &[String], args: &[String]) -> bool 
 /// working memory, and an MTP draft context more again. When experts sit in system memory
 /// anyway the larger batch moves them to the GPU less often per prompt token, so it stays
 /// unless llama.cpp's 512 keeps the whole model on the GPU or keeps clearly more of it there.
+///
+/// A dense layer in system memory slows every token, so a dense model that leaves less than the
+/// usual margin still keeps all its layers on the GPU.
 pub(super) async fn fitted_placement(
     bundle: &BundleSpec,
     model: &ProbeModel,
@@ -700,13 +735,34 @@ pub(super) async fn fitted_placement(
     layers: Option<u64>,
     smaller_batch_bytes: Option<u64>,
 ) -> Result<memory::FitPlacement, &'static str> {
-    let placement = placement_probe(bundle, model, launch_args, companion_bytes).await?;
+    let placement = placement_probe(
+        bundle,
+        model,
+        launch_args,
+        companion_bytes,
+        memory::FIT_TARGET_MIB,
+    )
+    .await?;
+    if !placement.fits(layers) && placement.overrides.is_empty() {
+        let tight =
+            placement_probe(bundle, model, launch_args, companion_bytes, TIGHT_FIT_MIB).await?;
+        if tight.fits(layers) {
+            return Ok(tight);
+        }
+    }
     let Some(smaller_bytes) = smaller_batch_bytes.filter(|_| !placement.fits(layers)) else {
         return Ok(placement);
     };
     let mut smaller = crate::launch_provenance::without(launch_args, &["-ub", "--ubatch-size"]);
     smaller.extend(["--ubatch-size".to_owned(), ENGINE_UBATCH.to_string()]);
-    let mut lowered = placement_probe(bundle, model, &smaller, smaller_bytes).await?;
+    let mut lowered = placement_probe(
+        bundle,
+        model,
+        &smaller,
+        smaller_bytes,
+        memory::FIT_TARGET_MIB,
+    )
+    .await?;
     if keeps_larger_batch(&placement, &lowered, layers) {
         return Ok(placement);
     }
@@ -726,8 +782,8 @@ pub(super) enum PlacementPlan {
     },
 }
 
-/// Decides whether a launch needs a computed mixture-of-experts placement. Only llama.cpp's own
-/// builds ship `llama-fit-params`; ik_llama.cpp keeps its launch as registered.
+/// Decides whether a launch needs a computed placement. Only llama.cpp's own builds ship
+/// `llama-fit-params`; ik_llama.cpp's `--fit` places the layers while it loads.
 pub(super) fn placement_plan(
     spec: &ModelSpec,
     worker: Option<&Worker>,
@@ -737,10 +793,9 @@ pub(super) fn placement_plan(
     use crate::launch_provenance::Source;
     let skip = PlacementPlan::Skip(Placement::NotApplicable);
     let profile = &spec.execution_profile;
-    if profile.adapter != crate::config::Provider::LlamaCpp
+    if !profile.adapter.llama_server()
         || profile.native_model_id().is_some()
         || !spec.juiced_defaults
-        || !read.1.expert_count.is_some_and(|experts| experts > 0)
         || !gpu
     {
         return skip;
@@ -807,6 +862,19 @@ pub(super) fn placement_plan(
             });
         }
     }
+    if profile.adapter == crate::config::Provider::IkLlamaCpp {
+        if memory::has_flag(template.arguments(), "--fit")
+            || memory::has_flag(spec.current_tuning(), "-ot")
+        {
+            return skip;
+        }
+        let projector = projector_bytes(spec, worker, template.arguments());
+        return PlacementPlan::Skip(Placement::Engine {
+            margin_mib: memory::FIT_TARGET_MIB.saturating_add(projector.div_ceil(1024 * 1024)),
+            reason: "ik_llama.cpp keeps what does not fit in the free GPU memory in system memory."
+                .into(),
+        });
+    }
     let args = with_model_defaults(spec, template.arguments().to_vec(), read, &companions);
     let plan = launch_plan(spec, &args, &options.unwrap_or_default(), &read.0);
     let margin =
@@ -859,6 +927,8 @@ fn placement_margin(
 }
 
 const ENGINE_UBATCH: u32 = 512;
+/// The spare GPU memory a dense model needs to keep every layer there.
+const TIGHT_FIT_MIB: u64 = 256;
 
 fn engine_batch(plan: &Plan) -> Plan {
     let mut smaller = plan.clone();
@@ -876,8 +946,13 @@ fn keeps_larger_batch(
     smaller: &memory::FitPlacement,
     layers: Option<u64>,
 ) -> bool {
-    !smaller.fits(layers)
-        && larger.overrides.len() <= smaller.overrides.len() + BATCH_LAYER_ALLOWANCE
+    if smaller.fits(layers) {
+        return false;
+    }
+    if larger.overrides.is_empty() && smaller.overrides.is_empty() {
+        return larger.gpu_layers >= smaller.gpu_layers;
+    }
+    larger.overrides.len() <= smaller.overrides.len() + BATCH_LAYER_ALLOWANCE
 }
 
 /// Recipe and Tune tensor overrides (such as keeping a per-layer table on the CPU) combine with
@@ -904,14 +979,17 @@ pub(super) fn placement_outcome(
             reason: "llama-fit-params found room for every layer on the GPU.".into(),
         },
         Ok(placement) => {
-            let reason = match layers {
-                Some(layers) => format!(
-                    "llama-fit-params placed {} of {} layers on the GPU with the memory free now; the rest of the experts run from system memory.",
-                    placement.gpu_layers.max(0),
-                    layers + 1
-                ),
-                None => "llama-fit-params placed what fits on the GPU with the memory free now; the rest of the experts run from system memory.".into(),
+            let rest = if placement.overrides.is_empty() {
+                "the rest run"
+            } else {
+                "the rest of the experts run"
             };
+            let placed = layers.map_or("what fits".to_owned(), |layers| {
+                format!("{} of {} layers", placement.gpu_layers.max(0), layers + 1)
+            });
+            let reason = format!(
+                "llama-fit-params placed {placed} on the GPU with the memory free now; {rest} from system memory."
+            );
             Placement::Applied { placement, reason }
         }
         Err(code) => Placement::Unavailable {
@@ -925,8 +1003,34 @@ pub(super) fn placement_outcome(
     }
 }
 
+/// Plans engines that size their GPU use from saved arguments again for the memory free now.
+pub(super) async fn refit(spec: &mut ModelSpec, worker: &Worker) {
+    use crate::config::Provider;
+    let adapter = spec.execution_profile.adapter;
+    if !matches!(adapter, Provider::KTransformers | Provider::MistralRs) {
+        return;
+    }
+    let Some(free) = crate::memory_use::nvidia_free().await else {
+        return;
+    };
+    if adapter == Provider::KTransformers {
+        crate::ktransformers::refit(spec, free.largest_gpu);
+    } else if spec.juiced_defaults {
+        let model_bytes = weight_bytes(spec, Some(worker)).saturating_add(projector_bytes(
+            spec,
+            Some(worker),
+            &spec.execution_profile.args,
+        ));
+        crate::mistralrs::refit(spec, model_bytes, free.all_gpus);
+    }
+}
+
 /// The placement a launch of `spec` uses now.
-pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> Placement {
+pub(super) async fn weight_placement(
+    spec: &ModelSpec,
+    worker: Option<&Worker>,
+    starting: bool,
+) -> Placement {
     let model_file = spec.model_file.clone();
     let Some(read) = tokio::task::spawn_blocking(move || read_shape(&model_file))
         .await
@@ -950,7 +1054,8 @@ pub(super) async fn moe_placement(spec: &ModelSpec, worker: Option<&Worker>) -> 
             Some(bundle),
         ) => placement_outcome(
             match ProbeModel::of(spec, worker) {
-                Ok(model) => {
+                Ok(mut model) => {
+                    model.measure_again = starting;
                     fitted_placement(
                         bundle,
                         &model,
@@ -1851,6 +1956,12 @@ mod tests {
             &fits,
             Some(41)
         ));
+        let dense = |gpu_layers| memory::FitPlacement {
+            gpu_layers,
+            ..offload(0..0)
+        };
+        assert!(super::keeps_larger_batch(&dense(30), &dense(30), Some(41)));
+        assert!(!super::keeps_larger_batch(&dense(30), &dense(31), Some(41)));
     }
 
     use super::*;
@@ -1898,7 +2009,8 @@ mod tests {
             memory::placement_arguments(
                 &with_member_paths(&spec, None, &launch),
                 "/models/q4-00001-of-00002.gguf",
-                0
+                0,
+                memory::FIT_TARGET_MIB
             ),
             [
                 "-m",

@@ -761,7 +761,7 @@ pub const PLACEMENT_FLAGS: &[&str] = &[
 ];
 
 /// llama.cpp's own `--fit-target` margin per device.
-const FIT_TARGET_MIB: u64 = 1024;
+pub const FIT_TARGET_MIB: u64 = 1024;
 
 /// The arguments for `llama-fit-params` to choose a placement for the planned launch: the
 /// memory-relevant flags without any placement, so the tool fills it in. The tool sizes the
@@ -770,7 +770,12 @@ const FIT_TARGET_MIB: u64 = 1024;
 /// A recipe's `-ot per_layer_token_embd=CPU` goes too: the tool refuses to place layers once
 /// any override is set, and llama.cpp keeps input-layer tensors such as that table in host
 /// memory whatever the overrides say, so the GPU layout it chooses is the same.
-pub fn placement_arguments(args: &[String], model: &str, companion_bytes: u64) -> Vec<String> {
+pub fn placement_arguments(
+    args: &[String],
+    model: &str,
+    companion_bytes: u64,
+    spare_mib: u64,
+) -> Vec<String> {
     let mut selected = fit_arguments(args, model);
     selected.truncate(selected.len() - 2);
     let mut kept = Vec::with_capacity(selected.len());
@@ -788,8 +793,8 @@ pub fn placement_arguments(args: &[String], model: &str, companion_bytes: u64) -
             position += 1;
         }
     }
-    if companion_bytes > 0 {
-        let margin = FIT_TARGET_MIB.saturating_add(companion_bytes.div_ceil(1024 * 1024));
+    let margin = spare_mib.saturating_add(companion_bytes.div_ceil(1024 * 1024));
+    if margin != FIT_TARGET_MIB {
         kept.extend(["--fit-target".to_owned(), margin.to_string()]);
     }
     kept
@@ -804,7 +809,7 @@ pub struct FitPlacement {
     pub tensor_split: Option<String>,
     pub overrides: Vec<String>,
     /// llama.cpp's own physical batch, when Juiced's larger GPU default would have moved
-    /// expert layers off the GPU.
+    /// layers off the GPU.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ubatch: Option<u32>,
 }

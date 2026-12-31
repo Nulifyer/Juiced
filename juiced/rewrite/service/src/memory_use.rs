@@ -237,8 +237,14 @@ async fn nvidia_processes(program: &Path) -> HashMap<u32, u64> {
     }
 }
 
-/// The memory free now on the largest NVIDIA GPU.
-pub async fn nvidia_free() -> Option<u64> {
+/// The memory free now on the NVIDIA GPUs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NvidiaFree {
+    pub largest_gpu: u64,
+    pub all_gpus: u64,
+}
+
+pub async fn nvidia_free() -> Option<NvidiaFree> {
     let output = tokio::process::Command::new("nvidia-smi")
         .args([
             "--query-gpu=memory.total,memory.free",
@@ -252,21 +258,25 @@ pub async fn nvidia_free() -> Option<u64> {
         .await
         .ok()?
         .ok()?;
-    largest_free(&String::from_utf8_lossy(&output.stdout))
+    parse_free(&String::from_utf8_lossy(&output.stdout))
 }
 
-fn largest_free(listing: &str) -> Option<u64> {
-    listing
+fn parse_free(listing: &str) -> Option<NvidiaFree> {
+    let gpus: Vec<(u64, u64)> = listing
         .lines()
         .filter_map(|line| {
             let (total, free) = line.split_once(',')?;
             Some((
                 total.trim().parse::<u64>().ok()?,
-                free.trim().parse::<u64>().ok()?,
+                free.trim().parse::<u64>().ok()?.saturating_mul(1024 * 1024),
             ))
         })
-        .max_by_key(|(total, _)| *total)
-        .map(|(_, free)| free.saturating_mul(1024 * 1024))
+        .collect();
+    let (_, largest_gpu) = *gpus.iter().max_by_key(|(total, _)| *total)?;
+    Some(NvidiaFree {
+        largest_gpu,
+        all_gpus: gpus.iter().map(|(_, free)| free).sum(),
+    })
 }
 
 fn finish(group: Group, nvidia: &HashMap<u32, u64>) -> MemoryUse {
@@ -425,12 +435,15 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_gpu_answers_for_free_memory() {
+    fn free_memory_reads_the_largest_gpu_and_the_total() {
         assert_eq!(
-            largest_free("8192, 8000\n16303, 13959\n"),
-            Some(13959 * MIB)
+            parse_free("8192, 8000\n16303, 13959\n"),
+            Some(NvidiaFree {
+                largest_gpu: 13959 * MIB,
+                all_gpus: 21959 * MIB
+            })
         );
-        assert_eq!(largest_free("[N/A], [N/A]\n"), None);
+        assert_eq!(parse_free("[N/A], [N/A]\n"), None);
     }
 
     #[test]

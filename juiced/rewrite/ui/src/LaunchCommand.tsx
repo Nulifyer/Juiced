@@ -5,7 +5,7 @@ import { cardStateText, launchSourceLabels, overriddenText, parseCard, parseLaun
 import { Badge, HelpTip, Icon } from "./ui";
 import { useResource } from "./useResource";
 
-const placementTitles = { fits: "Fits on the GPU", applied: "Experts split with system memory", kept: "Your placement kept", unavailable: "Placement not measured" } as const;
+const placementTitles = { fits: "Fits on the GPU", applied: "Split with system memory", kept: "Your placement kept", unavailable: "Placement not measured" } as const;
 
 /** What a model card's own llama.cpp commands pass, beside Juiced's when it is known. */
 export function CardSuggestions({ card }: { card: ModelCard }) {

@@ -776,6 +776,11 @@ impl LaunchPlan {
             digest.update(b"\0juiced-launch-placement-v1\0");
             digest.update(serde_json::to_vec(placement).unwrap_or_default());
         }
+        if let crate::launch_provenance::Placement::Engine { margin_mib, .. } = &bindings.placement
+        {
+            digest.update(b"\0juiced-launch-engine-placement-v1\0");
+            digest.update(margin_mib.to_le_bytes());
+        }
         if companion_launch.drop_projector {
             digest.update(b"\0juiced-launch-text-only-v1\0");
         }
@@ -1035,7 +1040,7 @@ impl LaunchPlan {
                 argument
             }
         }));
-        let placement = if profile.adapter == Provider::LlamaCpp {
+        let placement = if profile.adapter.llama_server() {
             bindings.placement.clone()
         } else {
             crate::launch_provenance::Placement::NotApplicable

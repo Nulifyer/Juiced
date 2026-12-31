@@ -514,11 +514,11 @@ pub fn template(
     provenance
 }
 
-/// Where a mixture-of-experts model's weights go when they do not all fit in GPU memory.
+/// Where a model's weights go when they do not all fit in GPU memory.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Placement {
-    /// Dense models, CPU builds and engines without `llama-fit-params` keep their launch as is.
+    /// CPU builds and engines that place no layers keep their launch as is.
     #[default]
     NotApplicable,
     /// `llama-fit-params` found that every layer fits on the GPU.
@@ -529,6 +529,8 @@ pub enum Placement {
         placement: crate::engines::memory::FitPlacement,
         reason: String,
     },
+    /// The engine places the layers itself at load, leaving `margin_mib` free on each GPU.
+    Engine { margin_mib: u64, reason: String },
     /// A higher layer (operator, Tune or a recipe) set the placement, so Juiced leaves it.
     Kept { source: Source, reason: String },
     /// `llama-fit-params` was missing or failed; the launch keeps today's placement.
@@ -595,6 +597,21 @@ impl Placement {
     /// ones, expert overrides follow any recipe or Tune overrides, and `--fit off` keeps the
     /// engine from adjusting it again.
     pub fn apply(&self, args: &mut Vec<String>, provenance: &mut Provenance) {
+        if let Self::Engine { margin_mib, reason } = self {
+            args.extend([
+                "--fit".to_owned(),
+                "--fit-margin".to_owned(),
+                margin_mib.to_string(),
+            ]);
+            provenance.push("--fit", None, Source::Hardware, reason.clone());
+            provenance.push(
+                "--fit-margin",
+                Some(margin_mib.to_string()),
+                Source::Hardware,
+                "GPU memory in MiB the engine leaves free, including what the projector needs.",
+            );
+            return;
+        }
         let Self::Applied { placement, reason } = self else {
             return;
         };
@@ -625,7 +642,7 @@ impl Placement {
                 "--ubatch-size",
                 Some(ubatch.to_string()),
                 Source::Hardware,
-                "Juiced's larger GPU prompt batch would have moved expert layers off the GPU, and llama.cpp's smaller batch keeps the whole model there.",
+                "Juiced's larger GPU prompt batch would have moved more layers off the GPU than llama.cpp's smaller batch does.",
             );
         }
         args.extend(["-ngl".to_owned(), placement.gpu_layers.to_string()]);
