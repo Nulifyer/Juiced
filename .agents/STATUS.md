@@ -9,7 +9,7 @@ v0.20.0 is the latest release: KTransformers runs mixture-of-experts checkpoints
 - [Open follow-ups](work/open-follow-ups.md), nulifyer, active
 
 ## Next action
-Finish the QEngine trial on kdesk; see [engine refresh](work/engine-refresh.md).
+The user decides on QEngine and the open GPU-planning changes; see [engine refresh](work/engine-refresh.md).
 
 ## Blockers
 - None known.
