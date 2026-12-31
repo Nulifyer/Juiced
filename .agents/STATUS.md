@@ -2,7 +2,7 @@
 
 ## Project state
 Phase: 3 of the [plan](PLAN.md), with phase 2 engine work still open.
-v0.21.0 is the latest release: a model larger than the GPU runs partly from system memory on llama.cpp, ik_llama.cpp and mistral.rs, not only mixture-of-experts models on llama.cpp. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
+v0.21.1 is the latest release. Since v0.21.0 a model larger than the GPU runs partly from system memory on llama.cpp, ik_llama.cpp and mistral.rs, not only mixture-of-experts models on llama.cpp. mage runs it. It serves chat, embeddings, rerank, speech, images, video, audio and 3D through supervised engines, with engine builds from the shared mirror.
 
 ## Active tasks
 - [Engine refresh](work/engine-refresh.md), nulifyer, active

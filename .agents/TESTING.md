@@ -23,6 +23,7 @@ After editing a file listed in `juiced/rewrite/MAIN-SNAPSHOT.json`, such as `doc
 - AMD host: `mage`, the production host, Radeon 890M (gfx1150) with a 72 GiB GTT cap. Benchmarks there compete with live models.
 - NVIDIA host: `kdesk`, the user's desktop, RTX 5080 16 GB and 31 GB RAM. Run at low priority.
 - Browser tests need a short `TMPDIR`, such as `~/.cache/jx`, or Chromium's socket path is too long.
+- On a busy host, `llama_routes` needs 6 GB free in `TMPDIR`, and `checksums` fails when `/proc/net/tcp` is several MB long, because each load reads that table. Run it under `unshare -Urn` with loopback up.
 
 ## Known gaps
 - Fixture tests do not qualify unseen models or hardware.
