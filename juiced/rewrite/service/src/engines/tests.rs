@@ -19,24 +19,24 @@ fn rtx_5080_resolves_the_sm_120_cuda_build_and_the_cpu_and_vulkan_builds() {
     let host = report(&rtx_host());
     let cuda = resolve(Engine::LlamaCpp, "cuda", &host).unwrap();
     assert_eq!(cuda.repository, "Nulifyer/engine-builds");
-    assert_eq!(cuda.tag, "llama.cpp-b13815");
+    assert_eq!(cuda.tag, "llama.cpp-b13880");
     assert_eq!(cuda.gpu_target, Some("sm_120"));
-    assert_eq!(cuda.asset, "llama-b13815-linux-cuda-sm_120.tar.gz");
+    assert_eq!(cuda.asset, "llama-b13880-linux-cuda-sm_120.tar.gz");
     assert_eq!(cuda.format, ArchiveFormat::TarGz);
     assert_eq!(
         cuda.sha256,
-        Some("e3d4e8ce108c1ffb2f2a04e638ce4449774568bd126bb682ea22e2077552beaa")
+        Some("ddb5aa2ccd5aec3c09fb7007379853deb7faa1cd08ef76a26cef25d7d29b0043")
     );
     assert_eq!(
         cuda.download_url(GITHUB),
-        "https://github.com/Nulifyer/engine-builds/releases/download/llama.cpp-b13815/llama-b13815-linux-cuda-sm_120.tar.gz"
+        "https://github.com/Nulifyer/engine-builds/releases/download/llama.cpp-b13880/llama-b13880-linux-cuda-sm_120.tar.gz"
     );
     let cpu = resolve(Engine::LlamaCpp, "cpu", &host).unwrap();
     assert_eq!(cpu.repository, "Nulifyer/engine-builds");
-    assert_eq!(cpu.asset, "llama-b13815-bin-ubuntu-x64.tar.gz");
+    assert_eq!(cpu.asset, "llama-b13880-bin-ubuntu-x64.tar.gz");
     assert_eq!(
         resolve(Engine::LlamaCpp, "vulkan", &host).unwrap().asset,
-        "llama-b13815-bin-ubuntu-vulkan-x64.tar.gz"
+        "llama-b13880-bin-ubuntu-vulkan-x64.tar.gz"
     );
     assert_eq!(
         resolve(Engine::LlamaCpp, "rocm", &host).unwrap_err(),
@@ -61,7 +61,7 @@ fn strix_point_resolves_gfx1150_rocm_builds_and_selects_the_npu_only_for_fastflo
     let host = report(&strix_host(true));
     let rocm = resolve(Engine::LlamaCpp, "rocm", &host).unwrap();
     assert_eq!(rocm.repository, "Nulifyer/engine-builds");
-    assert_eq!(rocm.asset, "llama-b13815-linux-rocm-gfx1150.tar.gz");
+    assert_eq!(rocm.asset, "llama-b13880-linux-rocm-gfx1150.tar.gz");
     assert_eq!(rocm.format, ArchiveFormat::TarGz);
     assert_eq!(
         resolve(Engine::WhisperCpp, "rocm", &host).unwrap().asset,

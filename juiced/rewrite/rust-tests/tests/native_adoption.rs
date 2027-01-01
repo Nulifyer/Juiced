@@ -19,8 +19,8 @@ use tokio::{
 
 const LLAMA: (&str, &str, &str) = (
     "Nulifyer/engine-builds",
-    "llama.cpp-b13815",
-    "llama-b13815-bin-ubuntu-x64.tar.gz",
+    "llama.cpp-b13880",
+    "llama-b13880-bin-ubuntu-x64.tar.gz",
 );
 const SD: (&str, &str, &str) = (
     "Nulifyer/engine-builds",
@@ -180,8 +180,8 @@ async fn releases(worker: &[u8]) -> Releases {
     assets.insert(
         LLAMA,
         tar_gz(&[
-            ("llama-b13815/llama-server", 0o755, worker),
-            ("llama-b13815/LICENSE", 0o644, b"MIT"),
+            ("llama-b13880/llama-server", 0o755, worker),
+            ("llama-b13880/LICENSE", 0o644, b"MIT"),
         ]),
     );
     assets.insert(
