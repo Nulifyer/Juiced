@@ -612,6 +612,13 @@ impl RequestDefaults {
 }
 
 impl ModelSpec {
+    /// Every `llama-server` chat model counts message tokens, whatever operations it was registered with.
+    pub fn serves(&self, operation: Operation) -> bool {
+        self.operations.contains(&operation)
+            || (operation == Operation::TokenCount
+                && self.operations.contains(&Operation::Chat)
+                && self.execution_profile.adapter.llama_server())
+    }
     /// A llama.cpp speech model: one slot that only transcribes.
     pub fn transcriber(&self) -> bool {
         self.max_inflight == 1 && self.operations == [Operation::Transcription]

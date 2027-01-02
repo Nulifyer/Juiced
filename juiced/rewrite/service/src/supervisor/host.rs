@@ -188,7 +188,7 @@ impl Manager {
                     "Enable this model's loading policy before using it.",
                 ));
             }
-            if !worker.spec.operations.contains(&operation) {
+            if !worker.spec.serves(operation) {
                 return Err(ApiError::new(
                     StatusCode::NOT_IMPLEMENTED,
                     "unsupported_operation",

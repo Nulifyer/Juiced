@@ -40,9 +40,10 @@ input and output token counts.
 model lacks become the [nearest one it has](openai.md#choose-how-much-a-model-thinks).
 On other models the effort is ignored with a warning. Token counting ignores it.
 
-`POST /v1/messages/count_tokens` requires backend-native message token counting.
-The pinned llama.cpp builds supply that capability. Do not assume
-another engine implements it.
+`POST /v1/messages/count_tokens` counts the system prompt, messages and tools with
+the model's own tokenizer and chat template. It works for every chat model on
+llama.cpp and ik_llama.cpp, and loads the model when it is not running. Other
+engines answer with status 501.
 
 Use **Memory** cache mode for this protocol when a qualified persistent
 Chat Completions deployment rejects its request path. Model behavior and tool

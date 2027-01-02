@@ -154,6 +154,36 @@ async fn anthropic_sse_and_ollama_ndjson_reach_finished_terminal_events() {
 }
 
 #[tokio::test]
+async fn llama_cpp_chat_models_count_tokens_without_declaring_it() {
+    let server = Server::configured(true, |config| {
+        for (index, operations) in [json!(["chat/completions"]), json!(["embeddings"])]
+            .into_iter()
+            .enumerate()
+        {
+            config["models"][index]["provider"] = json!("llama-cpp");
+            config["models"][index]["operations"] = operations;
+        }
+        config["models"][2]["policy"] = json!("on-demand");
+        config["models"][2]["operations"] = json!(["chat/completions"]);
+    })
+    .await;
+    let count = |model: &str| {
+        let mut body = anthropic(false);
+        body.as_object_mut().unwrap().remove("max_tokens");
+        body["model"] = json!(model);
+        body
+    };
+    let path = "/v1/messages/count_tokens";
+    let (status, tokens) = post(&server, path, count("fixture.one")).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["input_tokens"], 7);
+    for model in ["fixture.two", "fixture.disabled"] {
+        let (status, error) = post(&server, path, count(model)).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{model}: {error}");
+    }
+}
+
+#[tokio::test]
 async fn compatibility_failures_use_protocol_shapes_and_never_start_workers() {
     let server = Server::new(true).await;
     for path in [
