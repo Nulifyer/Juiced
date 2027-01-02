@@ -46,6 +46,7 @@ Next action: none; the open items wait for a wanted model and for the deferred r
 | The fit answer for a model that is already loaded describes a split as if it had to start beside itself ("6 of 42 layers on the GPU" for Qwen4, which runs with about 55 GB on the GPU) | `/v1/models/{id}/fit` on mage, v0.19.0 | fixed in v0.21.1: a loaded model reports the placement it runs with |
 | Stopping a Whisper transcription leaves the model in `speech_transfer_uncertain`, which the Dashboard calls "Failed to start"; the dashboard e2e spec fails when it runs right after the transcription spec | local e2e run, 2026-12-30 | fixed in v0.21.1: the console says Stopped, and the spec transcribes again after stopping |
 | A restart downloaded a deleted model again, because its finished download stayed in the journal | mage, 2026-12-30, after v0.17.0 | fixed in v0.18.0 |
+| README and `docs/` laid out like [guget's](https://github.com/Nulifyer/guget), together with Bottled's: demo GIF, badges, feature table, install, try it, guide links. `docs/` is already indexed, so the work is the README, its demo and a check of each guide against the current console | user, 2027-01-01 | open; last, after the planned console changes |
 
 ## Changes
 | Path or artifact | Change | Verification |
